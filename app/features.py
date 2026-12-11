@@ -231,6 +231,8 @@ def hold(entry, keys, user, lang):
                               (user["id"], kind, ref, query, lang, title, card.get("cover"), json.dumps(merged),
                                json.dumps(volumes), size, time.time())).lastrowid
     m.log.info("request %s from %s waits for approval (%s)", rid, user["username"], title)
+    if not old:
+        m.notify.notify_admins("request", title, user["username"], "#/approbations")
     return {"added": [], "skipped": [], "moved": 0, "errors": [], "folder": m.folder_for(entry, lang),
             "request": request_view(request_rows("WHERE r.id = ?", (rid,))[0])}
 
@@ -276,6 +278,12 @@ async def admin_requests():
             "members": [{"id": i, "username": n, "trusted": bool(t)} for i, n, t in members]}
 
 
+def series_link(r):
+    """In-app route of a request's series sheet."""
+    params = urlencode({"q": r["query"] or r["title"] or "", "rlang": r["lang"]})
+    return f"#/serie/{r['ref']}?{params}" if r["kind"] == "manga" else f"#/bd?{params}"
+
+
 def pending_request(rid):
     rows = request_rows("WHERE r.id = ?", (rid,))
     if not rows:
@@ -301,6 +309,7 @@ async def approve_request(rid: int, request: Request):
         con.execute("UPDATE requests SET status = 'approved', decided_at = ?, decided_by = ?, result = ? WHERE id = ?",
                     (time.time(), request.state.user["id"], json.dumps(res), rid))
     m.log.info("request %s approved by %s", rid, request.state.user["username"])
+    m.notify.notify(r["user_id"], "approved", r["title"] or "", m.fmt_volumes(set(r["volumes"] or [])), series_link(r))
     return {**res, "request": request_view(request_rows("WHERE r.id = ?", (rid,))[0])}
 
 
@@ -310,10 +319,11 @@ class Refusal(BaseModel):
 
 @router.post("/api/admin/requests/{rid}/refuse")
 async def refuse_request(rid: int, body: Refusal, request: Request):
-    pending_request(rid)
+    r = pending_request(rid)
     with db() as con:
         con.execute("UPDATE requests SET status = 'refused', reason = ?, decided_at = ?, decided_by = ? WHERE id = ?",
                     (body.reason.strip() or None, time.time(), request.state.user["id"], rid))
+    core().notify.notify(r["user_id"], "refused", r["title"] or "", body.reason.strip(), series_link(r))
     return {"request": request_view(request_rows("WHERE r.id = ?", (rid,))[0])}
 
 

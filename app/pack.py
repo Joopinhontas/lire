@@ -42,6 +42,17 @@ def volume_of(name: str):
     return int(match.group(1)) if match else None
 
 
+def volume_name(series: str, volume: int, ext: str = ".cbz", width: int = 2) -> str:
+    """Clean file name of one volume, the one Kavita reads best (checked against Kavita's Parser.cs):
+    'One Piece T01.cbz' is matched by MangaSeriesRegex `(?<Series>.+?):? (\\b|_|-)(t\\d+|tome(\\b|_)\\d+)`, by
+    MangaVolumeRegex `(?<Series>.*)(\\b|_)((S|T)(?<Volume>\\d+)(\\b|_))` and, for comics, by ComicSeriesRegex
+    `(?<Series>.+?)\\s?(\\b|_|-)\\s?((vol|tome|t)\\.?)(?<Volume>\\d+(-\\d+)?)`. A series ending in a digit gets
+    'Kaiju No. 8 Tome 01.cbz': after 'T01' the MangaChapterRegex rule for 'Hinowa ga CRUSH! 018' reads the trailing
+    8 as a chapter, and its `(?![\\s_]*-?[\\s_]*(?:vol(?:ume)?|tome)(?![a-zA-Z]))` lookahead only spares 'Tome'."""
+    marker = "Tome " if series[-1:].isdigit() else "T"
+    return f"{series} {marker}{volume:0{width}d}{ext}"
+
+
 def pack_images(content: Path, series_dir: Path, series: str) -> list[str]:
     """Write '<series> T<nn>.cbz' for every image folder naming one volume the series has no archive for yet."""
     have = set()
@@ -53,7 +64,7 @@ def pack_images(content: Path, series_dir: Path, series: str) -> list[str]:
         volume = volume_of(folder.name)
         if volume is None or volume in have:
             continue
-        target = series_dir / f"{series} T{volume:02d}.cbz"
+        target = series_dir / volume_name(series, volume, width=3 if volume >= 100 else 2)
         partial = target.with_name(target.name + ".part")
         with zipfile.ZipFile(partial, "w", zipfile.ZIP_STORED) as archive:
             for index, image in enumerate(images, 1):

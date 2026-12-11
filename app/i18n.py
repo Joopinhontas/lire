@@ -36,6 +36,7 @@ MESSAGES = {
     "sso_taken": {"fr": "Cette identité de connexion unique est déjà liée à un autre compte.",
                   "en": "This single sign-on identity is already linked to another account."},
     "path_refused": {"fr": "Chemin refusé.", "en": "Path refused."},
+    "tidy_running": {"fr": "Le rangement est déjà en cours.", "en": "Tidying is already running."},
     "bad_username": {"fr": "Identifiant : lettres minuscules, chiffres, point, tiret ou souligné (2 à 31 caractères).",
                      "en": "Username: lowercase letters, digits, dot, dash or underscore (2 to 31 characters)."},
     "user_exists": {"fr": "« {name} » existe déjà.", "en": "\"{name}\" already exists."},

@@ -365,10 +365,13 @@ let lastCount = 0;
 function syncNav() {
   const link = document.getElementById("menu-approvals");
   if (!link) return;
-  link.hidden = c.me.role !== "admin";
-  if (!link.dataset.ready) {
-    link.dataset.ready = "1";
-    link.addEventListener("click", () => document.getElementById("menu")?.hidePopover?.());
+  for (const item of [link, document.getElementById("menu-tidy")]) {
+    if (!item) continue;
+    item.hidden = c.me.role !== "admin";
+    if (!item.dataset.ready) {
+      item.dataset.ready = "1";
+      item.addEventListener("click", () => document.getElementById("menu")?.hidePopover?.());
+    }
   }
   if (c.me.role !== "admin") document.getElementById("me-badge").hidden = true;
   if (c.me.role === "admin" && Date.now() - lastCount > 30000) refreshCount();
@@ -503,6 +506,93 @@ export async function renderApprovals(token) {
   await load();
 }
 
+/* ---------- Tidy the library (admin) ---------- */
+
+const shelfLabel = (p) => `${c.t(p.kind === "comics" ? "feat.tidy.comics" : "feat.tidy.manga")}${p.lang && p.lang !== "fr" ? ` ${p.lang === "ja" ? "JP" : p.lang.toUpperCase()}` : ""}`;
+
+function tidyCard(p) {
+  const dup = p.moves.filter((m) => m.duplicate).length;
+  const facts = [c.tn(p.moves.length, "feat.n.rename"), dup ? c.tn(dup, "feat.n.duplicate") : null,
+    p.unmapped.length ? c.tn(p.unmapped.length, "feat.n.left") : null].filter(Boolean).join(" · ");
+  const moves = p.moves.map((m) => `
+    <li class="tidy-move"><span class="tidy-from">${c.esc(m.from)}</span>
+      <span class="tidy-to"><span aria-hidden="true">→ </span><span class="visually-hidden">${c.esc(c.t("feat.tidy.becomes"))} </span><b>${c.esc(m.to)}</b>${m.duplicate ? ` <span class="tag">${c.esc(c.t("feat.tidy.dupTag"))}</span>` : ""}${m.torrent ? ` <span class="tag">${c.esc(c.t("feat.tidy.seedTag"))}</span>` : ""}</span></li>`).join("");
+  const left = p.unmapped.length ? `<p class="tidy-sub">${c.esc(c.t("feat.tidy.leftTitle"))}</p><ul class="tidy-moves">${p.unmapped.map((u) => `<li class="tidy-move"><span class="tidy-from">${c.esc(u)}</span></li>`).join("")}</ul>` : "";
+  return `
+    <details class="tidy-series">
+      <summary><span class="tidy-name">${c.esc(p.folder)}</span><span class="tag">${c.esc(shelfLabel(p))}</span>${p.busy ? `<span class="tag">${c.esc(c.t("feat.tidy.busy"))}</span>` : ""}<span class="tidy-facts tnum">${c.esc(facts)}</span></summary>
+      ${moves ? `<ul class="tidy-moves">${moves}</ul>` : ""}${left}
+    </details>`;
+}
+
+/** Route #/ranger (admins only): the plan first, nothing moves before Apply. */
+export async function renderTidy(token) {
+  c.setView(`<div class="page feat-tidy">
+    <div class="page-head"><div><h1 class="page-title">${c.esc(c.t("feat.tidy.title"))}</h1><p class="page-sub">${c.esc(c.t("feat.tidy.hint"))}</p></div></div>
+    <div id="feat-tidy">${c.loadingLine()}</div></div>`, { nav: "tidy" });
+  const box = document.getElementById("feat-tidy");
+  let data;
+
+  async function load() {
+    data = await c.api("/api/admin/tidy");
+    if (token !== c.token()) return;
+    const tot = data.totals;
+    const last = data.last ? `<p class="tidy-sub">${c.esc(c.t("feat.tidy.last", { moved: data.last.moved, skipped: data.last.skipped, when: c.relTime(data.last.at) }))}</p>` : "";
+    const running = data.running ? `<div class="banner" role="status">${c.spinner}<p>${c.esc(c.t("feat.tidy.running"))}</p></div>` : "";
+    const restores = data.restores ? `<div class="banner">${ICON.clock}<p>${c.esc(c.tn(data.restores, "feat.n.restore"))}</p></div>` : "";
+    box.innerHTML = `${running}${restores}
+      <section class="tidy-auto row" aria-labelledby="h-tidy-auto">
+        <div class="row-main"><div class="row-title" id="h-tidy-auto">${c.esc(c.t("feat.tidy.auto"))}</div>
+          <div class="row-meta">${c.esc(c.t(data.auto ? "feat.tidy.autoOn" : "feat.tidy.autoOff"))}</div></div>
+        <div class="row-actions"><button class="btn btn-small${data.auto ? " btn-on" : ""}" type="button" data-auto aria-pressed="${data.auto}">${data.auto ? ICON.check : ICON.swap}<span>${c.esc(c.t("feat.tidy.autoBtn"))}</span></button></div>
+      </section>
+      <div class="stats tidy-stats">
+        <div class="stat"><strong>${c.num(tot.moves)}</strong><span>${c.esc(c.tn(tot.moves, "feat.n.rename", false))}</span></div>
+        <div class="stat"><strong>${c.num(tot.duplicates)}</strong><span>${c.esc(c.tn(tot.duplicates, "feat.n.duplicate", false))}</span></div>
+        <div class="stat"><strong>${c.num(tot.unmapped)}</strong><span>${c.esc(c.tn(tot.unmapped, "feat.n.left", false))}</span></div>
+        <div class="stat"><strong>${c.num(data.series)}</strong><span>${c.esc(c.tn(data.series, "feat.n.seriesFolder", false))}</span></div>
+      </div>
+      <div class="tidy-apply">
+        <button class="btn btn-primary" type="button" data-apply${!tot.moves || data.running ? " disabled" : ""}>${c.esc(c.t("feat.tidy.apply"))}</button>
+        ${last}
+      </div>
+      ${data.plans.length ? `<section class="section" aria-labelledby="h-tidy-plan"><div class="section-head"><h2 id="h-tidy-plan">${c.esc(c.t("feat.tidy.plan"))}</h2><span class="count">${c.esc(c.tn(data.plans.length, "feat.n.seriesFolder"))}</span></div>
+        <div class="tidy-list">${data.plans.map(tidyCard).join("")}</div></section>`
+        : c.stateHtml({ icon: ICON.check, title: c.t("feat.tidy.clean"), body: c.t("feat.tidy.cleanHint") })}`;
+    return data.running ? 4000 : null;
+  }
+
+  box.addEventListener("click", async (event) => {
+    const auto = event.target.closest("[data-auto]");
+    const apply = event.target.closest("[data-apply]");
+    if (!auto && !apply) return;
+    try {
+      if (auto) {
+        auto.disabled = true;
+        await c.api("/api/admin/tidy/auto", { method: "POST", body: { auto: auto.getAttribute("aria-pressed") !== "true" } });
+      }
+      if (apply) {
+        const ok = await c.confirmDialog({ title: c.t("feat.tidy.confirmTitle"), body: c.t("feat.tidy.confirmBody", { n: data.totals.moves }), confirm: c.t("feat.tidy.apply") });
+        if (!ok) return;
+        apply.disabled = true;
+        await c.api("/api/admin/tidy", { method: "POST", body: {} });
+        c.toast(c.t("feat.tidy.started"));
+      }
+      await refresh();
+    } catch (err) {
+      if (err instanceof c.AuthError) return;
+      c.toast(c.errText(err), true);
+      await refresh().catch(() => {});
+    }
+  });
+
+  async function refresh() {
+    const next = await load();
+    if (next && token === c.token()) setTimeout(() => { if (token === c.token()) refresh().catch(() => {}); }, next);
+  }
+  await refresh();
+}
+
 /* ---------- PWA: offline banner, install hint ---------- */
 
 function offlineBanner(on) {
@@ -548,4 +638,102 @@ function maybeInstallHint() {
 export function routed() {
   syncNav();
   maybeInstallHint();
+  setupBell();
+  setUnread(unread); // the language may have changed: relabel the bell
+}
+
+/* ---------- Notifications: bell, badge and panel ---------- */
+
+const NOTIF_POLL = 60000;
+let unread = 0;
+let notifPolled = 0;
+let notifOldest = 0;
+
+function setUnread(n) {
+  unread = Number(n) || 0;
+  const badge = document.getElementById("bell-badge");
+  const bell = document.getElementById("bell");
+  if (!badge || !bell) return;
+  badge.hidden = !unread;
+  badge.textContent = unread > 99 ? "99+" : String(unread);
+  bell.setAttribute("aria-label", unread ? `${c.t("notif.title")}, ${c.tn(unread, "notif.n.unread")}` : c.t("notif.title"));
+  document.getElementById("notif-all").hidden = !unread;
+}
+
+async function pollUnread(force = false) {
+  if (!c.me.username || document.hidden || (!force && Date.now() - notifPolled < NOTIF_POLL - 1000)) return;
+  notifPolled = Date.now();
+  try {
+    setUnread((await c.api("/api/notifications/unread")).unread);
+  } catch { /* best effort: the next tick retries */ }
+}
+
+/** Sentence for one event: the title is the subject (series or release), the body its detail. */
+function notifText(n) {
+  if (!n.body && EMPTY_BODY.has(n.kind)) return c.t(`notif.${n.kind}0`);
+  return c.t(`notif.${n.kind}`, { body: n.body || "" });
+}
+const EMPTY_BODY = new Set(["landed", "approved", "refused"]);
+
+function notifItem(n) {
+  const tag = n.link ? "a" : "button";
+  const attrs = n.link ? `href="${c.esc(n.link)}"` : `type="button"`;
+  return `<li><${tag} class="notif-item${n.read_at ? "" : " is-unread"}" ${attrs} data-id="${n.id}">
+    <span class="notif-dot" aria-hidden="true"></span>
+    <span class="notif-body">
+      ${n.read_at ? "" : `<span class="visually-hidden">${c.esc(c.t("notif.unread"))}, </span>`}
+      <strong>${c.esc(n.title)}</strong>
+      <span>${c.esc(notifText(n))}</span>
+      <time datetime="${new Date(n.created_at * 1000).toISOString()}">${c.esc(c.relTime(n.created_at))}</time>
+    </span></${tag}></li>`;
+}
+
+async function loadNotifs(more = false) {
+  const list = document.getElementById("notif-list");
+  const moreBtn = document.getElementById("notif-more");
+  if (!more) list.innerHTML = `<li class="notif-empty">${c.esc(c.t("notif.loading"))}</li>`;
+  try {
+    const data = await c.api(`/api/notifications${more ? `?before=${notifOldest}` : ""}`);
+    setUnread(data.unread);
+    notifPolled = Date.now();
+    if (!more) list.innerHTML = "";
+    list.insertAdjacentHTML("beforeend", data.items.map(notifItem).join(""));
+    if (!list.children.length) list.innerHTML = `<li class="notif-empty">${c.esc(c.t("notif.empty"))}</li>`;
+    if (data.items.length) notifOldest = data.items[data.items.length - 1].id;
+    moreBtn.hidden = !data.more;
+  } catch (err) {
+    if (!more) list.innerHTML = `<li class="notif-empty">${c.esc(c.errText(err))}</li>`;
+  }
+}
+
+function markItemRead(item) {
+  item.classList.remove("is-unread");
+  item.querySelector(".visually-hidden")?.remove();
+}
+
+function setupBell() {
+  const panel = document.getElementById("notif-panel");
+  if (!panel || panel.dataset.ready) return;
+  panel.dataset.ready = "1";
+  panel.addEventListener("toggle", (event) => { if (event.newState === "open") loadNotifs(); });
+  document.getElementById("notif-more").addEventListener("click", () => loadNotifs(true));
+  document.getElementById("notif-all").addEventListener("click", async () => {
+    try {
+      setUnread((await c.api("/api/notifications/read-all", { method: "POST" })).unread);
+      panel.querySelectorAll(".is-unread").forEach(markItemRead);
+    } catch (err) { c.toast(c.errText(err), true); }
+  });
+  document.getElementById("notif-list").addEventListener("click", (event) => {
+    const item = event.target.closest(".notif-item");
+    if (!item) return;
+    if (item.classList.contains("is-unread")) {
+      markItemRead(item);
+      c.api(`/api/notifications/${item.dataset.id}/read`, { method: "POST" }).then((r) => setUnread(r.unread), () => {});
+    }
+    panel.hidePopover(); // a link item then follows its href
+  });
+  document.addEventListener("visibilitychange", () => pollUnread(true));
+  window.addEventListener("focus", () => pollUnread(true));
+  setInterval(() => pollUnread(), NOTIF_POLL);
+  pollUnread(true);
 }
