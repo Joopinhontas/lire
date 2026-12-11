@@ -38,7 +38,7 @@ def client(tmp_path, monkeypatch):
         return FakeResponse({"access_token": "at"})
 
     async def fake_get(url, **kw):
-        return FakeResponse({"preferred_username": "Lucas", "email": "lucas@example.org", "email_verified": True})
+        return FakeResponse({"sub": "sub-lucas", "preferred_username": "Lucas", "email": "lucas@example.org", "email_verified": True})
 
     monkeypatch.setattr(main.svc.http, "post", fake_post)
     monkeypatch.setattr(main.svc.http, "get", fake_get)
@@ -105,3 +105,93 @@ def test_new_friend_gets_kavita_and_sign_in_accounts(client, monkeypatch):
     res = asyncio.run(main.create_user(main.NewUser(username="Lucas")))
     assert res["sso_link"] == "https://id.example/lc/pid-1" and res["sso_note"] is None
     assert made["email"] == "lucas@lire.invalid"
+
+
+def sign_in(main, c, monkeypatch, sub, username):
+    async def fake_get(url, **kw):
+        return FakeResponse({"sub": sub, "preferred_username": username})
+
+    monkeypatch.setattr(main.svc.http, "get", fake_get)
+    c.cookies.clear()
+    start = c.get("/api/auth/oidc/start")
+    state = dict(p.split("=", 1) for p in start.headers["location"].split("?", 1)[1].split("&"))["state"]
+    r = c.get("/api/auth/oidc/callback", params={"code": "x", "state": state})
+    return r, c.get("/api/session").json()["user"]
+
+
+def test_provider_user_named_like_the_admin_never_gets_the_admin(client, monkeypatch):
+    main, c = client
+    _, user = sign_in(main, c, monkeypatch, "sub-intruder", "admin")
+    assert user == {"username": "admin-2", "role": "member"}
+    with main.db() as con:
+        assert con.execute("SELECT oidc_sub, role FROM users WHERE id = 1").fetchone() == (None, "admin")
+
+
+def test_account_made_before_subject_linking_keeps_working(client, monkeypatch):
+    main, c = client
+    with main.db() as con:  # what the migration leaves for a member created by an earlier single sign-on
+        con.execute("INSERT INTO users (username, pw_hash, role, created_at, sso_legacy) "
+                    "VALUES ('owner','x','member',0,1)")
+        uid = con.execute("SELECT id FROM users WHERE username = 'owner'").fetchone()[0]
+    _, user = sign_in(main, c, monkeypatch, "sub-owner", "owner")
+    assert user == {"username": "owner", "role": "member"}
+    with main.db() as con:
+        row = con.execute("SELECT id, oidc_sub, sso_legacy FROM users WHERE username = 'owner'").fetchone()
+    assert row == (uid, "sub-owner", 0)
+    # the name is claimed once: someone else taking it at the provider gets a separate account
+    assert sign_in(main, c, monkeypatch, "sub-other", "owner")[1] == {"username": "owner-2", "role": "member"}
+    # and the owner is still recognised after being renamed at the provider
+    assert sign_in(main, c, monkeypatch, "sub-owner", "renamed")[1] == {"username": "owner", "role": "member"}
+
+
+def test_local_account_is_not_handed_to_a_namesake(client, monkeypatch):
+    main, c = client
+    with main.db() as con:
+        con.execute("INSERT INTO users (username, pw_hash, role, created_at) VALUES ('ami','x','member',0)")
+    assert sign_in(main, c, monkeypatch, "sub-x", "ami")[1] == {"username": "ami-2", "role": "member"}
+    r, user = sign_in(main, c, monkeypatch, "", "someone")
+    assert user is None and "login_error=sso_user" in r.headers["location"]
+
+
+def test_migration_marks_existing_members_only(client, tmp_path):
+    import sqlite3
+    main, _ = client
+    old = tmp_path / "old"
+    old.mkdir()
+    con = sqlite3.connect(old / "lire.db")
+    con.execute("""CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT UNIQUE COLLATE NOCASE NOT NULL,
+                   pw_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'member', created_at REAL NOT NULL)""")
+    con.execute("INSERT INTO users (username, pw_hash, role, created_at) "
+                "VALUES ('boss','x','admin',0), ('owner','x','member',0)")
+    con.commit()
+    con.close()
+    main.STATE_DIR = old
+    for _ in range(2):
+        with main.db() as con:
+            rows = con.execute("SELECT username, sso_legacy, oidc_sub FROM users ORDER BY id").fetchall()
+    assert rows == [("boss", 0, None), ("owner", 1, None)]
+    with main.db() as con:
+        con.execute("INSERT INTO users (username, pw_hash, role, created_at) VALUES ('later','x','member',0)")
+        assert con.execute("SELECT sso_legacy FROM users WHERE username = 'later'").fetchone() == (0,)
+
+
+def test_admin_made_account_is_linked_to_the_provider_user(client, monkeypatch):
+    import asyncio
+    main, c = client
+
+    async def fake_ensure(username, email):
+        return {"id": "pid-7", "username": username}
+
+    async def fake_link(user_id, ttl="168h"):
+        return "https://id.example/lc/x"
+
+    monkeypatch.setattr(main.svc.pocket, "enabled", True)
+    monkeypatch.setattr(main.svc.pocket, "ensure_user", fake_ensure)
+    monkeypatch.setattr(main.svc.pocket, "login_link", fake_link)
+    with main.db() as con:
+        con.execute("INSERT INTO users (username, pw_hash, role, created_at) VALUES ('ami','x','member',0)")
+    asyncio.run(main.sso_link("ami"))
+    asyncio.run(main.sso_link("admin"))
+    with main.db() as con:
+        assert con.execute("SELECT oidc_sub FROM users WHERE username = 'admin'").fetchone() == (None,)
+    assert sign_in(main, c, monkeypatch, "pid-7", "ami")[1] == {"username": "ami", "role": "member"}

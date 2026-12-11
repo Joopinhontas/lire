@@ -97,11 +97,17 @@ def db():
         title TEXT, cover TEXT, baseline INTEGER NOT NULL DEFAULT 0, user_id INTEGER, created_at REAL,
         last_check REAL NOT NULL DEFAULT 0, last_result TEXT, UNIQUE(kind, ref, lang))""")
     for table, column in (("grabs", "user_id INTEGER"), ("users", "session_version INTEGER NOT NULL DEFAULT 1"),
-                          ("users", "kavita_key TEXT")):
+                          ("users", "kavita_key TEXT"), ("users", "oidc_sub TEXT")):
         try:
             con.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
         except sqlite3.OperationalError:
             pass
+    try:  # once: members from before subject linking may be claimed a single time by username at single sign-on
+        con.execute("ALTER TABLE users ADD COLUMN sso_legacy INTEGER NOT NULL DEFAULT 0")
+        con.execute("UPDATE users SET sso_legacy = 1 WHERE role != 'admin'")
+    except sqlite3.OperationalError:
+        pass
+    con.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_oidc_sub ON users (oidc_sub) WHERE oidc_sub IS NOT NULL")
     return con
 
 
@@ -534,6 +540,36 @@ async def oidc_start(request: Request):
     return response
 
 
+def sso_account(sub: str, username: str):
+    """(id, session_version, username) of the account behind an identity provider subject, or None.
+
+    Accounts are tied to the provider's immutable `sub`, never to a name the person can pick there. An unknown
+    subject may claim, once, a member account that predates subject linking; it never gets an admin account
+    or one made after that. Anyone else gets a new member under a free username."""
+    if not sub:
+        return None
+    with db() as con:
+        row = con.execute("SELECT id, session_version, username FROM users WHERE oidc_sub = ?", (sub,)).fetchone()
+        if row:
+            return row
+        if not USERNAME_RE.match(username):
+            return None
+        row = con.execute("SELECT id, session_version, username FROM users WHERE username = ? AND sso_legacy = 1 "
+                          "AND oidc_sub IS NULL AND role != 'admin'", (username,)).fetchone()
+        if row:
+            con.execute("UPDATE users SET oidc_sub = ?, sso_legacy = 0 WHERE id = ?", (sub, row[0]))
+            log.info("account %s linked to its single sign-on identity", username)
+            return row
+        name, n = username, 1
+        while con.execute("SELECT 1 FROM users WHERE username = ?", (name,)).fetchone():
+            n += 1
+            name = f"{username[:28]}-{n}"
+        con.execute("INSERT INTO users (username, pw_hash, role, created_at, oidc_sub) VALUES (?,?,?,?,?)",
+                    (name, hash_password(secrets.token_urlsafe(32)), "member", time.time(), sub))
+        log.info("account %s created on first single sign-on", name)
+        return con.execute("SELECT id, session_version, username FROM users WHERE oidc_sub = ?", (sub,)).fetchone()
+
+
 @app.get("/api/auth/oidc/callback")
 async def oidc_callback(request: Request, code: str = "", state: str = "", error: str = ""):
     raw = request.cookies.get(OIDC_COOKIE) or ""
@@ -558,17 +594,10 @@ async def oidc_callback(request: Request, code: str = "", state: str = "", error
     except (httpx.HTTPError, KeyError, ValueError) as exc:
         log.warning("oidc callback: %s", exc)
         return login_error("sso_down")
-    username = (claims.get("preferred_username") or "").strip().lower()
-    if not USERNAME_RE.match(username):
+    row = sso_account(str(claims.get("sub") or "").strip(), (claims.get("preferred_username") or "").strip().lower())
+    if not row:
         return login_error("sso_user")
-    with db() as con:
-        row = con.execute("SELECT id, session_version FROM users WHERE username = ?", (username,)).fetchone()
-        if not row:  # people the identity provider knows get a Lire account on first sign-in
-            con.execute("INSERT INTO users (username, pw_hash, role, created_at) VALUES (?,?,?,?)",
-                        (username, hash_password(secrets.token_urlsafe(32)), "member", time.time()))
-            row = con.execute("SELECT id, session_version FROM users WHERE username = ?", (username,)).fetchone()
-            log.info("account %s created on first single sign-on", username)
-    log.info("single sign-on for %s", username)
+    log.info("single sign-on for %s", row[2])
     response = RedirectResponse(await after_sign_in(), status_code=303)
     secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
     response.set_cookie(COOKIE_SECURE if secure else COOKIE_PLAIN, make_session(row[0], row[1]),
@@ -1430,6 +1459,9 @@ async def sso_link(username: str):
         return None, None
     try:
         user = await svc.pocket.ensure_user(username, svc.kavita_email(username))
+        with db() as con:  # Pocket ID uses the user id as `sub`: an admin-made account is linked from the start
+            con.execute("UPDATE OR IGNORE users SET oidc_sub = ?, sso_legacy = 0 WHERE username = ? "
+                        "AND role != 'admin'", (user["id"], username))
         return await svc.pocket.login_link(user["id"]), None
     except (httpx.HTTPError, KeyError, ValueError) as exc:
         log.warning("sso account %s: %s", username, exc)
