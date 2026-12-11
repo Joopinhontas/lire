@@ -36,7 +36,7 @@ function queueInfo(i) {
     `<span class="tnum">${h.esc(h.fmtSize(i.size))}</span>`,
     i.dlspeed ? `<span class="tnum">${h.esc(h.fmtSpeed(i.dlspeed))}</span>` : "",
     i.eta ? `<span>${h.esc(h.fmtEta(i.eta))}</span>` : "",
-    i.progress < 1 ? `<span class="tnum">${h.esc(h.t("ops.q.seeds", { n: i.seeds, total: i.seeds_total }))}</span>` : "",
+    i.progress < 1 && i.seeds_total ? `<span class="tnum">${h.esc(h.t("ops.q.seeds", { n: i.seeds, total: i.seeds_total }))}</span>` : "",
     i.priority > 0 ? `<span class="tnum">${h.esc(h.t("ops.q.position", { n: i.priority }))}</span>` : "",
     i.user ? `<span>${h.esc(i.user)}</span>` : "",
   ].filter(Boolean).join("");
