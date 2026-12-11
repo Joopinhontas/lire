@@ -1,9 +1,5 @@
-import sys
-from pathlib import Path
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 from parse import alias_tokens, analyse  # noqa: E402
 
 M = [7030]
@@ -59,6 +55,9 @@ CASES = [
     ("Kenshin le vagabond - Tomes 01 à 28 + Artbook", ["Vagabond"], False, None, None),
     ("Le vagabond des limbes (T01 a T31+02HS) FR CBZ", ["Vagabond"], False, None, None),
     ("Vagabond - Tome 01 à 38 - FR - CBZ (HQ)", ["Vagabond"], True, (1, 38), "Standard"),
+    ("Vagabond [T01.T08] FR CBZ", ["Vagabond"], True, (1, 8), None),  # a bracketed pair is a range
+    ("Vagabond.T01.T02.T03.FR.CBZ", ["Vagabond"], True, (1, 3), None),  # dots between words are still a list
+    ("Vagabond.T05.FRENCH.CBZ", ["Vagabond"], True, {5}, None),
 ]
 
 

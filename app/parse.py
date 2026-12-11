@@ -81,6 +81,7 @@ PAREN_RANGE_RE = re.compile(rf"\(\s*{NUM}\s*-\s*{NUM}\s*(?:\+[^)]*)?\)")
 BARE_TAIL_RE = re.compile(rf"^[\s\W]*?{NUM}(?!\d)((?:\s*(?:{SEP}|&|et|,)\s*0*\d{{1,3}}(?!\d))*)")
 LIST_RE = re.compile(rf"{MARKER}\s*{NUM}((?:\s*(?:&|et|,|\s)\s*(?:{MARKER})?\s*0*\d{{1,3}}(?!\d))+)")
 SINGLE_RE = re.compile(rf"{MARKER}\s*{NUM}(?!\d)")
+DOT_PAIR_RE = re.compile(r"(?<=[\[(])\s*(t\d{1,3})\.(t\d{1,3})\s*(?=[\])])")
 COUNT_RE = re.compile(r"(?:integrale\s+)?(\d{1,3})\s+tomes\b")
 CHAPTER_RE = re.compile(r"\b(?:chapitres?|chapters?|chap|chp|ch|c(?=\d{2}))\s*\.?\s*0*\d{1,4}(?:\s*(?:a|au|-|>|to)\s*0*\d{1,4})?")
 PART_RE = re.compile(r"\bpart\s*\d+(?:\s*-\s*\d+)?")
@@ -149,6 +150,7 @@ def _span_free(spans, a, b):
 
 def parse_volumes(title):
     s = fold(title).replace("t0me", "tome")
+    s = DOT_PAIR_RE.sub(r"\1-\2", s)  # "[T01.T08]" is a range, not volumes 1 and 8
     s = re.sub(r"[._]", " ", s)
     chapters = bool(CHAPTER_RE.search(s))
     s = CHAPTER_RE.sub(" ", s)
