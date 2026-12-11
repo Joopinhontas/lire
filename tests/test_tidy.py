@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from test_auth import ENV
+from test_watchdog import drop_app_modules
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 from tidy import plan_folder  # noqa: E402
@@ -79,8 +80,7 @@ def lib(tmp_path, monkeypatch):
     monkeypatch.setenv("STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv("LIBRARY_MANGA_DIR", str(tmp_path / "manga"))
     monkeypatch.setenv("LIBRARY_COMICS_DIR", str(tmp_path / "comics"))
-    for name in ("main", "services", "tidy", "notify", "features"):
-        sys.modules.pop(name, None)
+    drop_app_modules()
     import main  # noqa: PLC0415
     import tidy  # noqa: PLC0415
     main.bootstrap_admin()

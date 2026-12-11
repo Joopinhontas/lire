@@ -11,14 +11,19 @@ from test_auth import ENV
 FIX = Path(__file__).parent / "fixtures"
 
 
+def drop_app_modules():
+    """Forget the stateful app modules (pure helpers like parse stay), so a fresh import sees this test's fakes."""
+    for name in ("main", "services", "features", "notify", "tidy", "wrapped", "collection"):
+        sys.modules.pop(name, None)
+
+
 @pytest.fixture()
 def app_module(tmp_path, monkeypatch):
     for key, value in ENV.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setenv("STATE_DIR", str(tmp_path))
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
-    for name in ("main", "services"):
-        sys.modules.pop(name, None)
+    drop_app_modules()
     import main  # noqa: PLC0415
     main.bootstrap_admin()
     return main
