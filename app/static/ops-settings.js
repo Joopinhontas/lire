@@ -1,20 +1,21 @@
 // Settings: one page per section, fields built from /api/admin/settings. Every field shows where its value
 // comes from (saved here, environment, default); secrets are write-only ("set" / "not set").
-import { h, ICON, badge, busy, fmtDate, page, tabs, ui } from "./ops-core.js?v=18";
+import { h, ICON, badge, busy, fmtDate, page, tabs, ui } from "./ops-core.js?v=19";
 
 const SECTIONS = [
-  ["media", "gestion-medias", [["naming", ["media.naming", "media.rename", "media.cleanup_empty", "media.pack_images"]],
+  ["media", "gestion-medias", [["naming", ["media.rename", "media.pack_images"]],
     ["shelves", ["media.manga_save_root", "media.comics_save_root", "media.manga_kavita_root", "media.comics_kavita_root", "media.manga_library", "media.comics_library"]],
     ["kavita", ["media.kavita_url", "media.kavita_key"], "kavita"]]],
   ["indexers", "indexeurs", [["prowlarr", ["indexers.prowlarr_url", "indexers.prowlarr_key"], "prowlarr"],
-    ["categories", ["indexers.search_categories", "indexers.manga_categories", "indexers.comics_categories"]]]],
+    ["categories", ["indexers.search_categories", "indexers.manga_categories", "indexers.comics_categories"]],
+    ["search", ["indexers.search_hours", "indexers.search_max", "indexers.rss_minutes"]]]],
   ["download", "client", [["qbit", ["download.qbit_url", "download.qbit_user", "download.qbit_password"], "qbittorrent"],
     ["categories", ["download.manga_category", "download.comics_category", "download.top_priority"]],
     ["watchdog", ["download.stall_hours", "download.blocklist_days"]]]],
-  ["lists", "listes", []],
+  ["lists", "listes", [["anilist", ["lists.anilist_sync_hours"]], ["books", ["lists.google_books_key"]]]],
   ["connect", "notifications", [["events", "connect."]]],
   ["tags", "etiquettes", [["extra", ["download.extra_tags"]]]],
-  ["general", "general", [["apikey", []], ["logs", ["general.log_level"]], ["backup", ["general.backup_every_hours", "general.backup_keep"]]]],
+  ["general", "general", [["requests", ["general.member_approval"]], ["apikey", []], ["logs", ["general.log_level"]], ["backup", ["general.backup_every_hours", "general.backup_keep"]]]],
   ["ui", "interface", [["display", ["ui.language", "ui.date_format", "ui.first_day"]]]],
 ];
 const TEST_KEYS = { kavita: ["media.kavita_url", null, "media.kavita_key"], prowlarr: ["indexers.prowlarr_url", null, "indexers.prowlarr_key"],
@@ -54,8 +55,7 @@ function fieldHtml(f) {
   const id = `set-${f.key.replace(/\W/g, "-")}`;
   return `<div class="field ops-field" data-field="${h.esc(f.key)}">${input(f)}
     ${help(f.key) ? `<p class="hint" id="${id}-help">${h.esc(help(f.key))}</p>` : ""}
-    <div class="ops-field-src">${source(f)}</div>
-    ${f.key === "media.naming" ? '<div class="ops-preview" id="ops-naming" aria-live="polite"></div>' : ""}</div>`;
+    <div class="ops-field-src">${source(f)}</div></div>`;
 }
 
 function shelvesHtml(shelves) {
@@ -79,27 +79,36 @@ async function apiKeyHtml() {
       <p class="note"><a href="/api/docs/openapi.json" target="_blank" rel="noopener">openapi.json</a></p></details></div>`;
 }
 
+const pageLink = (href, key) => `<p class="ops-link"><a class="btn btn-quiet btn-small" href="${href}">${ICON.next}<span>${h.esc(h.t(key))}</span></a></p>`;
+
+/** The tab strip of Settings; profiles are a page of their own (servarr.js) listed with the sections. */
+export function settingsTabs(current) {
+  const items = SECTIONS.map(([id, slug]) => [id, `#/reglages/${slug}`, h.t(`ops.sec.${id}`)]);
+  items.splice(1, 0, ["profiles", "#/profils", h.t("ops.sec.profiles")]);
+  return tabs(h.t("ops.set.sections"), items, current);
+}
+
 export async function render(token, parts) {
   const current = SECTIONS.find((s) => s[1] === parts[1]) || SECTIONS[0];
   const [section, , groups] = current;
   const box = page({ title: h.t("ops.set.title"), nav: "settings", cls: "ops-settings",
-    tabsHtml: tabs(h.t("ops.set.sections"), SECTIONS.map(([id, slug]) => [id, `#/reglages/${slug}`, h.t(`ops.sec.${id}`)]), section) });
+    tabsHtml: settingsTabs(section) });
   const data = await h.api("/api/admin/settings");
   if (token !== h.token()) return;
   const byKey = Object.fromEntries(data.fields.map((f) => [f.key, f]));
   let html = `<p class="page-sub ops-sec-hint">${h.esc(h.t(`ops.sec.${section}.hint`))}</p>`;
-  if (section === "lists") {
-    html += h.stateHtml({ icon: ICON.books, title: h.t("ops.lists.title"), body: h.t("ops.lists.body"), compact: true });
-  }
   const fieldsets = [];
   for (const [group, keys, service] of groups) {
     const list = typeof keys === "string" ? data.fields.filter((f) => f.key.startsWith(keys)) : keys.map((k) => byKey[k]);
     let extra = "";
     if (group === "shelves") extra = shelvesHtml(data.shelves);
     if (group === "apikey") extra = await apiKeyHtml();
+    const after = group === "naming" || group === "anilist"; // links to the pages these options drive
+    if (group === "naming") extra = pageLink("#/ranger", "ops.set.tidyPlan");
+    if (group === "anilist") extra = pageLink("#/anilist", "ops.set.anilistLink");
     if (group === "extra") extra = `<ul class="ops-routes">${LIRE_TAGS.map((tag) => `<li><code>${h.esc(tag)}</code><span>${h.esc(h.t(`ops.tag.${tag.replace(/<.*>/, "x")}`))}</span></li>`).join("")}</ul>`;
     const test = service ? `<div class="ops-row-btns"><button class="btn btn-secondary btn-small" type="button" data-test="${service}">${ICON.play2}<span>${h.esc(h.t("ops.test"))}</span></button><span class="ops-test" id="ops-test-${service}" role="status"></span></div>` : "";
-    fieldsets.push(`<fieldset class="ops-group"><legend>${h.esc(h.t(`ops.grp.${group}`))}</legend>${extra}${list.map(fieldHtml).join("")}${test}</fieldset>`);
+    fieldsets.push(`<fieldset class="ops-group"><legend>${h.esc(h.t(`ops.grp.${group}`))}</legend>${after ? "" : extra}${list.map(fieldHtml).join("")}${after ? extra : ""}${test}</fieldset>`);
   }
   const hasFields = groups.some(([g, keys]) => typeof keys === "string" || keys.length);
   html += `<form class="ops-form" id="ops-form" novalidate>${fieldsets.join("")}
@@ -118,23 +127,9 @@ export async function render(token, parts) {
     }
     return out;
   };
-  const naming = box.querySelector("#ops-naming");
-  let timer = null;
-  async function preview() {
-    const pattern = form.elements["media.naming"]?.value;
-    if (!naming || !pattern) return;
-    try {
-      const res = await h.api("/api/admin/settings/naming-preview", { method: "POST", body: { pattern } });
-      naming.innerHTML = `<span class="hint">${h.esc(h.t("ops.set.preview"))}</span>${res.examples.map((e) => `<code>${h.esc(e)}</code>`).join("")}`;
-    } catch (err) {
-      if (!(err instanceof h.AuthError)) naming.innerHTML = badge(ICON.alert, h.t("ops.set.badPattern"), "bad");
-    }
-  }
-  preview();
-  form.addEventListener("input", (event) => {
+  form.addEventListener("input", () => {
     const n = Object.keys(changed()).length;
     box.querySelector("#ops-dirty").textContent = n ? h.tn(n, "ops.n.change") : "";
-    if (event.target.name === "media.naming") { clearTimeout(timer); timer = setTimeout(preview, 250); }
   });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();

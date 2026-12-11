@@ -1,5 +1,5 @@
 // Activity: Queue (live qBittorrent view with actions), History (filtered, paged), Blocklist.
-import { h, ICON, badge, busy, fmtDate, fromNow, formDialog, page, params, setParams, tabs } from "./ops-core.js?v=18";
+import { h, ICON, badge, busy, fmtDate, fromNow, formDialog, page, params, setParams, tabs } from "./ops-core.js?v=19";
 
 const STATE = {
   downloading: [ICON.get, "live"], importing: [ICON.books, "live"], moving: [ICON.books, "live"],

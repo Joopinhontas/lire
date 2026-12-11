@@ -1,5 +1,5 @@
 // System: status and health, background tasks, database backups, recent events, the app log.
-import { h, ICON, badge, busy, fmtDate, fmtDuration, fromNow, page, params, setParams, tabs } from "./ops-core.js?v=18";
+import { h, ICON, badge, busy, fmtDate, fmtDuration, fromNow, page, params, setParams, tabs } from "./ops-core.js?v=19";
 
 const TABS = [["status", "", "ops.sys.status"], ["tasks", "taches", "ops.sys.tasks"], ["backups", "sauvegardes", "ops.sys.backups"],
   ["events", "evenements", "ops.sys.events"], ["logs", "journaux", "ops.sys.logs"]];

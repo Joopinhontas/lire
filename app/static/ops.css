@@ -187,9 +187,6 @@
 .ops-switch input:checked::before { transform: translateX(18px); background: #fff; }
 .ops-secret { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); }
 .ops-secret .input { flex: 1 1 220px; min-width: 0; }
-.ops-preview { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
-.ops-preview:empty { display: none; }
-.ops-preview code { padding: 4px 10px; border-radius: var(--r-s); background: var(--surface-2); color: var(--ink); }
 .ops-test { font-size: var(--fs-3); }
 .ops-save {
   position: sticky; bottom: calc(var(--dock-h) + var(--s-4)); z-index: var(--z-sticky);
@@ -228,3 +225,4 @@
   .ops-log { grid-template-columns: auto 1fr; }
   .ops-log-msg { grid-column: 1 / -1; }
 }
+.ops-link { margin: 0 0 var(--s-3); }

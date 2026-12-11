@@ -1,6 +1,6 @@
 // Interactive (manual) search: every release the indexers return for a series or one volume, the reasons a
 // release would be skipped in plain words, and a grab per row (forcing a skipped one needs an explicit OK).
-import { h, ICON, busy, fmtDate, fromNow, page, params, setParams } from "./ops-core.js?v=18";
+import { h, ICON, busy, fmtDate, fromNow, page, params, setParams } from "./ops-core.js?v=19";
 
 const SORTS = { seeders: (r) => -r.seeders, size: (r) => -r.size, age: (r) => -(Date.parse(r.published || "") || 0), title: (r) => r.title.toLowerCase() };
 
