@@ -83,6 +83,8 @@ RATE_LIMITS = {"/api/series/": (30, 60), "/api/search": (90, 60)}
 
 def db():
     STATE_DIR.mkdir(parents=True, exist_ok=True)
+    if not (STATE_DIR / "lire.db").exists():  # password hashes and reader keys: owner only (journals inherit it)
+        (STATE_DIR / "lire.db").touch(mode=0o600)
     con = sqlite3.connect(STATE_DIR / "lire.db")
     con.execute("""CREATE TABLE IF NOT EXISTS grabs (
         id INTEGER PRIMARY KEY, anilist_id INTEGER, series TEXT, folder TEXT, release TEXT,
@@ -132,6 +134,10 @@ def new_password() -> str:
 
 
 def bootstrap_admin():
+    try:  # databases created before the file was made private
+        os.chmod(STATE_DIR / "lire.db", 0o600)
+    except OSError:
+        pass
     with db() as con:
         if con.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
             con.execute("INSERT INTO users (username, pw_hash, role, created_at) VALUES (?,?,?,?)",

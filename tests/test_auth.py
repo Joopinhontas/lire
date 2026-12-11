@@ -122,3 +122,12 @@ def test_forwarded_proto_only_trusted_from_proxy(app_module):
     assert not app_module.is_https(Req("203.0.113.50", "https"))
     assert app_module.is_https(Req("203.0.113.50", "http", scheme="https"))
     assert not app_module.is_https(Req("172.18.0.1", None))
+
+
+def test_database_file_is_private(app_module, tmp_path):
+    import os
+    path = tmp_path / "lire.db"
+    assert path.stat().st_mode & 0o777 == 0o600
+    os.chmod(path, 0o644)  # a database from an earlier version is tightened at start
+    app_module.bootstrap_admin()
+    assert path.stat().st_mode & 0o777 == 0o600
