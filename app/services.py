@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import os
 import re
 import time
@@ -265,8 +266,21 @@ async def prowlarr_search(term):
     return data if isinstance(data, list) else []
 
 
+class ProwlarrDown(httpx.HTTPError):
+    """Every search of a batch failed: Prowlarr is unreachable or refuses the requests."""
+
+
+class QbitDown(httpx.HTTPError):
+    """qBittorrent is unreachable, refuses the login or answers a server error."""
+
+
 async def prowlarr_many(terms):
+    """(releases, failed): merged results of one search per term and how many of those searches failed.
+    Raises ProwlarrDown when none went through, so an outage is never mistaken for 'no result'."""
     results = await asyncio.gather(*(prowlarr_search(t) for t in terms), return_exceptions=True)
+    errors = [res for res in results if isinstance(res, Exception)]
+    if errors and len(errors) == len(results):
+        raise ProwlarrDown(errors[0].__class__.__name__) from errors[0]
     merged, seen = [], set()
     for res in results:
         if isinstance(res, Exception):
@@ -277,7 +291,7 @@ async def prowlarr_many(terms):
                 continue
             seen.add(key)
             merged.append(r)
-    return merged
+    return merged, len(errors)
 
 
 async def fetch_torrent(download_url):
@@ -311,11 +325,16 @@ class Qbit:
         r.raise_for_status()
 
     async def call(self, method, path, **kw):
-        r = await self.client.request(method, path, **kw)
-        if r.status_code == 403:
-            async with self.lock:
-                await self.login()
+        try:
             r = await self.client.request(method, path, **kw)
+            if r.status_code == 403:
+                async with self.lock:
+                    await self.login()
+                r = await self.client.request(method, path, **kw)
+        except httpx.HTTPError as exc:
+            raise QbitDown(exc.__class__.__name__) from exc
+        if r.status_code == 403 or r.status_code >= 500:
+            raise QbitDown(f"HTTP {r.status_code}")
         r.raise_for_status()
         return r
 
@@ -343,7 +362,18 @@ class Qbit:
     async def top_priority(self, hashes):
         await self.call("POST", "/torrents/topPrio", data={"hashes": "|".join(hashes)})
 
+    async def stop(self, hashes):
+        """Pause torrents, their data stays ('stop' since qBittorrent 5, 'pause' before)."""
+        data = {"hashes": "|".join(hashes)}
+        try:
+            await self.call("POST", "/torrents/stop", data=data)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 404:
+                raise
+            await self.call("POST", "/torrents/pause", data=data)
+
     async def delete(self, hashes):
+        """Remove torrents AND their files: only for a series an admin deletes, never for automatic clean-up."""
         await self.call("POST", "/torrents/delete", data={"hashes": "|".join(hashes), "deleteFiles": "true"})
 
 
@@ -388,8 +418,10 @@ class Kavita:
         self.client = httpx.AsyncClient(base_url=f"{KAVITA_URL}/api", timeout=30, headers=UA)
         self.tokens: dict[str, tuple[str, float]] = {}
         self.libraries: dict[str, int] = {}
+        self.legacy = False  # True once a Kavita too old for the x-api-key header has been detected
 
     async def token_for(self, api_key=None):
+        """Session token for Kavita versions without header keys (their only sign-in takes the key in the URL)."""
         key = api_key or KAVITA_KEY
         hit = self.tokens.get(key)
         if hit and time.time() - hit[1] < 3000:
@@ -401,11 +433,20 @@ class Kavita:
         return token
 
     async def request(self, method, path, api_key=None, **kw):
+        key = api_key or KAVITA_KEY
+        if not self.legacy:  # the key travels in a header, never in a URL that ends up in logs
+            r = await self.client.request(method, path, headers={"x-api-key": key}, **kw)
+            if r.status_code != 401:
+                r.raise_for_status()
+                return r
+            await self.token_for(key)  # raises when the key itself is wrong
+            self.legacy = True
+            logging.getLogger("lire").info("kavita refuses the x-api-key header: using session tokens instead")
         for attempt in (0, 1):
-            token = await self.token_for(api_key)
+            token = await self.token_for(key)
             r = await self.client.request(method, path, headers={"Authorization": f"Bearer {token}"}, **kw)
             if r.status_code == 401 and attempt == 0:
-                self.tokens.pop(api_key or KAVITA_KEY, None)
+                self.tokens.pop(key, None)
                 continue
             r.raise_for_status()
             return r
@@ -550,8 +591,8 @@ class Kavita:
         await self.request("DELETE", "/Users/delete-user", params={"username": username})
 
     async def cover(self, series_id):
-        r = await self.client.get("/image/series-cover", params={"seriesId": series_id, "apiKey": KAVITA_KEY})
-        r.raise_for_status()
+        params = {"seriesId": series_id, **({"apiKey": KAVITA_KEY} if self.legacy else {})}
+        r = await self.request("GET", "/image/series-cover", params=params)
         return r.content, r.headers.get("content-type", "image/png")
 
 

@@ -100,3 +100,34 @@ def test_throttle_window(app_module):
         assert not app_module.throttled(bucket, "k", 3, 60)
         bucket["k"].append(time.time())
     assert app_module.throttled(bucket, "k", 3, 60)
+
+
+def test_logout_revokes_the_session_everywhere(app_module):
+    from fastapi.testclient import TestClient
+    client = TestClient(app_module.app, headers={"X-Lire": "1"})
+    token = app_module.make_session(1, 1)
+    client.cookies.set(app_module.COOKIE_PLAIN, token)
+    assert client.post("/api/logout").json() == {"ok": True}
+    assert app_module.session_user(token) is None
+
+
+def test_forwarded_proto_only_trusted_from_proxy(app_module):
+    class Req:
+        def __init__(self, peer, proto, scheme="http"):
+            self.client = type("C", (), {"host": peer})()
+            self.headers = {"x-forwarded-proto": proto} if proto else {}
+            self.url = type("U", (), {"scheme": scheme})()
+    assert app_module.is_https(Req("172.18.0.1", "https"))
+    assert not app_module.is_https(Req("172.18.0.1", "http", scheme="https"))
+    assert not app_module.is_https(Req("203.0.113.50", "https"))
+    assert app_module.is_https(Req("203.0.113.50", "http", scheme="https"))
+    assert not app_module.is_https(Req("172.18.0.1", None))
+
+
+def test_database_file_is_private(app_module, tmp_path):
+    import os
+    path = tmp_path / "lire.db"
+    assert path.stat().st_mode & 0o777 == 0o600
+    os.chmod(path, 0o644)  # a database from an earlier version is tightened at start
+    app_module.bootstrap_admin()
+    assert path.stat().st_mode & 0o777 == 0o600

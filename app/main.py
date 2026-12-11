@@ -34,6 +34,32 @@ from plan import build_plan, default_variant, variants_summary
 
 log = logging.getLogger("lire")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+for noisy in ("httpx", "httpcore"):  # they log every request URL at INFO, query string included
+    logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+class RedactSecrets(logging.Filter):
+    """Last line of defence: upstream errors quote the URL they failed on, and some carry a key."""
+
+    def __init__(self, values=()):
+        super().__init__()
+        literals = "|".join(re.escape(v) for v in values if v and len(v) >= 8)
+        self.pattern = re.compile(r"(?i)(?<=apikey=)[^&\s'\"]+" + (f"|{literals}" if literals else ""))
+
+    def clean(self, text: str) -> str:
+        return self.pattern.sub("[redacted]", text)
+
+    def filter(self, record):
+        record.msg, record.args = self.clean(record.getMessage()), None
+        if record.exc_info and not record.exc_text:
+            record.exc_text = self.clean(logging.Formatter().formatException(record.exc_info))
+        return True
+
+
+redact = RedactSecrets([svc.KAVITA_KEY, svc.PROWLARR_KEY, svc.QBIT_PASS, os.environ.get("OIDC_CLIENT_SECRET", ""),
+                        os.environ.get("POCKET_ID_API_KEY", "")])
+for handler in logging.getLogger().handlers:
+    handler.addFilter(redact)
 
 BOOTSTRAP_USER = os.environ.get("LIRE_ADMIN", "admin")
 BOOTSTRAP_PASSWORD = os.environ["LIRE_PASSWORD"]
@@ -57,6 +83,8 @@ RATE_LIMITS = {"/api/series/": (30, 60), "/api/search": (90, 60)}
 
 def db():
     STATE_DIR.mkdir(parents=True, exist_ok=True)
+    if not (STATE_DIR / "lire.db").exists():  # password hashes and reader keys: owner only (journals inherit it)
+        (STATE_DIR / "lire.db").touch(mode=0o600)
     con = sqlite3.connect(STATE_DIR / "lire.db")
     con.execute("""CREATE TABLE IF NOT EXISTS grabs (
         id INTEGER PRIMARY KEY, anilist_id INTEGER, series TEXT, folder TEXT, release TEXT,
@@ -71,11 +99,17 @@ def db():
         title TEXT, cover TEXT, baseline INTEGER NOT NULL DEFAULT 0, user_id INTEGER, created_at REAL,
         last_check REAL NOT NULL DEFAULT 0, last_result TEXT, UNIQUE(kind, ref, lang))""")
     for table, column in (("grabs", "user_id INTEGER"), ("users", "session_version INTEGER NOT NULL DEFAULT 1"),
-                          ("users", "kavita_key TEXT")):
+                          ("users", "kavita_key TEXT"), ("users", "oidc_sub TEXT")):
         try:
             con.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
         except sqlite3.OperationalError:
             pass
+    try:  # once: members from before subject linking may be claimed a single time by username at single sign-on
+        con.execute("ALTER TABLE users ADD COLUMN sso_legacy INTEGER NOT NULL DEFAULT 0")
+        con.execute("UPDATE users SET sso_legacy = 1 WHERE role != 'admin'")
+    except sqlite3.OperationalError:
+        pass
+    con.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_oidc_sub ON users (oidc_sub) WHERE oidc_sub IS NOT NULL")
     return con
 
 
@@ -100,6 +134,10 @@ def new_password() -> str:
 
 
 def bootstrap_admin():
+    try:  # databases created before the file was made private
+        os.chmod(STATE_DIR / "lire.db", 0o600)
+    except OSError:
+        pass
     with db() as con:
         if con.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
             con.execute("INSERT INTO users (username, pw_hash, role, created_at) VALUES (?,?,?,?)",
@@ -109,12 +147,13 @@ def bootstrap_admin():
 
 def get_user_by_id(uid: int):
     with db() as con:
-        row = con.execute("SELECT id, username, role, session_version, kavita_key FROM users WHERE id = ?",
+        row = con.execute("SELECT id, username, role, session_version, kavita_key, oidc_sub FROM users WHERE id = ?",
                           (uid,)).fetchone()
     if not row:
         return None
     kavita_key = row[4] or (svc.KAVITA_KEY if row[2] == "admin" else None)
-    return {"id": row[0], "username": row[1], "role": row[2], "version": row[3], "kavita_key": kavita_key}
+    return {"id": row[0], "username": row[1], "role": row[2], "version": row[3], "kavita_key": kavita_key,
+            "sso": bool(row[5])}
 
 
 def sign(payload: str) -> str:
@@ -149,14 +188,24 @@ def session_cookie(request: Request):
     return request.cookies.get(COOKIE_SECURE) or request.cookies.get(COOKIE_PLAIN)
 
 
+def from_trusted_proxy(request: Request) -> bool:
+    try:
+        peer = ipaddress.ip_address(request.client.host if request.client else "")
+    except ValueError:
+        return False
+    return any(peer in net for net in TRUSTED_PROXIES)
+
+
 def client_ip(request: Request) -> str:
     peer = request.client.host if request.client else ""
-    try:
-        trusted = any(ipaddress.ip_address(peer) in net for net in TRUSTED_PROXIES)
-    except ValueError:
-        trusted = False
-    forwarded = request.headers.get("x-real-ip") if trusted else None
+    forwarded = request.headers.get("x-real-ip") if from_trusted_proxy(request) else None
     return forwarded or peer or "?"
+
+
+def is_https(request: Request) -> bool:
+    """HTTPS as the browser sees it: X-Forwarded-Proto only counts when a trusted proxy sent it."""
+    forwarded = request.headers.get("x-forwarded-proto") if from_trusted_proxy(request) else None
+    return (forwarded or request.url.scheme) == "https"
 
 
 def throttled(bucket: dict, key: str, limit: int, window: float) -> bool:
@@ -298,60 +347,105 @@ async def prepare_libraries():
             log.warning("library %s: %s", sh["library"], exc)
 
 
-async def scanner_loop():
-    rescan_library = False
-    tick = 0
-    await prepare_libraries()
-    try:  # images finished before this version are packed once, at start
+scan = {"tick": 0, "rescan": False}
+
+
+async def scanner_start():
+    """Once, at start: library settings, then images finished before this version are packed."""
+    try:
+        await prepare_libraries()
+    except Exception as exc:
+        log.warning("prepare libraries: %r", exc)
+    try:
         for t in await svc.qbit.torrents():
             tags = {x.strip() for x in (t.get("tags") or "").split(",")}
             if t.get("category") in CATEGORY_KIND and "lire" in tags and t.get("progress", 0) >= 1:
-                rescan_library |= bool(await pack_torrent(t))
+                scan["rescan"] |= bool(await pack_torrent(t))
     except Exception as exc:
-        log.warning("startup pack: %s", exc)
-    while True:
-        if tick % 10 == 0:
-            try:
-                await ensure_covers()
-            except Exception as exc:  # covers are cosmetic, never break the scanner
-                log.warning("covers: %s", exc)
-        tick += 1
+        log.warning("startup pack: %r", exc)
+
+
+async def scanner_pass():
+    if scan["tick"] == 0:
+        await scanner_start()
+    if scan["tick"] % 10 == 0:
         try:
-            torrents = [t for t in await svc.qbit.torrents() if t.get("category") in CATEGORY_KIND]
-            ready: dict[tuple[str, str, str], list[str]] = {}
-            for t in torrents:
-                tags = {x.strip() for x in (t.get("tags") or "").split(",") if x.strip()}
-                if "lire" not in tags or "lire-scanned" in tags:
-                    continue
-                if t.get("state") == "moving":
-                    rescan_library = True
-                elif t.get("progress", 0) >= 1:
-                    ready.setdefault((CATEGORY_KIND[t["category"]], torrent_lang(t), series_folder(t)), []).append(t["hash"])
-            await watchdog(torrents)
-            by_hash = {t["hash"]: t for t in torrents}
-            for (kind, lang, folder), hashes in ready.items():
-                for h in hashes:
-                    await pack_torrent(by_hash[h])
-                await svc.kavita.scan_folder(f"{shelf(kind, lang)['kavita']}/{folder}")
-                await svc.qbit.add_tags(hashes, "lire-scanned")
-                rescan_library = True
-                log.info("kavita scan requested for %s/%s", kind, folder)
-            if rescan_library and not any(t.get("state") == "moving" for t in torrents):
-                for sh in shelves():
-                    await svc.kavita.scan_library(sh["library"])
-                rescan_library = False
-        except Exception as exc:  # the loop must survive any upstream outage
-            log.warning("scanner: %s", exc)
-        await asyncio.sleep(45)
+            await ensure_covers()
+        except Exception as exc:  # covers are cosmetic, never break the scanner
+            log.warning("covers: %r", exc)
+    scan["tick"] += 1
+    torrents = [t for t in await svc.qbit.torrents() if t.get("category") in CATEGORY_KIND]
+    ready: dict[tuple[str, str, str], list[str]] = {}
+    for t in torrents:
+        tags = {x.strip() for x in (t.get("tags") or "").split(",") if x.strip()}
+        if "lire" not in tags or "lire-scanned" in tags:
+            continue
+        if t.get("state") == "moving":
+            scan["rescan"] = True
+        elif t.get("progress", 0) >= 1:
+            ready.setdefault((CATEGORY_KIND[t["category"]], torrent_lang(t), series_folder(t)), []).append(t["hash"])
+    by_hash = {t["hash"]: t for t in torrents}
+    for (kind, lang, folder), hashes in ready.items():
+        for h in hashes:
+            await pack_torrent(by_hash[h])
+        await svc.kavita.scan_folder(f"{shelf(kind, lang)['kavita']}/{folder}")
+        await svc.qbit.add_tags(hashes, "lire-scanned")
+        scan["rescan"] = True
+        log.info("kavita scan requested for %s/%s", kind, folder)
+    if scan["rescan"] and not any(t.get("state") == "moving" for t in torrents):
+        for sh in shelves():
+            await svc.kavita.scan_library(sh["library"])
+        scan["rescan"] = False
+
+
+async def watchdog_pass():
+    await watchdog([t for t in await svc.qbit.torrents() if t.get("category") in CATEGORY_KIND])
+
+
+async def follow_pass():
+    due = follow_rows("WHERE last_check < ? ORDER BY last_check LIMIT 2", (time.time() - FOLLOW_EVERY,))
+    for f in due:  # two series per pass keeps indexers happy
+        await check_follow(f)
+
+
+# name: (one pass, seconds between passes, seconds without a heartbeat before /healthz reports it, first delay)
+LOOP_PLAN = {"scanner": (scanner_pass, 45, 900, 0), "watchdog": (watchdog_pass, 60, 1800, 30),
+             "follow": (follow_pass, 600, 3600, 60)}
+LOOPS: dict[str, dict] = {}
+
+
+async def run_forever(name, step, every, delay=0):
+    """Run `step` every `every` seconds for ever. A failed pass is logged and backed off, never fatal."""
+    state = LOOPS.setdefault(name, {})
+    failures = 0
+    await asyncio.sleep(delay)
+    while True:
+        try:
+            await step()
+            failures = 0
+        except Exception as exc:  # an upstream outage or a bug in one pass must not end the loop
+            failures += 1
+            log.warning("%s loop: pass failed (%d in a row): %r", name, failures, exc, exc_info=failures == 1)
+        state["beat"] = time.time()
+        await asyncio.sleep(min(every * 2 ** min(failures, 5), max(every, 300)))
+
+
+def loop_problems() -> dict:
+    """Loops whose task ended ('dead') or that have not finished a pass for too long ('stalled')."""
+    now = time.time()
+    return {name: "dead" if s["task"].done() else "stalled" for name, s in LOOPS.items()
+            if s["task"].done() or now - s["beat"] > s["stale"]}
 
 
 @asynccontextmanager
 async def lifespan(_app):
     bootstrap_admin()
-    tasks = [asyncio.create_task(scanner_loop()), asyncio.create_task(follow_loop())]
+    for name, (step, every, stale, delay) in LOOP_PLAN.items():
+        LOOPS[name] = {"beat": time.time(), "stale": stale + delay}
+        LOOPS[name]["task"] = asyncio.create_task(run_forever(name, step, every, delay))
     yield
-    for task in tasks:
-        task.cancel()
+    for state in LOOPS.values():
+        state["task"].cancel()
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -403,6 +497,35 @@ async def guard(request: Request, call_next):
 app.add_middleware(GZipMiddleware, minimum_size=600, compresslevel=6)
 
 
+class ServiceDown(Exception):
+    """A service Lire depends on does not answer. Becomes HTTP 502 {"detail": readable, "error": stable code}."""
+
+    def __init__(self, code: str, exc: Exception | None = None):
+        self.code, self.err = code, exc.__class__.__name__ if exc else ""
+
+
+def down_response(code: str, err: str):
+    return JSONResponse({"detail": tr(code, err=err), "error": code}, status_code=502)
+
+
+@app.exception_handler(ServiceDown)
+async def on_service_down(_request, exc: ServiceDown):
+    return down_response(exc.code, exc.err)
+
+
+@app.exception_handler(httpx.HTTPError)
+async def on_upstream_error(request: Request, exc: httpx.HTTPError):
+    """Safety net: an upstream failure no endpoint handled is a 502 naming the service, never a bare 500."""
+    if isinstance(exc, svc.QbitDown):
+        code, err = "qbittorrent_down", str(exc)
+    elif isinstance(exc, svc.ProwlarrDown):
+        code, err = "prowlarr_down", str(exc)
+    else:
+        code, err = "upstream_down", exc.__class__.__name__
+    log.warning("%s on %s: %r", code, request.url.path, exc)
+    return down_response(code, err)
+
+
 class Login(BaseModel):
     username: str = Field(max_length=60)
     password: str = Field(max_length=200)
@@ -413,7 +536,7 @@ async def session(request: Request):
     user = session_user(session_cookie(request))
     return {"auth": bool(user), "user": {"username": user["username"], "role": user["role"]} if user else None,
             "oidc": {"name": OIDC_NAME, "accounts": svc.pocket.enabled} if OIDC_ISSUER else None,
-            "kavita_linked": bool(user and user["kavita_key"])}
+            "kavita_linked": bool(user and user["kavita_key"]), "sso_linked": bool(user and user["sso"])}
 
 
 @app.post("/api/login")
@@ -434,7 +557,7 @@ async def login(body: Login, request: Request, response: Response):
     attempts.pop(ip, None)
     user_failures.pop(username, None)
     asyncio.create_task(link_kavita(row[0], username, body.password.strip()))
-    secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+    secure = is_https(request)
     response.set_cookie(COOKIE_SECURE if secure else COOKIE_PLAIN, make_session(row[0], row[2]),
                         max_age=SESSION_DAYS * 86400, httponly=True, secure=secure, samesite="lax", path="/")
     return {"ok": True}
@@ -487,37 +610,97 @@ def login_error(code: str):
     return RedirectResponse(f"/?{urlencode({'login_error': code})}", status_code=303)
 
 
-@app.get("/api/auth/oidc/start")
-async def oidc_start(request: Request):
-    if not OIDC_ISSUER:
-        raise HTTPException(404)
-    try:
-        meta = await oidc_meta()
-    except httpx.HTTPError:
-        return login_error("sso_down")
+async def oidc_begin(request: Request, response: Response, link: str = "0") -> str:
+    """Provider URL to send the browser to; the signed state cookie is set on `response`.
+    `link` is "0" for a sign-in, or "<user id>:<session version>" when a signed-in user links their identity."""
+    meta = await oidc_meta()
     state, nonce, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(24), secrets.token_urlsafe(48)
     challenge = b64url(hashlib.sha256(verifier.encode()).digest())
     params = {"response_type": "code", "client_id": OIDC_CLIENT_ID, "redirect_uri": oidc_redirect_uri(request),
               "scope": "openid profile email", "state": state, "nonce": nonce,
               "code_challenge": challenge, "code_challenge_method": "S256"}
-    payload = f"{state}.{verifier}.{int(time.time()) + 600}"
-    response = RedirectResponse(f"{meta['authorization_endpoint']}?{urlencode(params)}", status_code=303)
-    secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
-    response.set_cookie(OIDC_COOKIE, f"{payload}.{sign(payload)}", max_age=600, httponly=True, secure=secure,
-                        samesite="lax", path="/api/auth/oidc/")
+    payload = f"{state}.{verifier}.{int(time.time()) + 600}.{link}"
+    response.set_cookie(OIDC_COOKIE, f"{payload}.{sign(payload)}", max_age=600, httponly=True,
+                        secure=is_https(request), samesite="lax", path="/api/auth/oidc/")
+    return f"{meta['authorization_endpoint']}?{urlencode(params)}"
+
+
+@app.get("/api/auth/oidc/start")
+async def oidc_start(request: Request):
+    if not OIDC_ISSUER:
+        raise HTTPException(404)
+    response = RedirectResponse("/", status_code=303)
+    try:
+        response.headers["location"] = await oidc_begin(request, response)
+    except httpx.HTTPError:
+        return login_error("sso_down")
     return response
+
+
+@app.post("/api/me/sso/link")
+async def link_sso(request: Request, response: Response):
+    """Start linking the signed-in account (any role) to the person's identity at the provider. The state is
+    bound to this very session: the callback only links when the same session comes back with it."""
+    if not OIDC_ISSUER:
+        raise HTTPException(404)
+    user = request.state.user
+    try:
+        return {"url": await oidc_begin(request, response, f"{user['id']}:{user['version']}")}
+    except httpx.HTTPError as exc:
+        raise ServiceDown("upstream_down", exc) from exc
+
+
+@app.delete("/api/me/sso/link")
+async def unlink_sso(request: Request):
+    """Forget the linked identity; the password keeps working."""
+    with db() as con:
+        con.execute("UPDATE users SET oidc_sub = NULL WHERE id = ?", (request.state.user["id"],))
+    return {"ok": True}
+
+
+def sso_account(sub: str, username: str):
+    """(id, session_version, username) of the account behind an identity provider subject, or None.
+
+    Accounts are tied to the provider's immutable `sub`, never to a name the person can pick there. An unknown
+    subject may claim, once, a member account that predates subject linking; it never gets an admin account
+    or one made after that. Anyone else gets a new member under a free username."""
+    if not sub:
+        return None
+    with db() as con:
+        row = con.execute("SELECT id, session_version, username FROM users WHERE oidc_sub = ?", (sub,)).fetchone()
+        if row:
+            return row
+        if not USERNAME_RE.match(username):
+            return None
+        row = con.execute("SELECT id, session_version, username FROM users WHERE username = ? AND sso_legacy = 1 "
+                          "AND oidc_sub IS NULL AND role != 'admin'", (username,)).fetchone()
+        if row:
+            con.execute("UPDATE users SET oidc_sub = ?, sso_legacy = 0 WHERE id = ?", (sub, row[0]))
+            log.info("account %s linked to its single sign-on identity", username)
+            return row
+        name, n = username, 1
+        while con.execute("SELECT 1 FROM users WHERE username = ?", (name,)).fetchone():
+            n += 1
+            name = f"{username[:28]}-{n}"
+        con.execute("INSERT INTO users (username, pw_hash, role, created_at, oidc_sub) VALUES (?,?,?,?,?)",
+                    (name, hash_password(secrets.token_urlsafe(32)), "member", time.time(), sub))
+        log.info("account %s created on first single sign-on", name)
+        return con.execute("SELECT id, session_version, username FROM users WHERE oidc_sub = ?", (sub,)).fetchone()
 
 
 @app.get("/api/auth/oidc/callback")
 async def oidc_callback(request: Request, code: str = "", state: str = "", error: str = ""):
     raw = request.cookies.get(OIDC_COOKIE) or ""
     parts = raw.split(".")
-    if error or not code or len(parts) != 4:
+    if error or not code or len(parts) != 5:
         return login_error("sso_cancelled" if error else "sso_expired")
-    cookie_state, verifier, exp, sig = parts
-    if (not hmac.compare_digest(sig, sign(f"{cookie_state}.{verifier}.{exp}"))
+    cookie_state, verifier, exp, link, sig = parts
+    if (not hmac.compare_digest(sig, sign(f"{cookie_state}.{verifier}.{exp}.{link}"))
             or not hmac.compare_digest(cookie_state, state) or int(exp) < time.time()):
         return login_error("sso_expired")
+    current = session_user(session_cookie(request)) if link != "0" else None
+    if link != "0" and (not current or f"{current['id']}:{current['version']}" != link):
+        return login_error("sso_expired")  # a link request only counts for the session that started it
     try:
         meta = await oidc_meta()
         token = await svc.http.post(meta["token_endpoint"], auth=(OIDC_CLIENT_ID, OIDC_CLIENT_SECRET), timeout=15, data={
@@ -532,19 +715,24 @@ async def oidc_callback(request: Request, code: str = "", state: str = "", error
     except (httpx.HTTPError, KeyError, ValueError) as exc:
         log.warning("oidc callback: %s", exc)
         return login_error("sso_down")
-    username = (claims.get("preferred_username") or "").strip().lower()
-    if not USERNAME_RE.match(username):
+    sub = str(claims.get("sub") or "").strip()
+    if current:  # explicit link: the subject goes on the signed-in account, whatever name it has at the provider
+        if not sub:
+            return login_error("sso_user")
+        with db() as con:
+            if con.execute("SELECT 1 FROM users WHERE oidc_sub = ? AND id != ?", (sub, current["id"])).fetchone():
+                raise HTTPException(409, tr("sso_taken"))
+            con.execute("UPDATE users SET oidc_sub = ?, sso_legacy = 0 WHERE id = ?", (sub, current["id"]))
+        log.info("account %s linked to a single sign-on identity by its owner", current["username"])
+        response = RedirectResponse("/", status_code=303)
+        response.delete_cookie(OIDC_COOKIE, path="/api/auth/oidc/")
+        return response
+    row = sso_account(sub, (claims.get("preferred_username") or "").strip().lower())
+    if not row:
         return login_error("sso_user")
-    with db() as con:
-        row = con.execute("SELECT id, session_version FROM users WHERE username = ?", (username,)).fetchone()
-        if not row:  # people the identity provider knows get a Lire account on first sign-in
-            con.execute("INSERT INTO users (username, pw_hash, role, created_at) VALUES (?,?,?,?)",
-                        (username, hash_password(secrets.token_urlsafe(32)), "member", time.time()))
-            row = con.execute("SELECT id, session_version FROM users WHERE username = ?", (username,)).fetchone()
-            log.info("account %s created on first single sign-on", username)
-    log.info("single sign-on for %s", username)
+    log.info("single sign-on for %s", row[2])
     response = RedirectResponse(await after_sign_in(), status_code=303)
-    secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+    secure = is_https(request)
     response.set_cookie(COOKIE_SECURE if secure else COOKIE_PLAIN, make_session(row[0], row[1]),
                         max_age=SESSION_DAYS * 86400, httponly=True, secure=secure, samesite="lax", path="/")
     response.delete_cookie(OIDC_COOKIE, path="/api/auth/oidc/")
@@ -588,7 +776,9 @@ async def link_kavita_key(body: KavitaKey, request: Request):
 
 
 @app.post("/api/logout")
-async def logout(response: Response):
+async def logout(request: Request, response: Response):
+    with db() as con:  # ends the session on every device: a copied cookie dies with it
+        con.execute("UPDATE users SET session_version = session_version + 1 WHERE id = ?", (request.state.user["id"],))
     response.delete_cookie(COOKIE_SECURE, path="/", secure=True, httponly=True, samesite="lax")
     response.delete_cookie(COOKIE_PLAIN, path="/")
     return {"ok": True}
@@ -602,7 +792,7 @@ async def search(q: str):
     try:
         return {"results": await svc.search_series(q)}
     except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("anilist_down", err=exc.__class__.__name__))
+        raise ServiceDown("anilist_down", exc) from exc
 
 
 def release_key(raw):
@@ -619,13 +809,13 @@ async def load_series(anilist_id: int, query: str, refresh: bool):
     synopsis_fr = await svc.french_synopsis(card)
     queries = set((hit or {}).get("queries", set())) | ({query} if query else set())
     names = svc.match_aliases(card, fr, query)
-    raws = await svc.prowlarr_many(svc.search_terms(card, fr, query))
+    raws, failed = await svc.prowlarr_many(svc.search_terms(card, fr, query))
     aliases = [alias_tokens(a) for a in names]
     releases = [analyse(r, aliases, lang=None) for r in raws]
     entry = {"at": time.time(), "card": card, "fr": fr, "names": names, "queries": queries,
              "releases": releases, "by_key": {release_key(r.raw): r for r in releases},
              "folder": svc.folder_name(card, fr), "kind": "manga", "tag": f"lire-{anilist_id}",
-             "anilist_id": anilist_id, "synopsis_fr": synopsis_fr}
+             "anilist_id": anilist_id, "synopsis_fr": synopsis_fr, "partial": failed > 0}
     cache[anilist_id] = entry
     return entry
 
@@ -640,7 +830,7 @@ async def load_comics(slug: str, query: str, refresh: bool):
     if hit and not refresh and time.time() - hit["at"] < CACHE_TTL:
         return hit
     title = query.strip() or (hit or {}).get("card", {}).get("title") or slug.replace("-", " ")
-    raws = await svc.prowlarr_many([title])
+    raws, _ = await svc.prowlarr_many([title])
     releases = [analyse(r, [alias_tokens(title)], categories=COMICS_CATEGORIES, lang=None) for r in raws]
     display = " ".join(w if w.isupper() else w[:1].upper() + w[1:] for w in title.split())
     card = {"id": slug, "title": display, "romaji": None, "english": None, "synonyms": [], "format": "COMIC",
@@ -713,8 +903,10 @@ def release_view(key, r, vols, by_hash):
 async def series(anilist_id: int, q: str = "", variant: str = "", refresh: bool = False, rlang: str = ""):
     try:
         entry = await load_series(anilist_id, q.strip()[:120], refresh)
+    except svc.ProwlarrDown:
+        raise
     except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("search_down", err=exc.__class__.__name__))
+        raise ServiceDown("search_down", exc) from exc
     return await series_view(entry, variant, rlang)
 
 
@@ -725,8 +917,10 @@ async def comics(q: str, variant: str = "", refresh: bool = False, rlang: str = 
         raise HTTPException(400, tr("two_letters"))
     try:
         entry = await load_comics(comics_slug(q), q, refresh)
+    except svc.ProwlarrDown:
+        raise
     except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("search_down", err=exc.__class__.__name__))
+        raise ServiceDown("search_down", exc) from exc
     return await series_view(entry, variant, rlang)
 
 
@@ -773,6 +967,7 @@ async def series_view(entry, variant, lang=""):
         "others": others[:60],
         "rejected": rejected.most_common(6),
         "found": len([r for r in releases if r.reject != "wrong_category"]),
+        "partial": entry.get("partial", False),  # some searches failed: the list may be incomplete
         "kavita": [{"id": sid, "name": name, "url": f"{web}/library/{lib}/series/{sid}"}
                    for sid, name in kseries.items()],
         "kavita_same_app": web.startswith("/"), "kind": entry["kind"],
@@ -803,8 +998,10 @@ async def add_release(entry, r, user_id, lang=DEFAULT_LANG):
 
 
 def failed_hashes() -> set:
+    """Releases the watchdog set aside. The ban lifts after BLACKLIST_DAYS: a source that comes back is offered again."""
     with db() as con:
-        return {row[0] for row in con.execute("SELECT info_hash FROM failed")}
+        return {row[0] for row in con.execute("SELECT info_hash FROM failed WHERE created_at > ?",
+                                              (time.time() - FAILED_TTL,))}
 
 
 @app.post("/api/series/{anilist_id}/grab")
@@ -825,7 +1022,11 @@ async def grab_comics(slug: str, body: Grab, request: Request):
 
 async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG):
     target = shelf(entry["kind"], lang)
-    if await ensure_library(target) is None:
+    try:
+        library = await ensure_library(target)
+    except httpx.HTTPError as exc:
+        raise ServiceDown("kavita_down", exc) from exc
+    if library is None:
         raise HTTPException(409, tr("no_library", library=target["library"], folder=target["kavita"]))
     folder = folder_for(entry, lang)
     save = f"{target['save']}/{folder}"
@@ -859,9 +1060,20 @@ async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG):
     return {"added": added, "skipped": skipped, "moved": len(stray), "errors": errors, "folder": folder}
 
 
-DEAD_AFTER = {"metaDL": 600}
-STALL_AFTER = 1200
+# A download counts as stalled after this long without a single byte. Rare series often wait hours for a seed.
+STALL_AFTER = float(os.environ.get("STALL_HOURS", "6")) * 3600
+DEAD_AFTER = {"metaDL": float(os.environ.get("STALL_METADATA_HOURS", "1")) * 3600}
+FAILED_TTL = float(os.environ.get("BLACKLIST_DAYS", "14")) * 86400
+STALLED_TAG = "lire-stalled"
 watch: dict[str, dict] = {}
+
+
+def torrent_tags(t) -> set:
+    return {x.strip() for x in (t.get("tags") or "").split(",") if x.strip()}
+
+
+def series_tag(tags):
+    return next((x for x in sorted(tags) if (x.startswith("lire-") and x[5:].isdigit()) or x.startswith("lire-c-")), None)
 
 
 async def entry_for_tag(tag):
@@ -875,38 +1087,62 @@ async def entry_for_tag(tag):
     return await load_series(int(tag[len("lire-"):]), "", refresh=True)
 
 
-async def replace_dead(t, tag, lang=DEFAULT_LANG):
-    """Swap a torrent that no longer progresses for the best live release covering the same tomes."""
-    h = t["hash"].lower()
-    entry = await entry_for_tag(tag) if isinstance(tag, str) else await load_series(tag, "", refresh=True)
-    dead = failed_hashes() | {h}
+async def replace_source(info_hash: str, torrents: list | None = None) -> dict:
+    """Replace one download by the best live release(s) covering the same volumes.
+
+    Works for any torrent Lire added; the watchdog calls it for stalled ones. Nothing downloaded is ever deleted:
+    the replaced torrent is paused and tagged 'lire-stalled' in qBittorrent, where it can be resumed or removed by
+    hand, and its release is set aside for BLACKLIST_DAYS. Calling it twice is safe: volumes another torrent of
+    the series already brings (an interrupted earlier replacement included) are not grabbed again.
+
+    `torrents` is an optional qBittorrent listing to reuse instead of fetching one. Returns
+    {"replaced": bool, "added": [release titles], "reason": None or one of "unknown_torrent", "not_lire",
+    "unknown_release", "no_alternative"}. Upstream failures raise (httpx.HTTPError, RuntimeError)."""
+    h = info_hash.lower()
+    by_hash = {t["hash"].lower(): t for t in (torrents if torrents is not None else await svc.qbit.torrents())}
+    t = by_hash.get(h)
+    if t is None:
+        return {"replaced": False, "added": [], "reason": "unknown_torrent"}
+    tag, lang = series_tag(torrent_tags(t)), torrent_lang(t)
+    if tag is None:
+        return {"replaced": False, "added": [], "reason": "not_lire"}
+    entry = await entry_for_tag(tag)
     stalled = next((r for r in entry["releases"] if r.info_hash == h), None)
     if stalled is None or not stalled.volumes:
-        return False
-    target = {v for v in stalled.volumes if v >= 1}
-    others = [r for r in in_lang(entry["releases"], lang) if not r.reject and r.info_hash not in dead]
-    everything = set().union(*[r.volumes for r in others], target)
-    plan = build_plan(others, stalled.variant, owned=everything - target)
-    if not plan.picks:
-        return False
-    for r, _ in plan.picks:
-        await add_release(entry, r, None, lang)
-    await svc.qbit.delete([t["hash"]])
+        return {"replaced": False, "added": [], "reason": "unknown_release"}
+    releases = [r for r in in_lang(entry["releases"], lang) if not r.reject and r.info_hash != h]
+    coming = [r for r in releases if r.info_hash in by_hash and STALLED_TAG not in torrent_tags(by_hash[r.info_hash])]
+    missing = {v for v in stalled.volumes if v >= 1} - set().union(*[r.volumes for r in coming])
+    added = []
+    if missing:
+        dead = failed_hashes()
+        others = [r for r in releases if r.info_hash not in dead and r.info_hash not in by_hash]
+        everything = set().union(*[r.volumes for r in others], missing)
+        plan = build_plan(others, stalled.variant, owned=everything - missing)
+        if not plan.picks:
+            return {"replaced": False, "added": [], "reason": "no_alternative"}
+        for r, _ in plan.picks:
+            await add_release(entry, r, None, lang)
+            added.append(r.title)
+    await svc.qbit.stop([t["hash"]])
+    await svc.qbit.add_tags([t["hash"]], STALLED_TAG)
     with db() as con:
-        con.execute("INSERT OR IGNORE INTO failed (info_hash, release, created_at) VALUES (?,?,?)",
+        con.execute("DELETE FROM failed WHERE created_at <= ?", (time.time() - FAILED_TTL,))
+        con.execute("INSERT OR REPLACE INTO failed (info_hash, release, created_at) VALUES (?,?,?)",
                     (h, stalled.title, time.time()))
-    log.info("replaced dead %r by %s", stalled.title, [r.title for r, _ in plan.picks])
-    return True
+    log.info("paused stalled %r, replaced by %s", stalled.title, added)
+    return {"replaced": True, "added": added, "reason": None}
 
 
 async def watchdog(torrents):
+    """Replace downloads that stopped moving. Torrents paused by hand or already replaced are left alone."""
     now = time.time()
     alive = set()
     for t in torrents:
-        tags = {x.strip() for x in (t.get("tags") or "").split(",")}
-        ids = [x for x in tags if (x.startswith("lire-") and x[5:].isdigit()) or x.startswith("lire-c-")]
+        tags = torrent_tags(t)
         h = t["hash"].lower()
-        if not ids or t.get("progress", 0) >= 1:
+        if (series_tag(tags) is None or t.get("progress", 0) >= 1 or STALLED_TAG in tags
+                or t.get("state") in ("pausedDL", "stoppedDL")):
             continue
         alive.add(h)
         w = watch.setdefault(h, {"progress": t.get("progress", 0), "since": now, "retry": 0})
@@ -921,15 +1157,14 @@ async def watchdog(torrents):
         if now - w["since"] < limit or now < w["retry"]:
             continue
         try:
-            lang = next((x[len("lire-lang-"):] for x in tags if x.startswith("lire-lang-")), DEFAULT_LANG)
-            replaced = await replace_dead(t, ids[0], pick_lang(lang))
+            replaced = (await replace_source(t["hash"], torrents))["replaced"]
         except Exception as exc:
-            log.warning("watchdog %s: %s", t.get("name"), exc)
+            log.warning("watchdog %s: %r", t.get("name"), exc)
             replaced = False
         if replaced:
             watch.pop(h, None)
         else:
-            w["retry"] = now + 3600
+            w["retry"] = now + max(3600, STALL_AFTER)
     for h in set(watch) - alive:
         watch.pop(h, None)
 
@@ -1000,18 +1235,6 @@ async def check_follow(f):
     if result["grabbed"]:
         log.info("follow %s: grabbed volumes %s", f["title"], result["grabbed"])
     return result
-
-
-async def follow_loop():
-    await asyncio.sleep(60)
-    while True:
-        try:
-            due = follow_rows("WHERE last_check < ? ORDER BY last_check LIMIT 2", (time.time() - FOLLOW_EVERY,))
-            for f in due:  # two series per pass keeps indexers happy
-                await check_follow(f)
-        except Exception as exc:
-            log.warning("follow loop: %s", exc)
-        await asyncio.sleep(600)
 
 
 class Follow(BaseModel):
@@ -1178,7 +1401,7 @@ async def library(request: Request, kind: str = "manga"):
             states = await reading_states(series_list, lib, key) if key else [None] * len(series_list)
             items += [(s, state, lib, lang) for s, state in zip(series_list, states)]
     except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("kavita_down", err=exc.__class__.__name__))
+        raise ServiceDown("kavita_down", exc) from exc
     items.sort(key=lambda it: it[0].get("lastChapterAdded") or "", reverse=True)
     return {"can_delete": user["role"] == "admin", "same_app": web.startswith("/"), "kind": kind,
             "has_kavita": bool(key),
@@ -1208,7 +1431,7 @@ async def continue_reading(request: Request):
         states = await asyncio.gather(*(svc.kavita.reading_state(s, s["libraryId"], key) for s in deck),
                                       return_exceptions=True)
     except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("kavita_down", err=exc.__class__.__name__))
+        raise ServiceDown("kavita_down", exc) from exc
     web = await svc.kavita_web_base()
     out = []
     for s, state in zip(deck, states):
@@ -1231,12 +1454,12 @@ async def discover(kind: str = "manga"):
             news = await svc.latest_releases(COMICS_CATEGORIES)
         except httpx.HTTPError as exc:
             log.warning("latest releases: %s", exc)
-            news = []
+            return {"picks": picks, "news": [], "news_error": "prowlarr_down"}
         return {"picks": picks, "news": news}
     try:
         trending, popular = await asyncio.gather(svc.discover("trending"), svc.discover("popular"))
     except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("anilist_down", err=exc.__class__.__name__))
+        raise ServiceDown("anilist_down", exc) from exc
     return {"trending": trending, "popular": popular}
 
 
@@ -1325,7 +1548,7 @@ async def library_details(series_id: int, request: Request, kind: str = "manga")
         lib = series.get("libraryId") or await svc.kavita.library(shelf(kind)["library"])
         state = (await reading_states([series], lib, user["kavita_key"]))[0] if user["kavita_key"] else None
     except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("kavita_down", err=exc.__class__.__name__))
+        raise ServiceDown("kavita_down", exc) from exc
     web = await svc.kavita_web_base()
     info = await series_details(series) if kind == "manga" else {
         "title": series["name"], "synopsis": "", "synopsis_lang": "fr", "authors": [], "year": None,
@@ -1351,7 +1574,7 @@ async def delete_series(series_id: int, request: Request, kind: str = "manga", l
         lib_id = await svc.kavita.library(paths["library"])
         others = await svc.kavita.recent_series(limit=500, library_id=lib_id)
     except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("kavita_down", err=exc.__class__.__name__))
+        raise ServiceDown("kavita_down", exc) from exc
     root = paths["kavita"].rstrip("/")
     folder = (target.get("folderPath") or "").rstrip("/")
     rel = folder[len(root) + 1:] if folder.startswith(root + "/") else ""
@@ -1404,6 +1627,9 @@ async def sso_link(username: str):
         return None, None
     try:
         user = await svc.pocket.ensure_user(username, svc.kavita_email(username))
+        with db() as con:  # Pocket ID uses the user id as `sub`: an admin-made account is linked from the start
+            con.execute("UPDATE OR IGNORE users SET oidc_sub = ?, sso_legacy = 0 WHERE username = ? "
+                        "AND role != 'admin'", (user["id"], username))
         return await svc.pocket.login_link(user["id"]), None
     except (httpx.HTTPError, KeyError, ValueError) as exc:
         log.warning("sso account %s: %s", username, exc)
@@ -1532,7 +1758,7 @@ async def library_volumes(series_id: int, request: Request):
     try:
         vols = await svc.kavita.volumes(series_id, key)
     except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("kavita_down", err=exc.__class__.__name__)) from exc
+        raise ServiceDown("kavita_down", exc) from exc
     out = [volume_view(v, bool(key)) for v in vols if v.get("chapters")]
     out.sort(key=lambda v: (v["number"] is None, v["number"] or 0, v["name"] or ""))
     return {"volumes": out}
@@ -1561,7 +1787,7 @@ async def open_at(series_id: int, body: OpenAt, request: Request):
         if key:
             await svc.kavita.save_progress(key, series_id, series["libraryId"], volume["id"], chapter["id"], page)
     except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("kavita_down", err=exc.__class__.__name__)) from exc
+        raise ServiceDown("kavita_down", exc) from exc
     web = await svc.kavita_web_base()
     segment = svc.READER_SEGMENT.get(series.get("format"), "manga")
     return {"url": f"{web}/library/{series['libraryId']}/series/{series_id}/{segment}/{chapter['id']}"}
@@ -1578,9 +1804,9 @@ async def reset_progress(series_id: int, request: Request):
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code < 500:
             raise HTTPException(404) from exc
-        raise HTTPException(502, tr("kavita_down", err=exc.__class__.__name__)) from exc
+        raise ServiceDown("kavita_down", exc) from exc
     except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("kavita_down", err=exc.__class__.__name__)) from exc
+        raise ServiceDown("kavita_down", exc) from exc
     return {"ok": True}
 
 
@@ -1606,6 +1832,9 @@ async def cover(series_id: int, v: str = ""):
 
 @app.get("/healthz")
 async def healthz():
+    problems = loop_problems()
+    if problems:
+        return JSONResponse({"ok": False, "loops": problems}, status_code=503)
     return {"ok": True}
 
 

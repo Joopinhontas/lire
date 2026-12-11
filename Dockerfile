@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.12.16-slim
 
 LABEL org.opencontainers.image.title="Lire" \
       org.opencontainers.image.description="Self-hosted Seerr for manga and comics, filed into Kavita" \
