@@ -56,6 +56,13 @@ MESSAGES = {
                           "en": "This download was not started by Lire."},
     "no_alternative": {"fr": "Aucune autre source vivante ne couvre ces tomes pour l'instant.",
                        "en": "No other live source covers these volumes right now."},
+    "anilist_bad_name": {"fr": "Ce nom d'utilisateur AniList n'est pas valide.",
+                         "en": "This is not a valid AniList username."},
+    "anilist_no_user": {"fr": "Aucun compte AniList public à ce nom.", "en": "No public AniList account by that name."},
+    "anilist_not_linked": {"fr": "Lie d'abord ton compte AniList.", "en": "Link your AniList account first."},
+    "anilist_nothing": {"fr": "Rien à suivre dans ta liste.", "en": "Nothing to follow in your list."},
+    "anilist_nothing_found": {"fr": "Aucune sortie trouvée pour cette série pour l'instant.",
+                              "en": "No release found for this series right now."},
 }
 
 

@@ -26,6 +26,7 @@ export function init(helpers) {
     c.toast(c.t("feat.online"));
   });
   if (!navigator.onLine) offlineBanner(true);
+  document.getElementById("menu-anilist")?.addEventListener("click", () => document.getElementById("menu")?.hidePopover?.());
 }
 
 const hashParams = () => new URLSearchParams((location.hash.split("?")[1]) || "");
@@ -548,4 +549,137 @@ function maybeInstallHint() {
 export function routed() {
   syncNav();
   maybeInstallHint();
+}
+
+/* ---------- AniList: the reader's public lists, follow what they read ---------- */
+
+const AL_LANGS = ["fr", "en", "ja", "es", "it", "de"];
+const AL_DONE = new Set(["followed", "requested"]);
+
+function alRow(e, approval) {
+  const href = `#/serie/${e.id}?${new URLSearchParams({ q: e.title })}`;
+  const action = AL_DONE.has(e.state) ? "" : `<button class="btn btn-small btn-secondary" type="button" data-al-follow="${e.id}" aria-label="${c.esc(c.t(approval ? "feat.al.askLabel" : "feat.al.followLabel", { title: e.title }))}">${ICON.plus}<span>${c.esc(c.t(approval ? "feat.req.ask" : "feat.al.follow"))}</span></button>`;
+  const cover = e.cover ? `<img class="feat-al-cover" src="${c.esc(e.cover)}" alt="" loading="lazy" width="44" height="64">` : `<span class="feat-al-cover" aria-hidden="true"></span>`;
+  return `<div class="row feat-al-row" data-state="${c.esc(e.state)}">
+    ${cover}
+    <div class="row-main"><div class="row-title"><a href="${c.esc(href)}">${c.esc(e.title)}</a></div>
+      <div class="row-meta"><span class="feat-al-state">${c.esc(c.t(`feat.al.state.${e.state}`))}</span>${e.progress ? `<span>${c.esc(c.t("feat.al.progress", { n: e.progress }))}</span>` : ""}</div></div>
+    <div class="row-actions">${action}</div>
+  </div>`;
+}
+
+function alSection(id, title, entries, approval, extra = "") {
+  const body = entries.length
+    ? `<div class="list">${entries.map((e) => alRow(e, approval)).join("")}</div>`
+    : `<p class="section-hint">${c.esc(c.t("feat.al.empty"))}</p>`;
+  return `<section class="section" aria-labelledby="${id}">
+    <div class="section-head"><h2 id="${id}">${c.esc(title)}</h2><span class="count">${c.esc(String(entries.length))}</span>${extra}</div>
+    ${body}</section>`;
+}
+
+/** Route #/anilist: link an AniList account, see its lists against the library, follow what is being read. */
+export async function renderAniList(token) {
+  c.setView(`<div class="page feat-anilist">
+    <div class="page-head"><div><h1 class="page-title">AniList</h1><p class="page-sub">${c.esc(c.t("feat.al.hint"))}</p></div></div>
+    <div id="feat-al">${c.loadingLine()}</div></div>`, { nav: "anilist" });
+  const box = document.getElementById("feat-al");
+  let data;
+
+  async function load(refresh = false) {
+    data = await c.api(`/api/anilist${refresh ? "?refresh=1" : ""}`);
+    if (token !== c.token()) return;
+    if (!data.linked) {
+      box.innerHTML = `<form class="feat-al-link" id="feat-al-form" novalidate>
+        <div class="field"><label for="feat-al-name">${c.esc(c.t("feat.al.username"))}</label>
+          <input class="input" id="feat-al-name" name="username" autocomplete="off" autocapitalize="none" spellcheck="false" required minlength="2" maxlength="30"></div>
+        <p class="section-hint">${c.esc(c.t("feat.al.publicHint"))}</p>
+        <div><button class="btn btn-primary" type="submit">${c.esc(c.t("feat.al.link"))}</button></div>
+      </form>`;
+      return;
+    }
+    const approval = data.approval_required;
+    const current = data.lists.current || [];
+    const todo = current.filter((e) => !AL_DONE.has(e.state)).length;
+    const all = todo ? `<button class="btn btn-small btn-primary" type="button" data-al-all>${ICON.plus}<span>${c.esc(c.t(approval ? "feat.al.askAll" : "feat.al.followAll"))}</span></button>` : "";
+    const last = data.last_result?.error ? `<div class="banner">${c.ICON.alert}<p>${c.esc(c.t("feat.al.syncFailed"))}</p></div>` : "";
+    const queued = data.queued ? `<p class="section-hint">${c.esc(c.t("feat.al.queued", { n: data.queued }))}</p>` : "";
+    box.innerHTML = `
+      <div class="feat-al-account">
+        <p>${c.esc(c.t("feat.al.linkedAs", { name: data.username }))}</p>
+        <button class="btn btn-small btn-quiet" type="button" data-al-refresh>${c.esc(c.t("feat.al.refresh"))}</button>
+        <button class="btn btn-small btn-quiet" type="button" data-al-unlink>${c.esc(c.t("feat.al.unlink"))}</button>
+      </div>
+      <div class="feat-al-settings">
+        <button class="btn btn-small${data.sync ? " btn-on" : ""}" type="button" data-al-sync aria-pressed="${data.sync}">${data.sync ? ICON.check : ICON.clock}<span>${c.esc(c.t("feat.al.sync"))}</span></button>
+        <label class="feat-al-lang">${c.esc(c.t("feat.al.lang"))}
+          <select class="input" data-al-lang>${AL_LANGS.map((l) => `<option value="${l}"${l === data.lang ? " selected" : ""}>${c.esc(c.t(`lang.${l}`))}</option>`).join("")}</select></label>
+        <p class="section-hint">${c.esc(c.t(data.sync ? (approval ? "feat.al.syncOnAsk" : "feat.al.syncOn") : "feat.al.syncOff"))}</p>
+      </div>
+      ${last}${queued}
+      ${alSection("h-feat-al-current", c.t("feat.al.current"), current, approval, all)}
+      ${alSection("h-feat-al-planning", c.t("feat.al.planning"), data.lists.planning || [], approval)}`;
+    c.applyStagger(box);
+  }
+
+  function done(res, title) {
+    if (res.request) c.toast(c.t("feat.al.requested", { title }));
+    else if (res.queued) c.toast(c.t("feat.al.queued", { n: res.queued }));
+    else if (res.followed) c.toast(c.t("feat.al.followed", { n: res.followed }));
+    else c.toast(c.t("feat.al.nothingNew"));
+  }
+
+  box.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const input = box.querySelector("#feat-al-name");
+    const btn = box.querySelector("#feat-al-form button");
+    if (!input.value.trim()) { input.focus(); return; }
+    btn.disabled = true;
+    try {
+      await c.api("/api/anilist/link", { method: "POST", body: { username: input.value.trim() } });
+      await load();
+    } catch (err) {
+      if (err instanceof c.AuthError) return;
+      c.toast(c.errText(err), true);
+      btn.disabled = false;
+    }
+  });
+
+  box.addEventListener("change", async (event) => {
+    const select = event.target.closest("[data-al-lang]");
+    if (!select) return;
+    try { await c.api("/api/anilist/settings", { method: "PUT", body: { lang: select.value } }); } catch (err) {
+      if (!(err instanceof c.AuthError)) c.toast(c.errText(err), true);
+    }
+  });
+
+  box.addEventListener("click", async (event) => {
+    const one = event.target.closest("[data-al-follow]");
+    const all = event.target.closest("[data-al-all]");
+    const sync = event.target.closest("[data-al-sync]");
+    const unlink = event.target.closest("[data-al-unlink]");
+    const refresh = event.target.closest("[data-al-refresh]");
+    const btn = one || all || sync || unlink || refresh;
+    if (!btn) return;
+    try {
+      if (unlink) {
+        const ok = await c.confirmDialog({ title: c.t("feat.al.unlinkTitle"), body: c.t("feat.al.unlinkBody"), confirm: c.t("feat.al.unlink"), danger: true });
+        if (!ok) return;
+        await c.api("/api/anilist", { method: "DELETE" });
+      }
+      btn.disabled = true;
+      if (one) {
+        const entry = [...data.lists.current, ...data.lists.planning].find((e) => String(e.id) === one.dataset.alFollow);
+        btn.innerHTML = `${c.spinner} ${c.esc(c.t("feat.al.busy"))}`;
+        done(await c.api("/api/anilist/follow", { method: "POST", body: { ids: [Number(one.dataset.alFollow)] } }), entry?.title || "");
+      }
+      if (all) done(await c.api("/api/anilist/follow", { method: "POST", body: { all_current: true } }), "");
+      if (sync) await c.api("/api/anilist/settings", { method: "PUT", body: { sync: sync.getAttribute("aria-pressed") !== "true" } });
+      await load(Boolean(refresh));
+    } catch (err) {
+      if (err instanceof c.AuthError) return;
+      c.toast(c.errText(err), true);
+      await load().catch(() => {});
+    }
+  });
+  await load();
 }

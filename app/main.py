@@ -25,6 +25,7 @@ from PIL import Image
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import anilist
 import features
 import i18n
 import services as svc
@@ -406,6 +407,10 @@ async def watchdog_pass():
 
 
 async def follow_pass():
+    try:  # AniList sync first: the follows it adds are due at once (last_check 0)
+        await anilist.sync_pass()
+    except Exception as exc:  # never at the expense of the follows themselves
+        log.warning("anilist sync: %r", exc)
     due = follow_rows("WHERE last_check < ? ORDER BY last_check LIMIT 2", (time.time() - FOLLOW_EVERY,))
     for f in due:  # two series per pass keeps indexers happy
         await check_follow(f)
@@ -1886,6 +1891,7 @@ async def healthz():
 
 
 app.include_router(features.router)  # before the SPA catch-all below
+app.include_router(anilist.router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 

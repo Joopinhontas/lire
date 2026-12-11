@@ -140,3 +140,14 @@ a.menu-item { text-decoration: none; }
   .appr h3 { font-size: var(--fs-5); }
   .appr-actions .btn { flex: 1 1 auto; }
 }
+
+/* ---------- AniList ---------- */
+.feat-al-link { display: grid; gap: var(--s-4); max-width: 28rem; }
+.feat-al-account, .feat-al-settings { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); margin-bottom: var(--s-4); }
+.feat-al-account p { margin: 0; font-weight: 600; margin-right: auto; }
+.feat-al-settings p { margin: 0; flex-basis: 100%; }
+.feat-al-lang { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--ink-2); font-size: var(--fs-3); }
+.feat-al-lang .input { width: auto; min-height: 44px; }
+.feat-al-cover { width: 44px; height: 64px; object-fit: cover; border-radius: 6px; background: var(--surface); display: block; }
+.feat-al-state { font-weight: 600; color: var(--ink); }
+.feat-al-row[data-state="missing"] .feat-al-state { color: var(--ink-2); }
