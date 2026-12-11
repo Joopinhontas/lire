@@ -685,6 +685,15 @@ function shelfHtml(data) {
   return `<div class="shelf-wrap"><ol class="shelf" aria-label="${esc(t("series.shelfLabel", { n: data.shelf.length }))}">${spines}</ol></div><div class="legend">${legend}</div>`;
 }
 
+/** Shelf rows of equal length: as many spines per row as fit, then spread evenly so no tome sits alone on a row. */
+const shelfFit = new ResizeObserver((entries) => entries.forEach(({ target }) => {
+  if (!target.isConnected) return shelfFit.unobserve(target);
+  const style = getComputedStyle(target);
+  const gap = parseFloat(style.columnGap) || 0;
+  const fits = Math.max(1, Math.floor((target.clientWidth + gap) / ((parseFloat(style.getPropertyValue("--spine-min")) || 30) + gap)));
+  target.style.setProperty("--cols", String(Math.ceil(target.children.length / Math.ceil(target.children.length / fits))));
+}));
+
 function verdict(data) {
   const c = data.counts;
   const picks = data.plan.picks;
@@ -896,7 +905,7 @@ function drawSeries(token, id, query, data) {
     if (data.variant !== "Standard") qs.set("variant", data.variant);
     return qs;
   };
-  const languages = data.languages.length > 1
+  const languages = data.languages.length // one language still says which one, like before the redesign
     ? `<div class="block"><h2 class="block-title">${esc(t("series.languages"))}</h2><div class="seg" role="group" aria-label="${esc(t("series.languages"))}">${data.languages.map((l) =>
       `<button type="button" data-rlang="${esc(l.code)}" aria-pressed="${l.code === data.lang}" aria-label="${esc(t(`lang.${l.code}`))}, ${esc(tn(l.volumes, "n.volume"))}">${esc(l.code === "ja" ? "JP" : l.code.toUpperCase())}<small>${l.volumes}</small></button>`).join("")}</div></div>`
     : "";
@@ -955,6 +964,7 @@ function drawSeries(token, id, query, data) {
       </div>
     </div>`, { nav: "series" });
   applyStagger(main);
+  main.querySelectorAll(".shelf").forEach((el) => shelfFit.observe(el));
   wireSynopsis(main);
   features.seriesDrawn(token, data); // hook: request status, "ask" button for members
   if (data.translating) followTranslation(token, main, () => api(seriesUrl(id, qsFor())));

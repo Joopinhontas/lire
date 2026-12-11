@@ -81,22 +81,25 @@ async function loadStats(token) {
     }
     return;
   }
-  const figure = (value, label, i) => `<div class="stat" data-i="${i}"><strong>${c.esc(c.num(value))}</strong><span>${c.esc(label)}</span></div>`;
+  const figure = (value, label) => `<div class="read-fig"><dt>${c.esc(label)}</dt><dd class="tnum">${c.esc(c.num(value))}</dd></div>`;
   const top = s.top ? `
-    <button class="stat stat-top" type="button" data-open="${s.top.id}" data-kind="manga" data-i="3">
+    <button class="read-top" type="button" data-open="${s.top.id}" data-kind="manga" aria-label="${c.esc(`${c.t("feat.stats.top")} : ${s.top.name}`)}">
       <span class="cover"><img src="${c.esc(s.top.cover)}" alt="" loading="lazy" decoding="async"></span>
-      <span class="stat-top-text"><small>${c.esc(c.t("feat.stats.top"))}</small><b>${c.esc(s.top.name)}</b>
-        <span>${c.esc(s.top.volume ? c.t("feat.stats.topVolume", { v: s.top.volume, pct: s.top.pct }) : c.t("feat.stats.topPct", { pct: s.top.pct }))}</span>
-        <span class="bar" role="progressbar" aria-label="${c.esc(s.top.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${s.top.pct}"><span data-p="${s.top.pct / 100}"></span></span>
+      <span class="read-top-text"><b>${c.esc(s.top.name)}</b>
+        <span>${c.esc([c.t("feat.stats.top"), s.top.volume ? c.t("feat.stats.topVolume", { v: s.top.volume, pct: s.top.pct }) : c.t("feat.stats.topPct", { pct: s.top.pct })].join(" · "))}</span>
+        <span class="bar" data-tone="done" role="progressbar" aria-label="${c.esc(s.top.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${s.top.pct}"><span data-p="${s.top.pct / 100}"></span></span>
       </span>
     </button>` : "";
+  // One reading card, not a row of metric tiles: the series furthest along leads, the month's figures follow.
   box.innerHTML = `
     <h2 class="visually-hidden" id="h-feat-stats">${c.esc(c.t("feat.stats.title"))}</h2>
-    <div class="stats stagger">
-      ${figure(s.volumes_month, c.tn(s.volumes_month, "feat.n.volumeMonth", false), 0)}
-      ${figure(s.pages, c.tn(s.pages, "feat.n.pageRead", false), 1)}
-      ${figure(s.series_done, c.tn(s.series_done, "feat.n.seriesDone", false), 2)}
+    <div class="read-card${top ? "" : " read-card-plain"}">
       ${top}
+      <dl class="read-figs">
+        ${figure(s.volumes_month, c.tn(s.volumes_month, "feat.n.volumeMonth", false))}
+        ${figure(s.pages, c.tn(s.pages, "feat.n.pageRead", false))}
+        ${figure(s.series_done, c.tn(s.series_done, "feat.n.seriesDone", false))}
+      </dl>
     </div>`;
   c.applyStagger(box);
   box.hidden = false;
@@ -294,7 +297,7 @@ async function drawDownloads(token, box) {
   }
   if (stuck.value?.items?.length) {
     html += `<section class="section feat-stuck" aria-labelledby="h-feat-stuck">
-      <div class="section-head"><h2 id="h-feat-stuck">${c.esc(c.t("feat.stuck.title"))}</h2><span class="count">${c.esc(c.t("feat.stuck.hint"))}</span></div>
+      <div class="section-head"><h2 id="h-feat-stuck">${c.esc(c.t("feat.stuck.title"))}</h2><span class="count section-hint">${c.esc(c.t("feat.stuck.hint"))}</span></div>
       <div class="list">${stuck.value.items.map((i) => `
         <div class="row feat-stuck-row" data-tone="bad">
           <span class="row-lead" aria-hidden="true">${c.ICON.alert}</span>
@@ -309,7 +312,7 @@ async function drawDownloads(token, box) {
   const reqs = mine.value?.requests || [];
   if (reqs.length) {
     html += `<section class="section feat-mine" aria-labelledby="h-feat-mine">
-      <div class="section-head"><h2 id="h-feat-mine">${c.esc(c.t("feat.req.mine"))}</h2><span class="count">${c.esc(c.t(mine.value.approval_required ? "feat.req.mineHint" : "feat.req.trustedHint"))}</span></div>
+      <div class="section-head"><h2 id="h-feat-mine">${c.esc(c.t("feat.req.mine"))}</h2><span class="count section-hint">${c.esc(c.t(mine.value.approval_required ? "feat.req.mineHint" : "feat.req.trustedHint"))}</span></div>
       <div class="list">${reqs.slice(0, 12).map(reqRow).join("")}</div></section>`;
   }
   box.innerHTML = html;
@@ -451,7 +454,7 @@ export async function renderApprovals(token) {
       </section>` : "";
     const members = data.members.length ? `
       <section class="section" aria-labelledby="h-feat-trust">
-        <div class="section-head"><h2 id="h-feat-trust">${c.esc(c.t("feat.appr.trustTitle"))}</h2><span class="count">${c.esc(c.t("feat.appr.trustHint"))}</span></div>
+        <div class="section-head"><h2 id="h-feat-trust">${c.esc(c.t("feat.appr.trustTitle"))}</h2><span class="count section-hint">${c.esc(c.t("feat.appr.trustHint"))}</span></div>
         <div class="list">${data.members.map((m) => `
           <div class="row">
             <span class="avatar" aria-hidden="true">${c.esc(m.username.slice(0, 1))}</span>
