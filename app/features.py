@@ -1,0 +1,386 @@
+"""Reader features on top of the core app: reading stats, what to read next, member requests waiting for an
+admin, and replacing a stuck download by hand. Everything lives on its own router; main.py only includes it and
+calls `hold()` before a grab."""
+import asyncio
+import json
+import os
+import re
+import sqlite3
+import time
+from urllib.parse import quote, urlencode
+
+import httpx
+from fastapi import APIRouter, HTTPException, Request
+from i18n import tr
+from pydantic import BaseModel, Field
+
+router = APIRouter()
+
+OVERVIEW_TTL = 120
+STUCK_STATES = {"stalledDL", "metaDL", "error", "missingFiles"}
+STUCK_AFTER = 600
+HASH_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+_overview: dict[int, tuple[float, dict]] = {}
+
+
+def core():
+    """main.py, looked up at call time: it imports this module, and tests reload it between runs."""
+    import main
+    return main
+
+
+def approval_on() -> bool:
+    return os.environ.get("MEMBER_APPROVAL", "true").lower() not in ("0", "false", "no")
+
+
+def db():
+    con = core().db()
+    con.execute("""CREATE TABLE IF NOT EXISTS requests (
+        id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL, query TEXT,
+        lang TEXT NOT NULL, title TEXT, cover TEXT, keys TEXT NOT NULL, volumes TEXT, size INTEGER,
+        status TEXT NOT NULL DEFAULT 'pending', reason TEXT, created_at REAL NOT NULL, decided_at REAL,
+        decided_by INTEGER, result TEXT)""")
+    try:
+        con.execute("ALTER TABLE users ADD COLUMN trusted INTEGER NOT NULL DEFAULT 0")
+    except sqlite3.OperationalError:
+        pass
+    return con
+
+
+# ---------- Reading overview: stats and what comes next ----------
+
+def volume_rows(volumes):
+    """Numbered volumes in reading order with how far this reader got and when they last touched each."""
+    out = []
+    for v in volumes:
+        chapters = v.get("chapters") or []
+        pages = v.get("pages") or sum(c.get("pages") or 0 for c in chapters)
+        read = v.get("pagesRead")
+        read = sum(c.get("pagesRead") or 0 for c in chapters) if read is None else read
+        last = max((c.get("lastReadingProgressUtc") or "" for c in chapters if c.get("pagesRead")), default="")
+        number = v.get("minNumber") or 0
+        out.append({"id": v["id"], "number": int(number) if 0 < number < 100000 else None, "pages": pages,
+                    "read": read, "last": last, "done": bool(pages) and read >= pages})
+    out.sort(key=lambda r: (r["number"] is None, r["number"] or 0))
+    return out
+
+
+def series_state(s, volumes):
+    """Where a reader stands in one series: last volume touched, whether it is finished, the next one."""
+    rows = volume_rows(volumes)
+    touched = [r for r in rows if r["read"]]
+    current = max(touched, key=lambda r: r["last"]) if touched else None
+    numbered = [r for r in rows if r["number"] is not None]
+    nxt = None
+    if current and current["done"] and current["number"] is not None:
+        nxt = next((r for r in numbered if r["number"] > current["number"] and not r["done"]), None)
+    return {"rows": rows, "current": current, "next": nxt, "owned": {r["number"] for r in numbered},
+            "last": current["last"] if current else ""}
+
+
+async def overview(user):
+    """Every series this reader touched, across all of Lire's libraries, with volume detail. Cached briefly."""
+    hit = _overview.get(user["id"])
+    if hit and time.time() - hit[0] < OVERVIEW_TTL:
+        return hit[1]
+    m, key = core(), user["kavita_key"]
+    series = []
+    for sh in m.shelves():
+        lib = await m.svc.kavita.library(sh["library"])
+        if lib:
+            series += [(s, sh, lib) for s in await m.svc.kavita.recent_series(limit=1000, library_id=lib, api_key=key)]
+    gate = asyncio.Semaphore(6)
+
+    async def volumes(s):
+        async with gate:
+            return await m.svc.kavita.volumes(s["id"], key)
+
+    touched = [it for it in series if it[0].get("pagesRead")]
+    detail = await asyncio.gather(*(volumes(s) for s, _, _ in touched))
+    data = {"series": series, "touched": [(s, sh, lib, series_state(s, vols)) for (s, sh, lib), vols in zip(touched, detail)]}
+    _overview[user["id"]] = (time.time(), data)
+    return data
+
+
+def cover_url(s):
+    return f"/api/cover/{s['id']}?v={quote(s.get('coverImage') or 'none')}"
+
+
+@router.get("/api/stats")
+async def stats(request: Request):
+    user = request.state.user
+    if not user["kavita_key"]:
+        return {"available": False, "reason": "no_kavita"}
+    try:
+        data = await overview(user)
+    except httpx.HTTPError:
+        return {"available": False, "reason": "kavita_down"}
+    month = time.strftime("%Y-%m", time.gmtime())
+    reading = []
+    for s, _, _, st in data["touched"]:
+        pages, read = s.get("pages") or 0, s.get("pagesRead") or 0
+        if pages and read < pages:
+            current = st["current"]
+            reading.append({"id": s["id"], "name": s["name"], "pct": round(100 * read / pages),
+                            "volume": current["number"] if current else None, "cover": cover_url(s)})
+    reading.sort(key=lambda r: -r["pct"])
+    return {"available": True,
+            "volumes_month": sum(1 for *_, st in data["touched"] for r in st["rows"] if r["done"] and r["last"][:7] == month),
+            "pages": sum(s.get("pagesRead") or 0 for s, _, _ in data["series"]),
+            "series_done": sum(1 for s, _, _ in data["series"] if s.get("pages") and (s.get("pagesRead") or 0) >= s["pages"]),
+            "reading": len(reading), "top": reading[0] if reading else None}
+
+
+@router.get("/api/resume")
+async def resume(request: Request):
+    """Series whose current volume is finished: the next volume when Kavita has it, and the gaps to fill."""
+    user = request.state.user
+    if not user["kavita_key"]:
+        return {"series": []}
+    m = core()
+    try:
+        data = await overview(user)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, tr("kavita_down", err=exc.__class__.__name__)) from exc
+    finished = [(s, sh, lib, st) for s, sh, lib, st in data["touched"] if st["current"] and st["current"]["done"]]
+    finished.sort(key=lambda it: it[3]["last"], reverse=True)
+    out = []
+    for s, sh, lib, st in finished[:12]:
+        info = await m.series_details(s) if sh["kind"] == "manga" else {}
+        owned = st["owned"]
+        horizon = max([info.get("volumes") or 0, *owned])
+        missing = sorted(set(range(1, horizon + 1)) - owned)
+        if not st["next"] and not missing and (info.get("status") == "FINISHED" or sh["kind"] == "comics"):
+            continue  # everything read and nothing left to get
+        params = {"q": info.get("title") or s["name"], "rlang": sh["lang"]}
+        complete = (f"#/serie/{info['anilist_id']}?{urlencode(params)}" if info.get("anilist_id")
+                    else f"#/bd?{urlencode(params)}")
+        out.append({"id": s["id"], "name": s["name"], "kind": sh["kind"], "lib": lib, "cover": cover_url(s),
+                    "lang": None if sh["lang"] == m.DEFAULT_LANG else sh["lang"],
+                    "finished": st["current"]["number"],
+                    "next": {"volumeId": st["next"]["id"], "number": st["next"]["number"]} if st["next"] else None,
+                    "missing": missing, "complete": complete if (missing or not st["next"]) else None})
+    return {"series": out}
+
+
+# ---------- Member requests waiting for an admin ----------
+
+REQ_COLS = ("id", "user_id", "kind", "ref", "query", "lang", "title", "cover", "keys", "volumes", "size", "status",
+            "reason", "created_at", "decided_at", "decided_by", "result")
+
+
+def request_rows(where="", params=()):
+    with db() as con:
+        rows = con.execute(f"SELECT {', '.join('r.' + c for c in REQ_COLS)}, u.username FROM requests r "
+                           f"LEFT JOIN users u ON u.id = r.user_id {where}", params).fetchall()
+    out = []
+    for row in rows:
+        r = dict(zip(REQ_COLS, row))
+        r["username"] = row[-1]
+        for k in ("keys", "volumes", "result"):
+            r[k] = json.loads(r[k]) if r[k] else None
+        out.append(r)
+    return out
+
+
+def request_view(r):
+    m = core()
+    view = {k: r[k] for k in ("id", "kind", "ref", "query", "lang", "title", "cover", "volumes", "size", "status",
+                              "reason", "created_at", "decided_at", "username")}
+    view["label"] = m.fmt_volumes(set(r["volumes"] or []))
+    view["releases"] = len(r["keys"] or [])
+    return view
+
+
+def is_trusted(uid: int) -> bool:
+    with db() as con:
+        row = con.execute("SELECT trusted FROM users WHERE id = ?", (uid,)).fetchone()
+    return bool(row and row[0])
+
+
+def needs_approval(user) -> bool:
+    return approval_on() and user["role"] != "admin" and not is_trusted(user["id"])
+
+
+def hold(entry, keys, user, lang):
+    """A member's grab becomes a request when approval is on; None lets the normal grab run."""
+    if not needs_approval(user):
+        return None
+    m = core()
+    picked = {k: entry["by_key"][k] for k in dict.fromkeys(keys) if k in entry["by_key"] and not entry["by_key"][k].reject}
+    if not picked:
+        raise HTTPException(400, tr("unknown_release"))
+    kind, card = entry["kind"], entry["card"]
+    ref = str(card["id"]) if kind == "comics" else str(entry["anilist_id"])
+    query = card["title"] if kind == "comics" else next(iter(sorted(entry["queries"])), "")
+    title = entry["fr"][0] if entry["fr"] and lang == "fr" else card["title"]
+    with db() as con:
+        old = con.execute("SELECT id, keys FROM requests WHERE user_id = ? AND kind = ? AND ref = ? AND lang = ? "
+                          "AND status = 'pending'", (user["id"], kind, ref, lang)).fetchone()
+        merged = list(dict.fromkeys([*(json.loads(old[1]) if old else []), *picked]))
+        releases = [entry["by_key"][k] for k in merged if k in entry["by_key"]]
+        volumes = sorted({v for r in releases for v in r.volumes if v >= 1})
+        size = sum(r.size or 0 for r in releases)
+        if old:
+            con.execute("UPDATE requests SET keys = ?, volumes = ?, size = ?, created_at = ? WHERE id = ?",
+                        (json.dumps(merged), json.dumps(volumes), size, time.time(), old[0]))
+            rid = old[0]
+        else:
+            rid = con.execute("INSERT INTO requests (user_id, kind, ref, query, lang, title, cover, keys, volumes, size, "
+                              "created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                              (user["id"], kind, ref, query, lang, title, card.get("cover"), json.dumps(merged),
+                               json.dumps(volumes), size, time.time())).lastrowid
+    m.log.info("request %s from %s waits for approval (%s)", rid, user["username"], title)
+    return {"added": [], "skipped": [], "moved": 0, "errors": [], "folder": m.folder_for(entry, lang),
+            "request": request_view(request_rows("WHERE r.id = ?", (rid,))[0])}
+
+
+@router.get("/api/requests")
+async def my_requests(request: Request, kind: str = "", ref: str = "", lang: str = ""):
+    """The reader's own requests (an admin sees everyone's), optionally for one series."""
+    user = request.state.user
+    where, params = [], []
+    if user["role"] != "admin":
+        where.append("r.user_id = ?")
+        params.append(user["id"])
+    for col, value in (("kind", kind), ("ref", ref), ("lang", lang)):
+        if value:
+            where.append(f"r.{col} = ?")
+            params.append(value[:80])
+    clause = f"WHERE {' AND '.join(where)} " if where else ""
+    rows = request_rows(clause + "ORDER BY r.created_at DESC LIMIT 50", tuple(params))
+    return {"approval_required": needs_approval(user), "requests": [request_view(r) for r in rows]}
+
+
+@router.delete("/api/requests/{rid}")
+async def cancel_request(rid: int, request: Request):
+    rows = request_rows("WHERE r.id = ?", (rid,))
+    if not rows or (rows[0]["user_id"] != request.state.user["id"] and request.state.user["role"] != "admin"):
+        raise HTTPException(404, tr("request_not_found"))
+    if rows[0]["status"] != "pending":
+        raise HTTPException(409, tr("request_decided"))
+    with db() as con:
+        con.execute("DELETE FROM requests WHERE id = ?", (rid,))
+    return {"ok": True}
+
+
+@router.get("/api/admin/requests")
+async def admin_requests():
+    pending = request_rows("WHERE r.status = 'pending' ORDER BY r.created_at")
+    recent = request_rows("WHERE r.status != 'pending' ORDER BY r.decided_at DESC LIMIT 20")
+    with db() as con:
+        members = con.execute("SELECT id, username, trusted FROM users WHERE role != 'admin' "
+                              "ORDER BY username COLLATE NOCASE").fetchall()
+    return {"approval": approval_on(), "pending": [request_view(r) for r in pending],
+            "recent": [request_view(r) for r in recent],
+            "members": [{"id": i, "username": n, "trusted": bool(t)} for i, n, t in members]}
+
+
+def pending_request(rid):
+    rows = request_rows("WHERE r.id = ?", (rid,))
+    if not rows:
+        raise HTTPException(404, tr("request_not_found"))
+    if rows[0]["status"] != "pending":
+        raise HTTPException(409, tr("request_decided"))
+    return rows[0]
+
+
+@router.post("/api/admin/requests/{rid}/approve")
+async def approve_request(rid: int, request: Request):
+    """Run the normal grab for the member, with the releases they picked."""
+    m, r = core(), pending_request(rid)
+    try:
+        entry = (await m.load_series(int(r["ref"]), r["query"] or "", False) if r["kind"] == "manga"
+                 else await m.load_comics(r["ref"], r["query"] or r["ref"], False))
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, tr("search_down", err=exc.__class__.__name__)) from exc
+    res = await m.grab_entry(entry, r["keys"], r["user_id"], m.pick_lang(r["lang"]))
+    if not res["added"] and not res["skipped"]:
+        raise HTTPException(409, tr("request_failed"))
+    with db() as con:
+        con.execute("UPDATE requests SET status = 'approved', decided_at = ?, decided_by = ?, result = ? WHERE id = ?",
+                    (time.time(), request.state.user["id"], json.dumps(res), rid))
+    m.log.info("request %s approved by %s", rid, request.state.user["username"])
+    return {**res, "request": request_view(request_rows("WHERE r.id = ?", (rid,))[0])}
+
+
+class Refusal(BaseModel):
+    reason: str = Field(default="", max_length=300)
+
+
+@router.post("/api/admin/requests/{rid}/refuse")
+async def refuse_request(rid: int, body: Refusal, request: Request):
+    pending_request(rid)
+    with db() as con:
+        con.execute("UPDATE requests SET status = 'refused', reason = ?, decided_at = ?, decided_by = ? WHERE id = ?",
+                    (body.reason.strip() or None, time.time(), request.state.user["id"], rid))
+    return {"request": request_view(request_rows("WHERE r.id = ?", (rid,))[0])}
+
+
+class Trust(BaseModel):
+    trusted: bool
+
+
+@router.post("/api/admin/users/{uid}/trusted")
+async def set_trusted(uid: int, body: Trust):
+    """Trusted members skip the approval queue."""
+    with db() as con:
+        row = con.execute("SELECT role FROM users WHERE id = ?", (uid,)).fetchone()
+        if not row:
+            raise HTTPException(404, tr("no_such_user"))
+        con.execute("UPDATE users SET trusted = ? WHERE id = ?", (int(body.trusted), uid))
+    return {"id": uid, "trusted": body.trusted}
+
+
+# ---------- Stuck downloads: replace the source by hand ----------
+
+def lire_ids(t):
+    tags = {x.strip() for x in (t.get("tags") or "").split(",")}
+    ids = [x for x in tags if (x.startswith("lire-") and x[5:].isdigit()) or x.startswith("lire-c-")]
+    lang = next((x[len("lire-lang-"):] for x in tags if x.startswith("lire-lang-")), None)
+    return ids, lang
+
+
+@router.get("/api/admin/stalled")
+async def stalled():
+    """Lire downloads that stopped moving: stuck states, or no progress for ten minutes."""
+    m, now = core(), time.time()
+    try:
+        torrents = await m.svc.qbit.torrents()
+    except httpx.HTTPError:
+        return {"available": False, "items": []}
+    out = []
+    for t in torrents:
+        ids, _ = lire_ids(t)
+        if not ids or t.get("progress", 0) >= 1 or t.get("category") not in m.CATEGORY_KIND:
+            continue
+        since = m.watch.get(t["hash"].lower(), {}).get("since")
+        if t.get("state") in STUCK_STATES or (not t.get("dlspeed") and since and now - since > STUCK_AFTER):
+            out.append({"hash": t["hash"].lower(), "name": t["name"], "folder": m.series_folder(t),
+                        "state": m.STATE_CODES.get(t.get("state"), "waiting"), "progress": round(t.get("progress", 0), 4),
+                        "seeds": t.get("num_seeds", 0), "stuck_for": round(now - since) if since else None})
+    return {"available": True, "items": out}
+
+
+@router.post("/api/admin/downloads/{info_hash}/replace")
+async def replace_source(info_hash: str, request: Request):
+    """One stuck download swapped for another release of the same volumes (the watchdog's own logic)."""
+    m, h = core(), info_hash.lower()
+    if not HASH_RE.match(h):
+        raise HTTPException(400, tr("not_lire_download"))
+    try:
+        t = next((x for x in await m.svc.qbit.torrents() if x["hash"].lower() == h), None)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, tr("qbit_down", err=exc.__class__.__name__)) from exc
+    ids, lang = lire_ids(t or {})
+    if t is None or not ids:
+        raise HTTPException(404, tr("not_lire_download"))
+    try:
+        replaced = await m.replace_dead(t, ids[0], m.pick_lang(lang or m.DEFAULT_LANG))
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, tr("search_down", err=exc.__class__.__name__)) from exc
+    if not replaced:
+        raise HTTPException(409, tr("no_alternative"))
+    m.watch.pop(h, None)
+    m.log.info("source of %r replaced by %s", t["name"], request.state.user["username"])
+    return {"replaced": True}

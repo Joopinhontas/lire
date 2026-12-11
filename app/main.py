@@ -25,6 +25,7 @@ from PIL import Image
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import features
 import i18n
 import services as svc
 from i18n import tr
@@ -812,6 +813,8 @@ async def grab(anilist_id: int, body: Grab, request: Request):
     entry = cache.get(anilist_id)
     if not entry:
         raise HTTPException(409, tr("reload_series"))
+    if held := features.hold(entry, body.keys, request.state.user, pick_lang(body.lang)):  # member approval
+        return held
     return await grab_entry(entry, body.keys, request.state.user["id"], pick_lang(body.lang))
 
 
@@ -820,6 +823,8 @@ async def grab_comics(slug: str, body: Grab, request: Request):
     entry = cache.get(f"c:{slug}")
     if not entry:
         raise HTTPException(409, tr("reload_page"))
+    if held := features.hold(entry, body.keys, request.state.user, pick_lang(body.lang)):  # member approval
+        return held
     return await grab_entry(entry, body.keys, request.state.user["id"], pick_lang(body.lang))
 
 
@@ -1184,7 +1189,7 @@ async def library(request: Request, kind: str = "manga"):
             "has_kavita": bool(key),
             "series": [{"id": s["id"], "name": s["name"], "pages": s.get("pages", 0), "lib": lib,
                         "lang": None if lang == DEFAULT_LANG else lang,
-                        "read": s.get("pagesRead", 0) if key else 0,
+                        "read": s.get("pagesRead", 0) if key else 0, "added": s.get("lastChapterAdded"),
                         "cover": f"/api/cover/{s['id']}?v={quote(s.get('coverImage') or 'none')}",
                         "url": f"{web}/library/{lib}/series/{s['id']}",
                         "progress": progress_view(s if key else {**s, "pagesRead": 0}, state, web)}
@@ -1609,6 +1614,7 @@ async def healthz():
     return {"ok": True}
 
 
+app.include_router(features.router)  # before the SPA catch-all below
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
