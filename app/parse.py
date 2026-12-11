@@ -56,9 +56,9 @@ VARIANTS = {
     "couleur": "Couleur", "couleurs": "Couleur", "color": "Couleur", "colour": "Couleur", "colored": "Couleur",
     "chromatique": "Couleur", "colossale": "Colossale", "perfect": "Perfect", "hokage": "Hokage",
     "luxe": "Luxe", "deluxe": "Luxe", "kanzenban": "Kanzenban", "ultimate": "Ultimate", "prestige": "Prestige",
-    "ultime": "Ultime", "double": "Double", "collector": "Collector",
+    "ultime": "Ultime", "double": "Double", "collector": "Collector", "omnibus": "Omnibus",
 }
-REMAINDER_FILLER = {"en", "de", "du", "des", "d", "v", "version"}
+REMAINDER_FILLER = {"en", "de", "du", "des", "d", "v", "version", "s"}  # "s": English possessive (Collector's)
 EXTRAS = {
     "artbook", "art", "guide", "anthologie", "anthology", "databook", "fanbook", "roman", "romans", "novel",
     "illustration", "illustrations", "bonus", "characters", "doujinshi", "calendrier", "coloriage",
@@ -84,7 +84,12 @@ SINGLE_RE = re.compile(rf"{MARKER}\s*{NUM}(?!\d)")
 COUNT_RE = re.compile(r"(?:integrale\s+)?(\d{1,3})\s+tomes\b")
 CHAPTER_RE = re.compile(r"\b(?:chapitres?|chapters?|chap|chp|ch|c(?=\d{2}))\s*\.?\s*0*\d{1,4}(?:\s*(?:a|au|-|>|to)\s*0*\d{1,4})?")
 PART_RE = re.compile(r"\bpart\s*\d+(?:\s*-\s*\d+)?")
+IN_ONE_RE = re.compile(r"\b\d\s*-?\s*in\s*-?\s*1\b")  # "3-in-1": an omnibus edition, never a volume number
+# Untagged titles in English naming style ("v01", "c001", "(Digital)", "Fan translation", "3-in-1") are English
+# unless INDEXER_LANGS or CATEGORY_LANGS say otherwise; French releases write "T01" and "[Digital-1920]".
+ENGLISH_STYLE_RE = re.compile(r"\bv\d{2,3}\b|\bc\d{3}\b|\(digital\)|\bfan[\s_.-]*translat|\b\d\s*-?\s*in\s*-?\s*1\b")
 JUNK_RES = [
+    IN_ONE_RE,
     re.compile(r"\d{3,4}\s*x\s*\d{3,4}"), re.compile(r"(?:digital|officiel)\s*-\s*\d+\w?"), re.compile(r"\b\d{3,4}p\b"),
     re.compile(r"\b[xh]\.?26[45]\b"), re.compile(r"\b\d+\s*bits?\b"), re.compile(r"\b\d+\s*kb(?:ps|/s)?\b"),
     re.compile(r"\b\d\.\d\b"), re.compile(r"\(\s*\d+\s*/\s*\d+\s*\)"), re.compile(r"\b(?:19|20)\d\d\b"),
@@ -187,7 +192,7 @@ def parse_volumes(title):
 
 def _bare_volumes(title, alias):
     """Volumes written right after the series name without a tome marker, e.g. 'Hunter X Hunter 25 à 36'."""
-    text = re.sub(r"[._]", " ", fold(title))
+    text = IN_ONE_RE.sub(" ", re.sub(r"[._]", " ", fold(title)))
     m = re.search(r"\b" + r"[^a-z0-9]+".join(map(re.escape, alias)) + r"\b", text)
     if not m:
         return set()
@@ -219,7 +224,7 @@ def _strip_meta(title):
     return body
 
 
-STOP_TOKENS = {"t", "tome", "tomes", "tomo", "tomos", "band", "vol", "volume", "volumes", "chap", "chapitre", "chapitres",
+STOP_TOKENS = {"t", "tome", "tomes", "tomo", "tomos", "band", "vol", "vols", "volume", "volumes", "chap", "chapitre", "chapitres",
                "chapter", "chapters", "ch", "chp", "part"}
 
 
@@ -282,6 +287,8 @@ def release_langs(title, toks, indexer_id, categories):
     by_category = {CATEGORY_LANGS[c] for c in categories if c in CATEGORY_LANGS}
     if by_category:
         return by_category
+    if ENGLISH_STYLE_RE.search(fold(title)):
+        return {"en"}
     return {DEFAULT_LANG}
 
 
@@ -306,6 +313,8 @@ def analyse(raw, aliases, categories=MANGA_CATEGORIES, lang=DEFAULT_LANG, loose=
         for tok, variant_name in VARIANTS.items():
             if tok in toks:
                 r.variant = variant_name
+        if IN_ONE_RE.search(fold(r.title)):
+            r.variant = "Omnibus"
     r.formats = {FORMATS[t] for t in toks if t in FORMATS}
     readable = r.formats & READABLE
     if r.formats and not readable:
@@ -317,7 +326,8 @@ def analyse(raw, aliases, categories=MANGA_CATEGORIES, lang=DEFAULT_LANG, loose=
         r.reject = "wrong_language"
         return r
     folded = fold(r.title)
-    r.official = bool(toks & OFFICIAL) and "non officiel" not in folded
+    fan_translation = "fan" in toks and bool(toks & {"translation", "translated", "tl"})
+    r.official = bool(toks & OFFICIAL) and "non officiel" not in folded and not fan_translation
     r.unofficial = bool(toks & UNOFFICIAL) and not ("scan" in toks and "officiel" in toks)
     if r.official and r.fmt is None:
         r.fmt = "cbz"
