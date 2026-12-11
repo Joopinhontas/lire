@@ -1,5 +1,5 @@
-import { date, lang, num, setLang, t, tn, translateDom } from "./i18n.js?v=17";
-import * as features from "./features.js?v=17"; // reader features (features.js)
+import { date, lang, num, setLang, t, tn, translateDom } from "./i18n.js?v=18";
+import * as features from "./features.js?v=18"; // reader features (features.js)
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");

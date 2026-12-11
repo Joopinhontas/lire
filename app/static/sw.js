@@ -1,13 +1,13 @@
-const VERSION = "lire-17";
+const VERSION = "lire-18";
 const COVERS = "lire-covers-1";
 const COVER_LIMIT = 400;
 const SHELL = [
   "/",
-  "/static/app.css?v=17",
-  "/static/features.css?v=17",
-  "/static/app.js?v=17",
-  "/static/features.js?v=17",
-  "/static/i18n.js?v=17",
+  "/static/app.css?v=18",
+  "/static/features.css?v=18",
+  "/static/app.js?v=18",
+  "/static/features.js?v=18",
+  "/static/i18n.js?v=18",
   "/static/fonts/archivo-latin-standard-normal.woff2",
   "/static/fonts/archivo-latin-ext-standard-normal.woff2",
   "/static/icon-180.png",
