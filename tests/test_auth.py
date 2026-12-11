@@ -1,27 +1,4 @@
-import sys
 import time
-from pathlib import Path
-
-import pytest
-
-ENV = {
-    "PROWLARR_URL": "http://x", "PROWLARR_API_KEY": "k", "QBIT_URL": "http://x", "QBIT_USER": "u",
-    "QBIT_PASSWORD": "p", "KAVITA_URL": "http://x", "KAVITA_API_KEY": "k", "LIRE_PASSWORD": "boot-pass",
-    "SESSION_SECRET": "s" * 64,
-}
-
-
-@pytest.fixture()
-def app_module(tmp_path, monkeypatch):
-    for key, value in ENV.items():
-        monkeypatch.setenv(key, value)
-    monkeypatch.setenv("STATE_DIR", str(tmp_path))
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
-    for name in ("main", "services"):
-        sys.modules.pop(name, None)
-    import main  # noqa: PLC0415
-    main.bootstrap_admin()
-    return main
 
 
 def test_password_hash_roundtrip(app_module):

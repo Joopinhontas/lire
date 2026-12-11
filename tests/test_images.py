@@ -2,8 +2,6 @@ import io
 
 from PIL import Image
 
-from test_auth import app_module  # noqa: F401  (fixture)
-
 
 def encoded(fmt, mode="RGB", size=(900, 1400)):
     out = io.BytesIO()

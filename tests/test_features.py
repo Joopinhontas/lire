@@ -4,7 +4,6 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from test_follow import entry_from
-from test_watchdog import app_module  # noqa: F401  (fixture)
 
 CSRF = {"X-Lire": "1"}
 
@@ -92,37 +91,35 @@ def test_member_follow_needs_trust(lire, monkeypatch):
     admin, _ = as_user(main, "admin")
     member, member_id = as_user(main, "ami")
     body = {"kind": "manga", "ref": "30002", "lang": "fr"}
-    assert member.post("/api/follows", json=body, headers=CSRF).status_code == 403
+    assert member.post("/api/servarr/follow", json=body, headers=CSRF).status_code == 403
     assert admin.post(f"/api/admin/users/{member_id}/trusted", json={"trusted": True}, headers=CSRF).status_code == 200
-    assert member.post("/api/follows", json=body, headers=CSRF).status_code == 200
+    assert member.post("/api/servarr/follow", json=body, headers=CSRF).status_code == 200
 
 
 def test_untrusted_member_follow_never_grabs(lire, monkeypatch):
-    """A follow made before approval was on (or before trust was removed) only lists what it found."""
+    """A series a member monitored before approval was on (or before trust was removed) only makes a request."""
     import asyncio
-    main, _ = lire
+
+    import monitor
+    main, features = lire
     entry = berserk(main)
     grabbed = []
-
-    async def fake_entry(f, refresh=True):
-        return entry
-
-    async def fake_ownership(e, lang="fr"):
-        return set(), set(), {}, {}
 
     async def fake_grab(*a, **k):
         grabbed.append(a)
         return {"added": [], "skipped": [], "moved": 0, "errors": [], "folder": "Berserk"}
 
-    monkeypatch.setattr(main, "entry_for_follow", fake_entry)
-    monkeypatch.setattr(main, "ownership", fake_ownership)
+    async def no_torrents(**params):
+        return []
+
     monkeypatch.setattr(main, "grab_entry", fake_grab)
+    monkeypatch.setattr(main.svc.qbit, "torrents", no_torrents)
     _, member_id = as_user(main, "ami")
-    with main.db() as con:
-        con.execute("INSERT INTO follows (kind, ref, lang, title, baseline, user_id, created_at) "
-                    "VALUES ('manga', '30002', 'fr', 'Berserk', 0, ?, 0)", (member_id,))
-    result = asyncio.run(main.check_follow(main.follow_rows("WHERE ref = '30002'")[0]))
-    assert not grabbed and not result["grabbed"] and result["review"]
+    sid, _ = monitor.monitor_series("manga", "30002", "fr", title="Berserk", user_id=member_id)
+    monitor.add_volumes(sid, {1}, True)
+    result = asyncio.run(monitor.search_series(monitor.one_series(sid), entry=entry))
+    assert not grabbed and not result["grabbed"] and result["requested"]
+    assert [r["status"] for r in features.request_rows()] == ["pending"]
 
 
 def test_approval_can_be_switched_off(lire, monkeypatch):
@@ -338,7 +335,7 @@ def test_replace_source_calls_the_watchdog_logic(lire, monkeypatch):
     main, _ = lire
     calls = []
 
-    async def fake_replace(info_hash, torrents=None):
+    async def fake_replace(info_hash, torrents=None, user_id=None):
         calls.append(info_hash)
         return {"replaced": True, "added": ["Berserk T01-T03"], "reason": None}
 
@@ -354,7 +351,7 @@ def test_replace_source_without_alternative_or_unknown(lire, monkeypatch):
     main, _ = lire
     reasons = {"ab" * 20: "no_alternative", "ef" * 20: "not_lire", "12" * 20: "unknown_torrent", "34" * 20: "unknown_release"}
 
-    async def no_luck(info_hash, torrents=None):
+    async def no_luck(info_hash, torrents=None, user_id=None):
         return {"replaced": False, "added": [], "reason": reasons[info_hash]}
 
     monkeypatch.setattr(main, "replace_source", no_luck)

@@ -4,8 +4,6 @@ import time
 import httpx
 from fastapi.testclient import TestClient
 
-from test_auth import app_module  # noqa: F401  (fixture)
-
 
 def test_a_loop_survives_any_error(app_module, monkeypatch):  # noqa: F811
     main = app_module
@@ -46,11 +44,12 @@ def test_scanner_pass_survives_startup_failures(app_module, monkeypatch):  # noq
         calls.append("torrents")
         return []
 
-    monkeypatch.setattr(main, "prepare_libraries", broken)
-    monkeypatch.setattr(main, "ensure_covers", broken)
+    import importer
+    monkeypatch.setattr(importer, "prepare_libraries", broken)
+    monkeypatch.setattr(importer, "ensure_covers", broken)
     monkeypatch.setattr(main.svc.qbit, "torrents", no_torrents)
-    asyncio.run(main.scanner_pass())
-    assert calls == ["torrents", "torrents"] and main.scan["tick"] == 1
+    asyncio.run(importer.scanner_pass())
+    assert calls == ["torrents", "torrents"] and importer.scan["tick"] == 1
 
 
 def test_healthz_reports_dead_and_stalled_loops(app_module):  # noqa: F811

@@ -6,7 +6,6 @@ import httpx
 import pytest
 from test_features import CSRF, as_user, lire  # noqa: F401  (fixture)
 from test_follow import entry_from
-from test_watchdog import app_module  # noqa: F401  (fixture)
 
 USERS = {"reader_one": 5001}
 
@@ -21,6 +20,8 @@ def media(mid, title, status="CURRENT"):
 def al(lire, monkeypatch):  # noqa: F811
     main, features = lire
     import anilist
+    global monitor
+    import monitor
     anilist._lists.clear()
     lists = {"CURRENT": [media(30002, "Berserk"), media(30013, "One Piece")],
              "PLANNING": [media(30642, "Vagabond", "PLANNING")]}
@@ -75,9 +76,9 @@ def test_follow_everything_i_read(al):
     admin, admin_id = as_user(main, "admin")
     link(admin)
     assert admin.post("/api/anilist/follow", json={"all_current": True}, headers=CSRF).json()["followed"] == 2
-    rows = main.follow_rows("ORDER BY ref")
-    assert [(f["ref"], f["lang"], f["user_id"], f["last_check"]) for f in rows] == [
-        ("30002", "fr", admin_id, 0), ("30013", "fr", admin_id, 0)]  # last_check 0: due at the next pass
+    rows = monitor.series_rows("ORDER BY ref")
+    assert [(s["ref"], s["lang"], s["user_id"], s["monitored"], s["searched_at"]) for s in rows] == [
+        ("30002", "fr", admin_id, 1, 0), ("30013", "fr", admin_id, 1, 0)]  # never searched: due at the next pass
     assert admin.post("/api/anilist/follow", json={"all_current": True}, headers=CSRF).json()["followed"] == 0
     assert {e["state"] for e in admin.get("/api/anilist").json()["lists"]["current"]} == {"followed"}
     one = admin.post("/api/anilist/follow", json={"ids": [30642]}, headers=CSRF).json()
@@ -100,14 +101,27 @@ def test_member_gets_requests_not_follows(al, monkeypatch):
     link(member)
     single = member.post("/api/anilist/follow", json={"ids": [30002]}, headers=CSRF).json()
     assert single["request"]["status"] == "pending" and single["request"]["volumes"] == [1, 2]
-    assert not main.follow_rows()
+    assert not monitor.series_rows()
     bulk = member.post("/api/anilist/follow", json={"all_current": True}, headers=CSRF).json()
     assert bulk == {"followed": 0, "queued": 2}
-    asyncio.run(anilist.sync_pass())  # the follow loop turns the queue into requests, two per pass
+    asyncio.run(anilist.sync_pass())  # the sync task turns the queue into requests, two per pass
     assert anilist.link_of(member_id)["pending"] == []
-    assert not main.follow_rows()
+    assert not monitor.series_rows()
     states = {e["id"]: e["state"] for e in member.get("/api/anilist").json()["lists"]["current"]}
     assert states[30002] == "requested"
+
+
+def test_queue_of_a_member_trusted_meanwhile_is_followed(al):
+    main, _, anilist, _, _ = al
+    admin, _ = as_user(main, "admin")
+    member, member_id = as_user(main, "ami")
+    link(member)
+    assert member.post("/api/anilist/follow", json={"all_current": True}, headers=CSRF).json()["queued"] == 2
+    assert admin.post(f"/api/admin/users/{member_id}/trusted", json={"trusted": True}, headers=CSRF).status_code == 200
+    asyncio.run(anilist.sync_pass())
+    assert anilist.link_of(member_id)["pending"] == []
+    assert sorted((s["ref"], s["user_id"], s["monitored"]) for s in monitor.series_rows()) == [
+        ("30002", member_id, 1), ("30013", member_id, 1)]
 
 
 def test_sync_follows_only_new_current_series(al):
@@ -117,12 +131,12 @@ def test_sync_follows_only_new_current_series(al):
     res = admin.put("/api/anilist/settings", json={"sync": True, "lang": "en"}, headers=CSRF).json()
     assert res["sync"] and res["lang"] == "en"
     asyncio.run(anilist.sync_pass())
-    assert not main.follow_rows()  # not due yet, and nothing new
+    assert not monitor.series_rows()  # not due yet, and nothing new
     lists["CURRENT"].append(media(30001, "Monster"))
-    anilist.save(admin_id, last_sync=time.time() - main.FOLLOW_EVERY - 1)
+    anilist.save(admin_id, last_sync=time.time() - 12 * 3600 - 1)
     asyncio.run(main.LOOP_PLAN["anilist"][0]())  # the sync runs in its own loop
-    rows = main.follow_rows()
-    assert [(f["ref"], f["lang"]) for f in rows] == [("30001", "en")]
+    rows = monitor.series_rows()
+    assert [(s["ref"], s["lang"], s["monitored"]) for s in rows] == [("30001", "en", 1)]
     assert anilist.link_of(admin_id)["last_result"]["followed"] == 1
 
 

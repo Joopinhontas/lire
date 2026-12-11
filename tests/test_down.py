@@ -4,8 +4,6 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from test_auth import app_module  # noqa: F401  (fixture)
-
 CARD = {"id": 30002, "title": "Berserk", "english": "Berserk", "romaji": "Kenpuu Denki Berserk", "synonyms": [],
         "description": "", "volumes": 43, "status": "RELEASING"}
 
@@ -105,6 +103,6 @@ def test_kavita_and_unhandled_upstream_errors_carry_a_code(api):
     monkeypatch.setattr(main.svc.kavita, "volumes", down)
     r = client.get("/api/library/3/volumes")
     assert r.status_code == 502 and r.json() == {"detail": "Kavita is not answering (ConnectError).", "error": "kavita_down"}
-    monkeypatch.setattr(main, "follow_rows", lambda *a: refuse(None))
-    r = client.get("/api/follows")
+    monkeypatch.setattr(main.svc.qbit, "torrents", down)
+    r = client.get("/api/downloads")
     assert r.status_code == 502 and r.json()["error"] == "upstream_down"

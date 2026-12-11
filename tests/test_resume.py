@@ -1,14 +1,9 @@
-import sys
-from pathlib import Path
-
-from test_auth import ENV
+from conftest import ENV
 
 
 def resume(monkeypatch):
     for key, value in ENV.items():
         monkeypatch.setenv(key, value)
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
-    sys.modules.pop("services", None)
     import services  # noqa: PLC0415
     return services.resume_point
 

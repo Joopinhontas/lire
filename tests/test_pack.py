@@ -1,12 +1,8 @@
 import io
-import sys
 import zipfile
-from pathlib import Path
 
-from PIL import Image
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 from pack import image_dirs, pack_images, volume_of  # noqa: E402
+from PIL import Image
 
 
 def jpg(path, shade):

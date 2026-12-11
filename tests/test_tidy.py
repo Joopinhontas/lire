@@ -1,14 +1,8 @@
 import asyncio
-import sys
-from pathlib import Path
 
 import pytest
+from conftest import fresh_app
 from fastapi.testclient import TestClient
-
-from test_auth import ENV
-from test_watchdog import drop_app_modules
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 from tidy import plan_folder  # noqa: E402
 
 CSRF = {"X-Lire": "1"}
@@ -75,15 +69,9 @@ def test_planning_after_the_plan_changes_nothing():
 
 @pytest.fixture()
 def lib(tmp_path, monkeypatch):
-    for key, value in ENV.items():
-        monkeypatch.setenv(key, value)
-    monkeypatch.setenv("STATE_DIR", str(tmp_path / "state"))
-    monkeypatch.setenv("LIBRARY_MANGA_DIR", str(tmp_path / "manga"))
-    monkeypatch.setenv("LIBRARY_COMICS_DIR", str(tmp_path / "comics"))
-    drop_app_modules()
-    import main  # noqa: PLC0415
+    main = fresh_app(monkeypatch, tmp_path / "state", LIBRARY_MANGA_DIR=tmp_path / "manga",
+                     LIBRARY_COMICS_DIR=tmp_path / "comics")
     import tidy  # noqa: PLC0415
-    main.bootstrap_admin()
     root = tmp_path / "manga" / "One Piece"
     for rel in (f"{PACK}/One.Piece.T01.cbz", f"{PACK}/One.Piece.T02.cbz", f"{PACK}/info.nfo",
                 "Loose/One Piece Tome 3.cbz", "Old/One Piece T04.cbz", "One Piece T04.cbz"):
@@ -198,6 +186,53 @@ def test_progress_is_saved_then_put_back_on_the_merged_series(lib, monkeypatch):
         assert con.execute("SELECT COUNT(*) FROM tidy_restore").fetchone()[0] == 0
 
 
+def test_progress_on_a_special_follows_its_file_through_the_rename(lib, monkeypatch):
+    main, tidy, root, qb = lib
+    with main.db() as con:
+        con.execute("INSERT INTO users (username, pw_hash, role, created_at, kavita_key) VALUES ('ami','x','member',0,'k-ami')")
+    special = {"id": 30, "minNumber": 100000, "chapters": [
+        {"id": 300, "minNumber": 100000, "pagesRead": 9, "files": [{"filePath": "/manga/One Piece/Old/Guide.Book.cbz"}]},
+        {"id": 301, "minNumber": 100000, "pagesRead": 0, "files": [{"filePath": "/manga/One Piece/Old/Other.cbz"}]}]}
+    kav = {"volumes": [special], "saved": []}
+
+    async def library(name=None):
+        return 5
+
+    async def recent_series(limit=24, library_id=None, api_key=None):
+        return [{"id": 1, "name": "One Piece", "folderPath": "/manga/One Piece", "libraryId": 5}]
+
+    async def volumes(sid, key=None):
+        return kav["volumes"] if key == "k-ami" else []
+
+    async def save_progress(key, sid, lib_id, vid, cid, page):
+        kav["saved"].append((vid, cid, page))
+
+    for name, fn in (("library", library), ("recent_series", recent_series), ("volumes", volumes),
+                     ("save_progress", save_progress)):
+        monkeypatch.setattr(main.svc.kavita, name, fn)
+    sh = main.shelf("manga", "fr")
+    moves = [{"from": "Old/Guide.Book.cbz", "to": "One Piece HS01.cbz"}]
+    assert asyncio.run(tidy.snapshot(sh, "One Piece", moves)) == 1
+    # Kavita rescanned: the specials are new chapters, in another order, under their new file names
+    kav["volumes"] = [{"id": 31, "minNumber": 100000, "chapters": [
+        {"id": 310, "minNumber": 100000, "files": [{"filePath": "/manga/One Piece/Other.cbz"}]},
+        {"id": 311, "minNumber": 100000, "files": [{"filePath": "/manga/One Piece/One Piece HS01.cbz"}]}]}]
+    asyncio.run(tidy.restore_pass())
+    assert kav["saved"] == [(31, 311, 9)]
+    with main.db() as con:
+        assert con.execute("SELECT COUNT(*) FROM tidy_restore").fetchone()[0] == 0
+
+
+def test_setting_a_file_aside_never_deletes_or_overwrites(lib):
+    main, tidy, root, qb = lib
+    loose, held = root / "One Piece T04.cbz", root / PACK / "One.Piece.T01.cbz"
+    assert asyncio.run(tidy.set_aside(loose)) and (root / "One Piece T04.cbz.replaced").read_text() == "One Piece T04.cbz"
+    assert asyncio.run(tidy.set_aside(held))  # a file a torrent holds moves through qBittorrent: it keeps seeding
+    assert qb["renamed"] == [("h1", f"{PACK}/One.Piece.T01.cbz", f"{PACK}/One.Piece.T01.cbz.replaced")]
+    loose.write_text("again")
+    assert not asyncio.run(tidy.set_aside(loose)) and loose.read_text() == "again"  # the name is taken: nothing moves
+
+
 # ---------- Admin API and the import hook ----------
 
 def as_user(main, username):
@@ -219,8 +254,8 @@ def test_dry_run_moves_nothing_and_is_admin_only(lib):
     plan = data["plans"][0]
     assert plan["folder"] == "One Piece" and {m["to"] for m in plan["moves"] if m["torrent"]} == {"One Piece T01.cbz", "One Piece T02.cbz"}
     assert qb["renamed"] == [] and (root / "Loose" / "One Piece Tome 3.cbz").exists()
-    assert admin.post("/api/admin/tidy/auto", json={"auto": True}, headers=CSRF).json() == {"auto": True}
-    assert tidy.auto_on()
+    assert admin.put("/api/admin/settings", json={"values": {"media.rename": True}}, headers=CSRF).status_code == 200
+    assert admin.get("/api/admin/tidy").json()["auto"] is True  # one switch: Settings > Media management
 
 
 def test_import_tidies_before_kavita_scans_when_automatic(lib, monkeypatch):
@@ -241,11 +276,11 @@ def test_import_tidies_before_kavita_scans_when_automatic(lib, monkeypatch):
     monkeypatch.setattr(main.svc.qbit, "add_tags", nothing)
     monkeypatch.setattr(main.svc.kavita, "scan_folder", scan_folder)
     monkeypatch.setattr(main.svc.kavita, "scan_library", nothing)
-    monkeypatch.setattr(main, "scanner_start", nothing)
-    monkeypatch.setattr(main, "ensure_covers", nothing)
-    with main.db() as con:
-        con.execute("INSERT INTO settings (key, value) VALUES ('tidy_auto', '1')")
-    main.scan["tick"] = 1
-    asyncio.run(main.scanner_pass())
+    import importer
+    import settings
+    monkeypatch.setattr(importer, "ensure_covers", nothing)
+    settings.put({"media.rename": True})
+    importer.scan["tick"] = 1
+    asyncio.run(importer.scanner_pass())
     assert calls[-1] == ("scan", "/manga/One Piece", ["One Piece T01.cbz", "One Piece T02.cbz", "One Piece T03.cbz",
                                                       "One Piece T04+2.cbz", "One Piece T04.cbz"])

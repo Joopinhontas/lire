@@ -1,7 +1,5 @@
 import asyncio
 
-from test_watchdog import app_module  # noqa: F401  (fixture)
-
 
 def test_language_pick_and_messages(app_module):  # noqa: F811
     import i18n

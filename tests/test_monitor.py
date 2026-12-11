@@ -6,7 +6,6 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 from test_follow import entry_from, raw
-from test_watchdog import app_module  # noqa: F401  (fixture)
 
 CSRF = {"X-Lire": "1"}
 TODAY = "2026-06-15"
@@ -98,45 +97,6 @@ def test_downloading_comes_from_live_lire_torrents(lire, monkeypatch):
     torrents = [{"hash": "AA", "tags": "lire, lire-30002, lire-lang-fr", "category": "manga", "progress": 0.3},
                 {"hash": "BB", "tags": "lire, lire-30002, lire-lang-fr, lire-stalled", "category": "manga", "progress": 0.1}]
     assert asyncio.run(monitor.downloading_map(torrents)) == {("lire-30002", "fr"): {3, 4}}
-
-
-# ---------- Migration from follows ----------
-
-def test_follows_become_monitored_series_once(lire):
-    main, monitor, *_ = lire
-    with main.db() as con:
-        con.execute("INSERT INTO follows (kind, ref, query, lang, variant, title, baseline, user_id, created_at) "
-                    "VALUES ('manga', '30002', 'berserk', 'fr', 'Perfect', 'Berserk', 3, 1, 5)")
-    assert monitor.adopt_follows() == 1
-    assert monitor.adopt_follows() == 0
-    s = monitor.series_rows()[0]
-    assert s["monitored"] and s["variant"] == "Perfect" and s["user_id"] == 1 and s["query"] == "berserk"
-    vols = monitor.volume_rows(s["id"])
-    assert [(v["number"], v["monitored"]) for v in vols] == [(1, 0), (2, 0), (3, 0)]  # old gaps were never grabbed
-    monitor.follow_changed("manga", "30002", "fr", False)
-    assert not monitor.one_series(s["id"])["monitored"]
-    with main.db() as con:
-        assert con.execute("SELECT COUNT(*) FROM follows").fetchone()[0] == 1  # nothing lost
-
-
-def test_follow_endpoints_drive_monitoring(lire, monkeypatch):
-    main, monitor, *_ = lire
-    entry = entry_from(main, ["Berserk - Tome 01 [CBZ]"])
-    entry.update(queries={"berserk"}, at=time.time())
-    main.cache[30002] = entry
-
-    async def fake_ownership(e, lang="fr"):
-        return {1}, set(), {}, {}
-
-    monkeypatch.setattr(main, "ownership", fake_ownership)
-    admin = as_user(main, "admin")
-    res = admin.post("/api/follows", json={"kind": "manga", "ref": "30002", "query": "berserk", "lang": "fr"},
-                     headers=CSRF)
-    assert res.status_code == 200
-    s = monitor.series_rows()[0]
-    assert s["monitored"] and s["ref"] == "30002"
-    assert admin.delete(f"/api/follows/{res.json()['follow']['id']}", headers=CSRF).status_code == 200
-    assert not monitor.one_series(s["id"])["monitored"]
 
 
 # ---------- Profiles ----------
@@ -269,52 +229,70 @@ def test_upgrade_grab_then_old_file_set_aside_after_import(lire, monkeypatch, tm
     assert again["upgraded"] == [] and len(grabbed) == 1  # one upgrade at a time
     new_hash = next(r for r in entry["releases"] if r.title.endswith("[CBZ]")).info_hash
 
+    import importer
     local = tmp_path / "library"
     (local / "Berserk").mkdir(parents=True)
     old = local / "Berserk" / "Berserk T01.pdf"
     old.write_bytes(b"old")
-    monkeypatch.setattr(main, "LIBRARY_DIR", local)
     monkeypatch.setitem(main.KINDS["manga"], "local", local)
-    listing = {"files": [{"filePath": "/manga/Berserk/Berserk T01.pdf"}]}
-
-    async def kavita_volumes(sid, api_key=None):
-        return [{"minNumber": 1, "maxNumber": 1, "chapters": [listing]}]
-
-    async def refresh(s):
-        return {}
+    calls = []
 
     async def nothing(*a, **k):
         return None
 
-    monkeypatch.setattr(main.svc.kavita, "volumes", kavita_volumes)
-    monkeypatch.setattr(main.svc.kavita, "scan_folder", nothing)
-    monkeypatch.setattr(monitor, "refresh_series", refresh)
-    torrents = [{"hash": new_hash.upper(), "progress": 0.5}]
-    assert asyncio.run(monitor.finish_upgrades(torrents)) == 0  # still downloading
-    torrents[0]["progress"] = 1
-    assert asyncio.run(monitor.finish_upgrades(torrents)) == 0  # done, but Kavita has not imported it yet
-    assert old.exists()
-    listing["files"].append({"filePath": "/manga/Berserk/Berserk T01.cbz"})
-    assert asyncio.run(monitor.finish_upgrades(torrents)) == 0  # listed, but the new file is not on disk: keep the old
-    assert old.exists()
+    async def no_files(h):
+        return []
+
+    async def scan_folder(folder):
+        calls.append(sorted(p.name for p in (local / "Berserk").iterdir()))
+
+    monkeypatch.setattr(main.svc.qbit, "files", no_files)
+    monkeypatch.setattr(main.svc.qbit, "add_tags", nothing)
+    monkeypatch.setattr(main.svc.kavita, "library", nothing)
+    monkeypatch.setattr(main.svc.kavita, "scan_folder", scan_folder)
+    torrent = {"hash": new_hash.upper(), "name": "Berserk - Tome 01 [CBZ]", "progress": 1, "category": "manga",
+               "tags": "lire,lire-30002,lire-lang-fr", "save_path": "/data/manga/Berserk",
+               "content_path": "/data/manga/Berserk/Berserk T01.cbz"}
     (local / "Berserk" / "Berserk T01.cbz").write_bytes(b"new")
-    assert asyncio.run(monitor.finish_upgrades(torrents)) == 1
-    assert not old.exists() and (local / "Berserk" / "Berserk T01.pdf.replaced").read_bytes() == b"old"
+    asyncio.run(importer.import_folder("manga", "fr", "Berserk", [torrent]))
+    assert calls == [["Berserk T01.cbz", "Berserk T01.pdf.replaced"]]  # set aside before Kavita looks, never deleted
+    assert (local / "Berserk" / "Berserk T01.pdf.replaced").read_bytes() == b"old"
     with monitor.db() as con:
         assert con.execute("SELECT status FROM upgrades").fetchone()[0] == "done"
+        events = [r[0] for r in con.execute("SELECT event FROM history ORDER BY id")]
+        told = con.execute("SELECT kind, title, body, link FROM notifications ORDER BY id").fetchall()
+    assert events == ["imported", "upgraded"]
+    assert told[-1] == ("upgraded", "Berserk", "1", f"#/series/{s['id']}")
+    assert monitor.one_series(s["id"])["refreshed_at"] < time.time() - 3600  # refreshed soon, once Kavita indexed it
 
 
-def test_replace_hooks_win_over_the_default(lire, tmp_path):
+def test_upgrade_keeps_the_old_file_when_the_better_one_is_not_there(lire, monkeypatch, tmp_path):
+    main, monitor, *_ = lire
+    import importer
+    local = tmp_path / "library"
+    (local / "Berserk").mkdir(parents=True)
+    old = local / "Berserk" / "Berserk T01.pdf"
+    old.write_bytes(b"old")
+    monkeypatch.setitem(main.KINDS["manga"], "local", local)
+    s = add_series(monitor, kavita_id=7, volumes=[{"n": 1, "file": "/manga/Berserk/Berserk T01.pdf", "fmt": "pdf"}])
+    with monitor.db() as con:
+        con.execute("INSERT INTO upgrades (series_id, number, old_file, old_fmt, info_hash, release, created_at) "
+                    "VALUES (?, 1, '/manga/Berserk/Berserk T01.pdf', 'pdf', 'ab', 'r', 0)", (s["id"],))
+    sh = main.shelf("manga", "fr")
+    assert asyncio.run(importer.finish_upgrades(sh, "Berserk", ["AB"])) == [(monitor.one_series(s["id"]), 1)]
+    assert old.read_bytes() == b"old"
+    with monitor.db() as con:
+        assert con.execute("SELECT status FROM upgrades").fetchone()[0] == "kept"
+
+
+def test_upgrade_whose_download_vanished_frees_the_volume(lire):
     _, monitor, *_ = lire
-    old, new = tmp_path / "a.pdf", tmp_path / "a.cbz"
-    old.write_bytes(b"1")
-    seen = []
-    monitor.REPLACE_HOOKS.append(lambda o, n: seen.append((o, n)) or True)
-    try:
-        assert monitor.replace_file(old, new) and seen == [(old, new)] and old.exists()
-    finally:
-        monitor.REPLACE_HOOKS.clear()
-    assert not monitor.replace_file(old, new) and old.exists()  # default: the new file is missing, nothing moves
+    s = add_series(monitor, volumes=[{"n": 1, "file": "/manga/Berserk/Berserk T01.pdf", "fmt": "pdf"}])
+    with monitor.db() as con:
+        con.execute("INSERT INTO upgrades (series_id, number, info_hash, created_at) VALUES (?, 1, 'gone', 0)", (s["id"],))
+    asyncio.run(monitor.drop_lost_upgrades())  # the fixture's qBittorrent holds no torrent
+    with monitor.db() as con:
+        assert con.execute("SELECT status FROM upgrades").fetchone()[0] == "failed"
 
 
 # ---------- Scheduling ----------
@@ -409,7 +387,8 @@ def test_refresh_reads_files_dates_and_totals(lire, monkeypatch):
         assert sid == 44
         return [{"minNumber": 1, "maxNumber": 1, "chapters": [{"files": [{"filePath": "/manga/Berserk/T01.cbr"},
                                                                           {"filePath": "/manga/Berserk/T01.cbz"}]}]},
-                {"minNumber": 0, "maxNumber": 0, "chapters": [{"files": [{"filePath": "/manga/Berserk/extra.cbz"}]}]}]
+                {"minNumber": 0, "maxNumber": 0, "chapters": [{"files": [{"filePath": "/manga/Berserk/extra.cbz"}]},
+                                                              {"files": [{"filePath": "/manga/Berserk/guide.cbz"}]}]}]
 
     async def dates(title, aliases, lang, variant):
         return {5: "2026-09-01"}
@@ -422,33 +401,74 @@ def test_refresh_reads_files_dates_and_totals(lire, monkeypatch):
     asyncio.run(monitor.refresh_series(s))
     s = monitor.one_series(s["id"])
     vols = {v["number"]: v for v in monitor.volume_rows(s["id"])}
-    assert s["kavita_id"] == 44 and s["status"] == "RELEASING" and s["names"]
+    assert s["kavita_id"] == 44 and s["status"] == "RELEASING" and s["names"] and s["loose"] == 2
     assert set(vols) == {1, 2, 3, 4, 5} and vols[5]["release_date"] == "2026-09-01"
     assert vols[1]["has_file"] and vols[1]["fmt"] == "cbz" and vols[1]["file"].endswith("T01.cbz")
     assert monitor.volume_state(vols[5], True, set(), TODAY) == "unreleased"
 
-    card.update(status="FINISHED", volumes=None)
+    # A finished series: the original count is no proof for the French edition, it stays "total unknown".
+    card.update(status="FINISHED", volumes=None, year=1989)
+    asked = []
 
-    async def mu(title):
+    async def mu(title, year=None):
+        asked.append(year)
         return 8, True
 
     monkeypatch.setattr(rc, "mangaupdates_total", mu)
     asyncio.run(monitor.refresh_series(monitor.one_series(s["id"])))
-    assert max(v["number"] for v in monitor.volume_rows(s["id"])) == 8 and monitor.one_series(s["id"])["total"] == 8
+    assert max(v["number"] for v in monitor.volume_rows(s["id"])) == 5 and monitor.one_series(s["id"])["total"] is None
+    assert asked == [1989]
 
-    with monitor.db() as con:  # a homonym with fewer volumes than owned is not this series
-        con.execute("UPDATE series_monitor SET total = NULL WHERE id = ?", (s["id"],))
+    ja = add_series(monitor, ref="30003", lang="ja", status="FINISHED")  # the Japanese shelf is the original
+    asyncio.run(monitor.refresh_series(ja))
+    assert max(v["number"] for v in monitor.volume_rows(ja["id"])) == 8 and monitor.one_series(ja["id"])["total"] == 8
 
-    async def mu_short(title):
-        return 1, True
 
-    async def volumes_many(sid, api_key=None):
-        return [{"minNumber": 3, "maxNumber": 3, "chapters": [{"files": [{"filePath": "/manga/Berserk/T03.cbz"}]}]}]
+def test_edition_total_only_claims_what_is_proven(lire):
+    _, monitor, *_ = lire
+    total = monitor.edition_total
+    assert total("fr", "FINISHED", 8, 8) == 8  # the translation visibly caught up
+    assert total("fr", "FINISHED", 8, 5) is None and total("fr", "RELEASING", 8, 8) is None
+    assert total("ja", "RELEASING", 8, 2) == 8
+    assert total("ja", "FINISHED", 3, 5) is None  # more volumes than the count: a homonym
+    assert total("fr", "FINISHED", None, 5) is None
 
-    monkeypatch.setattr(rc, "mangaupdates_total", mu_short)
-    monkeypatch.setattr(main.svc.kavita, "volumes", volumes_many)
-    asyncio.run(monitor.refresh_series(monitor.one_series(s["id"])))
-    assert monitor.one_series(s["id"])["total"] is None
+
+def test_books_without_a_number_are_counted_not_numbered(lire):
+    _, monitor, *_ = lire
+    files, loose = monitor.files_by_volume([
+        {"minNumber": 0, "maxNumber": 0, "chapters": [{"files": [{"filePath": "/c/P/one.cbz"}]},
+                                                      {"files": [{"filePath": "/c/P/two.cbz"}]}]},
+        {"minNumber": 100000, "maxNumber": 100000, "chapters": [{"files": [{"filePath": "/c/P/special.cbz"}]}]},
+        {"minNumber": 2, "maxNumber": 3, "chapters": [{"files": [{"filePath": "/c/P/T02-03.cbz"}]}]}])
+    assert files == {2: ["/c/P/T02-03.cbz"], 3: ["/c/P/T02-03.cbz"]} and loose == 3
+    s = add_series(monitor, kind="comics", ref="punisher", title="Punisher", loose=3)
+    assert monitor.series_view(s, [], set(), TODAY)["loose"] == 3
+
+
+def test_learned_volumes_need_more_than_one_badly_named_release(lire):
+    main, monitor, *_ = lire
+
+    def rel(*volumes):
+        r = release(main, "Berserk - Tome 01 [CBZ]")
+        r.volumes = set(volumes)
+        return r
+
+    assert monitor.learned([rel(4)], 3) == {4}  # the very next volume
+    assert monitor.learned([rel(48)], 3) == set()  # one release alone, far away
+    assert monitor.learned([rel(48), rel(48)], 3) == {48}  # two agree
+    assert monitor.learned([rel(*range(1, 13))], 3) == set(range(1, 13))  # a pack reaching back to known ground
+    assert monitor.learned([rel(5), rel(4)], 3) == {4, 5}  # whatever the order
+    assert monitor.learned([rel(20, 21, 22)], 3) == set()
+    assert monitor.learned([rel(4), rel(500)], 3, cap=400) == {4}
+
+
+def test_a_guide_is_not_the_series_it_is_about(lire):
+    _, monitor, *_ = lire
+    titles = ["One-Punch Man", "One Punch-Man", None]
+    assert monitor.is_side_book("One-Punch Man - Le Guide officiel", titles)
+    assert not monitor.is_side_book("One-Punch Man", titles)
+    assert not monitor.is_side_book("Le Guide du mauvais père", ["Le Guide du mauvais père"])
 
 
 def test_library_import_links_and_adds_unmonitored(lire, monkeypatch):
@@ -467,8 +487,12 @@ def test_library_import_links_and_adds_unmonitored(lire, monkeypatch):
     async def anilist_id_for(k):
         return {"Vagabond": 656}.get(k["name"])
 
+    async def series_card(aid):
+        return {"id": aid, "title": "Vagabond", "synonyms": []}
+
     monkeypatch.setattr(main.svc.kavita, "library", library)
     monkeypatch.setattr(main.svc.kavita, "recent_series", recent)
+    monkeypatch.setattr(main.svc, "series_card", series_card)
     monkeypatch.setattr(main, "anilist_id_for", anilist_id_for)
     assert asyncio.run(monitor.import_library()) == 0
     rows = {s["title"]: s for s in monitor.series_rows()}
@@ -492,6 +516,10 @@ def test_import_resolves_a_few_manga_per_pass(lire, monkeypatch):
     async def anilist_id_for(k):
         return 100 + k["id"]
 
+    async def series_card(aid):
+        return {"id": aid, "title": f"S{aid - 100}"}
+
+    monkeypatch.setattr(main.svc, "series_card", series_card)
     monkeypatch.setattr(main.svc.kavita, "library", library)
     monkeypatch.setattr(main.svc.kavita, "recent_series", recent)
     monkeypatch.setattr(main, "anilist_id_for", anilist_id_for)
@@ -524,6 +552,20 @@ def test_series_index_detail_edit_and_bulk(lire, monkeypatch):
     assert admin.post("/api/admin/servarr/bulk", json={"ids": [b["id"]], "profile_id": 99},
                       headers=CSRF).status_code == 400
     assert member.get("/api/servarr/series/999").status_code == 404
+
+
+def test_members_read_but_only_trusted_readers_act(lire, monkeypatch):
+    main, monitor, *_ = lire
+    s = add_series(monitor, volumes=[{"n": 1}])
+    member, sid = as_user(main, "ami"), s["id"]
+    assert member.get("/api/servarr/series").status_code == 200 and member.get(f"/api/servarr/series/{sid}").status_code == 200
+    for path, body in ((f"/api/servarr/series/{sid}", {"monitored": False}), (f"/api/servarr/series/{sid}/refresh", {}),
+                       (f"/api/servarr/series/{sid}/volumes", {"numbers": [1], "monitored": False}),
+                       ("/api/admin/servarr/search-all", {}), ("/api/admin/servarr/bulk", {"ids": [sid], "monitored": False})):
+        assert member.post(path, json=body, headers=CSRF).status_code == 403, path
+        assert as_user(main, "admin").post(path, json=body).status_code == 403, path  # no CSRF header
+        assert TestClient(main.app).post(path, json=body, headers=CSRF).status_code == 401, path
+    assert monitor.one_series(sid)["monitored"]
 
 
 def test_wanted_lists(lire, monkeypatch):
@@ -650,3 +692,23 @@ def test_servarr_strings_have_french_and_english():
     assert set(key.findall(fr)) == set(key.findall(en)) and len(key.findall(en)) > 100
     code = source.split("export const KEYS", 1)[1]
     assert set(re.findall(r'"(srv\.[\w.]+)"', code)) <= set(key.findall(en))  # every literal key exists
+
+
+def test_mangaupdates_homonym_from_another_year_is_ignored(lire, monkeypatch):
+    main, _, _, rc, *_ = lire
+    import httpx
+
+    async def post(url, **kw):
+        return httpx.Response(200, request=httpx.Request("POST", url), json={"results": [
+            {"record": {"series_id": 1, "title": "Monster", "year": "2019"}},
+            {"record": {"series_id": 2, "title": "Monster", "year": "1994"}}]})
+
+    async def get(url, **kw):
+        assert url.endswith("/2")
+        return httpx.Response(200, request=httpx.Request("GET", url), json={"status": "18 Volumes (Complete)",
+                                                                             "completed": True})
+
+    monkeypatch.setattr(main.svc.http, "post", post)
+    monkeypatch.setattr(main.svc.http, "get", get)
+    assert asyncio.run(rc.mangaupdates_total("Monster", 1994)) == (18, True)
+    assert asyncio.run(rc.mangaupdates_total("Monster", 2005)) == (None, None)

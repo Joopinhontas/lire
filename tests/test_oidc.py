@@ -1,10 +1,7 @@
-import sys
-from pathlib import Path
 
 import pytest
+from conftest import fresh_app
 from fastapi.testclient import TestClient
-
-from test_auth import ENV
 
 
 class FakeResponse:
@@ -22,15 +19,8 @@ class FakeResponse:
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
-    for key, value in {**ENV, "OIDC_ISSUER": "https://id.example", "OIDC_CLIENT_ID": "lire",
-                       "OIDC_CLIENT_SECRET": "s", "PUBLIC_URL": "https://lire.example"}.items():
-        monkeypatch.setenv(key, value)
-    monkeypatch.setenv("STATE_DIR", str(tmp_path))
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
-    for name in ("main", "services"):
-        sys.modules.pop(name, None)
-    import main  # noqa: PLC0415
-    main.bootstrap_admin()
+    main = fresh_app(monkeypatch, tmp_path, OIDC_ISSUER="https://id.example", OIDC_CLIENT_ID="lire",
+                     OIDC_CLIENT_SECRET="s", PUBLIC_URL="https://lire.example")
     main._oidc_meta.update(authorization_endpoint="https://id.example/authorize",
                            token_endpoint="https://id.example/token", userinfo_endpoint="https://id.example/userinfo")
 

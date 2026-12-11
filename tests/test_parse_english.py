@@ -2,13 +2,9 @@
 
 SYNTHETIC FIXTURES: every release name below was written by hand to follow common English naming patterns.
 None was copied from an indexer; "[Group]" and "(Group)" stand for any release group."""
-import sys
-from pathlib import Path
 
-import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 import parse  # noqa: E402
+import pytest
 from parse import alias_tokens, analyse  # noqa: E402
 from plan import build_plan  # noqa: E402
 

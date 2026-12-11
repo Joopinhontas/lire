@@ -9,7 +9,6 @@ import pytest
 from fastapi.testclient import TestClient
 from test_features import CSRF, as_user, berserk
 from test_follow import raw
-from test_watchdog import app_module  # noqa: F401  (fixture)
 
 H1 = "a" * 40
 H2 = "b" * 40
@@ -21,7 +20,6 @@ def ops(app_module, monkeypatch):  # noqa: F811
     import activity
     import settings as conf
     import system
-    monkeypatch.setattr(activity, "listeners", [])
     with main.db() as con:
         con.execute("INSERT INTO users (username, pw_hash, role, created_at) VALUES ('ami', 'x', 'member', 0)")
     return main, activity, conf, system
@@ -40,14 +38,16 @@ def test_history_backfill_record_filters_and_pages(ops):
                     "VALUES (30002, 'Berserk', 'Berserk', 'Berserk T01', ?, '1', 100, 1)", (H1,))
         con.execute("INSERT INTO failed (info_hash, release, created_at) VALUES (?, 'Berserk T01', 200)", (H1,))
         con.execute("DROP TABLE history")
-    activity._ready.discard(str(main.STATE_DIR))
+    import db
+    import events
+    db.reset()
     client = admin(main)
     items = client.get("/api/admin/history").json()["items"]
     assert [(i["event"], i["series"]) for i in items] == [("blocklisted", "Berserk"), ("grabbed", "Berserk")]
     assert items[1]["username"] == "admin" and items[1]["ref"] == "30002"
     for n in range(60):
-        activity.record("imported", series=f"Akira {n}", info_hash=H2, kind="manga", volumes="1")
-    activity.record("deleted", series="Monster", user_id=1, freed=10)
+        events.emit("imported", series=f"Akira {n}", info_hash=H2, kind="manga", volumes="1")
+    events.emit("deleted", series="Monster", user_id=1, freed=10)
     page = client.get("/api/admin/history?event=imported&size=25&page=3").json()
     assert page["total"] == 60 and page["pages"] == 3 and len(page["items"]) == 10
     only = client.get("/api/admin/history?series=monst&user=1").json()["items"]
@@ -56,15 +56,15 @@ def test_history_backfill_record_filters_and_pages(ops):
     today = time.strftime("%Y-%m-%d")
     assert client.get(f"/api/admin/history?since={today}&until={today}").json()["total"] == 61
     assert client.get("/api/admin/history?since=yesterday").status_code == 400
+    every = ",".join([*main.conf.EVENTS, "x1", "x2", "x3", "x4", "x5"])  # more names than the filter accepts
+    assert client.get(f"/api/admin/history?event={every}").json()["total"] == 63
     member, _ = as_user(main, "ami")
     assert member.get("/api/admin/history").status_code == 403
 
 
-def test_grab_writes_history_and_listeners_follow_connect(ops, monkeypatch):
+def test_grab_writes_history_and_extra_tags(ops, monkeypatch):
     main, activity, conf, _ = ops
     entry = berserk(main)
-    seen = []
-    activity.listeners.append(seen.append)
 
     async def fake_fetch(url):
         return "magnet", "magnet:?xt=urn:btih:x"
@@ -80,15 +80,16 @@ def test_grab_writes_history_and_listeners_follow_connect(ops, monkeypatch):
     monkeypatch.setattr(main.svc, "fetch_torrent", fake_fetch)
     monkeypatch.setattr(main.svc.qbit, "add", fake_add)
     monkeypatch.setattr(main.svc.qbit, "top_priority", noop)
-    conf.put({"download.extra_tags": "seed-forever", "connect.grabbed": False})
+    conf.put({"download.extra_tags": "seed-forever"})
     r = next(iter(entry["by_key"].values()))
     asyncio.run(main.add_release(entry, r, 1, "fr"))
-    assert added == ["lire,lire-30002,lire-lang-fr,seed-forever"] and not seen
-    conf.put({"connect.grabbed": True})
+    assert added == ["lire,lire-30002,lire-lang-fr,seed-forever"]
     asyncio.run(main.add_release(entry, r, 1, "fr", override=True))
-    assert seen[0]["event"] == "grabbed" and seen[0]["details"]["override"] is True
     rows = admin(main).get("/api/admin/history?event=grabbed").json()["items"]
     assert len(rows) == 2 and rows[0]["volumes"] == "1" and rows[0]["release"] == r.title
+    assert rows[0]["details"]["override"] is True and "override" not in rows[1]["details"]
+    with main.db() as con:  # a grab made by hand rings nobody: whoever asked sees it happen
+        assert not con.execute("SELECT COUNT(*) FROM notifications").fetchone()[0]
 
 
 # ---------- Settings ----------
@@ -129,16 +130,26 @@ def test_settings_store_sources_and_secret_masking(ops):
     assert member.get("/api/ui-settings").json() == {"language": "", "date_format": "short", "first_day": "monday"}
 
 
-def test_naming_pattern_preview_and_safety(ops):
+def test_runtime_options_live_in_settings_with_env_defaults(ops, monkeypatch):
     main, _, conf, _ = ops
-    assert conf.format_name("{series} T{volume:00}", "One Piece", 7) == "One Piece T07"
-    assert conf.format_name("{series}/{volume:000}", "AC/DC", 7) == "AC DC 007"
+    import features
+    monkeypatch.setenv("WANTED_SEARCH_MAX", "7")
+    monkeypatch.delenv("MEMBER_APPROVAL", raising=False)
+    assert conf.get("indexers.search_max") == 7 and conf.get("media.rename") is False
     client = admin(main)
-    res = client.post("/api/admin/settings/naming-preview", json={"pattern": "{series} - Tome {volume:000}"}, headers=CSRF)
-    assert res.json()["examples"] == ["One Piece - Tome 001.cbz", "One Piece - Tome 107.cbz", "Blacksad - Tome 007.cbz"]
-    for pattern in ("{series.__class__}", "no token", "{series} {0}"):
-        assert client.post("/api/admin/settings/naming-preview", json={"pattern": pattern},
-                           headers=CSRF).status_code == 400
+    put = lambda values: client.put("/api/admin/settings", json={"values": values}, headers=CSRF)  # noqa: E731
+    assert put({"indexers.search_max": 500}).status_code == 400  # out of range
+    assert put({"media.naming": "{series}"}).status_code == 400  # no such option: tidy owns the naming
+    fields = {f["key"]: f for f in put({"indexers.search_max": 5, "lists.google_books_key": "g-secret",
+                                        "general.member_approval": False}).json()["fields"]}
+    assert conf.get("indexers.search_max") == 5 and conf.get("lists.google_books_key") == "g-secret"
+    assert "g-secret" not in str(fields["lists.google_books_key"])
+    assert set(k for k in fields if k.startswith("connect.")) == {f"connect.{e}" for e in conf.ADMIN_NEWS}
+    with main.db() as con:
+        member = dict(zip(("id", "role", "trusted"), con.execute("SELECT id, role, trusted FROM users WHERE username = 'ami'").fetchone()))
+    assert not features.needs_approval(member)
+    put({"general.member_approval": None})
+    assert features.needs_approval(member)
 
 
 def test_service_test_buttons(ops, monkeypatch):

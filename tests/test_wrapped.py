@@ -2,7 +2,6 @@ import time
 
 import httpx
 from test_features import as_user, lire  # noqa: F401  (fixture)
-from test_watchdog import app_module  # noqa: F401  (fixture)
 
 
 def chapter(cid, read, when, pages=100):

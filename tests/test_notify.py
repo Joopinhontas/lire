@@ -2,7 +2,6 @@ import asyncio
 import time
 
 from test_features import CSRF, as_user, berserk, lire  # noqa: F401  (fixtures)
-from test_watchdog import app_module  # noqa: F401  (fixture)
 
 
 def inbox(main, username):
@@ -30,13 +29,16 @@ def test_member_request_flow_notifies_admins_then_the_member(lire, monkeypatch):
     keys = list(entry["by_key"])
     rid = member.post("/api/series/30002/grab", json={"keys": keys[:1], "lang": "fr"}, headers=CSRF).json()["request"]["id"]
     member.post("/api/series/30002/grab", json={"keys": keys[1:2], "lang": "fr"}, headers=CSRF)  # merged: no second ping
-    assert inbox(main, "admin") == [("request", "Berserk", "ami", "#/approbations")]
+    assert inbox(main, "admin") == [("request_created", "Berserk", "ami", "#/approbations")]
     assert admin.post(f"/api/admin/requests/{rid}/approve", headers=CSRF).status_code == 200
     kind, title, body, link = inbox(main, "ami")[0]
-    assert (kind, title, body) == ("approved", "Berserk", "1-2") and link.startswith("#/serie/30002?")
+    assert (kind, title, body) == ("request_approved", "Berserk", "1-2") and link.startswith("#/serie/30002?")
     rid = member.post("/api/series/30002/grab", json={"keys": keys[2:3], "lang": "fr"}, headers=CSRF).json()["request"]["id"]
     admin.post(f"/api/admin/requests/{rid}/refuse", json={"reason": "already on paper"}, headers=CSRF)
-    assert inbox(main, "ami")[-1][:3] == ("refused", "Berserk", "already on paper")
+    assert inbox(main, "ami")[-1][:2] == ("request_refused", "Berserk")
+    with main.db() as con:  # the same events are the history, with who decided
+        assert [r[0] for r in con.execute("SELECT event FROM history ORDER BY id")] == ["request_approved",
+                                                                                       "request_refused"]
 
 
 def test_landed_download_tells_the_reader_who_asked(app_module):  # noqa: F811
@@ -49,49 +51,58 @@ def test_landed_download_tells_the_reader_who_asked(app_module):  # noqa: F811
                         "VALUES (30002, 'Berserk', 'Berserk', 'r', ?, ?, 0, ?)", (h, vols, uid))
         con.execute("INSERT INTO grabs (anilist_id, series, folder, release, info_hash, volumes, created_at, user_id) "
                     "VALUES (30002, 'Berserk', 'Berserk', 'r', 'cc', '9', 0, NULL)")  # a watchdog grab: nobody to tell
-    main.notify_landed(["AA", "BB", "CC"])
-    assert inbox(main, "ami") == [("landed", "Berserk", "1-3, 5", "#/serie/30002?q=Berserk")]
+    import importer
+    importer.landed(["AA", "BB", "CC"])
+    assert inbox(main, "ami") == [("imported", "Berserk", "1-3, 5", "#/serie/30002?q=Berserk")]
     assert inbox(main, "admin") == []
 
 
-def test_followed_series_and_set_aside_downloads(app_module, monkeypatch):  # noqa: F811
+def test_stalled_download_rings_the_admins_only_when_nothing_replaced_it(app_module, monkeypatch):  # noqa: F811
     main = app_module
+    outcome = {"replaced": True}
 
-    async def fake_replace(info_hash, torrents=None):
-        return {"replaced": True, "added": ["other"], "reason": None}
+    async def fake_replace(info_hash, torrents=None, user_id=None):
+        return {"replaced": outcome["replaced"], "added": [], "reason": None}
 
     monkeypatch.setattr(main, "replace_source", fake_replace)
-    torrent = {"hash": "a" * 40, "name": "Berserk T01", "tags": "lire, lire-1", "state": "stalledDL", "progress": 0.2,
-               "dlspeed": 0, "category": "manga", "save_path": "/data/manga/Berserk"}
+
+    def stall(h):
+        torrent = {"hash": h, "name": "Berserk T01", "tags": "lire, lire-1", "state": "stalledDL", "progress": 0.2,
+                   "dlspeed": 0, "category": "manga", "save_path": "/data/manga/Berserk"}
+        asyncio.run(main.watchdog([torrent]))
+        main.watch[h]["since"] -= 7 * 3600
+        asyncio.run(main.watchdog([torrent]))
+        return torrent
+
+    stall("a" * 40)
+    assert inbox(main, "admin") == []  # replaced: the history keeps it, nobody is disturbed
+    outcome["replaced"] = False
+    torrent = stall("b" * 40)
+    assert inbox(main, "admin") == [("failed", "Berserk", "", "#/activite")]
+    main.watch["b" * 40]["retry"] = 1  # the next try is due: no second event for the same stall
     asyncio.run(main.watchdog([torrent]))
-    main.watch["a" * 40]["since"] -= 7 * 3600
-    asyncio.run(main.watchdog([torrent]))
-    assert inbox(main, "admin") == [("set_aside", "Berserk T01", "Berserk", "#/telechargements")]
-
-    class R:
-        title, size = "Berserk T42", 1
-
-    release = R()
-
-    async def fake_entry(f, refresh=True):
-        return {"releases": [], "by_key": {"k": release}, "card": {}}
-
-    async def fake_ownership(e, lang="fr"):
-        return set(), set(), {}, {}
-
-    async def fake_grab(*a, **k):
-        return {"added": ["Berserk T42"], "skipped": [], "moved": 0, "errors": [], "folder": "Berserk"}
-
-    monkeypatch.setattr(main, "entry_for_follow", fake_entry)
-    monkeypatch.setattr(main, "ownership", fake_ownership)
-    monkeypatch.setattr(main, "follow_plan", lambda *a: ([(release, {42})], []))
-    monkeypatch.setattr(main, "grab_entry", fake_grab)
     with main.db() as con:
-        con.execute("INSERT INTO follows (kind, ref, lang, title, baseline, user_id, created_at) "
-                    "VALUES ('manga', '30002', 'fr', 'Berserk', 41, 1, 0)")
-    main.cache.clear()
-    asyncio.run(main.check_follow(main.follow_rows()[0]))
-    assert inbox(main, "admin")[-1][:3] == ("follow", "Berserk", "42")
+        assert con.execute("SELECT COUNT(*) FROM history WHERE event = 'failed'").fetchone()[0] == 2
+
+
+def test_events_are_history_and_respect_the_admin_switches(app_module):  # noqa: F811
+    main = app_module
+    import activity
+    import events
+    import settings
+    with main.db() as con:
+        con.execute("INSERT INTO users (username, pw_hash, role, created_at) VALUES ('ami','x','member',0)")
+        uid = con.execute("SELECT id FROM users WHERE username = 'ami'").fetchone()[0]
+    activity.block("c" * 40, "Berserk T02", reason="stalled")
+    activity.block("d" * 40, "Berserk T03", user_id=1)  # by hand: the admin knows
+    assert inbox(main, "admin") == [("blocklisted", "Berserk T02", "", "#/activite/liste-noire")]
+    settings.put({"connect.upgraded": False})
+    rid = events.emit("upgraded", series="Berserk", volumes="4", users=[uid, None], admins=True, link="#/series/1")
+    assert rid and inbox(main, "ami") == [("upgraded", "Berserk", "4", "#/series/1")] and len(inbox(main, "admin")) == 1
+    with main.db() as con:
+        assert [r[0] for r in con.execute("SELECT event FROM history ORDER BY id")] == ["blocklisted", "blocklisted",
+                                                                                       "upgraded"]
+    assert events.emit("renamed", series="x", kind=object()) is None  # never raises into the action it describes
 
 
 # ---------- API ----------

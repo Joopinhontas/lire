@@ -4,8 +4,6 @@ import sys
 
 import httpx
 
-from test_auth import app_module  # noqa: F401  (fixture)
-
 KEY = "kavita-secret-key-0123456789"
 
 

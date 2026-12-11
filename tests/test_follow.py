@@ -1,6 +1,8 @@
 import asyncio
+import time
 
-from test_watchdog import app_module, berserk_entry  # noqa: F401  (fixture)
+from fastapi.testclient import TestClient
+from test_watchdog import berserk_entry
 
 
 def raw(title, seeders=10, size=200_000_000, h=None):
@@ -13,57 +15,6 @@ def entry_from(main, titles, volumes=None):
     return {"card": {"id": 30002, "title": "Berserk", "volumes": volumes, "status": "RELEASING"}, "kind": "manga",
             "releases": releases, "by_key": {main.release_key(r.raw): r for r in releases}, "fr": [],
             "folder": "Berserk", "names": ["Berserk"], "tag": "lire-30002", "anilist_id": 30002}
-
-
-def test_only_volumes_after_baseline(app_module):  # noqa: F811
-    main = app_module
-    entry = berserk_entry(main)
-    auto, review = main.follow_plan(entry, "fr", "", set(), 41)
-    new = set().union(*[v for _, v in auto + review]) if auto or review else set()
-    assert new and min(new) > 41
-
-
-def test_new_volume_only_in_big_pack_needs_review(app_module):  # noqa: F811
-    main = app_module
-    entry = entry_from(main, ["Berserk - Tomes 01 à 44 [CBZ]"])
-    auto, review = main.follow_plan(entry, "fr", "", set(range(1, 44)), 43)
-    assert not auto
-    assert [sorted(v) for _, v in review] == [[44]]
-
-
-def test_single_new_volume_is_grabbed(app_module):  # noqa: F811
-    main = app_module
-    entry = entry_from(main, ["Berserk - Tomes 01 à 44 [CBZ]", "Berserk - Tome 44 [CBZ]"])
-    auto, review = main.follow_plan(entry, "fr", "", set(range(1, 44)), 43)
-    assert [r.title for r, _ in auto] == ["Berserk - Tome 44 [CBZ]"] and not review
-
-
-def test_check_follow_moves_baseline(app_module, monkeypatch):  # noqa: F811
-    main = app_module
-    entry = entry_from(main, ["Berserk - Tome 44 [CBZ]", "Berserk - Tome 45 [CBZ]"])
-    grabbed = []
-
-    async def fake_entry(f, refresh=True):
-        return entry
-
-    async def fake_ownership(e, lang="fr"):
-        return set(range(1, 44)), set(), {}, {}
-
-    async def fake_grab(e, keys, user_id, lang="fr"):
-        titles = [e["by_key"][k].title for k in keys]
-        grabbed.extend(titles)
-        return {"added": titles, "skipped": [], "moved": 0, "errors": [], "folder": "Berserk"}
-
-    monkeypatch.setattr(main, "entry_for_follow", fake_entry)
-    monkeypatch.setattr(main, "ownership", fake_ownership)
-    monkeypatch.setattr(main, "grab_entry", fake_grab)
-    with main.db() as con:
-        con.execute("INSERT INTO follows (kind, ref, lang, title, baseline, user_id, created_at) "
-                    "VALUES ('manga', '30002', 'fr', 'Berserk', 43, 1, 0)")
-    f = main.follow_rows("WHERE ref = '30002'")[0]
-    result = asyncio.run(main.check_follow(f))
-    assert result["grabbed"] == [44, 45] and len(grabbed) == 2
-    assert main.follow_rows("WHERE ref = '30002'")[0]["baseline"] == 45
 
 
 def test_series_view_for_a_series_already_in_kavita(app_module, monkeypatch):  # noqa: F811
@@ -87,3 +38,40 @@ def test_series_view_for_a_series_already_in_kavita(app_module, monkeypatch):  #
     assert view["kavita"][0]["url"] == "/kavita/library/2/series/3"
     assert view["shelf"][0] == {"n": 1, "state": "owned"}
     assert view["follow"] is None
+
+
+def client_for(main, username):
+    with main.db() as con:
+        uid, version = con.execute("SELECT id, session_version FROM users WHERE username = ?", (username,)).fetchone()
+    client = TestClient(main.app, headers={"X-Lire": "1"})
+    client.cookies.set(main.COOKIE_PLAIN, main.make_session(uid, version))
+    return client
+
+
+def test_follow_button_monitors_the_volumes_to_come(app_module, monkeypatch):
+    main = app_module
+    import monitor
+    entry = entry_from(main, ["Berserk - Tome 01 [CBZ]"])
+    entry.update(queries={"berserk"}, at=time.time())
+    main.cache[30002] = entry
+
+    async def fake_ownership(e, lang="fr"):
+        return {1, 2}, {3}, {}, {}
+
+    monkeypatch.setattr(main, "ownership", fake_ownership)
+    with main.db() as con:
+        con.execute("INSERT INTO users (username, pw_hash, role, created_at) VALUES ('ami', 'x', 'member', 0)")
+    body = {"kind": "manga", "ref": "30002", "query": "berserk", "lang": "fr"}
+    assert client_for(main, "ami").post("/api/servarr/follow", json=body).status_code == 403  # it grabs on its own
+    assert not monitor.series_rows()
+    admin = client_for(main, "admin")
+    assert TestClient(main.app).post("/api/servarr/follow", json=body).status_code in (401, 403)
+    res = admin.post("/api/servarr/follow", json=body)
+    assert res.status_code == 200 and res.json()["follow"]["baseline"] == 3
+    s = monitor.series_rows()[0]
+    assert s["monitored"] and s["ref"] == "30002" and s["query"] == "berserk"
+    assert [(v["number"], v["monitored"]) for v in monitor.volume_rows(s["id"])] == [(1, 0), (2, 0), (3, 0)]
+    assert monitor.follow_state("manga", "30002", "fr") == {"id": s["id"], "baseline": 3}
+    assert admin.post(f"/api/servarr/series/{s['id']}", json={"monitored": False}).status_code == 200  # unfollow
+    assert monitor.follow_state("manga", "30002", "fr") is None
+    assert admin.post("/api/servarr/follow", json=body).json()["follow"]["id"] == s["id"]  # again: the same series

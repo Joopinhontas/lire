@@ -1,15 +1,9 @@
 """A short title shared by several works must not pull in the wrong one, and a tome shipped as both CBZ and PDF
 is fetched once."""
 import asyncio
-import sys
-from pathlib import Path
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 from parse import alias_tokens, analyse  # noqa: E402
-
-from test_watchdog import app_module  # noqa: E402,F401  (fixture)
 
 EDEN = {"id": 1, "english": "Eden: It's an Endless World!", "romaji": "EDEN: It's an Endless World!", "synonyms": [],
         "authors": ["Hiroki Endo"], "volumes": 18, "status": "FINISHED"}

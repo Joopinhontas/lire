@@ -1,0 +1,77 @@
+"""The schema and its migration: a database written by 2.3.0 must open, keep everything and gain the new tables."""
+import sqlite3
+
+from conftest import fresh_app
+
+# What 2.3.0 creates (main.db() and features.py of that version), with rows a real install would hold.
+V230 = """
+CREATE TABLE grabs (id INTEGER PRIMARY KEY, anilist_id INTEGER, series TEXT, folder TEXT, release TEXT,
+    info_hash TEXT, volumes TEXT, created_at REAL, user_id INTEGER);
+CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT UNIQUE COLLATE NOCASE NOT NULL, pw_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'member', created_at REAL NOT NULL, session_version INTEGER NOT NULL DEFAULT 1,
+    kavita_key TEXT, oidc_sub TEXT, sso_legacy INTEGER NOT NULL DEFAULT 0, trusted INTEGER NOT NULL DEFAULT 0);
+CREATE UNIQUE INDEX users_oidc_sub ON users (oidc_sub) WHERE oidc_sub IS NOT NULL;
+CREATE TABLE failed (info_hash TEXT PRIMARY KEY, release TEXT, created_at REAL);
+CREATE TABLE translations (key TEXT PRIMARY KEY, text TEXT NOT NULL, created_at REAL);
+CREATE TABLE follows (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, ref TEXT NOT NULL, query TEXT, lang TEXT NOT NULL,
+    variant TEXT, title TEXT, cover TEXT, baseline INTEGER NOT NULL DEFAULT 0, user_id INTEGER, created_at REAL,
+    last_check REAL NOT NULL DEFAULT 0, last_result TEXT, UNIQUE(kind, ref, lang));
+CREATE TABLE requests (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL,
+    query TEXT, lang TEXT NOT NULL, title TEXT, cover TEXT, keys TEXT NOT NULL, volumes TEXT, size INTEGER,
+    status TEXT NOT NULL DEFAULT 'pending', reason TEXT, created_at REAL NOT NULL, decided_at REAL,
+    decided_by INTEGER, result TEXT);
+INSERT INTO users (username, pw_hash, role, created_at, sso_legacy, trusted) VALUES
+    ('admin', 'scrypt$00$00', 'admin', 1, 0, 0), ('ami', 'scrypt$00$00', 'member', 2, 1, 1);
+INSERT INTO grabs (anilist_id, series, folder, release, info_hash, volumes, created_at, user_id) VALUES
+    (30002, 'Berserk', 'Berserk', 'Berserk T01', 'aa', '1', 100, 2), (NULL, 'Blacksad', 'Blacksad', 'Blacksad T01', 'bb', '1', 150, 1);
+INSERT INTO failed (info_hash, release, created_at) VALUES ('aa', 'Berserk T01', 200);
+INSERT INTO follows (kind, ref, query, lang, variant, title, baseline, user_id, created_at) VALUES
+    ('manga', '30002', 'berserk', 'fr', 'Perfect', 'Berserk', 3, 2, 5), ('comics', 'blacksad', '', 'fr', NULL, 'Blacksad', 0, 1, 6);
+INSERT INTO requests (user_id, kind, ref, lang, title, keys, created_at) VALUES (2, 'manga', '30002', 'fr', 'Berserk', '[]', 7);
+"""
+
+
+def dump(con):
+    tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")]
+    return {t: con.execute(f"SELECT * FROM {t} ORDER BY 1, 2").fetchall() for t in tables}
+
+
+def test_a_2_3_0_database_opens_keeps_everything_and_migrates_once(tmp_path, monkeypatch):
+    old = sqlite3.connect(tmp_path / "lire.db")
+    old.executescript(V230)
+    before = dump(old)
+    old.close()
+    main = fresh_app(monkeypatch, tmp_path)
+    import db
+    import monitor
+    with main.db() as con:
+        after = dump(con)
+    for table in before:  # nothing rewritten, nothing lost, no second admin
+        assert after[table] == before[table], table
+    assert [(h[2], h[6], h[10]) for h in after["history"]] == [
+        ("grabbed", "Berserk", 2), ("grabbed", "Blacksad", 1), ("blocklisted", "Berserk", None)]
+    series = {s["title"]: s for s in monitor.series_rows()}
+    berserk, blacksad = series["Berserk"], series["Blacksad"]
+    assert berserk["monitored"] and berserk["variant"] == "Perfect" and berserk["user_id"] == 2 and berserk["query"] == "berserk"
+    assert [(v["number"], v["monitored"]) for v in monitor.volume_rows(berserk["id"])] == [(1, 0), (2, 0), (3, 0)]
+    assert blacksad["kind"] == "comics" and blacksad["monitored"] and not monitor.volume_rows(blacksad["id"])
+    assert len(after["quality_profiles"]) == 1 and not after["notifications"]
+
+    db.reset()  # a second start (or a restore of the same file): nothing changes
+    with main.db() as con:
+        assert dump(con) == after
+        assert db.adopt_follows(con) == 0
+
+
+def test_restoring_an_older_backup_brings_it_up_to_date(tmp_path, monkeypatch):
+    main = fresh_app(monkeypatch, tmp_path / "state")
+    import monitor
+    import system
+    backup = tmp_path / "lire-20260101-000000.db"
+    old = sqlite3.connect(backup)
+    old.executescript(V230)
+    old.close()
+    system.restore(backup)
+    assert [s["title"] for s in monitor.series_rows("ORDER BY title")] == ["Berserk", "Blacksad"]  # tables are back
+    with main.db() as con:
+        assert con.execute("SELECT COUNT(*) FROM history").fetchone()[0] == 3
