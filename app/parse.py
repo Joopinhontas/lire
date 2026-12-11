@@ -56,9 +56,9 @@ VARIANTS = {
     "couleur": "Couleur", "couleurs": "Couleur", "color": "Couleur", "colour": "Couleur", "colored": "Couleur",
     "chromatique": "Couleur", "colossale": "Colossale", "perfect": "Perfect", "hokage": "Hokage",
     "luxe": "Luxe", "deluxe": "Luxe", "kanzenban": "Kanzenban", "ultimate": "Ultimate", "prestige": "Prestige",
-    "ultime": "Ultime", "double": "Double", "collector": "Collector",
+    "ultime": "Ultime", "double": "Double", "collector": "Collector", "omnibus": "Omnibus",
 }
-REMAINDER_FILLER = {"en", "de", "du", "des", "d", "v", "version"}
+REMAINDER_FILLER = {"en", "de", "du", "des", "d", "v", "version", "s"}  # "s": English possessive (Collector's)
 EXTRAS = {
     "artbook", "art", "guide", "anthologie", "anthology", "databook", "fanbook", "roman", "romans", "novel",
     "illustration", "illustrations", "bonus", "characters", "doujinshi", "calendrier", "coloriage",
@@ -84,7 +84,12 @@ SINGLE_RE = re.compile(rf"{MARKER}\s*{NUM}(?!\d)")
 COUNT_RE = re.compile(r"(?:integrale\s+)?(\d{1,3})\s+tomes\b")
 CHAPTER_RE = re.compile(r"\b(?:chapitres?|chapters?|chap|chp|ch|c(?=\d{2}))\s*\.?\s*0*\d{1,4}(?:\s*(?:a|au|-|>|to)\s*0*\d{1,4})?")
 PART_RE = re.compile(r"\bpart\s*\d+(?:\s*-\s*\d+)?")
+IN_ONE_RE = re.compile(r"\b\d\s*-?\s*in\s*-?\s*1\b")  # "3-in-1": an omnibus edition, never a volume number
+# Untagged titles in English naming style ("v01", "c001", "(Digital)", "Fan translation", "3-in-1") are English
+# unless INDEXER_LANGS or CATEGORY_LANGS say otherwise; French releases write "T01" and "[Digital-1920]".
+ENGLISH_STYLE_RE = re.compile(r"\bv\d{2,3}\b|\bc\d{3}\b|\(digital\)|\bfan[\s_.-]*translat|\b\d\s*-?\s*in\s*-?\s*1\b")
 JUNK_RES = [
+    IN_ONE_RE,
     re.compile(r"\d{3,4}\s*x\s*\d{3,4}"), re.compile(r"(?:digital|officiel)\s*-\s*\d+\w?"), re.compile(r"\b\d{3,4}p\b"),
     re.compile(r"\b[xh]\.?26[45]\b"), re.compile(r"\b\d+\s*bits?\b"), re.compile(r"\b\d+\s*kb(?:ps|/s)?\b"),
     re.compile(r"\b\d\.\d\b"), re.compile(r"\(\s*\d+\s*/\s*\d+\s*\)"), re.compile(r"\b(?:19|20)\d\d\b"),
@@ -128,13 +133,14 @@ class Release:
     variant: str = "Standard"
     reject: str | None = None  # machine code, translated by the UI
     langs: set = field(default_factory=set)
+    loose: bool = False  # matched only a short form of the title (colon prefix or the reader's search words)
 
     @property
     def quality(self):
         seed = min(1.0, 0.35 + 0.2 * math.log2(1 + max(self.seeders, 0)))
         fmt = FORMAT_WEIGHT.get(self.fmt, 0.9)
         origin = 1.0 if self.official else (0.72 if self.unofficial else 0.9)
-        return seed * fmt * origin
+        return seed * fmt * origin * (0.85 if self.loose else 1.0)
 
 
 def _span_free(spans, a, b):
@@ -186,7 +192,7 @@ def parse_volumes(title):
 
 def _bare_volumes(title, alias):
     """Volumes written right after the series name without a tome marker, e.g. 'Hunter X Hunter 25 à 36'."""
-    text = re.sub(r"[._]", " ", fold(title))
+    text = IN_ONE_RE.sub(" ", re.sub(r"[._]", " ", fold(title)))
     m = re.search(r"\b" + r"[^a-z0-9]+".join(map(re.escape, alias)) + r"\b", text)
     if not m:
         return set()
@@ -213,46 +219,72 @@ def _keep_volume_parens(match):
 
 
 def _strip_meta(title):
-    body = re.sub(r"\[[^\]]*\]|\{[^}]*\}|\[[^\]]*\}", " ", title)
+    body = re.sub(r"(?<=[\])}])\s*-\s*\w+\s*$", " ", title)  # release group glued after the last tag: "[CBZ]-Group"
+    body = re.sub(r"\[[^\]]*\]|\{[^}]*\}|\[[^\]]*\}", " ", body)
     body = re.sub(r"\(([^)]*)\)", _keep_volume_parens, body)
     return body
 
 
-STOP_TOKENS = {"t", "tome", "tomes", "tomo", "tomos", "band", "vol", "volume", "volumes", "chap", "chapitre", "chapitres",
+STOP_TOKENS = {"t", "tome", "tomes", "tomo", "tomos", "band", "vol", "vols", "volume", "volumes", "chap", "chapitre", "chapitres",
                "chapter", "chapters", "ch", "chp", "part"}
 
 
-def match_series(title, aliases):
-    """Return (matched, variant, reason, alias) for the first alias found at the start of the title."""
+def _subtitle(toks, known):
+    """Words after the volume marker that name something else, e.g. a BD album title after 'T01'."""
+    return [t for t in toks if not (t in NOISE or t in ARTICLES or t in REMAINDER_FILLER or t in STOP_TOKENS
+                                    or t in VARIANTS or t in FORMATS or t in known or t.isdigit()
+                                    or re.fullmatch(r"(?:[tv]\d{1,3}|c\d{2,4}|a|au|to|hs)", t))]
+
+
+def _squash(toks):
+    """'it s' and 'its' are the same word once an apostrophe is dropped or turned into a dot."""
+    out = []
+    for t in toks:
+        if t == "s" and out:
+            out[-1] += "s"
+        else:
+            out.append(t)
+    return out
+
+
+def match_series(title, aliases, loose=frozenset(), authors=frozenset()):
+    """Return (matched, variant, reason, alias) for the first alias found at the start of the title.
+
+    `loose` aliases are short forms ("Eden" for "Eden: It's an Endless World!"): a release matching only one of
+    them must not carry extra title words after its volume marker, or it is another work sharing the short name.
+    `authors` are name tokens a release may add after the title ("Eden It's an Endless World - Hiroki Endo")."""
     body = _strip_meta(title)
+    known = {t for alias in aliases for t in alias} | set(authors)
     segments = re.split(r"\s[/|]\s|\s\|\s", body)
     best_reason = "other_title"
-    for segment in segments:
+    for segment, squash in ((s, q) for s in segments for q in (False, True)):
         colon_parts = segment.split(":")
-        toks_full = tokens(segment)
+        toks_full = _squash(tokens(segment)) if squash else tokens(segment)
         for alias in aliases:
             if not alias:
                 continue
-            n = len(alias)
+            want = _squash(alias) if squash else alias
+            n = len(want)
             for i in range(len(toks_full) - n + 1):
-                if toks_full[i:i + n] != alias:
+                if toks_full[i:i + n] != want:
                     continue
                 prefix = toks_full[:i]
                 author_prefix = len(colon_parts) > 1 and alias[0] in tokens(":".join(colon_parts[1:]))[:3]
                 if prefix and not author_prefix and not all(t in NOISE or t in ARTICLES for t in prefix):
                     best_reason = "other_series"
                     continue
-                variant, leftover = "Standard", []
-                for tok in toks_full[i + n:]:
+                variant, leftover, rest = "Standard", [], []
+                for j, tok in enumerate(toks_full[i + n:]):
                     if re.fullmatch(r"[tv]\d{1,3}|c\d{2,4}", tok) or tok in STOP_TOKENS or tok.isdigit():
+                        rest = toks_full[i + n + j:]
                         break
                     if tok in VARIANTS:
                         variant = VARIANTS[tok]
                     elif tok in EXTRAS:
                         return False, variant, "spin_off", alias
-                    elif tok not in NOISE and tok not in ARTICLES and tok not in REMAINDER_FILLER:
+                    elif tok not in NOISE and tok not in ARTICLES and tok not in REMAINDER_FILLER and tok not in authors:
                         leftover.append(tok)
-                if leftover:
+                if leftover or (tuple(alias) in loose and _subtitle(rest, known)):
                     best_reason = "other_series"
                     continue
                 return True, variant, None, alias
@@ -269,10 +301,14 @@ def release_langs(title, toks, indexer_id, categories):
     by_category = {CATEGORY_LANGS[c] for c in categories if c in CATEGORY_LANGS}
     if by_category:
         return by_category
+    if ENGLISH_STYLE_RE.search(fold(title)):
+        return {"en"}
     return {DEFAULT_LANG}
 
 
-def analyse(raw, aliases, categories=MANGA_CATEGORIES, lang=DEFAULT_LANG):
+def analyse(raw, aliases, categories=MANGA_CATEGORIES, lang=DEFAULT_LANG, loose=frozenset(), authors=frozenset(),
+            complete=None):
+    """`complete`: volume count of a finished series, so a bare "intégrale" release means all of them."""
     r = Release(
         title=raw["title"], seeders=int(raw.get("seeders") or 0), size=int(raw.get("size") or 0),
         info_hash=(raw.get("infoHash") or "").lower() or None, indexer_id=raw.get("indexerId"),
@@ -282,8 +318,8 @@ def analyse(raw, aliases, categories=MANGA_CATEGORIES, lang=DEFAULT_LANG):
     if categories and not (r.categories & categories):
         r.reject = "wrong_category"
         return r
-    ok, variant, reason, alias = match_series(r.title, aliases)
-    r.variant = variant
+    ok, variant, reason, alias = match_series(r.title, aliases, loose, authors)
+    r.variant, r.loose = variant, tuple(alias or ()) in loose
     if not ok:
         r.reject = reason
         return r
@@ -293,6 +329,8 @@ def analyse(raw, aliases, categories=MANGA_CATEGORIES, lang=DEFAULT_LANG):
         for tok, variant_name in VARIANTS.items():
             if tok in toks:
                 r.variant = variant_name
+        if IN_ONE_RE.search(fold(r.title)):
+            r.variant = "Omnibus"
     r.formats = {FORMATS[t] for t in toks if t in FORMATS}
     readable = r.formats & READABLE
     if r.formats and not readable:
@@ -304,12 +342,15 @@ def analyse(raw, aliases, categories=MANGA_CATEGORIES, lang=DEFAULT_LANG):
         r.reject = "wrong_language"
         return r
     folded = fold(r.title)
-    r.official = bool(toks & OFFICIAL) and "non officiel" not in folded
+    fan_translation = "fan" in toks and bool(toks & {"translation", "translated", "tl"})
+    r.official = bool(toks & OFFICIAL) and "non officiel" not in folded and not fan_translation
     r.unofficial = bool(toks & UNOFFICIAL) and not ("scan" in toks and "officiel" in toks)
     if r.official and r.fmt is None:
         r.fmt = "cbz"
     vols, chapters_only, extras = parse_volumes(r.title)
     r.volumes = vols or _bare_volumes(r.title, alias)
+    if not r.volumes and complete and toks & {"integrale", "integral", "complete"}:
+        r.volumes = set(range(1, complete + 1))
     r.has_extras_after_range = extras
     r.chapters_only = chapters_only and not r.volumes
     if r.chapters_only:

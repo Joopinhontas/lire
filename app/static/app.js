@@ -280,6 +280,7 @@ async function route() {
     if (parts[0] === "ranger" && me.role === "admin") return await features.renderTidy(token); // hook
     if (parts[0] === "bilan") return await features.renderWrapped(token, params); // hook: year in review
     if (parts[0] === "collection") return await features.renderCollection(token); // hook: missing volumes
+    if (parts[0] === "anilist") return await features.renderAniList(token); // hook
     if (parts[0] === "serie" && parts[1]) return await renderSeries(token, Number(parts[1]), params);
     if (parts[0] === "bd") return await renderSeries(token, null, params);
     if (parts[0] === "telechargements") return await renderDownloads(token);

@@ -26,6 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 import collection
+import anilist
 import features
 import i18n
 import notify
@@ -34,7 +35,7 @@ import tidy
 import wrapped
 from i18n import tr
 from pack import pack_images
-from parse import COMICS_CATEGORIES, DEFAULT_LANG, LANGS, alias_tokens, analyse, fmt_volumes
+from parse import COMICS_CATEGORIES, DEFAULT_LANG, LANGS, alias_tokens, analyse, fmt_volumes, tokens
 from plan import build_plan, default_variant, variants_summary
 
 log = logging.getLogger("lire")
@@ -435,10 +436,16 @@ def notify_landed(hashes):
 
 
 async def watchdog_pass():
-    await watchdog([t for t in await svc.qbit.torrents() if t.get("category") in CATEGORY_KIND])
+    torrents = [t for t in await svc.qbit.torrents() if t.get("category") in CATEGORY_KIND]
+    await skip_twin_documents(torrents)
+    await watchdog(torrents)
 
 
 async def follow_pass():
+    try:  # AniList sync first: the follows it adds are due at once (last_check 0)
+        await anilist.sync_pass()
+    except Exception as exc:  # never at the expense of the follows themselves
+        log.warning("anilist sync: %r", exc)
     due = follow_rows("WHERE last_check < ? ORDER BY last_check LIMIT 2", (time.time() - FOLLOW_EVERY,))
     for f in due:  # two series per pass keeps indexers happy
         await check_follow(f)
@@ -848,7 +855,10 @@ async def load_series(anilist_id: int, query: str, refresh: bool):
     names = svc.match_aliases(card, fr, query)
     raws, failed = await svc.prowlarr_many(svc.search_terms(card, fr, query))
     aliases = [alias_tokens(a) for a in names]
-    releases = [analyse(r, aliases, lang=None) for r in raws]
+    loose = svc.loose_aliases(card, fr, names)
+    authors = {t for name in card.get("authors") or [] for t in tokens(name) if len(t) > 2}
+    complete = card.get("volumes") if card.get("status") == "FINISHED" else None
+    releases = [analyse(r, aliases, lang=None, loose=loose, authors=authors, complete=complete) for r in raws]
     entry = {"at": time.time(), "card": card, "fr": fr, "names": names, "queries": queries,
              "releases": releases, "by_key": {release_key(r.raw): r for r in releases},
              "folder": svc.folder_name(card, fr), "kind": "manga", "tag": f"lire-{anilist_id}",
@@ -1115,6 +1125,38 @@ def torrent_tags(t) -> set:
 
 def series_tag(tags):
     return next((x for x in sorted(tags) if (x.startswith("lire-") and x[5:].isdigit()) or x.startswith("lire-c-")), None)
+
+
+PICKED_TAG = "lire-picked"
+ARCHIVES, DOCUMENTS = (".cbz", ".cbr", ".cb7"), (".pdf", ".epub")
+
+
+def twin_documents(files) -> list[int]:
+    """Indexes of PDF/EPUB files that duplicate a comic archive of the same tome (same folder and name)."""
+    def split(name):
+        stem, dot, ext = name.lower().rpartition(".")
+        return stem, f"{dot}{ext}"
+    archives = {split(f["name"])[0] for f in files if split(f["name"])[1] in ARCHIVES}
+    return [f.get("index", i) for i, f in enumerate(files)
+            if split(f["name"])[1] in DOCUMENTS and split(f["name"])[0] in archives]
+
+
+async def skip_twin_documents(torrents):
+    """Once per Lire download, as soon as its file list is known: never fetch the PDF copy of a CBZ tome."""
+    for t in torrents:
+        tags = torrent_tags(t)
+        if series_tag(tags) is None or PICKED_TAG in tags or t.get("progress", 0) >= 1:
+            continue
+        try:
+            files = await svc.qbit.files(t["hash"])
+            if not files:
+                continue  # magnet still fetching its metadata: next pass
+            if twins := twin_documents(files):
+                await svc.qbit.skip_files(t["hash"], twins)
+                log.info("skipped %d PDF/EPUB copies in %s", len(twins), t.get("name"))
+            await svc.qbit.add_tags([t["hash"]], PICKED_TAG)
+        except httpx.HTTPError as exc:
+            log.warning("file pick %s: %r", t.get("name"), exc)
 
 
 async def entry_for_tag(tag):
@@ -1894,6 +1936,7 @@ app.include_router(notify.router)
 app.include_router(tidy.router)
 app.include_router(wrapped.router)
 app.include_router(collection.router)
+app.include_router(anilist.router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
