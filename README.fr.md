@@ -2,9 +2,9 @@
 
 # Lire.
 
-**Tape le nom d'un manga. Retrouve toute la série sur ton étagère.**
+**Sonarr et Radarr, pour les mangas et la BD.**
 
-Un « Seerr pour mangas et BD » auto-hébergé : Lire retrouve une série sous tous ses noms, comprend les noms de sorties renvoyés par les indexeurs que tu configures dans Prowlarr, choisit le plus petit ensemble de téléchargements qui couvre tous les tomes, et range le tout directement dans [Kavita](https://www.kavitareader.com/), où tu le lis.
+Lire est un gestionnaire de séries auto-hébergé, pensé pour des tomes plutôt que des épisodes. Ajoute une série une fois : Lire la suit tome par tome, comprend les noms de sorties renvoyés par les indexeurs que tu configures dans Prowlarr, récupère le plus petit ensemble de téléchargements qui couvre ce qui manque, cherche jusqu'à ce que chaque tome soit là, et range le tout directement dans [Kavita](https://www.kavitareader.com/), où tu le lis.
 
 [![CI](https://github.com/Joopinhontas/lire/actions/workflows/ci.yml/badge.svg)](https://github.com/Joopinhontas/lire/actions/workflows/ci.yml)
 [![Licence : PolyForm Noncommercial](https://img.shields.io/badge/licence-PolyForm%20Noncommercial%201.0.0-c43c1e)](LICENSE)
@@ -25,27 +25,61 @@ Un « Seerr pour mangas et BD » auto-hébergé : Lire retrouve une série sous 
 
 Sonarr et Radarr ont rendu les films et les séries ennuyeux, au meilleur sens du terme : on demande une fois, ça arrive. Les livres n'ont jamais eu ça, et pour les mangas c'est pire. Une sortie manga s'appelle par exemple `Berserk (01-41+) (Miura) [Digital]`, les packs chevauchent les tomes à l'unité, les éditions (Perfect, Deluxe, Colossale…) se mélangent à l'édition normale, et aucun *arr n'y comprend rien. On finit par trier des noms de sorties à la main, tome par tome.
 
-Lire fait cette lecture à ta place. Il est pensé pour celles et ceux qui hébergent leur bibliothèque et veulent la série complète, pas une liste de résultats.
+Lire fait cette lecture à ta place, puis fait ce que fait un *arr : il surveille tes séries, sait quels tomes manquent, les cherche à intervalle régulier, remplace un fichier quand un meilleur format apparaît et te dit ce qu'il a fait. Il est pensé pour celles et ceux qui hébergent leur bibliothèque et veulent la série complète, pas une liste de résultats.
 
 ## Ce que ça fait
 
+### Suivre
+
+- **Les séries, tome par tome.** Chaque série de ta bibliothèque est listée avec ses tomes : en bibliothèque, en téléchargement, manquant, pas encore sorti, non suivi. Suis une série entière, certains tomes ou seulement ceux à venir ; modifie plusieurs séries d'un coup.
+- **Manquants.** Les tomes manquants et ceux sous le seuil de leur profil de qualité, dans une seule liste. Lire les cherche à intervalle régulier et lit entre-temps les dernières sorties des indexeurs (synchro RSS), jusqu'à les trouver.
+- **Calendrier.** Les dates de sortie des tomes à venir, par mois ou en agenda.
+- **Profils de qualité.** Formats préférés, seuil et améliorations, sortie numérique ou scan, sources minimales et limites de taille par tome. Les profils de sortie exigent, ignorent ou préfèrent des termes.
+- **Des décomptes honnêtes.** « 12 sur 12 » seulement quand le total est prouvé pour la langue que tu lis ; « 70 sur 78 connus » sinon. Les livres sans numéro (one-shots, guides) sont comptés à part, et un guide n'est jamais pris pour la série dont il parle.
+
+### Trouver et récupérer
+
 - **Trouve la série, quoi que tu tapes.** AniList pour la fiche de référence, Kitsu pour rattraper les fautes de frappe, MangaDex pour les titres et les résumés en français.
-- **Comprend les noms de sorties manga.** Un parseur testé transforme les titres en ensembles de tomes (`T01-T41`, `(01-41+)`, `Tome 12 + 3HS`, listes, décomptes), repère les éditions et écarte chapitres, artbooks, autres langues et formats illisibles, en expliquant pourquoi.
+- **Comprend les noms de sorties.** Un parseur testé transforme les titres en ensembles de tomes (`T01-T41`, `(01-41+)`, `Tome 12 + 3HS`, `v01-v12`, listes, décomptes), repère les éditions et écarte chapitres, artbooks, autres langues et formats illisibles, en expliquant pourquoi.
 - **Planifie le téléchargement complet le moins cher.** Une couverture d'ensemble pondérée choisit le moins de téléchargements possible, les plus sains (éditions numériques officielles et CBZ d'abord), pour couvrir chaque tome qui te manque.
-- **Répond par une étagère.** Tomes déjà là, en route, prévus, introuvables ou sans source se lisent d'un coup d'œil, avant tout texte.
-- **Suit les séries en cours.** Touche « Suivre les sorties » : Lire interroge tes indexeurs à intervalle régulier et récupère chaque tome après le dernier que tu as. Un nouveau tome qui n'existe que dans un gros pack t'est signalé au lieu de retélécharger des gigaoctets déjà présents.
-- **Ne laisse jamais un téléchargement bloqué.** Un chien de garde remplace les téléchargements qui n'avancent plus depuis des heures par la meilleure sortie disponible couvrant les mêmes tomes. Il ne supprime jamais rien : le téléchargement bloqué est mis en pause dans qBittorrent, avec le tag `lire-stalled`.
-- **Range tout pour Kavita.** Un dossier par série, scan Kavita déclenché à l'arrivée des fichiers, couvertures manquantes poussées depuis AniList, et un état « Ajout à la bibliothèque » tant que Kavita n'a pas indexé.
-- **Reprend là où tu t'es arrêté.** La bibliothèque s'ouvre sur une rangée « Reprendre » (l'On Deck de Kavita, par compte) : un geste et le lecteur s'ouvre à ta page.
-- **T'aide à trouver la suivante.** La page de recherche affiche les tendances et les incontournables manga d'AniList, et côté BD une sélection d'incontournables plus les dernières sorties de tes indexeurs.
-- **N'importe quel tome, n'importe quelle page.** La fiche liste tous les tomes (lus, en cours, nouveaux) : choisis-en un, glisse jusqu'à la page voulue, le lecteur s'ouvre pile là.
-- **Une série, pas deux.** Les sorties livrées en images (un dossier par tome) sont emballées en CBZ à côté des autres tomes, et les bibliothèques Kavita de Lire ignorent les images en vrac : une série n'apparaît jamais en double.
-- **Reprend ta lecture.** Les cartes et la fiche affichent « page X du tome N » et ouvrent le lecteur Kavita pile là, pour chaque compte.
-- **Mode Comics & BD.** Même parcours pour les comics et la BD franco-belge.
+- **Recherche interactive.** Toutes les sorties trouvées pour une série, ce que Lire a lu dans leur nom, pourquoi elles sont gardées ou écartées, et un ajout à la main quand tu sais mieux.
+- **Ne laisse jamais un téléchargement bloqué.** Un chien de garde remplace les téléchargements qui n'avancent plus depuis des heures par la meilleure sortie disponible couvrant les mêmes tomes. Il ne supprime jamais rien : le téléchargement bloqué est mis en pause dans qBittorrent, avec le tag `lire-stalled`, et sa sortie part un temps en liste noire.
 - **Choisis la langue de tes tomes.** Chaque série affiche ce qui existe (« Disponible en FR 43 · EN 41 · JP 12 ») ; ton choix est mémorisé. Chaque langue a son dossier et sa propre bibliothèque Kavita, créée automatiquement, pour que les éditions ne se mélangent jamais.
-- **Interface en français et en anglais**, modifiable à tout moment. Les résumés suivent ta langue : français natif depuis MangaDex, anglais depuis AniList, et un LLM local optionnel (Ollama) traduit le reste, avec cache.
-- **Des comptes pour les amis.** L'administrateur crée un compte en un geste ; chacun reçoit un compte Kavita jumeau avec le même mot de passe.
-- **Pensé pour le canapé.** Une PWA installable conçue sur iPad Pro 13" : cibles tactiles de 48 px, clavier, mouvements réduits, contraste WCAG AA sur fond sombre.
+- **Comics et BD aussi.** Même parcours pour les comics et la BD franco-belge.
+
+### Importer et ranger
+
+- **Un seul circuit d'import.** Un téléchargement terminé est emballé (les images en vrac deviennent un CBZ par tome), renommé dans un dossier de série propre quand « Renommer et ranger les tomes à l'import » est activé, indexé par Kavita, et inscrit dans l'historique.
+- **Des améliorations sans perte.** Le fichier qu'une amélioration remplace est mis de côté tant que le meilleur n'est pas en bibliothèque.
+- **Ranger la bibliothèque existante.** Lire propose un plan (ce qui va où) que tu relis avant que quoi que ce soit ne bouge.
+- **Activité.** La file d'attente (pause, reprise, vérification, priorité, retrait), l'historique de chaque ajout, import, amélioration, renommage et échec, et la liste noire.
+
+### Lire
+
+- **Répond par une étagère.** Tomes déjà là, en route, prévus, introuvables ou sans source se lisent d'un coup d'œil, avant tout texte.
+- **Reprend là où tu t'es arrêté.** La bibliothèque s'ouvre sur une rangée « Reprendre » (par compte) : un geste et le lecteur Kavita s'ouvre à ta page. La fiche liste tous les tomes : choisis-en un, glisse jusqu'à la page voulue, le lecteur s'ouvre pile là.
+- **T'aide à trouver la suivante.** Les tendances et les incontournables manga d'AniList, et côté BD une sélection d'incontournables plus les dernières sorties de tes indexeurs.
+- **Listes AniList.** Un lecteur relie un nom d'utilisateur AniList public : ce qu'il lit ou prévoit de lire lui est proposé, ou demandé automatiquement.
+- **Bilan de l'année.** Pages, tomes, séries, genres et mois le plus chargé de l'année d'un lecteur.
+
+### Partager et administrer
+
+- **Des comptes pour les amis, avec demandes.** L'administrateur crée un compte en un geste (chacun reçoit un compte Kavita jumeau). Le téléchargement d'un membre est une demande qu'un admin approuve ou refuse ; les membres de confiance passent directement. Les membres voient une interface courte : Bibliothèque, Chercher, Demandes et une cloche de notifications.
+- **Notifications.** Ce qu'il advient de tes demandes ; pour les admins, ajouts, améliorations, échecs et nouvelles demandes, chacun pouvant être coupé.
+- **Les réglages dans l'appli.** Médias, profils, indexeurs, téléchargement, listes, notifications, général, interface. `lire.env` donne les valeurs par défaut ; un changement s'applique sans redémarrage et les secrets ne repartent jamais vers le navigateur.
+- **Système.** État et contrôles de santé, tâches de fond à lancer à la demande, sauvegardes de la base et restauration, événements, journal, et une clé d'API pour tes scripts.
+- **Interface en français et en anglais**, modifiable à tout moment. Les résumés suivent ta langue : français depuis MangaDex, anglais depuis AniList, et un LLM local optionnel (Ollama) traduit le reste.
+- **Pensé pour le canapé.** Une PWA installable conçue sur iPad : barre latérale sur iPad et ordinateur, barre d'onglets sur téléphone, cibles tactiles de 44 px, clavier, mouvements réduits, contraste WCAG AA sur fond sombre, et aucun état dit par la seule couleur.
+
+## Captures d'écran
+
+Toutes les captures utilisent des données inventées.
+
+| | |
+| --- | --- |
+| <img src="docs/screenshots/fr-monitor.jpg" alt="Séries : affiches avec ce qui est là et ce qui manque" width="440"> | <img src="docs/screenshots/fr-volumes.jpg" alt="Une série tome par tome" width="440"> |
+| <img src="docs/screenshots/fr-wanted.jpg" alt="Manquants : les tomes à trouver" width="440"> | <img src="docs/screenshots/fr-calendar.jpg" alt="Calendrier des tomes à venir" width="440"> |
+| <img src="docs/screenshots/fr-activity.jpg" alt="Activité : file d'attente et historique" width="440"> | <img src="docs/screenshots/fr-settings.jpg" alt="Réglages" width="440"> |
 
 <table>
   <tr>
@@ -76,7 +110,9 @@ flowchart LR
 2. **Chercher** dans Prowlarr avec les meilleurs alias en parallèle et fusionner les résultats.
 3. **Analyser** chaque sortie (`app/parse.py`) : série, édition, format, langue, tomes.
 4. **Planifier** (`app/plan.py`) : couverture gloutonne pondérée des tomes manquants, puis élagage des choix redondants ; les numéros de tomes invraisemblables sont plafonnés d'après le nombre connu.
-5. **Lancer** : les téléchargements partent dans qBittorrent avec un dossier par série et des tags ; la boucle de scan demande à Kavita d'indexer chaque dossier terminé, et le chien de garde remplace ceux qui bloquent.
+5. **Lancer** : les téléchargements partent dans qBittorrent avec un dossier par série et des tags, et le chien de garde remplace ceux qui bloquent.
+6. **Importer** (`app/importer.py`) : emballer, renommer, mettre de côté le fichier remplacé, demander le scan à Kavita, écrire l'historique, notifier.
+7. **Suivre** (`app/monitor.py`) : rafraîchir chaque série (fichiers, métadonnées, dates de sortie), chercher ce qui manque à intervalle régulier, lire entre-temps les dernières sorties des indexeurs.
 
 ## Prérequis
 
@@ -87,6 +123,7 @@ flowchart LR
 | [qBittorrent](https://www.qbittorrent.org/) | Client de téléchargement, interface web activée |
 | [Kavita](https://www.kavitareader.com/) 0.8+ | Bibliothèque et lecteur : une bibliothèque mangas, une comics en option |
 | [Ollama](https://ollama.com/) (optionnel) | Traduit les résumés disponibles dans une seule langue |
+| Clé d'API Google Books (optionnelle) | Dates de sortie du calendrier : sans clé, les requêtes sont souvent refusées |
 
 qBittorrent, Kavita et Lire doivent voir les mêmes dossiers : qBittorrent y écrit, Kavita les lit, Lire les monte pour supprimer proprement une série.
 
@@ -104,13 +141,13 @@ docker compose up -d
 
 L'image prête à l'emploi tourne sur amd64 et arm64 (Raspberry Pi, la plupart des NAS). Fige une version avec `LIRE_VERSION=1.0.0` dans `.env`, ou construis depuis les sources avec `docker compose up -d --build`.
 
-Ouvre `http://localhost:8160`, connecte-toi en `admin` avec `LIRE_PASSWORD`, cherche une série.
+Ouvre `http://localhost:8160` et connecte-toi en `admin` avec `LIRE_PASSWORD`. Au premier démarrage, Lire liste dans **Séries** celles qui sont déjà dans tes bibliothèques Kavita, non suivies : rien n'est cherché ni téléchargé tant que tu ne suis pas une série ou n'en demandes pas une. Venir de la 2.3 ne demande rien : la base est migrée au premier démarrage et tes séries suivies restent suivies.
 
 Pour y accéder d'ailleurs, mets `LIRE_BIND=0.0.0.0:8160` dans `.env` et place Lire derrière ton reverse proxy HTTPS (Lire pose lui-même sa CSP et ses en-têtes de sécurité ; laisse le proxy ajouter HSTS).
 
 ### Configuration
 
-Tout se règle dans `lire.env` ; [`lire.env.example`](lire.env.example) documente chaque variable. Les plus utiles :
+Connexions et secrets vivent dans `lire.env` ; [`lire.env.example`](lire.env.example) documente chaque variable. La plupart ne donnent qu'une valeur par défaut : les **Réglages** de l'appli montrent chaque option, d'où vient sa valeur, et enregistrent un changement sans redémarrage. Les plus utiles :
 
 | Variable | Défaut | Sens |
 | --- | --- | --- |
@@ -121,6 +158,21 @@ Tout se règle dans `lire.env` ; [`lire.env.example`](lire.env.example) document
 | `MANGA_CATEGORIES` / `COMICS_CATEGORIES` | `7030` | Catégories qu'une sortie doit porter pour compter (les ids propres à ton indexeur s'il en a) |
 | `KAVITA_PUBLIC_URL` | `KAVITA_URL` | Adresse ouverte par les lecteurs |
 | `OLLAMA_URL` | vide | Active la traduction des résumés |
+| `MEMBER_APPROVAL` | `true` | Les téléchargements des membres attendent l'accord d'un admin |
+| `WANTED_SEARCH_HOURS` / `WANTED_SEARCH_MAX` | `24` / `3` | Heures entre deux recherches automatiques d'une série, et séries cherchées par passe |
+| `RSS_SYNC_MINUTES` | `30` | Minutes entre deux lectures des dernières sorties des indexeurs |
+| `GOOGLE_BOOKS_API_KEY` | vide | Dates de sortie du calendrier |
+| `FOLLOW_INTERVAL_HOURS` | `12` | Heures entre deux lectures des listes AniList reliées par les lecteurs |
+| `STALL_HOURS` / `BLACKLIST_DAYS` | `6` / `14` | Quand un téléchargement est jugé bloqué, et combien de temps sa sortie reste en liste noire |
+| `LOG_LEVEL` | `INFO` | Niveau du journal affiché dans Système |
+
+### AniList
+
+Rien à configurer : un lecteur ouvre **Ma liste AniList** dans le menu du compte et donne un nom d'utilisateur AniList public. Lire montre ce qu'il lit ou prévoit de lire et qui n'est pas encore en bibliothèque, et peut le demander automatiquement (pour les membres, en passant par les approbations).
+
+### Clé d'API
+
+**Réglages > Général** crée une clé d'API. Envoyée dans l'en-tête `X-Api-Key`, elle ouvre une partie documentée de l'API (séries, manquants, calendrier, file d'attente, historique, état du système) à tes scripts et tableaux de bord ; la liste des points d'accès est affichée à côté de la clé. Seule son empreinte est conservée et elle se révoque à tout moment.
 
 ### Plusieurs langues
 
@@ -159,6 +211,7 @@ Ouvre Lire dans Safari, touche Partager puis **Sur l'écran d'accueil**. L'app t
 - Sessions : cookie `__Host-` signé HMAC, `HttpOnly`, `SameSite=Lax`, révoqué à chaque changement de mot de passe.
 - Mots de passe hachés en scrypt ; connexion limitée par IP et par identifiant, comparaisons à temps constant.
 - En-tête anti-CSRF sur toute écriture, routes réservées à l'admin, limites de débit par compte sur les recherches.
+- Les secrets saisis dans les Réglages sont en écriture seule, et les clés d'API des autres services restent hors des journaux et des URL.
 - CSP stricte, COOP, CORP, `Permissions-Policy`, `no-referrer`.
 - Conteneur : racine en lecture seule, toutes les capabilities retirées, `no-new-privileges`, utilisateur non privilégié, dépendances figées et auditées.
 
@@ -172,11 +225,11 @@ pip install -r requirements.txt pytest
 pytest -q
 ```
 
-Les tests tournent sur des noms de sorties réalistes (`tests/fixtures`). Quand un titre est mal compris, ajoute-le d'abord dans `tests/test_parse.py`, puis corrige le parseur. Le front est en modules ES natifs dans `app/static`, sans build ; les textes de l'interface vivent dans `app/static/i18n.js` et doivent exister dans les deux langues. Les principes de design sont dans [`docs/DESIGN.md`](docs/DESIGN.md).
+Les tests tournent sur des noms de sorties réalistes (`tests/fixtures`). Quand un titre est mal compris, ajoute-le d'abord dans `tests/test_parse.py`, puis corrige le parseur. Le front est en modules ES natifs dans `app/static`, sans build ; les textes de l'interface vivent dans `app/static/i18n.js` et les deux dictionnaires qu'il fusionne, et doivent exister (`node tests/i18n_parity.mjs`, lancé par les tests) dans les deux langues. Les principes de design sont dans [`docs/DESIGN.md`](docs/DESIGN.md).
 
 ## Feuille de route
 
-La suite se suit dans les [issues](https://github.com/Joopinhontas/lire/issues) : davantage de fixtures de sorties anglaises, support de Komga, notifications quand une série arrive, et métadonnées poussées dans Kavita. Idées et questions sont les bienvenues dans les [Discussions](https://github.com/Joopinhontas/lire/discussions).
+La suite se suit dans les [issues](https://github.com/Joopinhontas/lire/issues) : davantage de fixtures de sorties anglaises, support de Komga, autres clients de téléchargement, et métadonnées poussées dans Kavita. Idées et questions sont les bienvenues dans les [Discussions](https://github.com/Joopinhontas/lire/discussions).
 
 Si Lire t'épargne une soirée à trier des tomes à la main, une étoile aide d'autres lecteurs à le trouver.
 

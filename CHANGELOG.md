@@ -2,6 +2,44 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [2.4.0] - 2026-12-12
+
+Lire becomes a Sonarr and Radarr for manga and comics: series are monitored volume by volume, missing volumes are searched until they are found, and everything Lire does is visible and adjustable from the app.
+
+### Added
+- **Series**: every series of the library is listed with its volumes (downloaded, downloading, missing, not out yet, not monitored), as posters or as a table, with filters and bulk editing. Monitoring is set per series and per volume, and new volumes can be monitored automatically.
+- **Wanted**: missing volumes and volumes below the cutoff of their quality profile, with "Search all". Lire searches them on a schedule and reads the indexers' latest releases (RSS sync) in between.
+- **Calendar**: release dates of the volumes to come, by month or as an agenda (Google Books, with an optional `GOOGLE_BOOKS_API_KEY`).
+- **Activity**: the download queue (pause, resume, recheck, priority, remove with or without the files), the history of every grab, import, upgrade, rename and failure, and the blocklist.
+- **Interactive search**: every release found for a series, with what Lire read in its name and why it was kept or rejected, and a manual grab.
+- **Quality profiles**: preferred formats, cutoff and upgrades, digital release or scan, minimum seeders and size limits per volume. Release profiles require, ignore or prefer terms. An upgrade keeps the old file aside until the better one is in the library.
+- **Import and renaming**: finished downloads are packed, renamed into clean series folders (when "Rename and tidy volumes on import" is on), scanned by Kavita and recorded in the history. The tidy plan for the existing library can be reviewed before anything moves.
+- **Settings** in the app: media management, profiles, indexers, download client, lists, notifications, general and interface. Values from `lire.env` remain the defaults; a change applies without a restart, and secrets are never sent back to the browser.
+- **System**: status and health checks, background tasks (run on demand), database backups and restore, events, the log, and an API key (`X-Api-Key`) for the documented endpoints.
+- **Notifications**: a bell with what happened to your requests (imported, approved, refused with the reason) and, for admins, grabs, upgrades, failures and new requests, each of which can be switched off.
+- **AniList lists**: a reader links a public AniList user name; series they are reading or planning are offered, or requested automatically when the sync is on.
+- **Year in review**: pages, volumes, series, genres and the busiest month of a reader's year, from their own reading progress.
+- English release names are understood (`v01`, `c001`, `(Digital)`, `3-in-1`), and untagged English releases are recognised as English.
+- New variables in `lire.env.example`: `WANTED_SEARCH_HOURS`, `WANTED_SEARCH_MAX`, `RSS_SYNC_MINUTES`, `GOOGLE_BOOKS_API_KEY`, `MEMBER_APPROVAL`, `LOG_LEVEL`.
+
+### Changed
+- Navigation: admins get Series, Calendar, Activity, Wanted, Settings and System next to Library and Search (a sidebar on desktop and iPad, a tab bar with "More" on phones). Members keep a short one: Library, Search, Requests and the bell.
+- "Follow new volumes" on a series page now monitors the series: it appears in Series, its missing volumes in Wanted. Follows made with earlier versions are converted on first start.
+- `FOLLOW_INTERVAL_HOURS` now sets how often linked AniList lists are read; followed series are searched by the Wanted schedule instead.
+- A volume count is shown only when it is proven for the language you read: "12 of 12" for a finished series, "70 of 78 known" while the total of the French edition is not known, and books without a number (one-shots, guides, albums named without one) are counted apart.
+- The "Tidy" switch moved to Settings > Media ("Rename and tidy volumes on import").
+- Static files are served as version 19; the installed app updates itself on next launch.
+
+### Fixed
+- A release named `[T01.T08]` is read as volumes 1 to 8, not as volumes 1 and 8; `Tome #05` is read as volume 5 and a trailing `[V2]` as a reupload, not as volume 2.
+- Books that Kavita files as chapters ("Tome #01", "Series - 03 - Title") count as owned volumes instead of leaving a series at "0 of 0".
+- A guide, art book or novel is no longer attached to the series it is about, and the volume count of a homonym from another year is ignored.
+- Volumes are learned from a release name only when several releases agree, so one badly named release no longer invents missing volumes.
+- Reading progress on a special or a book without a number follows the file through a rename.
+- A member who becomes trusted has their waiting AniList requests followed up; an untrusted member's follow never downloads on its own.
+- A refused request tells the member the reason; a stalled download rings admins only when nothing could replace it.
+- A database from 2.3.0 is upgraded in place on first start, and restoring an older backup brings it up to date.
+
 ## [2.3.0] - 2026-12-11
 
 ### Added

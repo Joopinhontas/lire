@@ -1,4 +1,5 @@
 import asyncio
+from pathlib import Path
 
 
 def test_language_pick_and_messages(app_module):  # noqa: F811
@@ -93,3 +94,10 @@ def test_static_files_share_one_cache_version_and_the_shell_lists_them():
                 for m in re.findall(r'^import .* from "\./([\w-]+\.js)\?v=', src, flags=re.M)}
     missing = [m for m in sorted(imported) if f'"/static/{m}?v={version}"' not in sources["sw.js"]]
     assert not missing, missing
+
+
+def test_changelog_opens_on_the_running_version():
+    import re
+    root = Path(__file__).resolve().parent.parent
+    version = re.search(r'^VERSION = "([^"]+)"', (root / "app" / "system.py").read_text(), re.M).group(1)
+    assert re.search(r"^## \[([^\]]+)\]", (root / "CHANGELOG.md").read_text(), re.M).group(1) == version

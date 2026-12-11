@@ -2,9 +2,9 @@
 
 # Lire.
 
-**Type a manga's name. Get the whole series on your shelf.**
+**Sonarr and Radarr, for manga and comics.**
 
-A self-hosted "Seerr for manga and comics": Lire finds a series under all its names, understands the release names returned by the indexers you configure in Prowlarr, picks the smallest set of downloads that covers every volume, and files the result straight into [Kavita](https://www.kavitareader.com/), where you read it.
+Lire is a self-hosted series manager built around volumes instead of episodes. Add a series once: Lire monitors it volume by volume, understands the release names returned by the indexers you configure in Prowlarr, grabs the smallest set of downloads that covers what is missing, keeps searching until every volume is there, and files the result straight into [Kavita](https://www.kavitareader.com/), where you read it.
 
 [![CI](https://github.com/Joopinhontas/lire/actions/workflows/ci.yml/badge.svg)](https://github.com/Joopinhontas/lire/actions/workflows/ci.yml)
 [![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-c43c1e)](LICENSE)
@@ -25,27 +25,61 @@ A self-hosted "Seerr for manga and comics": Lire finds a series under all its na
 
 Sonarr and Radarr made films and TV boring in the best way: ask once, it shows up. Books never got that, and manga is worse. A manga release is named something like `Berserk (01-41+) (Miura) [Digital]`, packs overlap single volumes, editions (Perfect, Deluxe, Colossale…) mix with the regular run, and no *arr understands any of it. So you end up reading release names by hand, volume by volume.
 
-Lire does that reading for you. It is built for people who self-host their library and want the whole series, not a list of search results.
+Lire does that reading for you, then does what an *arr does: it watches your series, knows which volumes are missing, searches for them on a schedule, upgrades files when a better format shows up and tells you what it did. It is built for people who self-host their library and want the whole series, not a list of search results.
 
 ## What it does
 
+### Monitor
+
+- **Series, volume by volume.** Every series of your library is listed with its volumes: downloaded, downloading, missing, not out yet, not monitored. Monitor a whole series, some volumes, or only the ones to come; edit several series at once.
+- **Wanted.** Missing volumes, and volumes below the cutoff of their quality profile, in one list. Lire searches them on a schedule and reads the indexers' latest releases in between (RSS sync), until it finds them.
+- **Calendar.** Release dates of the volumes to come, by month or as an agenda.
+- **Quality profiles.** Preferred formats, a cutoff and upgrades, digital release or scan, minimum seeders and size limits per volume. Release profiles require, ignore or prefer terms.
+- **Honest counts.** "12 of 12" only when the total is proven for the language you read; "70 of 78 known" otherwise. Books without a number (one-shots, guides) are counted apart, and a guide is never mistaken for the series it is about.
+
+### Find and fetch
+
 - **Finds the series, whatever you type.** AniList for the canonical record, Kitsu to recover from typos, MangaDex for French titles and French synopses.
-- **Understands manga release names.** A tested parser turns titles into volume sets (`T01-T41`, `(01-41+)`, `Tome 12 + 3HS`, lists, counts), spots editions, and leaves out chapters, art books, other languages and unreadable formats, telling you why.
+- **Understands release names.** A tested parser turns titles into volume sets (`T01-T41`, `(01-41+)`, `Tome 12 + 3HS`, `v01-v12`, lists, counts), spots editions, and leaves out chapters, art books, other languages and unreadable formats, telling you why.
 - **Plans the cheapest complete download.** A weighted set cover picks the fewest, healthiest releases (official digital editions and CBZ first) that cover every volume you do not own yet.
-- **Shows the answer as a shelf.** Owned, on the way, planned, missing and dead volumes read at a glance, before any text.
-- **Follows ongoing series.** Tap "Follow new volumes" and Lire checks your indexers on a schedule, grabbing every volume after the last one you have. A new volume that only exists inside a big pack is flagged for you instead of pulling gigabytes you already own.
-- **Never leaves a download stuck.** A watchdog replaces downloads that have not moved for hours with the best available release covering the same volumes. It never deletes anything: the stalled download is paused in qBittorrent, tagged `lire-stalled`.
-- **Files everything for Kavita.** One folder per series, Kavita scan triggered when files land, missing covers pushed from AniList, and an "Adding to the library" state until Kavita has indexed it.
-- **Picks up where you left off.** The library opens on a "Continue reading" row (Kavita's On Deck, per account): one tap and the reader opens at your page.
-- **Helps you find the next one.** The search page shows trending and all-time favourite manga from AniList, and for comics a curated list of essentials plus the latest releases on your indexers.
-- **Any volume, any page.** The detail sheet lists every volume (read, in progress, new): pick one, slide to a page, and the reader opens right there.
-- **One series, not two.** Releases shipped as loose images (one folder per volume) are packed into CBZ next to the other volumes, and Lire's Kavita libraries skip loose images, so a series never shows up twice.
-- **Resumes your reading.** Library cards and the detail sheet show "page X of volume N" and open Kavita's reader right there, per account.
-- **Comics and BD mode.** Same flow for comics and Franco-Belgian albums.
+- **Interactive search.** Every release found for a series, what Lire read in its name, why it was kept or rejected, and a manual grab when you know better.
+- **Never leaves a download stuck.** A watchdog replaces downloads that have not moved for hours with the best available release covering the same volumes. It never deletes anything: the stalled download is paused in qBittorrent, tagged `lire-stalled`, and its release is blocklisted for a while.
 - **Pick the language of your volumes.** Each series shows what exists ("Available in FR 43 · EN 41 · JP 12"); your choice is remembered. Every language gets its own folder and its own Kavita library, created automatically, so editions never mix.
-- **French and English interface**, switchable at any time. Synopses come in your language: native French from MangaDex, English from AniList, and an optional local LLM (Ollama) translates the rest, cached.
-- **Accounts for friends.** The admin creates accounts in one tap; each one gets a twin Kavita account with the same password.
-- **Made for the couch.** An installable PWA designed on an iPad Pro 13": 48 px touch targets, keyboard support, reduced motion, WCAG AA contrast on a dark surface.
+- **Comics and BD too.** Same flow for comics and Franco-Belgian albums.
+
+### Import and keep tidy
+
+- **One import pipeline.** A finished download is packed (loose images become one CBZ per volume), renamed into a clean series folder when "Rename and tidy volumes on import" is on, scanned by Kavita, and recorded in the history.
+- **Upgrades without loss.** The file an upgrade replaces is set aside until the better one is in the library.
+- **Tidy the existing library.** Lire proposes a plan (what moves where) that you review before anything is touched.
+- **Activity.** The queue (pause, resume, recheck, priority, remove), the history of every grab, import, upgrade, rename and failure, and the blocklist.
+
+### Read
+
+- **Shows the answer as a shelf.** Owned, on the way, planned, missing and dead volumes read at a glance, before any text.
+- **Picks up where you left off.** The library opens on a "Continue reading" row (per account): one tap and Kavita's reader opens at your page. The detail sheet lists every volume: pick one, slide to a page, and the reader opens right there.
+- **Helps you find the next one.** Trending and all-time favourite manga from AniList, and for comics a curated list of essentials plus the latest releases on your indexers.
+- **AniList lists.** A reader links a public AniList user name: what they are reading or planning is offered, or requested automatically.
+- **Year in review.** Pages, volumes, series, genres and the busiest month of a reader's year.
+
+### Share and run
+
+- **Accounts for friends, with requests.** The admin creates accounts in one tap (each gets a twin Kavita account). A member's download is a request an admin approves or refuses; trusted members skip the queue. Members see a short interface: Library, Search, Requests and a notification bell.
+- **Notifications.** What happened to your requests; for admins, grabs, upgrades, failures and new requests, each of which can be switched off.
+- **Settings in the app.** Media management, profiles, indexers, download client, lists, notifications, general, interface. `lire.env` gives the defaults; changes apply without a restart and secrets never go back to the browser.
+- **System.** Status and health checks, background tasks you can run on demand, database backups and restore, events, the log, and an API key for scripts.
+- **French and English interface**, switchable at any time. Synopses come in your language: French from MangaDex, English from AniList, and an optional local LLM (Ollama) translates the rest.
+- **Made for the couch.** An installable PWA designed on an iPad: a sidebar on iPad and desktop, a tab bar on phones, 44 px touch targets, keyboard support, reduced motion, WCAG AA contrast on a dark surface, and no state told by colour alone.
+
+## Screenshots
+
+Every screenshot uses made-up data.
+
+| | |
+| --- | --- |
+| <img src="docs/screenshots/en-monitor.jpg" alt="Series: posters with what is owned and what is missing" width="440"> | <img src="docs/screenshots/en-volumes.jpg" alt="A series volume by volume" width="440"> |
+| <img src="docs/screenshots/en-wanted.jpg" alt="Wanted: missing volumes" width="440"> | <img src="docs/screenshots/en-calendar.jpg" alt="Calendar of the volumes to come" width="440"> |
+| <img src="docs/screenshots/en-activity.jpg" alt="Activity: queue and history" width="440"> | <img src="docs/screenshots/en-settings.jpg" alt="Settings" width="440"> |
 
 <table>
   <tr>
@@ -76,7 +110,9 @@ flowchart LR
 2. **Search** Prowlarr with the best few aliases in parallel and merge the results.
 3. **Parse** each release (`app/parse.py`): series match, edition, format, language, volumes.
 4. **Plan** (`app/plan.py`): weighted greedy cover of the missing volumes, then prune redundant picks; implausible volume numbers are capped against the known count.
-5. **Grab**: downloads go to qBittorrent with a per-series save path and tags; the scanner loop asks Kavita to scan each finished folder, and the watchdog swaps stalled downloads.
+5. **Grab**: downloads go to qBittorrent with a per-series save path and tags, and the watchdog swaps stalled ones.
+6. **Import** (`app/importer.py`): pack, rename, set the replaced file aside, ask Kavita to scan, write the history, notify.
+7. **Monitor** (`app/monitor.py`): refresh each series (files, metadata, release dates), search what is wanted on a schedule, read the indexers' latest releases in between.
 
 ## Requirements
 
@@ -87,6 +123,7 @@ flowchart LR
 | [qBittorrent](https://www.qbittorrent.org/) | Download client, Web UI enabled |
 | [Kavita](https://www.kavitareader.com/) 0.8+ | Library and reader: one library for manga, optionally one for comics |
 | [Ollama](https://ollama.com/) (optional) | Translates synopses that exist in only one language |
+| Google Books API key (optional) | Release dates for the calendar: requests without a key are often refused |
 
 qBittorrent, Kavita and Lire must see the same folders: qBittorrent writes to them, Kavita reads them, Lire mounts them to delete series cleanly.
 
@@ -104,13 +141,13 @@ docker compose up -d
 
 The prebuilt image runs on amd64 and arm64 (Raspberry Pi, most NAS). Pin a version with `LIRE_VERSION=1.0.0` in `.env`, or build from source with `docker compose up -d --build`.
 
-Open `http://localhost:8160`, sign in as `admin` with `LIRE_PASSWORD`, search for a series.
+Open `http://localhost:8160` and sign in as `admin` with `LIRE_PASSWORD`. On first start Lire lists the series already in your Kavita libraries under **Series**, unmonitored: nothing is searched or downloaded until you monitor a series or ask for one. Upgrading from 2.3 needs nothing: the database is migrated on first start and your followed series become monitored series.
 
 To reach it from elsewhere, set `LIRE_BIND=0.0.0.0:8160` in `.env` and put it behind your HTTPS reverse proxy (Lire sets its own CSP and security headers; let the proxy add HSTS).
 
 ### Configuration
 
-Everything lives in `lire.env`; [`lire.env.example`](lire.env.example) documents each variable. The ones people usually touch:
+Connections and secrets live in `lire.env`; [`lire.env.example`](lire.env.example) documents each variable. Most of them only set a default: **Settings** in the app shows every option, where its value comes from, and saves changes without a restart. The ones people usually touch:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -121,6 +158,21 @@ Everything lives in `lire.env`; [`lire.env.example`](lire.env.example) documents
 | `MANGA_CATEGORIES` / `COMICS_CATEGORIES` | `7030` | Categories a release must carry to count (your indexer's own ids if it has dedicated ones) |
 | `KAVITA_PUBLIC_URL` | `KAVITA_URL` | Address readers open |
 | `OLLAMA_URL` | empty | Enables synopsis translation |
+| `MEMBER_APPROVAL` | `true` | Members' downloads wait for an admin's approval |
+| `WANTED_SEARCH_HOURS` / `WANTED_SEARCH_MAX` | `24` / `3` | Hours between two automatic searches of a series, and series searched per pass |
+| `RSS_SYNC_MINUTES` | `30` | Minutes between two reads of the indexers' latest releases |
+| `GOOGLE_BOOKS_API_KEY` | empty | Release dates for the calendar |
+| `FOLLOW_INTERVAL_HOURS` | `12` | Hours between two reads of the AniList lists linked by readers |
+| `STALL_HOURS` / `BLACKLIST_DAYS` | `6` / `14` | When a download counts as stalled, and how long its release stays blocklisted |
+| `LOG_LEVEL` | `INFO` | Level of the log shown in System |
+
+### AniList
+
+Nothing to configure: a reader opens **My AniList** in the account menu and gives a public AniList user name. Lire shows what they are reading or planning that is not in the library yet, and can request it automatically (for members, through the approval queue).
+
+### API key
+
+**Settings > General** creates an API key. Sent in the `X-Api-Key` header, it opens a documented subset of the API (series, wanted, calendar, queue, history, system status) to your scripts and dashboards; the list of endpoints is shown next to the key. The key is stored hashed and can be revoked at any time.
 
 ### More than one language
 
@@ -159,6 +211,7 @@ Open Lire in Safari, tap Share, then **Add to Home Screen**. It runs full screen
 - Sessions: HMAC signed `__Host-` cookie, `HttpOnly`, `SameSite=Lax`, revoked on password reset.
 - Passwords hashed with scrypt; login throttled per IP and per username, with constant time checks.
 - CSRF header on every write, admin only routes, per user rate limits on searches.
+- Secrets saved from Settings are write-only, and API keys of other services stay out of logs and URLs.
 - Strict CSP, COOP, CORP, `Permissions-Policy`, `no-referrer`.
 - Container: read-only root, every capability dropped, `no-new-privileges`, unprivileged user, pinned and audited dependencies.
 
@@ -172,11 +225,11 @@ pip install -r requirements.txt pytest
 pytest -q
 ```
 
-The test suite runs on realistic release names (`tests/fixtures`). When a title is parsed wrong, add it to `tests/test_parse.py` first, then fix the parser. The frontend is plain ES modules in `app/static`, no build step; interface strings live in `app/static/i18n.js` and must exist in both languages. Design principles are in [`docs/DESIGN.md`](docs/DESIGN.md).
+The test suite runs on realistic release names (`tests/fixtures`). When a title is parsed wrong, add it to `tests/test_parse.py` first, then fix the parser. The frontend is plain ES modules in `app/static`, no build step; interface strings live in `app/static/i18n.js` and the two dictionaries it merges, and must exist in both languages (`node tests/i18n_parity.mjs`, run by the tests). Design principles are in [`docs/DESIGN.md`](docs/DESIGN.md).
 
 ## Roadmap
 
-What comes next is tracked in [issues](https://github.com/Joopinhontas/lire/issues): more English release fixtures, Komga support, notifications when a series lands, and metadata pushed into Kavita. Ideas and questions are welcome in [Discussions](https://github.com/Joopinhontas/lire/discussions).
+What comes next is tracked in [issues](https://github.com/Joopinhontas/lire/issues): more English release fixtures, Komga support, other download clients, and metadata pushed into Kavita. Ideas and questions are welcome in [Discussions](https://github.com/Joopinhontas/lire/discussions).
 
 If Lire saves you an evening of sorting volumes by hand, a star helps other readers find it.
 
