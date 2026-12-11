@@ -81,6 +81,50 @@ def test_admin_and_trusted_member_grab_directly(lire, monkeypatch):
     assert not member.get("/api/requests").json()["approval_required"]
 
 
+def test_member_follow_needs_trust(lire, monkeypatch):
+    main, _ = lire
+    berserk(main)
+
+    async def fake_ownership(e, lang="fr"):
+        return set(), set(), {}, {}
+
+    monkeypatch.setattr(main, "ownership", fake_ownership)
+    admin, _ = as_user(main, "admin")
+    member, member_id = as_user(main, "ami")
+    body = {"kind": "manga", "ref": "30002", "lang": "fr"}
+    assert member.post("/api/follows", json=body, headers=CSRF).status_code == 403
+    assert admin.post(f"/api/admin/users/{member_id}/trusted", json={"trusted": True}, headers=CSRF).status_code == 200
+    assert member.post("/api/follows", json=body, headers=CSRF).status_code == 200
+
+
+def test_untrusted_member_follow_never_grabs(lire, monkeypatch):
+    """A follow made before approval was on (or before trust was removed) only lists what it found."""
+    import asyncio
+    main, _ = lire
+    entry = berserk(main)
+    grabbed = []
+
+    async def fake_entry(f, refresh=True):
+        return entry
+
+    async def fake_ownership(e, lang="fr"):
+        return set(), set(), {}, {}
+
+    async def fake_grab(*a, **k):
+        grabbed.append(a)
+        return {"added": [], "skipped": [], "moved": 0, "errors": [], "folder": "Berserk"}
+
+    monkeypatch.setattr(main, "entry_for_follow", fake_entry)
+    monkeypatch.setattr(main, "ownership", fake_ownership)
+    monkeypatch.setattr(main, "grab_entry", fake_grab)
+    _, member_id = as_user(main, "ami")
+    with main.db() as con:
+        con.execute("INSERT INTO follows (kind, ref, lang, title, baseline, user_id, created_at) "
+                    "VALUES ('manga', '30002', 'fr', 'Berserk', 0, ?, 0)", (member_id,))
+    result = asyncio.run(main.check_follow(main.follow_rows("WHERE ref = '30002'")[0]))
+    assert not grabbed and not result["grabbed"] and result["review"]
+
+
 def test_approval_can_be_switched_off(lire, monkeypatch):
     main, _ = lire
     entry = berserk(main)

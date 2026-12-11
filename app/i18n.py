@@ -46,6 +46,8 @@ MESSAGES = {
     "no_such_user": {"fr": "Compte introuvable.", "en": "Account not found."},
     "keep_admin": {"fr": "Impossible de supprimer le compte administrateur.", "en": "The admin account cannot be deleted."},
     # Member requests and stuck downloads (features.py)
+    "follow_needs_trust": {"fr": "Le suivi automatique est réservé aux comptes de confiance : demande à un administrateur.",
+                           "en": "Automatic follow is for trusted accounts only: ask an admin."},
     "request_not_found": {"fr": "Demande introuvable.", "en": "Request not found."},
     "request_decided": {"fr": "Cette demande a déjà été traitée.", "en": "This request has already been handled."},
     "request_failed": {"fr": "Aucune sortie de la demande n'a pu être lancée : recharge la fiche de la série et réessaie.",

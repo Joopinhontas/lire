@@ -1223,6 +1223,9 @@ async def check_follow(f):
         entry = await entry_for_follow(f)
         owned, downloading, _, _ = await ownership(entry, f["lang"])
         auto, review = follow_plan(entry, f["lang"], f["variant"], owned | downloading, f["baseline"])
+        owner = get_user_by_id(f["user_id"]) if f["user_id"] else None
+        if owner and features.needs_approval(owner):  # a member's follow never grabs past the approval queue
+            auto, review = [], auto + review
         keys = {id(r): k for k, r in entry["by_key"].items()}
         if auto:
             res = await grab_entry(entry, [keys[id(r)] for r, _ in auto], f["user_id"], f["lang"])
@@ -1262,6 +1265,8 @@ async def list_follows():
 
 @app.post("/api/follows")
 async def add_follow(body: Follow, request: Request):
+    if features.needs_approval(request.state.user):  # a follow grabs on its own: not for members waiting on approval
+        raise HTTPException(403, tr("follow_needs_trust"))
     lang = pick_lang(body.lang)
     entry = cache.get(int(body.ref) if body.kind == "manga" and body.ref.isdigit() else f"c:{body.ref}")
     if not entry:

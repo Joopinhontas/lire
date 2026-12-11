@@ -231,6 +231,8 @@ export async function seriesDrawn(token, data) {
     go.dataset.featLabel = c.t("feat.req.ask");
     go.innerHTML = `${c.ICON.down} ${c.esc(c.t("feat.req.ask"))}`;
     document.getElementById("grab-form")?.insertAdjacentHTML("afterbegin", `<p class="hint feat-ask-hint">${c.esc(c.t("feat.req.askHint"))}</p>`);
+    const follow = document.querySelector("[data-follow]");
+    if (follow?.getAttribute("aria-pressed") === "false") follow.hidden = true; // following grabs on its own: trusted only
   }
   const shown = res.requests.filter((r) => r.status === "pending" || Date.now() / 1000 - (r.decided_at || 0) < 14 * 86400).slice(0, 3);
   if (!shown.length) return;
