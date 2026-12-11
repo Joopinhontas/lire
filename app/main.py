@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 import features
 import i18n
 import services as svc
+import tidy
 from i18n import tr
 from pack import pack_images
 from parse import COMICS_CATEGORIES, DEFAULT_LANG, LANGS, alias_tokens, analyse, fmt_volumes
@@ -111,6 +112,10 @@ def db():
     except sqlite3.OperationalError:
         pass
     con.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_oidc_sub ON users (oidc_sub) WHERE oidc_sub IS NOT NULL")
+    con.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)")
+    con.execute("""CREATE TABLE IF NOT EXISTS tidy_restore (
+        id INTEGER PRIMARY KEY, kind TEXT NOT NULL, lang TEXT NOT NULL, folder TEXT NOT NULL, data TEXT NOT NULL,
+        created_at REAL NOT NULL)""")
     return con
 
 
@@ -387,6 +392,11 @@ async def scanner_pass():
             ready.setdefault((CATEGORY_KIND[t["category"]], torrent_lang(t), series_folder(t)), []).append(t["hash"])
     by_hash = {t["hash"]: t for t in torrents}
     for (kind, lang, folder), hashes in ready.items():
+        if tidy.auto_on():  # clean names before Kavita first sees the files
+            try:
+                await tidy.tidy_folder(kind, lang, folder)
+            except Exception as exc:  # tidying is a nicety, never block an import
+                log.warning("tidy %s on import: %r", folder, exc)
         for h in hashes:
             await pack_torrent(by_hash[h])
         await svc.kavita.scan_folder(f"{shelf(kind, lang)['kavita']}/{folder}")
@@ -411,7 +421,7 @@ async def follow_pass():
 
 # name: (one pass, seconds between passes, seconds without a heartbeat before /healthz reports it, first delay)
 LOOP_PLAN = {"scanner": (scanner_pass, 45, 900, 0), "watchdog": (watchdog_pass, 60, 1800, 30),
-             "follow": (follow_pass, 600, 3600, 60)}
+             "follow": (follow_pass, 600, 3600, 60), "tidy": (tidy.tidy_pass, 120, 3600 * 8, 90)}
 LOOPS: dict[str, dict] = {}
 
 
@@ -1849,6 +1859,7 @@ async def healthz():
 
 
 app.include_router(features.router)  # before the SPA catch-all below
+app.include_router(tidy.router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 

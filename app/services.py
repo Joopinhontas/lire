@@ -356,6 +356,16 @@ class Qbit:
         await self.call("POST", "/torrents/setAutoManagement", data={"hashes": joined, "enable": "false"})
         await self.call("POST", "/torrents/setLocation", data={"hashes": joined, "location": location})
 
+    async def files(self, info_hash):
+        return (await self.call("GET", "/torrents/files", params={"hash": info_hash})).json()
+
+    async def rename_file(self, info_hash, old, new):
+        """Move one file of a torrent (paths relative to its save path); it keeps seeding from the new place.
+        qBittorrent accepts '..' and would leave the save path: refused here."""
+        if new.startswith("/") or ".." in new.split("/"):
+            raise ValueError(f"path outside the torrent: {new}")
+        await self.call("POST", "/torrents/renameFile", data={"hash": info_hash, "oldPath": old, "newPath": new})
+
     async def add_tags(self, hashes, tags):
         await self.call("POST", "/torrents/addTags", data={"hashes": "|".join(hashes), "tags": tags})
 
