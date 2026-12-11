@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import os
 import re
 import time
@@ -440,6 +441,7 @@ class Kavita:
                 return r
             await self.token_for(key)  # raises when the key itself is wrong
             self.legacy = True
+            logging.getLogger("lire").info("kavita refuses the x-api-key header: using session tokens instead")
         for attempt in (0, 1):
             token = await self.token_for(key)
             r = await self.client.request(method, path, headers={"Authorization": f"Bearer {token}"}, **kw)
