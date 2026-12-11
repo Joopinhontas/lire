@@ -761,7 +761,7 @@ async def ownership(entry, lang=DEFAULT_LANG):
     sh = shelf(entry["kind"], lang)
     try:
         if await svc.kavita.library(sh["library"]):
-            owned, kseries = await svc.kavita.owned_volumes(entry["names"], sh["library"])
+            owned, kseries = await svc.kavita.owned_volumes(entry["names"], sh["library"], entry["kind"] == "comics")
         else:
             owned, kseries = set(), {}
     except httpx.HTTPError as exc:

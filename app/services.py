@@ -8,7 +8,7 @@ import time
 import httpx
 from pathlib import Path
 
-from parse import alias_tokens, fold, tokens
+from parse import alias_tokens, fold, parse_volumes, tokens
 
 PROWLARR_URL = os.environ["PROWLARR_URL"].rstrip("/")
 PROWLARR_KEY = os.environ["PROWLARR_API_KEY"]
@@ -435,15 +435,39 @@ def volume_number(volume):
     return number if 0 < number < 100000 else None
 
 
-def owned_numbers(volumes):
-    """Volume numbers a Kavita series holds, from Kavita's own parse (a "T01-T03" file counts for 1, 2 and 3).
-    Loose chapters (-100000) and specials (100000) carry no volume number and are left out."""
-    owned = set()
+def volume_files(volumes, albums=False):
+    """({volume number: [file paths]}, number of books without a volume number) from Kavita's volume list.
+    Kavita's own parse comes first (a "T01-T03" file counts for 1, 2 and 3). A book it filed as a chapter still
+    counts when its file name states a volume ("Tome #01") and, on a comics shelf (`albums`) holding no numbered
+    volume at all, under its album number ("Series - 03 - Title"). Everything else (chapters, one-shots, guides)
+    is only counted."""
+    out: dict[int, list] = {}
+    rest = []
     for v in volumes:
         lo, hi = int(v.get("minNumber") or 0), int(v.get("maxNumber") or 0)
-        if 0 < lo <= hi < 400:
-            owned.update(range(lo, hi + 1))
-    return owned
+        chapters = v.get("chapters") or []
+        if not 0 < lo <= hi < 400:
+            rest += [(c, lo) for c in chapters]
+            continue
+        paths = [f["filePath"] for c in chapters for f in c.get("files") or [] if f.get("filePath")]
+        for n in range(lo, hi + 1):
+            out.setdefault(n, []).extend(paths or [""])
+    albums = albums and not out
+    loose = 0
+    for c, lo in rest:
+        paths = [f["filePath"] for f in c.get("files") or [] if f.get("filePath")]
+        named = set().union(*(parse_volumes(Path(p).stem)[0] for p in paths)) if paths else set()
+        number = c.get("minNumber") or 0
+        if not named and albums and lo < 0 and not c.get("isSpecial") and number == int(number) and 0 < number < 400:
+            named = {int(number)}
+        for n in named:
+            out.setdefault(n, []).extend(paths)
+        loose += not named
+    return out, loose
+
+
+def owned_numbers(volumes, albums=False):
+    return set(volume_files(volumes, albums)[0])
 
 
 def resume_point(volumes):
@@ -534,7 +558,7 @@ class Kavita:
         r.raise_for_status()
         return r.json().get("apiKey")
 
-    async def owned_volumes(self, aliases, library_name=KAVITA_LIBRARY):
+    async def owned_volumes(self, aliases, library_name=KAVITA_LIBRARY, albums=False):
         lib = await self.library(library_name)
         wanted = {" ".join(tokens(a)) for a in aliases}
         owned, series = set(), {}
@@ -548,7 +572,7 @@ class Kavita:
                 if s.get("libraryId") == lib and names & wanted:
                     series[s["seriesId"]] = s.get("name")
         for sid in series:
-            owned |= owned_numbers((await self.request("GET", "/Series/volumes", params={"seriesId": sid})).json())
+            owned |= owned_numbers((await self.request("GET", "/Series/volumes", params={"seriesId": sid})).json(), albums)
         return owned, series
 
     async def create_library(self, name, template, folder):

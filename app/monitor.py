@@ -17,6 +17,7 @@ translation, which is often behind: its total stays unknown rather than wrong.""
 import asyncio
 import json
 import logging
+import re
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -24,7 +25,8 @@ from urllib.parse import quote
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from i18n import tr
-from parse import COMICS_CATEGORIES, EXTRAS, MANGA_CATEGORIES, alias_tokens, analyse, fmt_volumes, tokens
+from parse import (COMICS_CATEGORIES, EXTRAS, MANGA_CATEGORIES, alias_tokens, analyse, fmt_volumes, match_series,
+                   tokens)
 from plan import build_plan, plausible_cap
 from pydantic import BaseModel, Field
 
@@ -269,6 +271,35 @@ def is_side_book(name, titles):
     return bool(extra) and not any(extra & set(tokens(t or "")) for t in titles)
 
 
+async def confirmed_entry(name, aid):
+    """The AniList entry found for a library series, or None when it is not that work. A search always answers
+    something: the entry counts only when one of its titles (French ones included) names the library series."""
+    m = core()
+    card = await m.svc.series_card(aid)
+    titles = [card.get("title"), card.get("romaji"), card.get("english"), *(card.get("synonyms") or [])]
+    if is_side_book(name, titles):
+        return None
+
+    def named(names):
+        return match_series(name, [alias_tokens(t) for t in names if t])[0]
+
+    return aid if named(titles) or named((await m.svc.french_titles(card))[0]) else None
+
+
+async def library_entry(k):
+    """AniList id of a library series: the one its downloads were made for or the first search result, when
+    confirmed; else the first confirmed result for its name or its short name ("Akira - Edition Originale")."""
+    m = core()
+    first = await m.anilist_id_for(k)
+    if first and await confirmed_entry(k["name"], first):
+        return first
+    for query in dict.fromkeys((k["name"], re.split(r"\s+[-:(]", k["name"])[0])):
+        for r in (await m.svc.search_series(query))[:3]:
+            if r["id"] != first and await confirmed_entry(k["name"], r["id"]):
+                return r["id"]
+    return None
+
+
 def kavita_cover(s):
     return f"/api/cover/{s['id']}?v={quote(s.get('coverImage') or 'none')}"
 
@@ -303,12 +334,7 @@ async def import_library(resolve_max=IMPORT_RESOLVE_MAX):
             else:
                 resolved += 1
                 try:
-                    aid = await m.anilist_id_for(k)
-                    if aid:
-                        card = await m.svc.series_card(aid)
-                        if is_side_book(k["name"], [card.get("title"), card.get("romaji"), card.get("english"),
-                                                    *(card.get("synonyms") or [])]):
-                            aid = None
+                    aid = await library_entry(k)
                 except httpx.HTTPError:
                     left += 1
                     continue
@@ -326,22 +352,6 @@ async def import_library(resolve_max=IMPORT_RESOLVE_MAX):
 
 
 # ---------- Refresh: files, metadata, release dates ----------
-
-def files_by_volume(kavita_volumes):
-    """({volume number: [file paths]}, number of books without a volume number) from Kavita's volume list.
-    Loose chapters and specials (one-shots, albums named without a number, guides) are only counted."""
-    out: dict[int, list] = {}
-    loose = 0
-    for v in kavita_volumes:
-        lo, hi = int(v.get("minNumber") or 0), int(v.get("maxNumber") or 0)
-        if not 0 < lo <= hi < 400:
-            loose += len(v.get("chapters") or [])
-            continue
-        paths = [f["filePath"] for c in v.get("chapters") or [] for f in c.get("files") or [] if f.get("filePath")]
-        for n in range(lo, hi + 1):
-            out.setdefault(n, []).extend(paths or [""])
-    return out, loose
-
 
 def best_file(paths, prof):
     return min(paths, key=lambda p: profiles.format_rank(profiles.file_format(p), prof)) if paths else None
@@ -385,7 +395,7 @@ async def refresh_series(s):
         _, found = await m.svc.kavita.owned_volumes(names, sh["library"])
         kavita_id = next(iter(found), None)
     if kavita_id:
-        files, loose = files_by_volume(await m.svc.kavita.volumes(kavita_id))
+        files, loose = m.svc.volume_files(await m.svc.kavita.volumes(kavita_id), s["kind"] == "comics")
     if s["kind"] == "manga" and status == "FINISHED" and not total:
         total, _ = await rc.mangaupdates_total((card or {}).get("romaji") or title, (card or {}).get("year"))
     dates = await rc.google_books(title, [alias_tokens(n) for n in names], s["lang"], s["variant"] or "Standard")
@@ -395,8 +405,9 @@ async def refresh_series(s):
     total = edition_total(s["lang"], status, total, max(known, default=0))
     if total and s["lang"] == "ja":
         known |= set(range(1, total + 1))
-    top = max(known, default=0)
-    add_volumes(s["id"], set(range(1, top + 1)) - have, s["monitor_new"])
+    if searchable(s):  # a series Lire cannot name lists what is there, not the gaps before it
+        known = set(range(1, max(known, default=0) + 1))
+    add_volumes(s["id"], known - have, s["monitor_new"])
     with db() as con:
         if files is not None:
             con.execute("UPDATE series_volumes SET has_file = 0, file = NULL, fmt = NULL WHERE series_id = ?", (s["id"],))

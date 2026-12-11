@@ -423,6 +423,10 @@ def test_refresh_reads_files_dates_and_totals(lire, monkeypatch):
     asyncio.run(monitor.refresh_series(ja))
     assert max(v["number"] for v in monitor.volume_rows(ja["id"])) == 8 and monitor.one_series(ja["id"])["total"] == 8
 
+    lone = add_series(monitor, ref="k44", title="Berserk.Tome.05.FR-Team", kavita_id=44)  # no entry found for it
+    asyncio.run(monitor.refresh_series(lone))
+    assert [v["number"] for v in monitor.volume_rows(lone["id"])] == [1, 5]  # its file, a dated one: no invented gaps
+
 
 def test_edition_total_only_claims_what_is_proven(lire):
     _, monitor, *_ = lire
@@ -434,9 +438,27 @@ def test_edition_total_only_claims_what_is_proven(lire):
     assert total("fr", "FINISHED", None, 5) is None
 
 
+def test_books_the_reader_filed_as_chapters_still_count_as_volumes(lire):
+    main, *_ = lire
+
+    def chapters(*names, special=False):
+        return [{"minNumber": i, "isSpecial": special, "files": [{"filePath": f"/m/S/{n}"}]} for i, n in enumerate(names, 1)]
+
+    named = [{"minNumber": -100000, "maxNumber": -100000, "chapters": chapters("Note [Team] - Tome #01 - [V3].cbz",
+                                                                                 "Note [Team] - Tome #02 - [V3].cbz")}]
+    assert main.svc.volume_files(named) == ({1: ["/m/S/Note [Team] - Tome #01 - [V3].cbz"],
+                                             2: ["/m/S/Note [Team] - Tome #02 - [V3].cbz"]}, 0)
+    albums = [{"minNumber": -100000, "maxNumber": -100000, "chapters": chapters("P - 01 - Un monde.cbr", "P - 02 - Vif.cbr")},
+              {"minNumber": 100000, "maxNumber": 100000, "chapters": chapters("P - Le guide.cbz", special=True)}]
+    assert main.svc.owned_numbers(albums, albums=True) == {1, 2} and main.svc.volume_files(albums, True)[1] == 1
+    assert main.svc.volume_files(albums) == ({}, 3)  # manga shelf: a chapter number is a chapter
+    mixed = albums + [{"minNumber": 1, "maxNumber": 1, "chapters": chapters("P T01.cbz")}]
+    assert main.svc.owned_numbers(mixed, albums=True) == {1}  # issues next to real volumes stay issues
+
+
 def test_books_without_a_number_are_counted_not_numbered(lire):
-    _, monitor, *_ = lire
-    files, loose = monitor.files_by_volume([
+    main, monitor, *_ = lire
+    files, loose = main.svc.volume_files([
         {"minNumber": 0, "maxNumber": 0, "chapters": [{"files": [{"filePath": "/c/P/one.cbz"}]},
                                                       {"files": [{"filePath": "/c/P/two.cbz"}]}]},
         {"minNumber": 100000, "maxNumber": 100000, "chapters": [{"files": [{"filePath": "/c/P/special.cbz"}]}]},
@@ -481,15 +503,29 @@ def test_library_import_links_and_adds_unmonitored(lire, monkeypatch):
     async def recent(limit=24, library_id=None, api_key=None):
         return {1: [{"id": 10, "name": "Berserk", "folderPath": "/manga/Berserk"},
                     {"id": 11, "name": "Vagabond", "folderPath": "/manga/Vagabond"},
-                    {"id": 12, "name": "Mystery", "folderPath": "/manga/Mystery"}],
+                    {"id": 12, "name": "Mystery", "folderPath": "/manga/Mystery"},
+                    {"id": 13, "name": "One.Punch.Man.Tome.35.FR-Team", "folderPath": "/manga/One-Punch Man/T35"},
+                    {"id": 14, "name": "Les Carnets", "folderPath": "/manga/Les Carnets"},
+                    {"id": 15, "name": "Akira - Edition Originale", "folderPath": "/manga/Akira"}],
                 2: [{"id": 20, "name": "Blacksad", "folderPath": "/comics/Blacksad"}]}[library_id]
 
-    async def anilist_id_for(k):
-        return {"Vagabond": 656}.get(k["name"])
+    async def anilist_id_for(k):  # a search always answers something, right or not
+        return {"Vagabond": 656, "One.Punch.Man.Tome.35.FR-Team": 900, "Les Carnets": 700,
+                "Akira - Edition Originale": 900}.get(k["name"])
 
     async def series_card(aid):
-        return {"id": aid, "title": "Vagabond", "synonyms": []}
+        titles = {656: "Vagabond", 900: "Outo One Operation", 700: "Notebooks", 664: "Akira", 665: "Akira Club"}
+        return {"id": aid, "title": titles[aid], "synonyms": []}
 
+    async def search_series(query):
+        return [{"id": 665}, {"id": 664}] if query == "Akira" else []
+
+    monkeypatch.setattr(main.svc, "search_series", search_series)
+
+    async def french_titles(card):
+        return (["Les Carnets"] if card["id"] == 700 else []), None
+
+    monkeypatch.setattr(main.svc, "french_titles", french_titles)
     monkeypatch.setattr(main.svc.kavita, "library", library)
     monkeypatch.setattr(main.svc.kavita, "recent_series", recent)
     monkeypatch.setattr(main.svc, "series_card", series_card)
@@ -499,9 +535,12 @@ def test_library_import_links_and_adds_unmonitored(lire, monkeypatch):
     assert rows["Berserk"]["id"] == followed["id"] and rows["Berserk"]["kavita_id"] == 10 and rows["Berserk"]["monitored"]
     assert rows["Vagabond"]["ref"] == "656" and not rows["Vagabond"]["monitored"]
     assert rows["Mystery"]["ref"] == "k12" and not monitor.searchable(rows["Mystery"])
+    assert rows["One.Punch.Man.Tome.35.FR-Team"]["ref"] == "k13"  # the entry found is another work: not linked
+    assert rows["Les Carnets"]["ref"] == "700"  # known under its French title
+    assert rows["Akira - Edition Originale"]["ref"] == "664"  # found again under its short name
     assert rows["Blacksad"]["kind"] == "comics" and rows["Blacksad"]["ref"] == "blacksad"
     assert rows["Blacksad"]["cover"].startswith("/api/cover/20")
-    assert asyncio.run(monitor.import_library()) == 0 and len(monitor.series_rows()) == 4  # idempotent
+    assert asyncio.run(monitor.import_library()) == 0 and len(monitor.series_rows()) == 7  # idempotent
 
 
 def test_import_resolves_a_few_manga_per_pass(lire, monkeypatch):
