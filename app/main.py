@@ -330,60 +330,105 @@ async def prepare_libraries():
             log.warning("library %s: %s", sh["library"], exc)
 
 
-async def scanner_loop():
-    rescan_library = False
-    tick = 0
-    await prepare_libraries()
-    try:  # images finished before this version are packed once, at start
+scan = {"tick": 0, "rescan": False}
+
+
+async def scanner_start():
+    """Once, at start: library settings, then images finished before this version are packed."""
+    try:
+        await prepare_libraries()
+    except Exception as exc:
+        log.warning("prepare libraries: %r", exc)
+    try:
         for t in await svc.qbit.torrents():
             tags = {x.strip() for x in (t.get("tags") or "").split(",")}
             if t.get("category") in CATEGORY_KIND and "lire" in tags and t.get("progress", 0) >= 1:
-                rescan_library |= bool(await pack_torrent(t))
+                scan["rescan"] |= bool(await pack_torrent(t))
     except Exception as exc:
-        log.warning("startup pack: %s", exc)
-    while True:
-        if tick % 10 == 0:
-            try:
-                await ensure_covers()
-            except Exception as exc:  # covers are cosmetic, never break the scanner
-                log.warning("covers: %s", exc)
-        tick += 1
+        log.warning("startup pack: %r", exc)
+
+
+async def scanner_pass():
+    if scan["tick"] == 0:
+        await scanner_start()
+    if scan["tick"] % 10 == 0:
         try:
-            torrents = [t for t in await svc.qbit.torrents() if t.get("category") in CATEGORY_KIND]
-            ready: dict[tuple[str, str, str], list[str]] = {}
-            for t in torrents:
-                tags = {x.strip() for x in (t.get("tags") or "").split(",") if x.strip()}
-                if "lire" not in tags or "lire-scanned" in tags:
-                    continue
-                if t.get("state") == "moving":
-                    rescan_library = True
-                elif t.get("progress", 0) >= 1:
-                    ready.setdefault((CATEGORY_KIND[t["category"]], torrent_lang(t), series_folder(t)), []).append(t["hash"])
-            await watchdog(torrents)
-            by_hash = {t["hash"]: t for t in torrents}
-            for (kind, lang, folder), hashes in ready.items():
-                for h in hashes:
-                    await pack_torrent(by_hash[h])
-                await svc.kavita.scan_folder(f"{shelf(kind, lang)['kavita']}/{folder}")
-                await svc.qbit.add_tags(hashes, "lire-scanned")
-                rescan_library = True
-                log.info("kavita scan requested for %s/%s", kind, folder)
-            if rescan_library and not any(t.get("state") == "moving" for t in torrents):
-                for sh in shelves():
-                    await svc.kavita.scan_library(sh["library"])
-                rescan_library = False
-        except Exception as exc:  # the loop must survive any upstream outage
-            log.warning("scanner: %s", exc)
-        await asyncio.sleep(45)
+            await ensure_covers()
+        except Exception as exc:  # covers are cosmetic, never break the scanner
+            log.warning("covers: %r", exc)
+    scan["tick"] += 1
+    torrents = [t for t in await svc.qbit.torrents() if t.get("category") in CATEGORY_KIND]
+    ready: dict[tuple[str, str, str], list[str]] = {}
+    for t in torrents:
+        tags = {x.strip() for x in (t.get("tags") or "").split(",") if x.strip()}
+        if "lire" not in tags or "lire-scanned" in tags:
+            continue
+        if t.get("state") == "moving":
+            scan["rescan"] = True
+        elif t.get("progress", 0) >= 1:
+            ready.setdefault((CATEGORY_KIND[t["category"]], torrent_lang(t), series_folder(t)), []).append(t["hash"])
+    by_hash = {t["hash"]: t for t in torrents}
+    for (kind, lang, folder), hashes in ready.items():
+        for h in hashes:
+            await pack_torrent(by_hash[h])
+        await svc.kavita.scan_folder(f"{shelf(kind, lang)['kavita']}/{folder}")
+        await svc.qbit.add_tags(hashes, "lire-scanned")
+        scan["rescan"] = True
+        log.info("kavita scan requested for %s/%s", kind, folder)
+    if scan["rescan"] and not any(t.get("state") == "moving" for t in torrents):
+        for sh in shelves():
+            await svc.kavita.scan_library(sh["library"])
+        scan["rescan"] = False
+
+
+async def watchdog_pass():
+    await watchdog([t for t in await svc.qbit.torrents() if t.get("category") in CATEGORY_KIND])
+
+
+async def follow_pass():
+    due = follow_rows("WHERE last_check < ? ORDER BY last_check LIMIT 2", (time.time() - FOLLOW_EVERY,))
+    for f in due:  # two series per pass keeps indexers happy
+        await check_follow(f)
+
+
+# name: (one pass, seconds between passes, seconds without a heartbeat before /healthz reports it, first delay)
+LOOP_PLAN = {"scanner": (scanner_pass, 45, 900, 0), "watchdog": (watchdog_pass, 60, 1800, 30),
+             "follow": (follow_pass, 600, 3600, 60)}
+LOOPS: dict[str, dict] = {}
+
+
+async def run_forever(name, step, every, delay=0):
+    """Run `step` every `every` seconds for ever. A failed pass is logged and backed off, never fatal."""
+    state = LOOPS.setdefault(name, {})
+    failures = 0
+    await asyncio.sleep(delay)
+    while True:
+        try:
+            await step()
+            failures = 0
+        except Exception as exc:  # an upstream outage or a bug in one pass must not end the loop
+            failures += 1
+            log.warning("%s loop: pass failed (%d in a row): %r", name, failures, exc, exc_info=failures == 1)
+        state["beat"] = time.time()
+        await asyncio.sleep(min(every * 2 ** min(failures, 5), max(every, 300)))
+
+
+def loop_problems() -> dict:
+    """Loops whose task ended ('dead') or that have not finished a pass for too long ('stalled')."""
+    now = time.time()
+    return {name: "dead" if s["task"].done() else "stalled" for name, s in LOOPS.items()
+            if s["task"].done() or now - s["beat"] > s["stale"]}
 
 
 @asynccontextmanager
 async def lifespan(_app):
     bootstrap_admin()
-    tasks = [asyncio.create_task(scanner_loop()), asyncio.create_task(follow_loop())]
+    for name, (step, every, stale, delay) in LOOP_PLAN.items():
+        LOOPS[name] = {"beat": time.time(), "stale": stale + delay}
+        LOOPS[name]["task"] = asyncio.create_task(run_forever(name, step, every, delay))
     yield
-    for task in tasks:
-        task.cancel()
+    for state in LOOPS.values():
+        state["task"].cancel()
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -1057,18 +1102,6 @@ async def check_follow(f):
     return result
 
 
-async def follow_loop():
-    await asyncio.sleep(60)
-    while True:
-        try:
-            due = follow_rows("WHERE last_check < ? ORDER BY last_check LIMIT 2", (time.time() - FOLLOW_EVERY,))
-            for f in due:  # two series per pass keeps indexers happy
-                await check_follow(f)
-        except Exception as exc:
-            log.warning("follow loop: %s", exc)
-        await asyncio.sleep(600)
-
-
 class Follow(BaseModel):
     kind: str = Field(pattern="^(manga|comics)$")
     ref: str = Field(min_length=1, max_length=80)
@@ -1664,6 +1697,9 @@ async def cover(series_id: int, v: str = ""):
 
 @app.get("/healthz")
 async def healthz():
+    problems = loop_problems()
+    if problems:
+        return JSONResponse({"ok": False, "loops": problems}, status_code=503)
     return {"ok": True}
 
 
