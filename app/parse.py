@@ -128,13 +128,14 @@ class Release:
     variant: str = "Standard"
     reject: str | None = None  # machine code, translated by the UI
     langs: set = field(default_factory=set)
+    loose: bool = False  # matched only a short form of the title (colon prefix or the reader's search words)
 
     @property
     def quality(self):
         seed = min(1.0, 0.35 + 0.2 * math.log2(1 + max(self.seeders, 0)))
         fmt = FORMAT_WEIGHT.get(self.fmt, 0.9)
         origin = 1.0 if self.official else (0.72 if self.unofficial else 0.9)
-        return seed * fmt * origin
+        return seed * fmt * origin * (0.85 if self.loose else 1.0)
 
 
 def _span_free(spans, a, b):
@@ -222,9 +223,20 @@ STOP_TOKENS = {"t", "tome", "tomes", "tomo", "tomos", "band", "vol", "volume", "
                "chapter", "chapters", "ch", "chp", "part"}
 
 
-def match_series(title, aliases):
-    """Return (matched, variant, reason, alias) for the first alias found at the start of the title."""
+def _subtitle(toks, known):
+    """Words after the volume marker that name something else, e.g. a BD album title after 'T01'."""
+    return [t for t in toks if not (t in NOISE or t in ARTICLES or t in REMAINDER_FILLER or t in STOP_TOKENS
+                                    or t in VARIANTS or t in FORMATS or t in known or t.isdigit()
+                                    or re.fullmatch(r"(?:[tv]\d{1,3}|c\d{2,4}|a|au|to|hs)", t))]
+
+
+def match_series(title, aliases, loose=frozenset()):
+    """Return (matched, variant, reason, alias) for the first alias found at the start of the title.
+
+    `loose` aliases are short forms ("Eden" for "Eden: It's an Endless World!"): a release matching only one of
+    them must not carry extra title words after its volume marker, or it is another work sharing the short name."""
     body = _strip_meta(title)
+    known = {t for alias in aliases for t in alias}
     segments = re.split(r"\s[/|]\s|\s\|\s", body)
     best_reason = "other_title"
     for segment in segments:
@@ -242,9 +254,10 @@ def match_series(title, aliases):
                 if prefix and not author_prefix and not all(t in NOISE or t in ARTICLES for t in prefix):
                     best_reason = "other_series"
                     continue
-                variant, leftover = "Standard", []
-                for tok in toks_full[i + n:]:
+                variant, leftover, rest = "Standard", [], []
+                for j, tok in enumerate(toks_full[i + n:]):
                     if re.fullmatch(r"[tv]\d{1,3}|c\d{2,4}", tok) or tok in STOP_TOKENS or tok.isdigit():
+                        rest = toks_full[i + n + j:]
                         break
                     if tok in VARIANTS:
                         variant = VARIANTS[tok]
@@ -252,7 +265,7 @@ def match_series(title, aliases):
                         return False, variant, "spin_off", alias
                     elif tok not in NOISE and tok not in ARTICLES and tok not in REMAINDER_FILLER:
                         leftover.append(tok)
-                if leftover:
+                if leftover or (tuple(alias) in loose and _subtitle(rest, known)):
                     best_reason = "other_series"
                     continue
                 return True, variant, None, alias
@@ -272,7 +285,7 @@ def release_langs(title, toks, indexer_id, categories):
     return {DEFAULT_LANG}
 
 
-def analyse(raw, aliases, categories=MANGA_CATEGORIES, lang=DEFAULT_LANG):
+def analyse(raw, aliases, categories=MANGA_CATEGORIES, lang=DEFAULT_LANG, loose=frozenset()):
     r = Release(
         title=raw["title"], seeders=int(raw.get("seeders") or 0), size=int(raw.get("size") or 0),
         info_hash=(raw.get("infoHash") or "").lower() or None, indexer_id=raw.get("indexerId"),
@@ -282,8 +295,8 @@ def analyse(raw, aliases, categories=MANGA_CATEGORIES, lang=DEFAULT_LANG):
     if categories and not (r.categories & categories):
         r.reject = "wrong_category"
         return r
-    ok, variant, reason, alias = match_series(r.title, aliases)
-    r.variant = variant
+    ok, variant, reason, alias = match_series(r.title, aliases, loose)
+    r.variant, r.loose = variant, tuple(alias or ()) in loose
     if not ok:
         r.reject = reason
         return r

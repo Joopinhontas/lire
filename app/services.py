@@ -8,7 +8,7 @@ import time
 import httpx
 from pathlib import Path
 
-from parse import fold, tokens
+from parse import alias_tokens, fold, tokens
 
 PROWLARR_URL = os.environ["PROWLARR_URL"].rstrip("/")
 PROWLARR_KEY = os.environ["PROWLARR_API_KEY"]
@@ -247,6 +247,13 @@ def search_terms(card, fr, query):
     return terms[:5]
 
 
+def loose_aliases(card, fr, names):
+    """Names that are only short forms of the title: colon prefixes and the reader's own search words."""
+    full = {tuple(alias_tokens(n)) for n in filter(None, [*fr, card.get("english"), card.get("romaji"),
+                                                           *card.get("synonyms", [])])}
+    return {tuple(alias_tokens(n)) for n in names} - full
+
+
 def match_aliases(card, fr, query):
     out = []
     for n in filter(None, [query, *fr, card.get("english"), card.get("romaji"), *card.get("synonyms", [])]):
@@ -358,6 +365,14 @@ class Qbit:
 
     async def add_tags(self, hashes, tags):
         await self.call("POST", "/torrents/addTags", data={"hashes": "|".join(hashes), "tags": tags})
+
+    async def files(self, info_hash):
+        """Files of one torrent with their index; empty while a magnet has no metadata yet."""
+        return (await self.call("GET", "/torrents/files", params={"hash": info_hash})).json()
+
+    async def skip_files(self, info_hash, indexes):
+        await self.call("POST", "/torrents/filePrio",
+                        data={"hash": info_hash, "id": "|".join(map(str, indexes)), "priority": "0"})
 
     async def top_priority(self, hashes):
         await self.call("POST", "/torrents/topPrio", data={"hashes": "|".join(hashes)})
