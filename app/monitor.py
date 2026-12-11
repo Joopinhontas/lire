@@ -4,19 +4,19 @@ Every series Lire knows becomes a row of `series_monitor` (monitored or not, edi
 language shelf) with one `series_volumes` row per volume (monitored flag, release date, owned file and format).
 A volume's state is derived, never stored: downloaded, downloading, unreleased (dated in the future), unmonitored
 or missing. Three supervised loops keep it current:
-  - refresh: adopts followed series, imports the Kavita libraries, refreshes files, metadata and release dates, and
-    finishes upgrades (the old file is set aside only once the new one is imported);
+  - refresh: imports the Kavita libraries, refreshes files, metadata and release dates;
   - search: Wanted > Missing (and Cutoff Unmet when the profile allows upgrades), a few series per run, every day
     until grabbed;
   - rss: the latest indexer releases matched against everything wanted, between full searches.
-Grabs go through main.grab_entry and features.hold, so member approval applies as everywhere else.
+Grabs go through main.grab_entry and features.hold, so member approval applies as everywhere else. A finished
+upgrade is completed by the import pipeline (importer.py), which sets the replaced file aside.
 
-Hooks for the rest of the app: NOTIFY_HOOKS (events), REPLACE_HOOKS (replacing an upgraded file), wanted_gaps()
-(the gap logic, for a collection view)."""
+A volume only exists here on evidence in the series' own language: a file owned, a release seen on the indexers,
+a dated edition. The count of the original edition (AniList, MangaUpdates) never creates volumes for a
+translation, which is often behind: its total stays unknown rather than wrong."""
 import asyncio
 import json
 import logging
-import os
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -24,36 +24,34 @@ from urllib.parse import quote
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from i18n import tr
-from parse import COMICS_CATEGORIES, MANGA_CATEGORIES, alias_tokens, analyse, fmt_volumes
+from parse import COMICS_CATEGORIES, EXTRAS, MANGA_CATEGORIES, alias_tokens, analyse, fmt_volumes, tokens
 from plan import build_plan, plausible_cap
 from pydantic import BaseModel, Field
 
+import events
 import profiles
 import releases_calendar as rc
+import settings as conf
 
 router = APIRouter()
 ROUTERS = [router, profiles.router, rc.router]
 log = logging.getLogger("lire")
 
-SEARCH_EVERY = float(os.environ.get("WANTED_SEARCH_HOURS", "24")) * 3600
-SEARCH_MAX = int(os.environ.get("WANTED_SEARCH_MAX", "3"))
-SEARCH_GAP = float(os.environ.get("WANTED_SEARCH_GAP_SECONDS", "20"))  # pause between two series of one run
-RSS_EVERY = float(os.environ.get("RSS_SYNC_MINUTES", "30")) * 60
+SEARCH_GAP = 20  # seconds between two series of one search run
 REFRESH_EVERY = 6 * 3600
 IMPORT_EVERY = 6 * 3600
 REFRESH_MAX = 3
 IMPORT_RESOLVE_MAX = 10
+ARRIVING = 2 * 3600  # a finished download counts as on its way this long: Kavita is indexing it
 PACK_RATIO = 0.5  # an automatic grab takes a pack only when at least half of it is wanted
 STATES = ("downloaded", "downloading", "unreleased", "unmonitored", "missing")
 
-NOTIFY_HOOKS: list = []   # callables (event, title, body, link): grabs, upgrades, failures
-REPLACE_HOOKS: list = []  # callables (old: Path, new: Path) -> bool; the first True wins over the default
 SERIES_COLS = ("id", "kind", "ref", "lang", "title", "cover", "query", "monitored", "monitor_new", "variant",
                "profile_id", "folder", "card", "names", "status", "total", "kavita_id", "user_id", "added_at",
-               "refreshed_at", "searched_at", "last_result")
+               "refreshed_at", "searched_at", "last_result", "loose")
 VOLUME_COLS = ("series_id", "number", "monitored", "release_date", "has_file", "file", "fmt", "source", "grabbed_at")
-_ready: set = set()
 _import = {"due": 0.0}
+_rss = {"at": 0.0}
 _rss_seen: dict[str, float] = {}
 _search_lock = asyncio.Lock()
 
@@ -65,40 +63,7 @@ def core():
 
 
 def db():
-    m = core()
-    con = m.db()
-    key = str(m.STATE_DIR)
-    if key not in _ready:
-        con.execute("""CREATE TABLE IF NOT EXISTS series_monitor (
-            id INTEGER PRIMARY KEY, kind TEXT NOT NULL, ref TEXT NOT NULL, lang TEXT NOT NULL, title TEXT, cover TEXT,
-            query TEXT, monitored INTEGER NOT NULL DEFAULT 0, monitor_new INTEGER NOT NULL DEFAULT 1, variant TEXT,
-            profile_id INTEGER, folder TEXT, card TEXT, names TEXT, status TEXT, total INTEGER, kavita_id INTEGER,
-            user_id INTEGER, added_at REAL, refreshed_at REAL NOT NULL DEFAULT 0, searched_at REAL NOT NULL DEFAULT 0,
-            last_result TEXT, UNIQUE(kind, ref, lang))""")
-        con.execute("""CREATE TABLE IF NOT EXISTS series_volumes (
-            series_id INTEGER NOT NULL, number INTEGER NOT NULL, monitored INTEGER NOT NULL DEFAULT 1,
-            release_date TEXT, has_file INTEGER NOT NULL DEFAULT 0, file TEXT, fmt TEXT, source TEXT, grabbed_at REAL,
-            PRIMARY KEY (series_id, number))""")
-        con.execute("""CREATE TABLE IF NOT EXISTS upgrades (
-            id INTEGER PRIMARY KEY, series_id INTEGER NOT NULL, number INTEGER NOT NULL, old_file TEXT, old_fmt TEXT,
-            info_hash TEXT, release TEXT, status TEXT NOT NULL DEFAULT 'grabbed', created_at REAL, done_at REAL)""")
-        profiles.create_tables(con)
-        rc.create_tables(con)
-        con.commit()
-        _ready.add(key)
-    return con
-
-
-def notify(event, title, body="", link=""):
-    """Hand an event to whoever listens (notification centre). Never fails the caller."""
-    hooks = list(NOTIFY_HOOKS)
-    if callable(getattr(core(), "notify", None)):
-        hooks.append(core().notify)
-    for hook in hooks:
-        try:
-            hook(event, title, body, link)
-        except Exception as exc:  # a listener must not break a grab
-            log.warning("notify %s: %r", event, exc)
+    return core().db()
 
 
 # ---------- Rows ----------
@@ -168,7 +133,8 @@ def searchable(s):
 
 
 async def downloading_map(torrents=None):
-    """{(series tag, lang): volumes on their way}, from live Lire torrents and the grab history."""
+    """{(series tag, lang): volumes on their way}, from live Lire torrents and the grab history. A download that
+    just finished still counts until Kavita has had time to index it (ARRIVING), so it is never searched again."""
     m = core()
     if torrents is None:
         try:
@@ -179,7 +145,8 @@ async def downloading_map(torrents=None):
     for t in torrents:
         tags = m.torrent_tags(t)
         tag = m.series_tag(tags)
-        if tag and t.get("progress", 0) < 1 and m.STALLED_TAG not in tags and t.get("category") in m.CATEGORY_KIND:
+        arriving = t.get("progress", 0) < 1 or time.time() - (t.get("completion_on") or 0) < ARRIVING
+        if tag and arriving and m.STALLED_TAG not in tags and t.get("category") in m.CATEGORY_KIND:
             live[t["hash"].lower()] = (tag, m.torrent_lang(t))
     if not live:
         return {}
@@ -230,32 +197,76 @@ def add_volumes(sid, numbers, monitored):
                         [(sid, n, int(monitored)) for n in numbers if 1 <= n <= 400])
 
 
-# ---------- Followed series and library import ----------
+# ---------- Following a series, library import ----------
 
-def adopt_follows():
-    """Followed series become monitored series, once: owned volumes up to the follow's baseline are only kept
-    unmonitored (a follow never grabbed old gaps), everything after it is monitored."""
+def monitor_series(kind, ref, lang, *, title=None, cover=None, query="", variant=None, user_id=None, baseline=0):
+    """Start monitoring a series for its coming volumes (the Follow button, an AniList list). Volumes up to
+    `baseline`, the highest one owned now, are kept unmonitored: following never fills old gaps on its own.
+    Returns (series id, True when it was not monitored before)."""
     with db() as con:
-        rows = con.execute("""SELECT f.kind, f.ref, f.query, f.lang, f.variant, f.title, f.cover, f.baseline, f.user_id,
-                              f.created_at FROM follows f LEFT JOIN series_monitor s
-                              ON s.kind = f.kind AND s.ref = f.ref AND s.lang = f.lang WHERE s.id IS NULL""").fetchall()
-        for kind, ref, query, lang, variant, title, cover, baseline, uid, created in rows:
-            sid = con.execute("INSERT INTO series_monitor (kind, ref, lang, title, cover, query, monitored, variant, "
-                              "user_id, added_at) VALUES (?,?,?,?,?,?,1,?,?,?)",
-                              (kind, ref, lang, title, cover, query, variant, uid, created or time.time())).lastrowid
+        row = con.execute("SELECT id, monitored FROM series_monitor WHERE kind = ? AND ref = ? AND lang = ?",
+                          (kind, ref, lang)).fetchone()
+        if row:
+            sid, new = row[0], not row[1]
+            con.execute("UPDATE series_monitor SET monitored = 1, searched_at = 0, variant = COALESCE(?, variant), "
+                        "user_id = COALESCE(user_id, ?) WHERE id = ?", (variant, user_id, sid))
+        else:
+            sid, new = con.execute("INSERT INTO series_monitor (kind, ref, lang, title, cover, query, monitored, variant, "
+                                   "user_id, added_at) VALUES (?,?,?,?,?,?,1,?,?,?)",
+                                   (kind, ref, lang, title, cover, query, variant, user_id, time.time())).lastrowid, True
+        if new:
+            top = min(baseline or 0, 400)
+            con.execute("UPDATE series_volumes SET monitored = 0 WHERE series_id = ? AND has_file = 0 AND number <= ?",
+                        (sid, top))
             con.executemany("INSERT OR IGNORE INTO series_volumes (series_id, number, monitored) VALUES (?,?,0)",
-                            [(sid, n) for n in range(1, min(baseline or 0, 400) + 1)])
-    if rows:
-        log.info("%d followed series are now monitored", len(rows))
-    return len(rows)
+                            [(sid, n) for n in range(1, top + 1)])
+    return sid, new
 
 
-def follow_changed(kind, ref, lang, on):
-    """Hook for main.py: following a series monitors it, unfollowing stops monitoring it."""
-    adopt_follows()
+def follow_state(kind, ref, lang):
+    """What the series page shows on its Follow button: None when the series is not monitored."""
     with db() as con:
-        con.execute("UPDATE series_monitor SET monitored = ? WHERE kind = ? AND ref = ? AND lang = ?",
-                    (int(on), kind, ref, lang))
+        row = con.execute("SELECT id FROM series_monitor WHERE kind = ? AND ref = ? AND lang = ? AND monitored = 1",
+                          (kind, ref, lang)).fetchone()
+        if not row:
+            return None
+        baseline = con.execute("SELECT COALESCE(MAX(number), 0) FROM series_volumes WHERE series_id = ? AND "
+                               "(monitored = 0 OR has_file = 1)", (row[0],)).fetchone()[0]
+    return {"id": row[0], "baseline": baseline}
+
+
+class FollowIn(BaseModel):
+    kind: str = Field(pattern="^(manga|comics)$")
+    ref: str = Field(min_length=1, max_length=80)
+    query: str = Field(default="", max_length=120)
+    lang: str = Field(default="", max_length=8)
+    variant: str = Field(default="", max_length=40)
+
+
+@router.post("/api/servarr/follow")
+async def follow(body: FollowIn, request: Request):
+    """The Follow button of a series page: monitor the series for the volumes after the ones owned now. Stopping
+    is an ordinary edit (monitored: false). A follow grabs on its own: not for members waiting on approval."""
+    m = core()
+    if not can_edit(request.state.user):
+        raise HTTPException(403, tr("follow_needs_trust"))
+    lang = m.pick_lang(body.lang)
+    entry = m.cache.get(int(body.ref) if body.kind == "manga" and body.ref.isdigit() else f"c:{body.ref}")
+    if not entry:
+        raise HTTPException(409, tr("reload_series"))
+    owned, downloading, _, _ = await m.ownership(entry, lang)
+    card = entry["card"]
+    monitor_series(body.kind, body.ref, lang, title=entry["fr"][0] if entry["fr"] and lang == "fr" else card["title"],
+                   cover=card.get("cover"), query=body.query, variant=body.variant or None,
+                   user_id=request.state.user["id"], baseline=max([0, *owned, *downloading]))
+    return {"follow": follow_state(body.kind, body.ref, lang)}
+
+
+def is_side_book(name, titles):
+    """True when a library series is a guide, artbook or the like of a work (its own name says so and the work's
+    titles do not): it must never be linked to the main series' entry."""
+    extra = set(tokens(name)) & EXTRAS
+    return bool(extra) and not any(extra & set(tokens(t or "")) for t in titles)
 
 
 def kavita_cover(s):
@@ -293,6 +304,11 @@ async def import_library(resolve_max=IMPORT_RESOLVE_MAX):
                 resolved += 1
                 try:
                     aid = await m.anilist_id_for(k)
+                    if aid:
+                        card = await m.svc.series_card(aid)
+                        if is_side_book(k["name"], [card.get("title"), card.get("romaji"), card.get("english"),
+                                                    *(card.get("synonyms") or [])]):
+                            aid = None
                 except httpx.HTTPError:
                     left += 1
                     continue
@@ -312,16 +328,19 @@ async def import_library(resolve_max=IMPORT_RESOLVE_MAX):
 # ---------- Refresh: files, metadata, release dates ----------
 
 def files_by_volume(kavita_volumes):
-    """{volume number: [file paths]} from Kavita's volume list (loose chapters and specials left out)."""
+    """({volume number: [file paths]}, number of books without a volume number) from Kavita's volume list.
+    Loose chapters and specials (one-shots, albums named without a number, guides) are only counted."""
     out: dict[int, list] = {}
+    loose = 0
     for v in kavita_volumes:
         lo, hi = int(v.get("minNumber") or 0), int(v.get("maxNumber") or 0)
         if not 0 < lo <= hi < 400:
+            loose += len(v.get("chapters") or [])
             continue
         paths = [f["filePath"] for c in v.get("chapters") or [] for f in c.get("files") or [] if f.get("filePath")]
         for n in range(lo, hi + 1):
             out.setdefault(n, []).extend(paths or [""])
-    return out
+    return out, loose
 
 
 def best_file(paths, prof):
@@ -343,28 +362,38 @@ async def metadata(s):
     return s["card"], s["names"], folder, title, s["status"], s["total"]
 
 
+def edition_total(lang, status, total, top):
+    """The volume count that can be shown for this language's edition, or None when it is unknown. AniList and
+    MangaUpdates count the original edition: it only stands for the Japanese shelf, or for a translation that has
+    visibly caught up with a finished series."""
+    if not total or top > total:  # volumes past the count: the count belongs to a homonym
+        return None
+    if lang == "ja" or (status == "FINISHED" and top >= total):
+        return total
+    return None
+
+
 async def refresh_series(s):
-    """Owned files and formats from Kavita, metadata, release dates and volume totals; volumes found are added
-    (monitored when the series monitors new volumes)."""
+    """Owned files and formats from Kavita, metadata and release dates. Volumes are added on evidence only: a file,
+    a dated edition in this language, and the original count for the Japanese shelf of a finished series."""
     m = core()
     sh = m.shelf(s["kind"], s["lang"])
     card, names, folder, title, status, total = await metadata(s)
-    kavita_id, files = s["kavita_id"], None
+    kavita_id, files, loose = s["kavita_id"], None, s["loose"]
     lib = await m.svc.kavita.library(sh["library"])
     if lib and not kavita_id:
         _, found = await m.svc.kavita.owned_volumes(names, sh["library"])
         kavita_id = next(iter(found), None)
     if kavita_id:
-        files = files_by_volume(await m.svc.kavita.volumes(kavita_id))
+        files, loose = files_by_volume(await m.svc.kavita.volumes(kavita_id))
     if s["kind"] == "manga" and status == "FINISHED" and not total:
-        total, _ = await rc.mangaupdates_total((card or {}).get("romaji") or title)
-    if total and files and max(files) > total:  # owned volumes past the count: the count belongs to a homonym
-        total = None
+        total, _ = await rc.mangaupdates_total((card or {}).get("romaji") or title, (card or {}).get("year"))
     dates = await rc.google_books(title, [alias_tokens(n) for n in names], s["lang"], s["variant"] or "Standard")
     prof = profiles.profile(s["profile_id"])
     have = {v["number"] for v in volume_rows(s["id"])}
     known = set(have) | set(files or {}) | set(dates)
-    if status == "FINISHED" and total:  # an ongoing series has no reliable total: the indexers and dates tell
+    total = edition_total(s["lang"], status, total, max(known, default=0))
+    if total and s["lang"] == "ja":
         known |= set(range(1, total + 1))
     top = max(known, default=0)
     add_volumes(s["id"], set(range(1, top + 1)) - have, s["monitor_new"])
@@ -379,14 +408,33 @@ async def refresh_series(s):
             con.execute("UPDATE series_volumes SET release_date = ? WHERE series_id = ? AND number = ?", (d, s["id"], n))
         cover = s["cover"] if s["cover"] and s["cover"].startswith("/api/") else (card or {}).get("cover") or s["cover"]
         con.execute("UPDATE series_monitor SET card = ?, names = ?, folder = ?, title = ?, status = ?, total = ?, "
-                    "kavita_id = ?, cover = ?, refreshed_at = ? WHERE id = ?",
+                    "kavita_id = ?, cover = ?, loose = ?, refreshed_at = ? WHERE id = ?",
                     (json.dumps(card) if card else None, json.dumps(names), folder, title, status, total, kavita_id,
-                     cover, time.time(), s["id"]))
+                     cover, loose, time.time(), s["id"]))
     return {"files": len(files or {}), "dates": len(dates)}
 
 
+def refresh_soon(kind, lang, folder, delay=300):
+    """A download of this series was just imported: refresh it once Kavita has had a few minutes to index it."""
+    with db() as con:
+        con.execute("UPDATE series_monitor SET refreshed_at = ? WHERE kind = ? AND lang = ? AND folder = ?",
+                    (time.time() - REFRESH_EVERY + delay, kind, lang, folder))
+
+
+async def drop_lost_upgrades():
+    """An upgrade whose download was removed or set aside is over: its volume may be upgraded again."""
+    m = core()
+    with db() as con:
+        rows = con.execute("SELECT id, info_hash FROM upgrades WHERE status = 'grabbed'").fetchall()
+    if not rows:
+        return
+    live, dead = {t["hash"].lower() for t in await m.svc.qbit.torrents()}, m.failed_hashes()
+    lost = [(time.time(), uid) for uid, h in rows if h in dead or h not in live]
+    with db() as con:
+        con.executemany("UPDATE upgrades SET status = 'failed', done_at = ? WHERE id = ?", lost)
+
+
 async def refresh_pass():
-    adopt_follows()
     if time.time() >= _import["due"]:
         left = await import_library()
         _import["due"] = time.time() + (60 if left else IMPORT_EVERY)
@@ -399,7 +447,7 @@ async def refresh_pass():
             log.warning("refresh %s: %r", s["title"], exc)
             with db() as con:
                 con.execute("UPDATE series_monitor SET refreshed_at = ? WHERE id = ?", (time.time(), s["id"]))
-    await finish_upgrades()
+    await drop_lost_upgrades()
 
 
 # ---------- Search: Wanted > Missing and Cutoff Unmet ----------
@@ -443,6 +491,27 @@ def choose(s, ok, prof, rps, variant, wanted, everything, forced=False):
     return picks, review
 
 
+def learned(releases, top, cap=None):
+    """Volume numbers the indexers really show for a series, from its acceptable releases. One badly named release
+    must not invent volumes: a number counts when two releases carry it, when it is the very next volume, or when
+    it sits inside a pack that reaches back to known ground (volume 1 or a volume already known)."""
+    support: dict[int, int] = {}
+    for r in releases:
+        for v in r.volumes:
+            if v >= 1 and (cap is None or v <= cap):
+                support[v] = support.get(v, 0) + 1
+    seen = {v for v, n in support.items() if n >= 2}
+    runs = [vols for r in releases if (vols := sorted(v for v in r.volumes if v in support))
+            and vols[-1] - vols[0] == len(vols) - 1]  # single volumes and unbroken packs
+    grew = True
+    while grew:
+        floor = max([top, *seen])
+        new = {v for vols in runs if vols[0] <= floor + 1 and (len(vols) > 1 or vols[0] == floor + 1) for v in vols}
+        grew = not new <= seen
+        seen |= new
+    return seen
+
+
 async def grab(s, entry, picks, user=None):
     """Grab picks for a series as `user` (default: whoever monitors it). Members waiting on approval get a request
     instead. Returns (started release titles, request or None)."""
@@ -471,7 +540,8 @@ async def search_series(s, numbers=None, user=None, entry=None):
     card = entry["card"]
     found = [v for r in ok for v in r.volumes if v >= 1]
     cap = plausible_cap(card.get("volumes"), card.get("status"), found)
-    seen = {v for v in found if cap is None or v <= cap}
+    top = max((v["number"] for v in volume_rows(s["id"])), default=0)
+    seen = learned(ok, top, cap)
     add_volumes(s["id"], set(range(1, max(seen, default=0) + 1)), s["monitor_new"])
     vols = volume_rows(s["id"])
     downloading = (await downloading_map()).get((series_key(s), s["lang"]), set())
@@ -519,14 +589,16 @@ async def search_series(s, numbers=None, user=None, entry=None):
                     (now, json.dumps(result), s["id"]))
     if grabbed or upgraded:
         log.info("wanted %s: grabbed %s, upgrading %s", s["title"], grabbed, upgraded)
-        notify("grabbed", s["title"], fmt_volumes(set(grabbed) | set(upgraded)), f"#/series/{s['id']}")
+        if user is None:  # an automatic search: whoever asked by hand already sees the result
+            events.tell("grabbed", s["title"], fmt_volumes(set(grabbed) | set(upgraded)), f"#/series/{s['id']}",
+                        users=[s["user_id"]], admins=True)
     return result
 
 
 def due_for_search(limit=None):
     """Monitored series to search, oldest search first: those with wanted volumes, and continuing ones (their next
     volume may already be out). Series whose last download failed come first."""
-    cutoff = time.time() - SEARCH_EVERY
+    cutoff = time.time() - conf.get("indexers.search_hours") * 3600
     with db() as con:  # a grab the watchdog set aside makes its series due right away
         con.execute("""UPDATE series_monitor SET searched_at = 0 WHERE monitored = 1 AND id IN (
             SELECT s.id FROM series_monitor s JOIN grabs g ON (s.kind = 'manga' AND g.anilist_id = CAST(s.ref AS INTEGER))
@@ -547,11 +619,12 @@ def due_for_search(limit=None):
     return out
 
 
-async def search_pass(limit=SEARCH_MAX, gap=None):
+async def search_pass(limit=0, gap=None):
+    """One run of the wanted search: `limit` series (0: the setting, None: all of them), one after the other."""
     if _search_lock.locked():
         return
     async with _search_lock:
-        for i, s in enumerate(due_for_search(limit)):
+        for i, s in enumerate(due_for_search(conf.get("indexers.search_max") if limit == 0 else limit)):
             if i:
                 await asyncio.sleep(SEARCH_GAP if gap is None else gap)
             try:
@@ -581,6 +654,9 @@ def rss_matches(s, raws, missing, top, prof, rps):
 
 async def rss_pass():
     m = core()
+    if time.time() - _rss["at"] < conf.get("indexers.rss_minutes") * 60 and not m.LOOPS.get("monitor_rss", {}).get("forced"):
+        return
+    _rss["at"] = time.time()
     watched = [s for s in series_rows("WHERE monitored = 1") if searchable(s) and s["refreshed_at"]]
     if not watched:
         return
@@ -618,10 +694,9 @@ async def rss_pass():
                 con.executemany("UPDATE series_volumes SET grabbed_at = ? WHERE series_id = ? AND number = ?",
                                 [(now, s["id"], n) for n in grabbed])
             log.info("rss %s: grabbed %s", s["title"], grabbed)
-            notify("grabbed", s["title"], fmt_volumes(set(grabbed)), f"#/series/{s['id']}")
+            events.tell("grabbed", s["title"], fmt_volumes(set(grabbed)), f"#/series/{s['id']}",
+                        users=[s["user_id"]], admins=True)
 
-
-# ---------- Upgrades: replace the old file once the new one is imported ----------
 
 def local_file(kind, lang, kavita_path):
     """Path of a Kavita file inside Lire's own mounts, or None."""
@@ -632,68 +707,10 @@ def local_file(kind, lang, kavita_path):
     return Path(str(sh["local"]) + kavita_path[len(root):])
 
 
-def keep_aside(old: Path, new: Path) -> bool:
-    """Default replacement: the old file gets a '.replaced' suffix (Kavita stops listing it, nothing is deleted),
-    and only when the new file is really there."""
-    if not new.is_file() or new.stat().st_size == 0 or not old.is_file() or old == new:
-        return False
-    old.rename(old.with_name(old.name + ".replaced"))
-    return True
-
-
-def replace_file(old: Path, new: Path) -> bool:
-    for hook in REPLACE_HOOKS:
-        try:
-            if hook(old, new):
-                return True
-        except Exception as exc:
-            log.warning("replace hook: %r", exc)
-    return keep_aside(old, new)
-
-
-async def finish_upgrades(torrents=None):
-    m = core()
-    with db() as con:
-        rows = con.execute("SELECT id, series_id, number, old_file, old_fmt, info_hash FROM upgrades "
-                           "WHERE status = 'grabbed'").fetchall()
-    if not rows:
-        return 0
-    if torrents is None:
-        torrents = await m.svc.qbit.torrents()
-    done = {t["hash"].lower() for t in torrents if t.get("progress", 0) >= 1}
-    finished = 0
-    for uid, sid, number, old_file, old_fmt, info_hash in rows:
-        if (info_hash or "") not in done:
-            continue
-        s = one_series(sid)
-        await refresh_series(s)  # Kavita lists both files once the new one is imported
-        prof = profiles.profile(s["profile_id"])
-        files = files_by_volume(await m.svc.kavita.volumes(s["kavita_id"])) if s["kavita_id"] else {}
-        paths = files.get(number, [])
-        new = next((p for p in paths if p != old_file and profiles.format_rank(profiles.file_format(p), prof)
-                    < profiles.format_rank(old_fmt, prof)), None)
-        if not new:
-            continue  # not imported yet: try again next pass
-        old_local, new_local = local_file(s["kind"], s["lang"], old_file), local_file(s["kind"], s["lang"], new)
-        if old_local and new_local and old_file in paths and not new_local.is_file():
-            continue  # Kavita lists it but Lire cannot see it yet: never touch the old file before
-        replaced = bool(old_local and new_local and old_file in paths and replace_file(old_local, new_local))
-        with db() as con:
-            con.execute("UPDATE upgrades SET status = ?, done_at = ? WHERE id = ?",
-                        ("done" if replaced else "kept", time.time(), uid))
-        finished += 1
-        notify("upgraded", s["title"], fmt_volumes({number}), f"#/series/{sid}")
-        try:
-            await m.svc.kavita.scan_folder(f"{m.shelf(s['kind'], s['lang'])['kavita']}/{s['folder']}")
-        except httpx.HTTPError:
-            pass
-    return finished
-
-
 # name: (one pass, seconds between passes, seconds without a heartbeat before /healthz complains, first delay)
 LOOP_PLAN = {"monitor_refresh": (refresh_pass, 120, 3600, 90),
              "monitor_search": (search_pass, 900, 7200, 300),
-             "monitor_rss": (rss_pass, RSS_EVERY, max(3600, RSS_EVERY * 4), 600)}
+             "monitor_rss": (rss_pass, 300, 3600, 600)}  # rss_pass keeps to Settings > Indexers itself
 
 
 # ---------- API ----------
@@ -714,7 +731,8 @@ def series_view(s, vols, downloading, today):
             "ended": s["status"] == "FINISHED", "status": s["status"], "total": s["total"], "counts": c,
             "next": next_release(vols, today), "searchable": searchable(s), "releases_link": link,
             "searched_at": s["searched_at"] or None, "refreshed_at": s["refreshed_at"] or None,
-            "last_result": s["last_result"], "shelf": core().shelf(s["kind"], s["lang"])["library"]}
+            "last_result": s["last_result"], "shelf": core().shelf(s["kind"], s["lang"])["library"],
+            "loose": s["loose"]}
 
 
 @router.get("/api/servarr/series")
@@ -836,6 +854,8 @@ async def search_now(sid: int, body: SearchIn, request: Request):
 
 @router.post("/api/servarr/series/{sid}/refresh")
 async def refresh_now(sid: int, request: Request):
+    if not can_edit(request.state.user):
+        raise HTTPException(403, tr("follow_needs_trust"))
     s = one_series(sid)
     try:
         await refresh_series(s)
@@ -884,6 +904,7 @@ async def search_all():
 @router.get("/api/servarr/status")
 async def status():
     m = core()
-    return {"search_every_hours": SEARCH_EVERY / 3600, "search_max": SEARCH_MAX, "rss_every_minutes": RSS_EVERY / 60,
-            "searching": _search_lock.locked(), "release_dates": bool(rc.GOOGLE_BOOKS_KEY),
+    return {"search_every_hours": conf.get("indexers.search_hours"), "search_max": conf.get("indexers.search_max"),
+            "rss_every_minutes": conf.get("indexers.rss_minutes"), "searching": _search_lock.locked(),
+            "release_dates": bool(conf.get("lists.google_books_key")),
             "loops": {name: {"beat": m.LOOPS.get(name, {}).get("beat")} for name in LOOP_PLAN}}

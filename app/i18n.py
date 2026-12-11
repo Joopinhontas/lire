@@ -55,13 +55,9 @@ MESSAGES = {
                        "en": "None of the requested releases could be started: reload the series page and try again."},
     "not_lire_download": {"fr": "Ce téléchargement n'a pas été lancé par Lire.",
                           "en": "This download was not started by Lire."},
-    # Year in review and missing volumes (wrapped.py, collection.py)
+    # Year in review (wrapped.py)
     "wrapped_year": {"fr": "Seules l'année en cours et la précédente sont disponibles.",
                      "en": "Only this year and the previous one are available."},
-    "collection_complete": {"fr": "Il ne manque plus aucun tome à cette série.",
-                            "en": "This series has no missing volume anymore."},
-    "collection_unknown": {"fr": "Lire ne retrouve pas cette série sur AniList : cherche-la depuis Chercher.",
-                           "en": "Lire cannot find this series on AniList: look it up from Search."},
     "no_alternative": {"fr": "Aucune autre source vivante ne couvre ces tomes pour l'instant.",
                        "en": "No other live source covers these volumes right now."},
     "anilist_bad_name": {"fr": "Ce nom d'utilisateur AniList n'est pas valide.",

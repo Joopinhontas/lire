@@ -1,5 +1,5 @@
 """Activity, the operations side of Lire: event history, the download queue, the blocklist and the interactive
-(manual) release search. main.py calls `record()` where things happen; everything else lives on this router."""
+(manual) release search. The events themselves are written by events.emit(), wherever things happen."""
 import json
 import logging
 import re
@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+import events
 import settings as conf
 from i18n import tr
 
@@ -18,11 +19,8 @@ log = logging.getLogger("lire")
 HASH_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 HIST_COLS = ("id", "at", "event", "kind", "ref", "lang", "series", "volumes", "release", "info_hash", "user_id",
              "details")
-# Called with each recorded event (a dict like a history item) when Settings > Connect has it on.
-listeners: list = []
 # Extra release checks (profiles): each takes (release, context dict) and returns a list of reason codes.
 profile_checks: list = []
-_ready: set = set()
 
 
 def core():
@@ -32,53 +30,6 @@ def core():
 
 def db():
     return core().db()
-
-
-def migrate(con, state_dir):
-    """History table, created by main.db() before any write so the backfill never sees a new grab."""
-    if str(state_dir) not in _ready:
-        fresh = not con.execute("SELECT 1 FROM sqlite_master WHERE name = 'history'").fetchone()
-        con.execute("""CREATE TABLE IF NOT EXISTS history (
-            id INTEGER PRIMARY KEY, at REAL NOT NULL, event TEXT NOT NULL, kind TEXT, ref TEXT, lang TEXT,
-            series TEXT, volumes TEXT, release TEXT, info_hash TEXT, user_id INTEGER, details TEXT)""")
-        con.execute("CREATE INDEX IF NOT EXISTS history_at ON history (at)")
-        if fresh:
-            backfill(con)
-        _ready.add(str(state_dir))
-
-
-def backfill(con):
-    """First start with a history table: grabs and blocklisted releases from before become events."""
-    con.execute("""INSERT INTO history (at, event, kind, ref, series, volumes, release, info_hash, user_id, details)
-                   SELECT created_at, 'grabbed', CASE WHEN anilist_id IS NULL THEN 'comics' ELSE 'manga' END,
-                          CAST(anilist_id AS TEXT), series, volumes, release, info_hash, user_id, '{"backfill": true}'
-                   FROM grabs""")
-    con.execute("""INSERT INTO history (at, event, series, release, info_hash, details)
-                   SELECT f.created_at, 'blocklisted', (SELECT g.series FROM grabs g WHERE g.info_hash = f.info_hash
-                          ORDER BY g.id DESC LIMIT 1), f.release, f.info_hash, '{"backfill": true}' FROM failed f""")
-
-
-def record(event: str, *, series=None, volumes=None, release=None, info_hash=None, user_id=None, kind=None,
-           ref=None, lang=None, **details):
-    """Write one event to the history. Never raises: history must not break the action it describes."""
-    try:
-        row = {"at": time.time(), "event": event, "kind": kind, "ref": None if ref is None else str(ref), "lang": lang,
-               "series": series, "volumes": volumes, "release": release,
-               "info_hash": (info_hash or "").lower() or None, "user_id": user_id,
-               "details": json.dumps(details) if details else None}
-        with db() as con:
-            row["id"] = con.execute(f"INSERT INTO history ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
-                                    tuple(row.values())).lastrowid
-    except Exception as exc:  # noqa: BLE001
-        log.warning("history %s: %r", event, exc)
-        return None
-    if listeners and (f"connect.{event}" not in conf.FIELDS or conf.get(f"connect.{event}")):
-        for listener in listeners:
-            try:
-                listener({**row, "details": details})
-            except Exception as exc:  # noqa: BLE001
-                log.warning("history listener %r: %r", listener, exc)
-    return row["id"]
 
 
 def since_value(raw: str):
@@ -101,8 +52,9 @@ async def history(event: str = "", series: str = "", user: str = "", kind: str =
     (one series), since / until (epoch seconds or YYYY-MM-DD, until is inclusive of that day)."""
     where, params = [], []
     if event:
-        where.append(f"h.event IN ({','.join('?' * len(event.split(',')))})")
-        params += event.split(",")[:12]
+        wanted = event.split(",")[:12]
+        where.append(f"h.event IN ({','.join('?' * len(wanted))})")
+        params += wanted
     if series:
         where.append("h.series LIKE ? ESCAPE '\\'")
         params.append("%" + re.sub(r"([%_\\])", r"\\\1", series[:80]) + "%")
@@ -191,8 +143,9 @@ def block(h: str, release: str, user_id=None, reason: str = "manual"):
         grab = con.execute("SELECT series, volumes, anilist_id FROM grabs WHERE info_hash = ? ORDER BY id DESC LIMIT 1",
                            (h,)).fetchone()
     series, volumes, anilist_id = grab or (None, None, None)
-    record("blocklisted", series=series, volumes=volumes, release=release, info_hash=h, user_id=user_id,
-           ref=anilist_id, kind="manga" if anilist_id else None, reason=reason, days=m.FAILED_TTL / 86400)
+    events.emit("blocklisted", series=series, volumes=volumes, release=release, info_hash=h, user_id=user_id,
+                ref=anilist_id, kind="manga" if anilist_id else None, reason=reason, days=m.FAILED_TTL / 86400,
+                admins=reason == "stalled", link="#/activite/liste-noire")  # only the watchdog's own decisions ring
 
 
 # ---------- Queue ----------
@@ -270,8 +223,8 @@ async def remove_from_queue(info_hash: str, body: Removal, request: Request):
         grab = con.execute("SELECT series, volumes, anilist_id FROM grabs WHERE info_hash = ? ORDER BY id DESC LIMIT 1",
                            (h,)).fetchone()
     series, volumes, anilist_id = grab or (m.series_folder(t), None, None)
-    record("removed", series=series, volumes=volumes, release=t.get("name"), info_hash=h, user_id=user["id"],
-           ref=anilist_id, delete_files=body.delete_files, blocklist=body.blocklist)
+    events.emit("removed", series=series, volumes=volumes, release=t.get("name"), info_hash=h, user_id=user["id"],
+                ref=anilist_id, delete_files=body.delete_files, blocklist=body.blocklist)
     log.info("download %s removed by %s (files %s)", t.get("name"), user["username"],
              "deleted" if body.delete_files else "kept")
     return {"ok": True}
@@ -387,7 +340,6 @@ async def releases(request: Request, kind: str = "manga", ref: str = "", q: str 
 class ManualGrab(BaseModel):
     kind: str = Field(pattern="^(manga|comics)$")
     ref: str = Field(min_length=1, max_length=80)
-    query: str = Field(default="", max_length=120)
     keys: list[str] = Field(min_length=1, max_length=20)
     lang: str = Field(default="", max_length=8)
     override: bool = False

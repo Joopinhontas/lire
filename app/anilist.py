@@ -1,8 +1,8 @@
 """A reader's AniList account: their public CURRENT and PLANNING manga lists, what Lire already has of them, and
 following what they read. Only the AniList username and user id are stored: public lists need no token.
 
-Members who need approval get requests instead of follows. The optional sync runs in its own supervised loop
-(main.LOOP_PLAN["anilist"]); the follows it makes are adopted by the monitored series (monitor.adopt_follows)."""
+Following a series from a list monitors it (monitor.monitor_series); members who need approval get requests
+instead. The optional sync runs in its own supervised loop (main.LOOP_PLAN["anilist"])."""
 import json
 import re
 import time
@@ -10,7 +10,11 @@ import time
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from i18n import tr
+from plan import build_plan, default_variant
 from pydantic import BaseModel, Field
+
+import monitor
+import settings as conf
 
 router = APIRouter()
 
@@ -33,12 +37,7 @@ def core():
 
 
 def db():
-    con = core().db()
-    con.execute("""CREATE TABLE IF NOT EXISTS anilist_links (
-        user_id INTEGER PRIMARY KEY, anilist_id INTEGER NOT NULL, username TEXT NOT NULL, lang TEXT NOT NULL,
-        sync INTEGER NOT NULL DEFAULT 0, seen TEXT, pending TEXT, last_sync REAL NOT NULL DEFAULT 0,
-        last_result TEXT, created_at REAL NOT NULL)""")
-    return con
+    return core().db()
 
 
 LINK_COLS = ("user_id", "anilist_id", "username", "lang", "sync", "seen", "pending", "last_sync", "last_result")
@@ -118,12 +117,12 @@ async def library_names(user):
 
 def states(user, ids, names_in_library, lists):
     """What Lire knows of each AniList series: in the library, followed, requested, or missing."""
-    import features
     ids = [str(i) for i in ids]
     marks = ",".join("?" * len(ids)) or "''"
-    with features.db() as con:  # features.db() also creates the requests table
+    with db() as con:
         grabbed = {str(r[0]) for r in con.execute(f"SELECT DISTINCT anilist_id FROM grabs WHERE anilist_id IN ({marks})", ids)}
-        followed = {r[0] for r in con.execute(f"SELECT ref FROM follows WHERE kind = 'manga' AND ref IN ({marks})", ids)}
+        followed = {r[0] for r in con.execute(
+            f"SELECT ref FROM series_monitor WHERE kind = 'manga' AND monitored = 1 AND ref IN ({marks})", ids)}
         requested = {r[0] for r in con.execute(
             f"SELECT ref FROM requests WHERE kind = 'manga' AND status = 'pending' AND user_id = ? AND ref IN ({marks})",
             (user["id"], *ids))}
@@ -144,13 +143,9 @@ def view(link):
 
 
 def follow_series(user, entry, lang):
-    """Trusted readers: a follow, checked by the next follow-loop passes (last_check 0). True when new."""
-    with db() as con:
-        cur = con.execute("""INSERT INTO follows (kind, ref, query, lang, variant, title, cover, baseline, user_id,
-                             created_at, last_check) VALUES ('manga', ?, '', ?, NULL, ?, ?, 0, ?, ?, 0)
-                             ON CONFLICT(kind, ref, lang) DO NOTHING""",
-                          (str(entry["id"]), lang, entry["title"], entry.get("cover"), user["id"], time.time()))
-    return cur.rowcount > 0
+    """Trusted readers: the series is monitored from its first volume, searched by the next passes. True when new."""
+    return monitor.monitor_series("manga", str(entry["id"]), lang, title=entry["title"], cover=entry.get("cover"),
+                                  user_id=user["id"])[1]
 
 
 async def request_series(user, anilist_id, lang):
@@ -159,9 +154,11 @@ async def request_series(user, anilist_id, lang):
     m = core()
     entry = await m.load_series(anilist_id, "", False)
     owned, downloading, _, _ = await m.ownership(entry, lang)
-    auto, review = m.follow_plan(entry, lang, "", owned | downloading, 0)
+    pool = [r for r in m.in_lang(entry["releases"], lang) if r.info_hash not in m.failed_hashes()]
+    plan = build_plan(pool, default_variant(pool), owned=owned | downloading,
+                      known_volumes=entry["card"].get("volumes"), status=entry["card"].get("status"))
     keys = {id(r): k for k, r in entry["by_key"].items()}
-    picks = [keys[id(r)] for r, _ in auto + review]
+    picks = [keys[id(r)] for r, _ in plan.picks]
     held = features.hold(entry, picks, user, lang) if picks else None
     return held["request"] if held else None  # None too when the reader was trusted meanwhile: nothing to hold
 
@@ -270,7 +267,7 @@ async def update_settings(body: Settings, request: Request):
 @router.post("/api/anilist/follow")
 async def follow(body: FollowBody, request: Request):
     """Follow series of the reader's lists: every CURRENT one, or the ids given. A member waiting on approval gets
-    a request now for a single series, and queued requests (made by the follow loop) for several."""
+    a request now for a single series, and queued requests (made by the sync task) for several."""
     import features
     user = request.state.user
     link = link_of(user["id"])
@@ -295,15 +292,17 @@ async def follow(body: FollowBody, request: Request):
     return await act(user, link, wanted)
 
 
-# ---------- Sync, run by the follow loop ----------
+# ---------- Sync, run by its own background task ----------
 
 async def sync_pass():
     """Linked readers with sync on: follow (or queue requests for) series newly added to CURRENT, then turn up to
     PENDING_PER_PASS queued series into requests. One broken account never stops the others."""
+    import features
     m = core()
     with db() as con:
         con.execute("DELETE FROM anilist_links WHERE user_id NOT IN (SELECT id FROM users)")
-    for link in link_rows("WHERE sync = 1 AND last_sync < ?", (time.time() - m.FOLLOW_EVERY,)):
+    every = conf.get("lists.anilist_sync_hours") * 3600
+    for link in link_rows("WHERE sync = 1 AND last_sync < ?", (time.time() - every,)):
         user = m.get_user_by_id(link["user_id"])
         try:
             current = (await fetch_lists(link["anilist_id"], ("CURRENT",)))["CURRENT"]
@@ -317,6 +316,11 @@ async def sync_pass():
     budget = PENDING_PER_PASS
     for link in link_rows("WHERE pending IS NOT NULL AND pending != '[]'"):
         user = m.get_user_by_id(link["user_id"])
+        if not features.needs_approval(user):  # trusted since they queued: what waited is simply followed
+            for anilist_id in link["pending"]:
+                monitor.monitor_series("manga", str(anilist_id), link["lang"], user_id=user["id"])
+            save(user["id"], pending=[])
+            continue
         while link["pending"] and budget:
             budget -= 1
             anilist_id = link["pending"].pop(0)

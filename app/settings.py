@@ -28,15 +28,14 @@ def core():
 
 
 EVENTS = ("grabbed", "imported", "renamed", "failed", "blocklisted", "upgraded", "deleted", "removed",
-          "request_approved", "request_refused")
+          "request_approved", "request_refused")  # what the history records (events.emit)
+ADMIN_NEWS = ("grabbed", "upgraded", "failed", "blocklisted", "request_created")  # what can ring the admins' bell
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 
 # key: (section, environment variable or None, type, default, options)
 # types: str, url, path, secret, bool, int, float, csv (comma separated integers), choice (one of options)
 FIELDS = {
-    "media.naming": ("media", None, "str", "{series} T{volume:00}", None),
     "media.rename": ("media", None, "bool", False, None),
-    "media.cleanup_empty": ("media", None, "bool", False, None),
     "media.pack_images": ("media", "PACK_IMAGES", "bool", True, None),
     "media.manga_save_root": ("media", "MANGA_SAVE_ROOT", "path", "/data/manga", None),
     "media.comics_save_root": ("media", "COMICS_SAVE_ROOT", "path", "/data/comics", None),
@@ -51,6 +50,9 @@ FIELDS = {
     "indexers.search_categories": ("indexers", "PROWLARR_CATEGORIES", "csv", "7000", None),
     "indexers.manga_categories": ("indexers", "MANGA_CATEGORIES", "csv", "7030", None),
     "indexers.comics_categories": ("indexers", "COMICS_CATEGORIES", "csv", "7030", None),
+    "indexers.search_hours": ("indexers", "WANTED_SEARCH_HOURS", "float", 24.0, None),
+    "indexers.search_max": ("indexers", "WANTED_SEARCH_MAX", "int", 3, None),
+    "indexers.rss_minutes": ("indexers", "RSS_SYNC_MINUTES", "float", 30.0, None),
     "download.qbit_url": ("download", "QBIT_URL", "url", "", None),
     "download.qbit_user": ("download", "QBIT_USER", "str", "", None),
     "download.qbit_password": ("download", "QBIT_PASSWORD", "secret", "", None),
@@ -60,7 +62,10 @@ FIELDS = {
     "download.extra_tags": ("download", None, "str", "", None),
     "download.stall_hours": ("download", "STALL_HOURS", "float", 6.0, None),
     "download.blocklist_days": ("download", "BLACKLIST_DAYS", "float", 14.0, None),
-    **{f"connect.{e}": ("connect", None, "bool", True, None) for e in EVENTS},
+    "lists.anilist_sync_hours": ("lists", "FOLLOW_INTERVAL_HOURS", "float", 12.0, None),
+    "lists.google_books_key": ("lists", "GOOGLE_BOOKS_API_KEY", "secret", "", None),
+    **{f"connect.{e}": ("connect", None, "bool", True, None) for e in ADMIN_NEWS},
+    "general.member_approval": ("general", "MEMBER_APPROVAL", "bool", True, None),
     "general.log_level": ("general", "LOG_LEVEL", "choice", "INFO", LOG_LEVELS),
     "general.backup_every_hours": ("general", None, "float", 24.0, None),
     "general.backup_keep": ("general", None, "int", 7, None),
@@ -69,14 +74,13 @@ FIELDS = {
     "ui.first_day": ("ui", None, "choice", "monday", ("monday", "sunday")),
 }
 LIMITS = {"download.stall_hours": (0.5, 720), "download.blocklist_days": (0, 365),
-          "general.backup_every_hours": (0, 720), "general.backup_keep": (1, 100)}
-NAME_TOKENS = re.compile(r"\{(series|volume|volume:00|volume:000|lang|kind)\}")
+          "general.backup_every_hours": (0, 720), "general.backup_keep": (1, 100),
+          "indexers.search_hours": (1, 720), "indexers.search_max": (1, 50), "indexers.rss_minutes": (5, 1440),
+          "lists.anilist_sync_hours": (1, 720)}
 
 
 def db():
-    con = core().db()
-    con.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at REAL)")
-    return con
+    return core().db()
 
 
 def stored() -> dict:
@@ -111,8 +115,6 @@ def convert(key, raw):
     if kind == "csv" and not re.fullmatch(r"\d{1,6}(\s*,\s*\d{1,6})*", value):
         raise ValueError(key)
     if kind == "choice" and value not in options:
-        raise ValueError(key)
-    if key == "media.naming" and (not NAME_TOKENS.search(value) or re.search(r"\{(?!(series|volume|volume:00|volume:000|lang|kind)\})", value)):
         raise ValueError(key)
     return value.rstrip("/") if kind in ("url", "path") and value != "/" else value
 
@@ -191,7 +193,6 @@ def apply():
         svc.kavita.client.base_url = f"{svc.KAVITA_URL}/api"
         svc.kavita.libraries.clear()
         svc.kavita.tokens.clear()
-    m.PACK_IMAGES = values["media.pack_images"]
     m.STALL_AFTER = values["download.stall_hours"] * 3600
     m.FAILED_TTL = values["download.blocklist_days"] * 86400
     for kind in ("manga", "comics"):
@@ -206,15 +207,6 @@ def apply():
     secrets = [values[k] for k, f in FIELDS.items() if f[2] == "secret"]
     secrets += [os.environ.get("OIDC_CLIENT_SECRET", ""), os.environ.get("POCKET_ID_API_KEY", "")]
     m.redact.pattern = m.RedactSecrets(secrets).pattern
-
-
-def format_name(pattern: str, series: str, volume: int, lang: str = "fr", kind: str = "manga") -> str:
-    """File name (no extension) for one volume, from a pattern like '{series} T{volume:00}'.
-    Only the tokens of NAME_TOKENS are replaced (never str.format: a pattern is user input)."""
-    values = {"series": series, "volume": str(volume), "volume:00": f"{volume:02d}", "volume:000": f"{volume:03d}",
-              "lang": lang, "kind": kind}
-    name = NAME_TOKENS.sub(lambda mt: values[mt.group(1)], pattern)
-    return re.sub(r'[\\/:*?"<>|]+', " ", name).strip() or f"{series} {volume}"
 
 
 # ---------- API ----------
@@ -263,20 +255,6 @@ async def reset_setting(key: str):
         raise HTTPException(404)
     put({key: None})
     return await read_settings()
-
-
-class Preview(BaseModel):
-    pattern: str = Field(max_length=200)
-
-
-@router.post("/api/admin/settings/naming-preview")
-async def naming_preview(body: Preview):
-    try:
-        pattern = convert("media.naming", body.pattern)
-    except ValueError as exc:
-        raise HTTPException(400, tr("bad_setting", field="media.naming")) from exc
-    samples = [("One Piece", 1, "manga"), ("One Piece", 107, "manga"), ("Blacksad", 7, "comics")]
-    return {"examples": [f"{format_name(pattern, s, v, kind=k)}.cbz" for s, v, k in samples]}
 
 
 class Probe(BaseModel):

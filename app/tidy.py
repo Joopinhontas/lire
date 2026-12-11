@@ -10,6 +10,10 @@ Names come from pack.volume_name (the Kavita regexes it relies on are cited ther
 - a second file for the same name is kept as '<name>+2.<ext>': no space after the number, so Kavita's chapter
   rules (which need a separator after a number) still see the same volume and no chapter.
 
+Tidying runs in two ways, both through `run()`: on import for the series folder a download just landed in, when
+Settings > Media management has renaming on (importer.py), and for the whole library when an admin applies the plan
+they reviewed. It never starts on the whole library by itself.
+
 Files a torrent holds move through qBittorrent (torrents/renameFile accepts a path outside the torrent's root folder
 since 4.3 and removes the emptied folder), so seeding goes on; the others are renamed on disk. Nothing is ever deleted
 or overwritten; only folders left empty by a move are removed (rmdir). Reading progress is saved per reader before
@@ -28,12 +32,15 @@ from pack import ARCHIVES, volume_name, volume_of
 from parse import EXTRAS, _strip_meta, alias_tokens, fold, parse_volumes, tokens
 from pydantic import BaseModel, Field
 
+import events
+import settings as conf
+
 router = APIRouter()
 SPECIAL_WORDS = EXTRAS | {"hs", "special", "speciale", "speciaux"}
 PARTIAL = (".!qb", ".part", ".parts")
 RESTORE_TTL = 2 * 86400
-TIDY_EVERY = 6 * 3600
-state = {"running": False, "last": None, "last_full": 0.0}
+REPLACED = ".replaced"  # suffix of a file an upgrade replaced: Kavita stops listing it, nothing is deleted
+state = {"running": False, "last": None}
 
 
 def core():
@@ -243,23 +250,28 @@ def readers():
     return [(uid, u["kavita_key"]) for uid in ids if (u := m.get_user_by_id(uid)) and u["kavita_key"]]
 
 
-def chapter_key(v, ch):
-    return f"{v.get('minNumber')}:{ch.get('minNumber')}"
+def chapter_key(v, ch, renames=None):
+    """What identifies a chapter across a rename: its volume and chapter numbers, or, for specials and loose
+    chapters (Kavita numbers them all alike), the name its file has once moved."""
+    if 0 < (v.get("minNumber") or 0) < 100000:
+        return f"{v.get('minNumber')}:{ch.get('minNumber')}"
+    name = PurePosixPath(next((f.get("filePath") or "" for f in ch.get("files") or []), "")).name
+    return f"f:{(renames or {}).get(name, name)}" if name else None
 
 
-async def snapshot(sh, folder) -> int:
-    """Every reader's progress on the numbered volumes of a series folder, kept until Kavita shows it again."""
+async def snapshot(sh, folder, moves=()) -> int:
+    """Every reader's progress in a series folder, kept until Kavita shows it again. `moves` are the renames
+    about to happen, so a special is found again under its new file name."""
     m = core()
     _, series = await folder_series(sh, folder)
+    renames = {PurePosixPath(mv["from"]).name: PurePosixPath(mv["to"]).name for mv in moves}
     saved = {}
     for uid, key in readers():
         for s in series:
             for v in await m.svc.kavita.volumes(s["id"], key):
-                if not 0 < (v.get("minNumber") or 0) < 100000:  # loose chapters and specials have no stable number
-                    continue
                 for ch in v.get("chapters") or []:
-                    if ch.get("pagesRead"):
-                        saved.setdefault(str(uid), {})[chapter_key(v, ch)] = ch["pagesRead"]
+                    if ch.get("pagesRead") and (ck := chapter_key(v, ch, renames)):
+                        saved.setdefault(str(uid), {})[ck] = ch["pagesRead"]
     if saved:
         with m.db() as con:
             con.execute("INSERT INTO tidy_restore (kind, lang, folder, data, created_at) VALUES (?,?,?,?,?)",
@@ -285,8 +297,8 @@ async def restore_pass():
                     left[uid] = items
                 continue
             s = target[0]
-            found = {chapter_key(v, ch): (v, ch) for v in await m.svc.kavita.volumes(s["id"], key)
-                     for ch in v.get("chapters") or []}
+            found = {ck: (v, ch) for v in await m.svc.kavita.volumes(s["id"], key)
+                     for ch in v.get("chapters") or [] if (ck := chapter_key(v, ch))}
             for ck, pages in items.items():
                 if ck not in found:
                     left.setdefault(uid, {})[ck] = pages
@@ -306,14 +318,9 @@ async def restore_pass():
 
 # ---------- Runs ----------
 
-def auto_on() -> bool:
-    with core().db() as con:
-        row = con.execute("SELECT value FROM settings WHERE key = 'tidy_auto'").fetchone()
-    return bool(row and row[0] == "1")
-
-
-async def run(plans, held) -> dict:
-    """Apply plans one series folder at a time: progress saved, files moved, Kavita rescans the folder."""
+async def run(plans, held, scan=True) -> dict:
+    """Apply plans one series folder at a time: progress saved, files moved, the event recorded, and Kavita
+    rescans the folder (unless the caller scans it itself: the import pipeline)."""
     m = core()
     report = {"at": time.time(), "folders": [], "moved": 0, "skipped": 0}
     for plan in plans:
@@ -321,7 +328,7 @@ async def run(plans, held) -> dict:
             continue
         sh = m.shelf(plan["kind"], plan["lang"])
         try:
-            await snapshot(sh, plan["folder"])
+            await snapshot(sh, plan["folder"], plan["moves"])
         except httpx.HTTPError as exc:  # without a snapshot a merge could lose progress: leave this one alone
             m.log.warning("tidy %s: no progress snapshot (%s), skipped", plan["folder"], exc)
             continue
@@ -331,22 +338,32 @@ async def run(plans, held) -> dict:
         report["skipped"] += len(res["skipped"])
         if res["moved"]:
             m.log.info("tidy %s: %d files renamed, %d skipped", plan["folder"], res["moved"], len(res["skipped"]))
+            events.emit("renamed", series=plan["folder"], kind=plan["kind"], lang=plan["lang"], moved=res["moved"],
+                        skipped=len(res["skipped"]))
             try:
-                await m.svc.kavita.scan_folder(f"{sh['kavita']}/{plan['folder']}")
+                if scan:
+                    await m.svc.kavita.scan_folder(f"{sh['kavita']}/{plan['folder']}")
             except httpx.HTTPError as exc:
                 m.log.warning("tidy %s: kavita scan: %s", plan["folder"], exc)
     state["last"] = report
     return report
 
 
-async def tidy_folder(kind, lang, folder):
-    """Called on import, before Kavita scans a finished download (when automatic tidying is on)."""
+async def tidy_folder(kind, lang, folder, scan=True):
+    """One series folder, for the import pipeline. None when a run is already moving files."""
     m = core()
     sh = m.shelf(kind, lang)
     if not (sh["local"] / folder).is_dir() or state["running"]:
         return None
     held, busy = await torrent_files(sh["local"] / folder)
-    return await guarded(run([folder_plan(sh, folder, held, busy)], held))
+    return await guarded(run([folder_plan(sh, folder, held, busy)], held, scan))
+
+
+async def set_aside(path: Path) -> bool:
+    """Take a file out of Kavita's sight without deleting it: it gets the '.replaced' suffix, through qBittorrent
+    when a torrent holds it (so it keeps seeding). True when it moved."""
+    held, _ = await torrent_files(path.parent)
+    return await move(path.parent, {"from": path.name, "to": path.name + REPLACED}, held) is None
 
 
 async def guarded(job):
@@ -358,12 +375,8 @@ async def guarded(job):
 
 
 async def tidy_pass():
-    """Supervised loop: progress to put back every pass; the whole library every TIDY_EVERY when automatic."""
+    """Supervised loop: reading progress waiting to be put back after a rename."""
     await restore_pass()
-    if auto_on() and not state["running"] and time.time() - state["last_full"] > TIDY_EVERY:
-        state["last_full"] = time.time()
-        plans, held = await library_plan()
-        await guarded(run(plans, held))
 
 
 # ---------- Admin API ----------
@@ -382,7 +395,7 @@ async def tidy_plan():
     with core().db() as con:
         restores = con.execute("SELECT COUNT(*) FROM tidy_restore").fetchone()[0]
     shown = [plan_view(p) for p in plans if p["moves"] or p["unmapped"] or p["duplicates"]]
-    return {"auto": auto_on(), "running": state["running"], "last": state["last"], "restores": restores,
+    return {"auto": conf.get("media.rename"), "running": state["running"], "last": state["last"], "restores": restores,
             "series": len(plans), "plans": shown,
             "totals": {"moves": sum(len(p["moves"]) for p in plans),
                        "duplicates": sum(1 for p in plans for mv in p["moves"] if mv["duplicate"]),
@@ -416,16 +429,3 @@ async def tidy_apply(body: TidyRun, request: Request):
 
     asyncio.create_task(job())
     return {"started": True, "folders": sum(1 for p in plans if p["moves"] and not p["busy"])}
-
-
-class TidyAuto(BaseModel):
-    auto: bool
-
-
-@router.post("/api/admin/tidy/auto")
-async def tidy_auto(body: TidyAuto):
-    with core().db() as con:
-        con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('tidy_auto', ?)", ("1" if body.auto else "0",))
-    state["last_full"] = time.time()  # the first automatic pass waits a full period: the plan was just reviewed
-    return {"auto": body.auto}
-

@@ -3,9 +3,7 @@ admin, and replacing a stuck download by hand. Everything lives on its own route
 calls `hold()` before a grab."""
 import asyncio
 import json
-import os
 import re
-import sqlite3
 import time
 from urllib.parse import quote, urlencode
 
@@ -13,6 +11,9 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 from i18n import tr
 from pydantic import BaseModel, Field
+
+import events
+import settings as conf
 
 router = APIRouter()
 
@@ -30,21 +31,11 @@ def core():
 
 
 def approval_on() -> bool:
-    return os.environ.get("MEMBER_APPROVAL", "true").lower() not in ("0", "false", "no")
+    return conf.get("general.member_approval")
 
 
 def db():
-    con = core().db()
-    con.execute("""CREATE TABLE IF NOT EXISTS requests (
-        id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL, query TEXT,
-        lang TEXT NOT NULL, title TEXT, cover TEXT, keys TEXT NOT NULL, volumes TEXT, size INTEGER,
-        status TEXT NOT NULL DEFAULT 'pending', reason TEXT, created_at REAL NOT NULL, decided_at REAL,
-        decided_by INTEGER, result TEXT)""")
-    try:
-        con.execute("ALTER TABLE users ADD COLUMN trusted INTEGER NOT NULL DEFAULT 0")
-    except sqlite3.OperationalError:
-        pass
-    return con
+    return core().db()
 
 
 # ---------- Reading overview: stats and what comes next ----------
@@ -232,7 +223,7 @@ def hold(entry, keys, user, lang):
                                json.dumps(volumes), size, time.time())).lastrowid
     m.log.info("request %s from %s waits for approval (%s)", rid, user["username"], title)
     if not old:
-        m.notify.notify_admins("request", title, user["username"], "#/approbations")
+        events.tell("request_created", title, user["username"], "#/approbations", admins=True)
     return {"added": [], "skipped": [], "moved": 0, "errors": [], "folder": m.folder_for(entry, lang),
             "request": request_view(request_rows("WHERE r.id = ?", (rid,))[0])}
 
@@ -309,15 +300,15 @@ async def approve_request(rid: int, request: Request):
         con.execute("UPDATE requests SET status = 'approved', decided_at = ?, decided_by = ?, result = ? WHERE id = ?",
                     (time.time(), request.state.user["id"], json.dumps(res), rid))
     m.log.info("request %s approved by %s", rid, request.state.user["username"])
-    m.notify.notify(r["user_id"], "approved", r["title"] or "", m.fmt_volumes(set(r["volumes"] or [])), series_link(r))
     request_event("request_approved", r, request.state.user["id"])
     return {**res, "request": request_view(request_rows("WHERE r.id = ?", (rid,))[0])}
 
 
 def request_event(event, r, decider, **details):
-    import activity
-    activity.record(event, series=r["title"], volumes=core().fmt_volumes(set(r["volumes"] or [])), user_id=decider,
-                    kind=r["kind"], ref=r["ref"], lang=r["lang"], member=r["username"], **details)
+    """A request was decided: the history keeps it and the member who asked is told."""
+    events.emit(event, series=r["title"], volumes=core().fmt_volumes(set(r["volumes"] or [])), user_id=decider,
+                kind=r["kind"], ref=r["ref"], lang=r["lang"], member=r["username"], users=[r["user_id"]],
+                link=series_link(r), **details)
 
 
 class Refusal(BaseModel):
@@ -330,7 +321,6 @@ async def refuse_request(rid: int, body: Refusal, request: Request):
     with db() as con:
         con.execute("UPDATE requests SET status = 'refused', reason = ?, decided_at = ?, decided_by = ? WHERE id = ?",
                     (body.reason.strip() or None, time.time(), request.state.user["id"], rid))
-    core().notify.notify(r["user_id"], "refused", r["title"] or "", body.reason.strip(), series_link(r))
     request_event("request_refused", r, request.state.user["id"], reason=body.reason.strip() or None)
     return {"request": request_view(request_rows("WHERE r.id = ?", (rid,))[0])}
 
@@ -381,7 +371,7 @@ async def replace_download(info_hash: str, request: Request):
     m, h = core(), info_hash.lower()
     if not HASH_RE.match(h):
         raise HTTPException(400, tr("not_lire_download"))
-    res = await m.replace_source(h)
+    res = await m.replace_source(h, user_id=request.state.user["id"])
     if res["reason"] in ("unknown_torrent", "not_lire"):
         raise HTTPException(404, tr("not_lire_download"))
     if not res["replaced"]:

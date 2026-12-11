@@ -194,51 +194,6 @@ async def series_card(anilist_id):
     return anilist_card((await anilist(query, {"id": anilist_id}))["Media"])
 
 
-MANGAUPDATES_URL = "https://api.mangaupdates.com/v1"
-_mangaupdates_cache: dict[str, tuple[float, dict | None]] = {}
-
-
-def mangaupdates_count(detail):
-    """Volume count and status from a MangaUpdates series ("80 Volumes (Ongoing)"), or None when it says nothing."""
-    words = (detail.get("status") or "").split()
-    count = int(words[0]) if len(words) > 1 and words[0].isdigit() and words[1].lower().startswith("vol") else None
-    if not count:
-        return None
-    finished = detail.get("completed") or "(complete" in (detail.get("status") or "").lower()
-    return {"volumes": count, "status": "FINISHED" if finished else "RELEASING"}
-
-
-async def mangaupdates_total(titles):
-    """Second source for the volume count when AniList has none. Only an exact title match counts, answers are
-    kept a day, and any failure means "unknown": the caller never waits long or breaks on it."""
-    wanted = [t for t in dict.fromkeys(titles) if t]
-    key = "|".join(" ".join(tokens(t)) for t in wanted)
-    hit = _mangaupdates_cache.get(key)
-    if hit and time.time() - hit[0] < 86400:
-        return hit[1]
-    found = None
-    names = {" ".join(tokens(t)) for t in wanted}
-    try:
-        for title in wanted[:2]:
-            r = await http.post(f"{MANGAUPDATES_URL}/series/search", json={"search": title, "perpage": 5}, timeout=6)
-            r.raise_for_status()
-            match = next((h["record"]["series_id"] for h in r.json().get("results", [])
-                          if names & {" ".join(tokens(h.get("hit_title") or "")),
-                                      " ".join(tokens(h["record"].get("title") or ""))}), None)
-            if match:
-                r = await http.get(f"{MANGAUPDATES_URL}/series/{match}", timeout=6)
-                r.raise_for_status()
-                found = mangaupdates_count(r.json())
-                break
-    except (httpx.HTTPError, ValueError, KeyError) as exc:
-        logging.getLogger("lire").info("mangaupdates: %s", exc)
-        return None  # not cached: the next look tries again
-    if len(_mangaupdates_cache) > 2000:
-        _mangaupdates_cache.clear()
-    _mangaupdates_cache[key] = (time.time(), found)
-    return found
-
-
 _mangadex_cache: dict[int, dict] = {}
 
 

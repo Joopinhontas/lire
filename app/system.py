@@ -18,12 +18,13 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
+import db as database
 import settings as conf
 from i18n import tr
 
 router = APIRouter()
 log = logging.getLogger("lire")
-VERSION = "2.3.0"
+VERSION = "2.4.0"
 STARTED = time.time()
 BACKUP_RE = re.compile(r"^lire-\d{8}-\d{6}(-[a-z]+)?\.db$")
 
@@ -307,8 +308,7 @@ def restore(path):
     finally:
         src.close()
         dst.close()
-    import activity
-    activity._ready.discard(str(m.STATE_DIR))
+    database.reset()  # the restored file may come from an older version: migrate it on next use
     conf.apply()
     return safety
 
@@ -330,7 +330,10 @@ API_ROUTES = [
     ("GET", "/api/comics", "One comics series by name (q): releases found and download plan."),
     ("GET", "/api/library", "Series in the Kavita libraries of one kind (kind=manga or comics)."),
     ("GET", "/api/downloads", "Downloads grouped by series, with progress and status."),
-    ("GET", "/api/follows", "Followed series and the result of their last check."),
+    ("GET", "/api/servarr/series", "Monitored series, with owned, missing and total volume counts."),
+    ("GET", "/api/servarr/series/{sid}", "One monitored series and its volumes."),
+    ("GET", "/api/servarr/wanted", "Missing volumes of monitored series, and volumes below the quality cutoff."),
+    ("GET", "/api/calendar", "Volumes announced between two dates."),
     ("GET", "/api/releases", "Interactive search: every release for a series (kind, ref, q, lang, volume) "
                              "with parsed volumes and the reasons it would be skipped."),
     ("POST", "/api/releases/grab", "Grab releases from an interactive search (override to take skipped ones)."),

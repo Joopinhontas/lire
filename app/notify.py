@@ -1,7 +1,7 @@
 """In-app notifications: a small inbox per account, nothing leaves Lire (no push, no mail).
 
-Events are written by the code that knows about them (scanner, follows, requests, watchdog) through `notify()` and
-`notify_admins()`; the page polls the unread count. Rows older than KEEP_DAYS are pruned when new ones arrive."""
+This module is the inbox only: events.py decides who is told what and calls `notify()`. The page polls the unread
+count. Rows older than KEEP_DAYS are pruned when new ones arrive."""
 import time
 
 from fastapi import APIRouter, HTTPException, Request
@@ -24,13 +24,6 @@ def notify(user_id, kind: str, title: str, body: str = "", link: str = ""):
         con.execute("DELETE FROM notifications WHERE created_at < ?", (time.time() - KEEP_DAYS * 86400,))
         con.execute("INSERT INTO notifications (user_id, kind, title, body, link, created_at) VALUES (?,?,?,?,?,?)",
                     (user_id, kind, title[:200], body[:400], link if link.startswith("#/") else "", time.time()))
-
-
-def notify_admins(kind: str, title: str, body: str = "", link: str = ""):
-    with core().db() as con:
-        admins = [r[0] for r in con.execute("SELECT id FROM users WHERE role = 'admin'")]
-    for uid in admins:
-        notify(uid, kind, title, body, link)
 
 
 def unread(user_id) -> int:

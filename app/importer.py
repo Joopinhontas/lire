@@ -1,0 +1,224 @@
+"""Import: the one path every finished Lire download takes into the library.
+
+    loose images packed into CBZ -> volumes renamed (Settings > Media management) -> the file an upgrade replaces
+    set aside -> Kavita scans the series folder -> events (history, the reader's notification)
+
+The scanner loop looks at qBittorrent every pass and imports each series folder whose downloads are complete and
+not yet tagged 'lire-scanned'. A folder is never imported while a tidy run is moving files: it waits one pass.
+Reading progress is saved before a rename (tidy.snapshot) and put back by the tidy task once Kavita has rescanned.
+Nothing downloaded is deleted here: a replaced file only gets a '.replaced' suffix."""
+import asyncio
+import logging
+import time
+from pathlib import Path
+from urllib.parse import urlencode
+
+import httpx
+
+import events
+import monitor
+import profiles
+import settings as conf
+import tidy
+from pack import ARCHIVES, pack_images
+from parse import fmt_volumes
+
+log = logging.getLogger("lire")
+SCANNED_TAG = "lire-scanned"
+scan = {"tick": 0, "rescan": False}
+cover_tries: dict[int, float] = {}
+
+
+def core():
+    import main
+    return main
+
+
+def local_path(t, path):
+    """Path of a qBittorrent path inside Lire's own mounts, or None when it lies elsewhere."""
+    sh = core().torrent_shelf(t)
+    root = sh["save"].rstrip("/")
+    path = (path or "").rstrip("/")
+    if path != root and not path.startswith(root + "/"):
+        return None
+    return Path(str(sh["local"]) + path[len(root):])
+
+
+async def pack_torrent(t):
+    """CBZ for every loose-image volume of a finished torrent; returns the files written."""
+    m = core()
+    content = local_path(t, t.get("content_path"))
+    series_dir = local_path(t, f"{m.torrent_shelf(t)['save'].rstrip('/')}/{m.series_folder(t)}")
+    if not conf.get("media.pack_images") or content is None or series_dir is None or not content.is_dir():
+        return []
+    try:
+        made = await asyncio.to_thread(pack_images, content, series_dir, m.series_folder(t))
+    except OSError as exc:
+        log.warning("pack %s: %s", t.get("name"), exc)
+        return []
+    if made:
+        log.info("packed %s into %s", t.get("name"), made)
+    return made
+
+
+async def prepare_libraries():
+    """Lire's libraries skip loose images: image releases are packed into CBZ instead (no duplicate series)."""
+    m = core()
+    if not conf.get("media.pack_images"):
+        return
+    for sh in m.shelves():
+        try:
+            if await m.svc.kavita.skip_loose_images(sh["library"]):
+                log.info("kavita library %s no longer indexes loose images", sh["library"])
+        except httpx.HTTPError as exc:
+            log.warning("library %s: %s", sh["library"], exc)
+
+
+async def ensure_covers():
+    """Give every Kavita series without a cover the AniList artwork (also visible inside Kavita)."""
+    svc = core().svc
+    root = svc.KAVITA_MANGA_ROOT.rstrip("/") + "/"
+    with core().db() as con:
+        by_folder = dict(con.execute("SELECT folder, anilist_id FROM grabs WHERE anilist_id IS NOT NULL").fetchall())
+    for s in await svc.kavita.recent_series(limit=500):
+        if s.get("coverImage") or time.time() - cover_tries.get(s["id"], 0) < 86400:
+            continue
+        cover_tries[s["id"]] = time.time()
+        folder = (s.get("folderPath") or "").removeprefix(root).split("/")[0]
+        url = None
+        if folder in by_folder:
+            try:
+                url = (await svc.series_card(by_folder[folder])).get("cover")
+            except httpx.HTTPError:
+                url = None
+        url = url or await svc.anilist_cover(s["name"])
+        if url:
+            try:
+                await svc.kavita.set_cover_url(s["id"], url)
+                log.info("cover set for %s", s["name"])
+            except httpx.HTTPError as exc:
+                log.warning("cover %s: %s", s["name"], exc)
+
+
+async def start():
+    """Once, at start: library settings, then images finished before this version are packed."""
+    m = core()
+    try:
+        await prepare_libraries()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("prepare libraries: %r", exc)
+    try:
+        for t in await m.svc.qbit.torrents():
+            if t.get("category") in m.CATEGORY_KIND and "lire" in m.torrent_tags(t) and t.get("progress", 0) >= 1:
+                scan["rescan"] |= bool(await pack_torrent(t))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("startup pack: %r", exc)
+
+
+# ---------- One series folder ----------
+
+def volume_file(series_dir: Path, folder: str, number: int, old: Path | None, old_fmt, prof):
+    """The file of the series folder that holds volume `number` in a better format than the one it replaces."""
+    rank = profiles.format_rank(old_fmt, prof)
+    for path in sorted(p for p in series_dir.rglob("*") if p.is_file() and p.suffix.lower() in ARCHIVES):
+        if path != old and path.stat().st_size and tidy.classify(path.stem, folder) == ("T", number) \
+                and profiles.format_rank(profiles.file_format(path.name), prof) < rank:
+            return path
+    return None
+
+
+async def finish_upgrades(sh, folder, hashes):
+    """Upgrades these downloads bring: once the better file is in the series folder, the file it replaces is set
+    aside. Returns [(series row, volume number)] of the upgrades that ended (replaced, or old file kept)."""
+    marks = ",".join("?" * len(hashes))
+    with core().db() as con:
+        rows = con.execute(f"SELECT id, series_id, number, old_file, old_fmt FROM upgrades WHERE status = 'grabbed' "
+                           f"AND info_hash IN ({marks})", [h.lower() for h in hashes]).fetchall()
+    done = []
+    for uid, sid, number, old_file, old_fmt in rows:
+        s = monitor.one_series(sid)
+        old = monitor.local_file(s["kind"], s["lang"], old_file)
+        new = volume_file(sh["local"] / folder, folder, number, old, old_fmt, profiles.profile(s["profile_id"]))
+        replaced = False
+        if new and old and old.is_file():  # never touch the old file before the new one is really there
+            try:
+                await tidy.snapshot(sh, folder)
+                replaced = await tidy.set_aside(old)
+            except (httpx.HTTPError, OSError) as exc:
+                log.warning("upgrade %s T%s: old file kept (%r)", folder, number, exc)
+        with core().db() as con:
+            con.execute("UPDATE upgrades SET status = ?, done_at = ? WHERE id = ?",
+                        ("done" if replaced else "kept", time.time(), uid))
+        done.append((s, number))
+    return done
+
+
+def landed(hashes):
+    """Tell each reader whose grab just reached Kavita: one notification per reader and series."""
+    marks = ",".join("?" * len(hashes))
+    with core().db() as con:
+        rows = con.execute(f"SELECT user_id, anilist_id, series, folder, volumes FROM grabs WHERE user_id IS NOT NULL "
+                           f"AND info_hash IN ({marks})", [h.lower() for h in hashes]).fetchall()
+    found: dict[tuple, set] = {}
+    for uid, aid, series, folder, vols in rows:
+        found.setdefault((uid, aid, series or folder), set()).update(monitor.parse_label(vols))
+    for (uid, aid, series), vols in found.items():
+        link = f"#/serie/{aid}?{urlencode({'q': series})}" if aid else f"#/bd?{urlencode({'q': series})}"
+        events.tell("imported", series, fmt_volumes(vols), link, users=[uid])
+
+
+async def import_folder(kind, lang, folder, torrents):
+    """The whole pipeline for the finished downloads of one series folder."""
+    m = core()
+    sh = m.shelf(kind, lang)
+    hashes = [t["hash"] for t in torrents]
+    for t in torrents:
+        await pack_torrent(t)
+    upgraded = []
+    try:
+        if conf.get("media.rename"):  # clean names before Kavita first sees the files
+            await tidy.tidy_folder(kind, lang, folder, scan=False)
+        upgraded = await finish_upgrades(sh, folder, hashes)
+    except Exception as exc:  # noqa: BLE001  renaming is a nicety, never block an import
+        log.warning("import %s: tidy or upgrade step failed: %r", folder, exc)
+    await m.svc.kavita.scan_folder(f"{sh['kavita']}/{folder}")
+    await m.svc.qbit.add_tags(hashes, SCANNED_TAG)
+    log.info("kavita scan requested for %s/%s", kind, folder)
+    monitor.refresh_soon(kind, lang, folder)
+    for t in torrents:
+        events.emit("imported", series=folder, release=t.get("name"), info_hash=t["hash"], kind=kind, lang=lang)
+    landed(hashes)
+    for s, number in upgraded:
+        events.emit("upgraded", series=s["title"], volumes=fmt_volumes({number}), kind=kind, lang=lang, ref=s["ref"],
+                    admins=True, link=f"#/series/{s['id']}")
+
+
+async def scanner_pass():
+    m = core()
+    if scan["tick"] == 0:
+        await start()
+    if scan["tick"] % 10 == 0:
+        try:
+            await ensure_covers()
+        except Exception as exc:  # noqa: BLE001  covers are cosmetic, never break the scanner
+            log.warning("covers: %r", exc)
+    scan["tick"] += 1
+    torrents = [t for t in await m.svc.qbit.torrents() if t.get("category") in m.CATEGORY_KIND]
+    ready: dict[tuple[str, str, str], list] = {}
+    for t in torrents:
+        tags = m.torrent_tags(t)
+        if "lire" not in tags or SCANNED_TAG in tags:
+            continue
+        if t.get("state") == "moving":
+            scan["rescan"] = True
+        elif t.get("progress", 0) >= 1:
+            ready.setdefault((m.CATEGORY_KIND[t["category"]], m.torrent_lang(t), m.series_folder(t)), []).append(t)
+    for (kind, lang, folder), found in ready.items():
+        if tidy.state["running"]:  # a tidy run is moving files: this folder waits for the next pass
+            continue
+        await import_folder(kind, lang, folder, found)
+        scan["rescan"] = True
+    if scan["rescan"] and not any(t.get("state") == "moving" for t in torrents):
+        for sh in m.shelves():
+            await m.svc.kavita.scan_library(sh["library"])
+        scan["rescan"] = False

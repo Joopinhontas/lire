@@ -23,24 +23,9 @@ PROFILE_COLS = ("id", "name", "formats", "cutoff", "upgrades", "source", "min_se
 RP_COLS = ("id", "name", "required", "ignored", "preferred", "enabled")
 
 
-def create_tables(con):
-    con.execute("""CREATE TABLE IF NOT EXISTS quality_profiles (
-        id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, formats TEXT NOT NULL, cutoff TEXT NOT NULL,
-        upgrades INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL DEFAULT 'digital',
-        min_seeders INTEGER NOT NULL DEFAULT 1, min_mb REAL NOT NULL DEFAULT 0, max_mb REAL NOT NULL DEFAULT 0)""")
-    con.execute("""CREATE TABLE IF NOT EXISTS release_profiles (
-        id INTEGER PRIMARY KEY, name TEXT NOT NULL, required TEXT NOT NULL DEFAULT '[]',
-        ignored TEXT NOT NULL DEFAULT '[]', preferred TEXT NOT NULL DEFAULT '[]', enabled INTEGER NOT NULL DEFAULT 1)""")
-    if not con.execute("SELECT 1 FROM quality_profiles").fetchone():
-        p = DEFAULT_PROFILE
-        con.execute("INSERT INTO quality_profiles (name, formats, cutoff, upgrades, source, min_seeders, min_mb, max_mb) "
-                    "VALUES (?,?,?,?,?,?,?,?)", (p["name"], json.dumps(p["formats"]), p["cutoff"], int(p["upgrades"]),
-                                                 p["source"], p["min_seeders"], p["min_mb"], p["max_mb"]))
-
-
 def db():
-    import monitor  # owns the connection and every servarr table
-    return monitor.db()
+    import main
+    return main.db()
 
 
 def _profile(row):

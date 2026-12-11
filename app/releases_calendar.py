@@ -11,7 +11,6 @@ import hashlib
 import hmac
 import json
 import logging
-import os
 import re
 import secrets
 import time
@@ -24,7 +23,6 @@ from parse import match_series, parse_volumes
 router = APIRouter()
 log = logging.getLogger("lire")
 
-GOOGLE_BOOKS_KEY = os.environ.get("GOOGLE_BOOKS_API_KEY", "")
 DATES_TTL = 3 * 86400
 FAILED_TTL = 86400
 TOTAL_TTL = 7 * 86400
@@ -32,15 +30,9 @@ FULL_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MU_VOLUMES = re.compile(r"(\d{1,3})\s+Volumes?\b", re.I)
 
 
-def create_tables(con):
-    con.execute("CREATE TABLE IF NOT EXISTS release_dates (key TEXT PRIMARY KEY, data TEXT, fetched_at REAL NOT NULL)")
-    con.execute("CREATE TABLE IF NOT EXISTS ical_tokens (user_id INTEGER PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, "
-                "created_at REAL NOT NULL)")
-
-
 def db():
-    import monitor
-    return monitor.db()
+    import main
+    return main.db()
 
 
 def today() -> str:
@@ -87,14 +79,15 @@ def dates_from_items(items, aliases, variant="Standard"):
 async def google_books(title, aliases, lang="fr", variant="Standard"):
     """Dated volumes of a series on Google Books (cached); {} when unknown or unavailable."""
     import services as svc
+    import settings as conf
     key = f"gb:{lang}:{variant}:{title.lower()}"
     hit = _cached(key, DATES_TTL)
     if hit:
         return {int(k): v for k, v in (hit["data"] or {}).items()}
     params = {"q": f'intitle:"{title}"', "orderBy": "newest", "maxResults": 40, "printType": "books",
               "langRestrict": lang}
-    if GOOGLE_BOOKS_KEY:
-        params["key"] = GOOGLE_BOOKS_KEY
+    if conf.get("lists.google_books_key"):
+        params["key"] = conf.get("lists.google_books_key")
     try:
         r = await svc.http.get("https://www.googleapis.com/books/v1/volumes", params=params, timeout=20)
         r.raise_for_status()
@@ -107,11 +100,12 @@ async def google_books(title, aliases, lang="fr", variant="Standard"):
     return dates
 
 
-async def mangaupdates_total(title):
-    """(volume count, finished) of the original edition on MangaUpdates (cached), or (None, None)."""
+async def mangaupdates_total(title, year=None):
+    """(volume count, finished) of the original edition on MangaUpdates (cached), or (None, None). Only an exact
+    title counts, and when the year is known a work started in another year is a homonym."""
     import services as svc
     from parse import tokens
-    key = f"mu:{title.lower()}"
+    key = f"mu:{title.lower()}:{year or ''}"
     hit = _cached(key, TOTAL_TTL)
     if hit:
         return tuple(hit["data"] or (None, None))
@@ -121,7 +115,9 @@ async def mangaupdates_total(title):
                                 timeout=20)
         r.raise_for_status()
         match = next((x["record"] for x in r.json().get("results", [])
-                      if " ".join(tokens(x["record"].get("title") or "")) == wanted), None)
+                      if " ".join(tokens(x["record"].get("title") or "")) == wanted
+                      and (not year or not str(x["record"].get("year") or "").isdigit()
+                           or abs(int(x["record"]["year"]) - year) <= 1)), None)
         found = (None, None)
         if match:
             detail = await svc.http.get(f"https://api.mangaupdates.com/v1/series/{int(match['series_id'])}", timeout=20)

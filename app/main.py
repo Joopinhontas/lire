@@ -3,14 +3,12 @@ import base64
 import hashlib
 import hmac
 import io
-import json
 import ipaddress
 import logging
 import os
 import re
 import secrets
 import shutil
-import sqlite3
 import time
 from collections import Counter
 from contextlib import asynccontextmanager
@@ -25,20 +23,21 @@ from PIL import Image
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-import collection
-import anilist
 import activity
+import anilist
+import db as database
+import events
 import features
 import i18n
-import notify
+import importer
 import monitor
+import notify
 import services as svc
 import tidy
 import wrapped
 import settings as conf
 import system
 from i18n import tr
-from pack import pack_images
 from parse import COMICS_CATEGORIES, DEFAULT_LANG, LANGS, alias_tokens, analyse, fmt_volumes, tokens
 from plan import build_plan, default_variant, variants_summary
 
@@ -87,50 +86,14 @@ cache: dict[int, dict] = {}
 attempts: dict[str, list[float]] = {}
 user_failures: dict[str, list[float]] = {}
 api_hits: dict[str, list[float]] = {}
-cover_tries: dict[int, float] = {}
 COVER_DIR = STATE_DIR / "covers"
-RATE_LIMITS = {"/api/series/": (30, 60), "/api/search": (90, 60), "/api/releases": (30, 60)}
+RATE_LIMITS = {"/api/series/": (30, 60), "/api/search": (90, 60), "/api/releases": (30, 60),
+               "/api/servarr/series/": (40, 60)}
 
 
 def db():
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
-    if not (STATE_DIR / "lire.db").exists():  # password hashes and reader keys: owner only (journals inherit it)
-        (STATE_DIR / "lire.db").touch(mode=0o600)
-    con = sqlite3.connect(STATE_DIR / "lire.db")
-    con.execute("""CREATE TABLE IF NOT EXISTS grabs (
-        id INTEGER PRIMARY KEY, anilist_id INTEGER, series TEXT, folder TEXT, release TEXT,
-        info_hash TEXT, volumes TEXT, created_at REAL)""")
-    con.execute("""CREATE TABLE IF NOT EXISTS users (
-        id INTEGER PRIMARY KEY, username TEXT UNIQUE COLLATE NOCASE NOT NULL, pw_hash TEXT NOT NULL,
-        role TEXT NOT NULL DEFAULT 'member', created_at REAL NOT NULL)""")
-    con.execute("CREATE TABLE IF NOT EXISTS failed (info_hash TEXT PRIMARY KEY, release TEXT, created_at REAL)")
-    con.execute("CREATE TABLE IF NOT EXISTS translations (key TEXT PRIMARY KEY, text TEXT NOT NULL, created_at REAL)")
-    con.execute("""CREATE TABLE IF NOT EXISTS follows (
-        id INTEGER PRIMARY KEY, kind TEXT NOT NULL, ref TEXT NOT NULL, query TEXT, lang TEXT NOT NULL, variant TEXT,
-        title TEXT, cover TEXT, baseline INTEGER NOT NULL DEFAULT 0, user_id INTEGER, created_at REAL,
-        last_check REAL NOT NULL DEFAULT 0, last_result TEXT, UNIQUE(kind, ref, lang))""")
-    for table, column in (("grabs", "user_id INTEGER"), ("users", "session_version INTEGER NOT NULL DEFAULT 1"),
-                          ("users", "kavita_key TEXT"), ("users", "oidc_sub TEXT")):
-        try:
-            con.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
-        except sqlite3.OperationalError:
-            pass
-    try:  # once: members from before subject linking may be claimed a single time by username at single sign-on
-        con.execute("ALTER TABLE users ADD COLUMN sso_legacy INTEGER NOT NULL DEFAULT 0")
-        con.execute("UPDATE users SET sso_legacy = 1 WHERE role != 'admin'")
-    except sqlite3.OperationalError:
-        pass
-    con.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_oidc_sub ON users (oidc_sub) WHERE oidc_sub IS NOT NULL")
-    con.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at REAL)")
-    con.execute("""CREATE TABLE IF NOT EXISTS notifications (
-        id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT,
-        link TEXT, created_at REAL NOT NULL, read_at REAL)""")
-    con.execute("CREATE INDEX IF NOT EXISTS notifications_user ON notifications (user_id, id)")
-    con.execute("""CREATE TABLE IF NOT EXISTS tidy_restore (
-        id INTEGER PRIMARY KEY, kind TEXT NOT NULL, lang TEXT NOT NULL, folder TEXT NOT NULL, data TEXT NOT NULL,
-        created_at REAL NOT NULL)""")
-    activity.migrate(con, STATE_DIR)
-    return con
+    """A connection to Lire's database, brought up to date on first use (db.py owns the schema)."""
+    return database.connect(STATE_DIR)
 
 
 def hash_password(password: str) -> str:
@@ -301,148 +264,6 @@ def series_folder(t):
     return (t.get("content_path") or t.get("name") or "").rstrip("/").split("/")[-1]
 
 
-async def ensure_covers():
-    """Give every Kavita series without a cover the AniList artwork (also visible inside Kavita)."""
-    root = svc.KAVITA_MANGA_ROOT.rstrip("/") + "/"
-    with db() as con:
-        by_folder = dict(con.execute("SELECT folder, anilist_id FROM grabs WHERE anilist_id IS NOT NULL").fetchall())
-    for s in await svc.kavita.recent_series(limit=500):
-        if s.get("coverImage") or time.time() - cover_tries.get(s["id"], 0) < 86400:
-            continue
-        cover_tries[s["id"]] = time.time()
-        folder = (s.get("folderPath") or "").removeprefix(root).split("/")[0]
-        url = None
-        if folder in by_folder:
-            try:
-                url = (await svc.series_card(by_folder[folder])).get("cover")
-            except httpx.HTTPError:
-                url = None
-        url = url or await svc.anilist_cover(s["name"])
-        if url:
-            try:
-                await svc.kavita.set_cover_url(s["id"], url)
-                log.info("cover set for %s", s["name"])
-            except httpx.HTTPError as exc:
-                log.warning("cover %s: %s", s["name"], exc)
-
-
-PACK_IMAGES = os.environ.get("PACK_IMAGES", "true").lower() not in ("0", "false", "no")
-
-
-def local_path(t, path):
-    """Path of a qBittorrent path inside Lire's own mounts, or None when it lies elsewhere."""
-    sh = torrent_shelf(t)
-    root = sh["save"].rstrip("/")
-    path = (path or "").rstrip("/")
-    if path != root and not path.startswith(root + "/"):
-        return None
-    return Path(str(sh["local"]) + path[len(root):])
-
-
-async def pack_torrent(t):
-    """CBZ for every loose-image volume of a finished torrent; returns the files written."""
-    content = local_path(t, t.get("content_path"))
-    series_dir = local_path(t, f"{torrent_shelf(t)['save'].rstrip('/')}/{series_folder(t)}")
-    if not PACK_IMAGES or content is None or series_dir is None or not content.is_dir():
-        return []
-    try:
-        made = await asyncio.to_thread(pack_images, content, series_dir, series_folder(t))
-    except OSError as exc:
-        log.warning("pack %s: %s", t.get("name"), exc)
-        return []
-    if made:
-        log.info("packed %s into %s", t.get("name"), made)
-    return made
-
-
-async def prepare_libraries():
-    """Lire's libraries skip loose images: image releases are packed into CBZ instead (no duplicate series)."""
-    if not PACK_IMAGES:
-        return
-    for sh in shelves():
-        try:
-            if await svc.kavita.skip_loose_images(sh["library"]):
-                log.info("kavita library %s no longer indexes loose images", sh["library"])
-        except httpx.HTTPError as exc:
-            log.warning("library %s: %s", sh["library"], exc)
-
-
-scan = {"tick": 0, "rescan": False}
-
-
-async def scanner_start():
-    """Once, at start: library settings, then images finished before this version are packed."""
-    try:
-        await prepare_libraries()
-    except Exception as exc:
-        log.warning("prepare libraries: %r", exc)
-    try:
-        for t in await svc.qbit.torrents():
-            tags = {x.strip() for x in (t.get("tags") or "").split(",")}
-            if t.get("category") in CATEGORY_KIND and "lire" in tags and t.get("progress", 0) >= 1:
-                scan["rescan"] |= bool(await pack_torrent(t))
-    except Exception as exc:
-        log.warning("startup pack: %r", exc)
-
-
-async def scanner_pass():
-    if scan["tick"] == 0:
-        await scanner_start()
-    if scan["tick"] % 10 == 0:
-        try:
-            await ensure_covers()
-        except Exception as exc:  # covers are cosmetic, never break the scanner
-            log.warning("covers: %r", exc)
-    scan["tick"] += 1
-    torrents = [t for t in await svc.qbit.torrents() if t.get("category") in CATEGORY_KIND]
-    ready: dict[tuple[str, str, str], list[str]] = {}
-    for t in torrents:
-        tags = {x.strip() for x in (t.get("tags") or "").split(",") if x.strip()}
-        if "lire" not in tags or "lire-scanned" in tags:
-            continue
-        if t.get("state") == "moving":
-            scan["rescan"] = True
-        elif t.get("progress", 0) >= 1:
-            ready.setdefault((CATEGORY_KIND[t["category"]], torrent_lang(t), series_folder(t)), []).append(t["hash"])
-    by_hash = {t["hash"]: t for t in torrents}
-    for (kind, lang, folder), hashes in ready.items():
-        if tidy.auto_on():  # clean names before Kavita first sees the files
-            try:
-                await tidy.tidy_folder(kind, lang, folder)
-            except Exception as exc:  # tidying is a nicety, never block an import
-                log.warning("tidy %s on import: %r", folder, exc)
-        for h in hashes:
-            await pack_torrent(by_hash[h])
-        await svc.kavita.scan_folder(f"{shelf(kind, lang)['kavita']}/{folder}")
-        await svc.qbit.add_tags(hashes, "lire-scanned")
-        for h in hashes:
-            activity.record("imported", series=folder, release=by_hash[h].get("name"), info_hash=h, kind=kind, lang=lang)
-        scan["rescan"] = True
-        log.info("kavita scan requested for %s/%s", kind, folder)
-        notify_landed(hashes)
-    if scan["rescan"] and not any(t.get("state") == "moving" for t in torrents):
-        for sh in shelves():
-            await svc.kavita.scan_library(sh["library"])
-        scan["rescan"] = False
-
-
-def notify_landed(hashes):
-    """Tell each reader whose grab just reached Kavita: one notification per reader and series."""
-    marks = ",".join("?" * len(hashes))
-    with db() as con:
-        rows = con.execute(f"SELECT user_id, anilist_id, series, folder, volumes FROM grabs WHERE user_id IS NOT NULL "
-                           f"AND info_hash IN ({marks})", [h.lower() for h in hashes]).fetchall()
-    landed: dict[tuple, set] = {}
-    for uid, aid, series, folder, vols in rows:
-        for part in (vols or "").split(","):
-            bounds = part.strip().split("-")
-            if bounds[0].isdigit() and bounds[-1].isdigit():
-                landed.setdefault((uid, aid, series or folder), set()).update(range(int(bounds[0]), int(bounds[-1]) + 1))
-    for (uid, aid, series), vols in landed.items():
-        link = f"#/serie/{aid}?{urlencode({'q': series})}" if aid else f"#/bd?{urlencode({'q': series})}"
-        notify.notify(uid, "landed", series, fmt_volumes(vols), link)
-
-
 async def watchdog_pass():
     torrents = [t for t in await svc.qbit.torrents() if t.get("category") in CATEGORY_KIND]
     await skip_twin_documents(torrents)
@@ -450,10 +271,9 @@ async def watchdog_pass():
 
 
 # name: (one pass, seconds between passes, seconds without a heartbeat before /healthz reports it, first delay)
-LOOP_PLAN = {"scanner": (scanner_pass, 45, 900, 0), "watchdog": (watchdog_pass, 60, 1800, 30),
+LOOP_PLAN = {"scanner": (importer.scanner_pass, 45, 900, 0), "watchdog": (watchdog_pass, 60, 1800, 30),
              "tidy": (tidy.tidy_pass, 120, 3600 * 8, 90), "anilist": (anilist.sync_pass, 600, 3600, 60),
-             "backup": (system.backup_pass, 3600, 7200, 120),
-             **monitor.LOOP_PLAN}  # monitored series supersede the follow loop (follows are adopted by monitor)
+             "backup": (system.backup_pass, 3600, 7200, 120), **monitor.LOOP_PLAN}
 LOOPS: dict[str, dict] = {}
 
 
@@ -1025,9 +845,7 @@ async def series_view(entry, variant, lang=""):
         "synopsis": synopsis, "synopsis_lang": synopsis_lang, "translating": translating,
         "card": card, "fr": entry["fr"], "folder": folder_for(entry, lang), "variant": chosen,
         "lang": lang, "languages": availability(entry["releases"], lang),
-        "follow": next((follow_view(f) for f in follow_rows(
-            "WHERE kind = ? AND ref = ? AND lang = ?",
-            (entry["kind"], str(entry["card"]["id"]), lang))), None),
+        "follow": monitor.follow_state(entry["kind"], str(entry["card"]["id"]), lang),
         "variants": [{"name": k, "volumes": len(v["seeded"]), "active": k == chosen}
                      for k, v in sorted(summary.items(), key=lambda kv: (kv[0] != "Standard", -len(kv[1]["seeded"])))],
         "shelf": spines,
@@ -1052,6 +870,7 @@ class Grab(BaseModel):
 
 
 async def add_release(entry, r, user_id, lang=DEFAULT_LANG, override=False):
+    """Hand one release to qBittorrent, remember the grab and record the event."""
     target = shelf(entry["kind"], lang)
     folder = folder_for(entry, lang)
     save = f"{target['save']}/{folder}"
@@ -1068,10 +887,10 @@ async def add_release(entry, r, user_id, lang=DEFAULT_LANG, override=False):
         con.execute("INSERT INTO grabs (anilist_id, series, folder, release, info_hash, volumes, created_at, user_id)"
                     " VALUES (?,?,?,?,?,?,?,?)", (entry["anilist_id"], entry["card"]["title"], folder, r.title,
                                                   r.info_hash, fmt_volumes(r.volumes), time.time(), user_id))
-    activity.record("grabbed", series=entry["card"]["title"], volumes=fmt_volumes(r.volumes), release=r.title,
-                    info_hash=r.info_hash, user_id=user_id, kind=entry["kind"], lang=lang,
-                    ref=entry["anilist_id"] or entry["card"]["id"], indexer=r.raw.get("indexer"), size=r.size,
-                    **({"override": True} if override else {}))
+    events.emit("grabbed", series=entry["card"]["title"], volumes=fmt_volumes(r.volumes), release=r.title,
+                info_hash=r.info_hash, user_id=user_id, kind=entry["kind"], lang=lang,
+                ref=entry["anilist_id"] or entry["card"]["id"], indexer=r.raw.get("indexer"), size=r.size,
+                **({"override": True} if override else {}))
 
 
 def failed_hashes() -> set:
@@ -1268,160 +1087,22 @@ async def watchdog(torrents):
         limit = DEAD_AFTER.get(t.get("state"), STALL_AFTER)
         if now - w["since"] < limit or now < w["retry"]:
             continue
-        if not w["retry"]:
-            activity.record("failed", series=series_folder(t), release=t.get("name"), info_hash=h, lang=torrent_lang(t),
-                            reason="stalled", state=t.get("state"), hours=round((now - w["since"]) / 3600, 1))
+        first = not w["retry"]
         try:
-            replaced = (await replace_source(t["hash"], torrents))["replaced"]
+            replaced = (await replace_source(t["hash"], torrents))["replaced"]  # tells the admins it was set aside
         except Exception as exc:
             log.warning("watchdog %s: %r", t.get("name"), exc)
             replaced = False
+        if first:  # once per stalled download; the admins only hear of it when nothing could replace it
+            events.emit("failed", series=series_folder(t), release=t.get("name"), info_hash=h, lang=torrent_lang(t),
+                        kind=CATEGORY_KIND.get(t.get("category")), reason="stalled", state=t.get("state"),
+                        hours=round((now - w["since"]) / 3600, 1), admins=not replaced, link="#/activite")
         if replaced:
             watch.pop(h, None)
-            notify.notify_admins("set_aside", t.get("name") or h, series_folder(t), "#/telechargements")
         else:
             w["retry"] = now + max(3600, STALL_AFTER)
     for h in set(watch) - alive:
         watch.pop(h, None)
-
-
-# ---------- Followed series: grab new volumes as they come out ----------
-
-FOLLOW_EVERY = float(os.environ.get("FOLLOW_INTERVAL_HOURS", "12")) * 3600
-FOLLOW_PACK_RATIO = 0.5  # a release is grabbed alone only if at least half of it is new volumes
-FOLLOW_COLS = ("id", "kind", "ref", "query", "lang", "variant", "title", "cover", "baseline", "user_id",
-               "created_at", "last_check", "last_result")
-
-
-def follow_rows(where="", params=()):
-    with db() as con:
-        rows = con.execute(f"SELECT {', '.join(FOLLOW_COLS)} FROM follows {where}", params).fetchall()
-    out = []
-    for row in rows:
-        f = dict(zip(FOLLOW_COLS, row))
-        f["last_result"] = json.loads(f["last_result"]) if f["last_result"] else None
-        out.append(f)
-    return out
-
-
-async def entry_for_follow(f, refresh=True):
-    if f["kind"] == "comics":
-        return await load_comics(f["ref"], f["query"] or f["ref"], refresh)
-    return await load_series(int(f["ref"]), f["query"] or "", refresh)
-
-
-def follow_plan(entry, lang, variant, owned, baseline):
-    """Plan for volumes after `baseline` only; picks that are mostly old volumes are left for a human."""
-    releases = in_lang(entry["releases"], lang)
-    variant = variant or default_variant(releases)
-    dead = failed_hashes()
-    done = set(owned) | set(range(1, baseline + 1))
-    plan = build_plan([r for r in releases if r.info_hash not in dead], variant, owned=done,
-                      known_volumes=entry["card"].get("volumes"), status=entry["card"].get("status"))
-    auto, review = [], []
-    for r, vols in plan.picks:
-        new = {v for v in vols if v >= 1} - done
-        if not new:
-            continue
-        (auto if len(new) >= FOLLOW_PACK_RATIO * len(vols) else review).append((r, new))
-    return auto, review
-
-
-async def check_follow(f):
-    """One pass for a followed series: grab what is new, remember what needs a human, move the baseline."""
-    result = {"at": time.time(), "grabbed": [], "review": [], "error": None}
-    try:
-        entry = await entry_for_follow(f)
-        owned, downloading, _, _ = await ownership(entry, f["lang"])
-        auto, review = follow_plan(entry, f["lang"], f["variant"], owned | downloading, f["baseline"])
-        owner = get_user_by_id(f["user_id"]) if f["user_id"] else None
-        if owner and features.needs_approval(owner):  # a member's follow never grabs past the approval queue
-            auto, review = [], auto + review
-        keys = {id(r): k for k, r in entry["by_key"].items()}
-        if auto:
-            res = await grab_entry(entry, [keys[id(r)] for r, _ in auto], f["user_id"], f["lang"])
-            started = set(res["added"]) | set(res["skipped"])
-            result["grabbed"] = sorted({v for r, new in auto if r.title in started for v in new})
-        result["review"] = [{"title": r.title, "volumes": sorted(new), "size": r.size} for r, new in review]
-        top = max([f["baseline"], *owned, *downloading, *result["grabbed"]])
-    except Exception as exc:  # one broken series must not stop the others
-        log.warning("follow %s: %s", f["title"], exc)
-        result["error"] = exc.__class__.__name__
-        top = f["baseline"]
-    with db() as con:
-        con.execute("UPDATE follows SET last_check = ?, last_result = ?, baseline = ? WHERE id = ?",
-                    (result["at"], json.dumps(result), top, f["id"]))
-    if result["grabbed"]:
-        log.info("follow %s: grabbed volumes %s", f["title"], result["grabbed"])
-        params = urlencode({"q": f["query"] or f["title"] or "", "rlang": f["lang"]})
-        notify.notify(f["user_id"], "follow", f["title"] or "", fmt_volumes(result["grabbed"]),
-                      f"#/serie/{f['ref']}?{params}" if f["kind"] == "manga" else f"#/bd?{params}")
-    return result
-
-
-class Follow(BaseModel):
-    kind: str = Field(pattern="^(manga|comics)$")
-    ref: str = Field(min_length=1, max_length=80)
-    query: str = Field(default="", max_length=120)
-    lang: str = Field(default="", max_length=8)
-    variant: str = Field(default="", max_length=40)
-
-
-def follow_view(f):
-    return {k: f[k] for k in ("id", "kind", "ref", "query", "lang", "variant", "title", "cover", "baseline",
-                              "last_check", "last_result", "user_id")}
-
-
-@app.get("/api/follows")
-async def list_follows():
-    return {"follows": [follow_view(f) for f in follow_rows("ORDER BY title COLLATE NOCASE")]}
-
-
-@app.post("/api/follows")
-async def add_follow(body: Follow, request: Request):
-    if features.needs_approval(request.state.user):  # a follow grabs on its own: not for members waiting on approval
-        raise HTTPException(403, tr("follow_needs_trust"))
-    lang = pick_lang(body.lang)
-    entry = cache.get(int(body.ref) if body.kind == "manga" and body.ref.isdigit() else f"c:{body.ref}")
-    if not entry:
-        raise HTTPException(409, tr("reload_series"))
-    owned, downloading, _, _ = await ownership(entry, lang)
-    baseline = max([0, *owned, *downloading])
-    card = entry["card"]
-    with db() as con:
-        con.execute("""INSERT INTO follows (kind, ref, query, lang, variant, title, cover, baseline, user_id, created_at,
-                       last_check) VALUES (?,?,?,?,?,?,?,?,?,?,?)
-                       ON CONFLICT(kind, ref, lang) DO UPDATE SET variant = excluded.variant""",
-                    (body.kind, body.ref, body.query, lang, body.variant or None,
-                     (entry["fr"][0] if entry["fr"] and lang == "fr" else card["title"]), card.get("cover"),
-                     baseline, request.state.user["id"], time.time(), time.time()))
-    monitor.follow_changed(body.kind, body.ref, lang, True)
-    return {"follow": follow_view(follow_rows("WHERE kind = ? AND ref = ? AND lang = ?", (body.kind, body.ref, lang))[0])}
-
-
-def own_follow(fid, user):
-    rows = follow_rows("WHERE id = ?", (fid,))
-    if not rows:
-        raise HTTPException(404)
-    if user["role"] != "admin" and rows[0]["user_id"] != user["id"]:
-        raise HTTPException(403, tr("admin_only"))
-    return rows[0]
-
-
-@app.delete("/api/follows/{fid}")
-async def remove_follow(fid: int, request: Request):
-    f = own_follow(fid, request.state.user)
-    with db() as con:
-        con.execute("DELETE FROM follows WHERE id = ?", (fid,))
-    monitor.follow_changed(f["kind"], f["ref"], f["lang"], False)
-    return {"ok": True}
-
-
-@app.post("/api/follows/{fid}/check")
-async def check_follow_now(fid: int, request: Request):
-    f = own_follow(fid, request.state.user)
-    await check_follow(f)
-    return {"follow": follow_view(follow_rows("WHERE id = ?", (fid,))[0])}
 
 
 STATE_CODES = {
@@ -1731,8 +1412,8 @@ async def delete_series(series_id: int, request: Request, kind: str = "manga", l
     freed = sum(t.get("size", 0) for t in torrents)
     log.info("series %s (%s) deleted by %s, %d torrents", target.get("name"), rel,
              request.state.user["username"], len(torrents))
-    activity.record("deleted", series=target.get("name"), user_id=request.state.user["id"], kind=kind,
-                    lang=pick_lang(lang), folder=rel, torrents=len(torrents), freed=freed)
+    events.emit("deleted", series=target.get("name"), user_id=request.state.user["id"], kind=kind,
+                lang=pick_lang(lang), folder=rel, torrents=len(torrents), freed=freed)
     return {"name": target.get("name"), "torrents": len(torrents), "freed": freed}
 
 
@@ -1967,18 +1648,9 @@ async def healthz():
     return {"ok": True}
 
 
-app.include_router(features.router)  # before the SPA catch-all below
-app.include_router(notify.router)
-app.include_router(tidy.router)
-app.include_router(wrapped.router)
-app.include_router(collection.router)
-app.include_router(anilist.router)
-# monitored-series events (grabs, upgrades) reach the admins' notification centre
-monitor.NOTIFY_HOOKS.append(lambda event, title, body, link: notify.notify_admins(event, title, body, link))
-for monitor_router in monitor.ROUTERS:
-    app.include_router(monitor_router)
-for module in (activity, conf, system):  # Activity, Settings, System (operations side)
-    app.include_router(module.router)
+for router in (features.router, notify.router, tidy.router, wrapped.router, anilist.router, *monitor.ROUTERS,
+               activity.router, conf.router, system.router):  # before the SPA catch-all below
+    app.include_router(router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
