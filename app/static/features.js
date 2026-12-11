@@ -143,7 +143,8 @@ function applyFilters() {
   const p = hashParams();
   const f = FILTERS.includes(p.get("f")) ? p.get("f") : "all";
   const q = fold(p.get("q"));
-  bar.querySelector(".feat-chips").innerHTML = FILTERS.filter((x) => x === "all" || x === f || counts[x]).map((x) =>
+  // status chips are always there (even at 0, so "Terminés" never vanishes); "recent" only when it has series
+  bar.querySelector(".feat-chips").innerHTML = FILTERS.filter((x) => x !== "recent" || x === f || counts[x]).map((x) =>
     `<button type="button" data-f="${x}" aria-pressed="${x === f}">${x === f ? ICON.check : ""}${c.esc(c.t(`feat.filter.${x}`))}<small>${counts[x]}</small></button>`).join("");
   const byId = new Map(data.series.map((s) => [String(s.id), s]));
   let shown = 0;
