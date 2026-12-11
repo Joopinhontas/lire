@@ -334,13 +334,6 @@ async def set_trusted(uid: int, body: Trust):
 
 # ---------- Stuck downloads: replace the source by hand ----------
 
-def lire_ids(t):
-    tags = {x.strip() for x in (t.get("tags") or "").split(",")}
-    ids = [x for x in tags if (x.startswith("lire-") and x[5:].isdigit()) or x.startswith("lire-c-")]
-    lang = next((x[len("lire-lang-"):] for x in tags if x.startswith("lire-lang-")), None)
-    return ids, lang
-
-
 @router.get("/api/admin/stalled")
 async def stalled():
     """Lire downloads that stopped moving: stuck states, or no progress for ten minutes."""
@@ -351,8 +344,9 @@ async def stalled():
         return {"available": False, "items": []}
     out = []
     for t in torrents:
-        ids, _ = lire_ids(t)
-        if not ids or t.get("progress", 0) >= 1 or t.get("category") not in m.CATEGORY_KIND:
+        tags = m.torrent_tags(t)
+        if (m.series_tag(tags) is None or m.STALLED_TAG in tags or t.get("progress", 0) >= 1
+                or t.get("category") not in m.CATEGORY_KIND):
             continue
         since = m.watch.get(t["hash"].lower(), {}).get("since")
         if t.get("state") in STUCK_STATES or (not t.get("dlspeed") and since and now - since > STUCK_AFTER):
@@ -363,24 +357,17 @@ async def stalled():
 
 
 @router.post("/api/admin/downloads/{info_hash}/replace")
-async def replace_source(info_hash: str, request: Request):
-    """One stuck download swapped for another release of the same volumes (the watchdog's own logic)."""
+async def replace_download(info_hash: str, request: Request):
+    """One stuck download swapped for other releases of the same volumes, with the watchdog's own logic: the old
+    torrent is paused and tagged, never deleted. Upstream failures become a 502 with their code (main.py)."""
     m, h = core(), info_hash.lower()
     if not HASH_RE.match(h):
         raise HTTPException(400, tr("not_lire_download"))
-    try:
-        t = next((x for x in await m.svc.qbit.torrents() if x["hash"].lower() == h), None)
-    except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("qbit_down", err=exc.__class__.__name__)) from exc
-    ids, lang = lire_ids(t or {})
-    if t is None or not ids:
+    res = await m.replace_source(h)
+    if res["reason"] in ("unknown_torrent", "not_lire"):
         raise HTTPException(404, tr("not_lire_download"))
-    try:
-        replaced = await m.replace_dead(t, ids[0], m.pick_lang(lang or m.DEFAULT_LANG))
-    except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("search_down", err=exc.__class__.__name__)) from exc
-    if not replaced:
-        raise HTTPException(409, tr("no_alternative"))
+    if not res["replaced"]:
+        raise HTTPException(409, tr("no_alternative" if res["reason"] == "no_alternative" else "unknown_release"))
     m.watch.pop(h, None)
-    m.log.info("source of %r replaced by %s", t["name"], request.state.user["username"])
-    return {"replaced": True}
+    m.log.info("source of %s replaced by %s", h, request.state.user["username"])
+    return {"replaced": True, "added": res["added"]}

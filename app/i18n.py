@@ -54,8 +54,6 @@ MESSAGES = {
                           "en": "This download was not started by Lire."},
     "no_alternative": {"fr": "Aucune autre source vivante ne couvre ces tomes pour l'instant.",
                        "en": "No other live source covers these volumes right now."},
-    "qbit_down": {"fr": "Le client de téléchargement ne répond pas ({err}).",
-                  "en": "The download client is not answering ({err})."},
 }
 
 

@@ -292,31 +292,31 @@ def test_stalled_lists_only_stuck_lire_downloads(lire, monkeypatch):
 
 def test_replace_source_calls_the_watchdog_logic(lire, monkeypatch):
     main, _ = lire
-    fake_qbit(main, monkeypatch, [STUCK])
     calls = []
 
-    async def fake_replace(t, tag, lang="fr"):
-        calls.append((t["hash"], tag, lang))
-        return True
+    async def fake_replace(info_hash, torrents=None):
+        calls.append(info_hash)
+        return {"replaced": True, "added": ["Berserk T01-T03"], "reason": None}
 
-    monkeypatch.setattr(main, "replace_dead", fake_replace)
+    monkeypatch.setattr(main, "replace_source", fake_replace)
     main.watch["ab" * 20] = {"progress": 0.2, "since": 0, "retry": 0}
     admin, _ = as_user(main, "admin")
     res = admin.post(f"/api/admin/downloads/{'AB' * 20}/replace", headers=CSRF)
-    assert res.json() == {"replaced": True}
-    assert calls == [("AB" * 20, "lire-30002", "fr")] and "ab" * 20 not in main.watch
+    assert res.json() == {"replaced": True, "added": ["Berserk T01-T03"]}
+    assert calls == ["ab" * 20] and "ab" * 20 not in main.watch
 
 
 def test_replace_source_without_alternative_or_unknown(lire, monkeypatch):
     main, _ = lire
-    fake_qbit(main, monkeypatch, [STUCK, {**STUCK, "hash": "ef" * 20, "tags": "other"}])
+    reasons = {"ab" * 20: "no_alternative", "ef" * 20: "not_lire", "12" * 20: "unknown_torrent", "34" * 20: "unknown_release"}
 
-    async def no_luck(t, tag, lang="fr"):
-        return False
+    async def no_luck(info_hash, torrents=None):
+        return {"replaced": False, "added": [], "reason": reasons[info_hash]}
 
-    monkeypatch.setattr(main, "replace_dead", no_luck)
+    monkeypatch.setattr(main, "replace_source", no_luck)
     admin, _ = as_user(main, "admin")
     assert admin.post(f"/api/admin/downloads/{'ab' * 20}/replace", headers=CSRF).status_code == 409
+    assert admin.post(f"/api/admin/downloads/{'34' * 20}/replace", headers=CSRF).status_code == 409
     assert admin.post(f"/api/admin/downloads/{'ef' * 20}/replace", headers=CSRF).status_code == 404
     assert admin.post(f"/api/admin/downloads/{'12' * 20}/replace", headers=CSRF).status_code == 404
     assert admin.post("/api/admin/downloads/not-a-hash/replace", headers=CSRF).status_code == 400
@@ -330,5 +330,6 @@ def test_replace_source_when_qbittorrent_is_down(lire, monkeypatch):
 
     monkeypatch.setattr(main.svc.qbit, "torrents", down)
     admin, _ = as_user(main, "admin")
-    assert admin.post(f"/api/admin/downloads/{'ab' * 20}/replace", headers=CSRF).status_code == 502
+    res = admin.post(f"/api/admin/downloads/{'ab' * 20}/replace", headers=CSRF)
+    assert res.status_code == 502 and res.json()["error"] in ("qbittorrent_down", "upstream_down")
     assert admin.get("/api/admin/stalled").json() == {"available": False, "items": []}
