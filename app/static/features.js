@@ -365,10 +365,13 @@ let lastCount = 0;
 function syncNav() {
   const link = document.getElementById("menu-approvals");
   if (!link) return;
-  link.hidden = c.me.role !== "admin";
-  if (!link.dataset.ready) {
-    link.dataset.ready = "1";
-    link.addEventListener("click", () => document.getElementById("menu")?.hidePopover?.());
+  for (const item of [link, document.getElementById("menu-tidy")]) {
+    if (!item) continue;
+    item.hidden = c.me.role !== "admin";
+    if (!item.dataset.ready) {
+      item.dataset.ready = "1";
+      item.addEventListener("click", () => document.getElementById("menu")?.hidePopover?.());
+    }
   }
   if (c.me.role !== "admin") document.getElementById("me-badge").hidden = true;
   if (c.me.role === "admin" && Date.now() - lastCount > 30000) refreshCount();
@@ -501,6 +504,93 @@ export async function renderApprovals(token) {
     }
   });
   await load();
+}
+
+/* ---------- Tidy the library (admin) ---------- */
+
+const shelfLabel = (p) => `${c.t(p.kind === "comics" ? "feat.tidy.comics" : "feat.tidy.manga")}${p.lang && p.lang !== "fr" ? ` ${p.lang === "ja" ? "JP" : p.lang.toUpperCase()}` : ""}`;
+
+function tidyCard(p) {
+  const dup = p.moves.filter((m) => m.duplicate).length;
+  const facts = [c.tn(p.moves.length, "feat.n.rename"), dup ? c.tn(dup, "feat.n.duplicate") : null,
+    p.unmapped.length ? c.tn(p.unmapped.length, "feat.n.left") : null].filter(Boolean).join(" · ");
+  const moves = p.moves.map((m) => `
+    <li class="tidy-move"><span class="tidy-from">${c.esc(m.from)}</span>
+      <span class="tidy-to"><span aria-hidden="true">→ </span><span class="visually-hidden">${c.esc(c.t("feat.tidy.becomes"))} </span><b>${c.esc(m.to)}</b>${m.duplicate ? ` <span class="tag">${c.esc(c.t("feat.tidy.dupTag"))}</span>` : ""}${m.torrent ? ` <span class="tag">${c.esc(c.t("feat.tidy.seedTag"))}</span>` : ""}</span></li>`).join("");
+  const left = p.unmapped.length ? `<p class="tidy-sub">${c.esc(c.t("feat.tidy.leftTitle"))}</p><ul class="tidy-moves">${p.unmapped.map((u) => `<li class="tidy-move"><span class="tidy-from">${c.esc(u)}</span></li>`).join("")}</ul>` : "";
+  return `
+    <details class="tidy-series">
+      <summary><span class="tidy-name">${c.esc(p.folder)}</span><span class="tag">${c.esc(shelfLabel(p))}</span>${p.busy ? `<span class="tag">${c.esc(c.t("feat.tidy.busy"))}</span>` : ""}<span class="tidy-facts tnum">${c.esc(facts)}</span></summary>
+      ${moves ? `<ul class="tidy-moves">${moves}</ul>` : ""}${left}
+    </details>`;
+}
+
+/** Route #/ranger (admins only): the plan first, nothing moves before Apply. */
+export async function renderTidy(token) {
+  c.setView(`<div class="page feat-tidy">
+    <div class="page-head"><div><h1 class="page-title">${c.esc(c.t("feat.tidy.title"))}</h1><p class="page-sub">${c.esc(c.t("feat.tidy.hint"))}</p></div></div>
+    <div id="feat-tidy">${c.loadingLine()}</div></div>`, { nav: "tidy" });
+  const box = document.getElementById("feat-tidy");
+  let data;
+
+  async function load() {
+    data = await c.api("/api/admin/tidy");
+    if (token !== c.token()) return;
+    const tot = data.totals;
+    const last = data.last ? `<p class="tidy-sub">${c.esc(c.t("feat.tidy.last", { moved: data.last.moved, skipped: data.last.skipped, when: c.relTime(data.last.at) }))}</p>` : "";
+    const running = data.running ? `<div class="banner" role="status">${c.spinner}<p>${c.esc(c.t("feat.tidy.running"))}</p></div>` : "";
+    const restores = data.restores ? `<div class="banner">${ICON.clock}<p>${c.esc(c.tn(data.restores, "feat.n.restore"))}</p></div>` : "";
+    box.innerHTML = `${running}${restores}
+      <section class="tidy-auto row" aria-labelledby="h-tidy-auto">
+        <div class="row-main"><div class="row-title" id="h-tidy-auto">${c.esc(c.t("feat.tidy.auto"))}</div>
+          <div class="row-meta">${c.esc(c.t(data.auto ? "feat.tidy.autoOn" : "feat.tidy.autoOff"))}</div></div>
+        <div class="row-actions"><button class="btn btn-small${data.auto ? " btn-on" : ""}" type="button" data-auto aria-pressed="${data.auto}">${data.auto ? ICON.check : ICON.swap}<span>${c.esc(c.t("feat.tidy.autoBtn"))}</span></button></div>
+      </section>
+      <div class="stats tidy-stats">
+        <div class="stat"><strong>${c.num(tot.moves)}</strong><span>${c.esc(c.tn(tot.moves, "feat.n.rename", false))}</span></div>
+        <div class="stat"><strong>${c.num(tot.duplicates)}</strong><span>${c.esc(c.tn(tot.duplicates, "feat.n.duplicate", false))}</span></div>
+        <div class="stat"><strong>${c.num(tot.unmapped)}</strong><span>${c.esc(c.tn(tot.unmapped, "feat.n.left", false))}</span></div>
+        <div class="stat"><strong>${c.num(data.series)}</strong><span>${c.esc(c.tn(data.series, "feat.n.seriesFolder", false))}</span></div>
+      </div>
+      <div class="tidy-apply">
+        <button class="btn btn-primary" type="button" data-apply${!tot.moves || data.running ? " disabled" : ""}>${c.esc(c.t("feat.tidy.apply"))}</button>
+        ${last}
+      </div>
+      ${data.plans.length ? `<section class="section" aria-labelledby="h-tidy-plan"><div class="section-head"><h2 id="h-tidy-plan">${c.esc(c.t("feat.tidy.plan"))}</h2><span class="count">${c.esc(c.tn(data.plans.length, "feat.n.seriesFolder"))}</span></div>
+        <div class="tidy-list">${data.plans.map(tidyCard).join("")}</div></section>`
+        : c.stateHtml({ icon: ICON.check, title: c.t("feat.tidy.clean"), body: c.t("feat.tidy.cleanHint") })}`;
+    return data.running ? 4000 : null;
+  }
+
+  box.addEventListener("click", async (event) => {
+    const auto = event.target.closest("[data-auto]");
+    const apply = event.target.closest("[data-apply]");
+    if (!auto && !apply) return;
+    try {
+      if (auto) {
+        auto.disabled = true;
+        await c.api("/api/admin/tidy/auto", { method: "POST", body: { auto: auto.getAttribute("aria-pressed") !== "true" } });
+      }
+      if (apply) {
+        const ok = await c.confirmDialog({ title: c.t("feat.tidy.confirmTitle"), body: c.t("feat.tidy.confirmBody", { n: data.totals.moves }), confirm: c.t("feat.tidy.apply") });
+        if (!ok) return;
+        apply.disabled = true;
+        await c.api("/api/admin/tidy", { method: "POST", body: {} });
+        c.toast(c.t("feat.tidy.started"));
+      }
+      await refresh();
+    } catch (err) {
+      if (err instanceof c.AuthError) return;
+      c.toast(c.errText(err), true);
+      await refresh().catch(() => {});
+    }
+  });
+
+  async function refresh() {
+    const next = await load();
+    if (next && token === c.token()) setTimeout(() => { if (token === c.token()) refresh().catch(() => {}); }, next);
+  }
+  await refresh();
 }
 
 /* ---------- PWA: offline banner, install hint ---------- */

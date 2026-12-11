@@ -277,6 +277,7 @@ async function route() {
   features.routed(); // hook: approvals tab, install hint
   try {
     if (parts[0] === "approbations" && me.role === "admin") return await features.renderApprovals(token); // hook
+    if (parts[0] === "ranger" && me.role === "admin") return await features.renderTidy(token); // hook
     if (parts[0] === "serie" && parts[1]) return await renderSeries(token, Number(parts[1]), params);
     if (parts[0] === "bd") return await renderSeries(token, null, params);
     if (parts[0] === "telechargements") return await renderDownloads(token);
