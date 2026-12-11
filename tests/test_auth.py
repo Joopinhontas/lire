@@ -100,3 +100,12 @@ def test_throttle_window(app_module):
         assert not app_module.throttled(bucket, "k", 3, 60)
         bucket["k"].append(time.time())
     assert app_module.throttled(bucket, "k", 3, 60)
+
+
+def test_logout_revokes_the_session_everywhere(app_module):
+    from fastapi.testclient import TestClient
+    client = TestClient(app_module.app, headers={"X-Lire": "1"})
+    token = app_module.make_session(1, 1)
+    client.cookies.set(app_module.COOKIE_PLAIN, token)
+    assert client.post("/api/logout").json() == {"ok": True}
+    assert app_module.session_user(token) is None

@@ -717,7 +717,9 @@ async def link_kavita_key(body: KavitaKey, request: Request):
 
 
 @app.post("/api/logout")
-async def logout(response: Response):
+async def logout(request: Request, response: Response):
+    with db() as con:  # ends the session on every device: a copied cookie dies with it
+        con.execute("UPDATE users SET session_version = session_version + 1 WHERE id = ?", (request.state.user["id"],))
     response.delete_cookie(COOKIE_SECURE, path="/", secure=True, httponly=True, samesite="lax")
     response.delete_cookie(COOKIE_PLAIN, path="/")
     return {"ok": True}
