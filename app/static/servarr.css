@@ -4,7 +4,6 @@
    backed by the same icons and by the agenda list under the grid. */
 
 .srv-head { align-items: flex-end; }
-.srv-tabs { flex: 0 1 auto; }
 .srv-bar-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-3) var(--s-4); margin-bottom: var(--s-5); }
 .srv-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); margin-left: auto; }
 .srv-find { flex: 1 1 220px; min-width: 200px; }
@@ -58,9 +57,9 @@
 /* Series detail */
 .srv-detail .series-title .tag { vertical-align: middle; }
 .srv-detail .series-actions > .status { justify-content: center; min-height: 44px; }
-.srv-stats { margin: var(--s-5) 0 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-3); }
+.srv-stats { margin: var(--s-5) 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)); gap: var(--s-3); }
 .srv-stats .stat { margin: 0; }
-.srv-stats dd { margin: 0; order: -1; font-size: var(--fs-6); font-weight: 800; font-stretch: 90%; letter-spacing: -0.015em; line-height: 1.1; }
+.srv-stats dd { margin: 0; order: -1; font-size: var(--fs-6); font-weight: 800; font-stretch: 90%; letter-spacing: -0.015em; line-height: 1.1; overflow-wrap: anywhere; }
 .srv-stats dt { color: var(--ink-2); font-size: var(--fs-2); }
 .srv-stats .srv-dd-quiet { font-size: var(--fs-4); font-weight: 600; color: var(--ink-2); }
 .srv-stats .stat { display: flex; flex-direction: column; }
@@ -104,6 +103,7 @@
 
 /* Calendar: Monday-first month grid with icon marks, the agenda list below says it in words */
 .srv-monthnav { display: flex; align-items: center; gap: var(--s-2); }
+.srv-monthnav .btn-icon { flex: none; min-width: 44px; }
 .srv-monthname { font-size: var(--fs-5); font-weight: 760; min-width: 11ch; text-align: center; text-transform: capitalize; }
 .srv-month { border: 1px solid var(--line); border-radius: var(--r-l); overflow: hidden; background: var(--bg-raised); }
 .srv-heads, .srv-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
@@ -134,8 +134,6 @@
 
 @media (max-width: 699px) {
   .srv-head { display: grid; }
-  .srv-tabs { justify-self: stretch; display: flex; }
-  .srv-tabs > a { flex: 1 1 auto; justify-content: center; padding: 0 8px; }
   .srv-view > button { padding: 0 14px; }
   .srv-view > button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .srv-tools { margin-left: 0; width: 100%; }

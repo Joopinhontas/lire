@@ -64,3 +64,32 @@ def test_latest_release_titles(app_module):  # noqa: F811
     assert news_title("Comics.Parade.Aredit.[INTEGRALE].Collectif.1985.FR.[CBR]-Anacho") == "Comics Parade Aredit Collectif"
     assert news_title("Blacksad - Tome 07 - Alors, tout tombe [CBZ] FR") == "Blacksad"
     assert all(p["cover"] and p["query"] for p in app_module.svc.COMICS_PICKS)
+
+
+def test_interface_strings_exist_in_both_languages():
+    """Runs tests/i18n_parity.mjs: same keys in French and English, every key the pages name exists."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    import pytest
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is not installed")
+    run = subprocess.run([node, str(Path(__file__).with_name("i18n_parity.mjs"))], capture_output=True, text=True)
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+def test_static_files_share_one_cache_version_and_the_shell_lists_them():
+    import re
+    from pathlib import Path
+    static = Path(__file__).resolve().parents[1] / "app" / "static"
+    sources = {p.name: p.read_text(encoding="utf-8") for p in static.iterdir() if p.suffix in (".js", ".html")}
+    versions = {v for src in sources.values() for v in re.findall(r"\?v=(\d+)", src)}
+    assert len(versions) == 1, versions
+    version = versions.pop()
+    assert f'const VERSION = "lire-{version}";' in sources["sw.js"]
+    imported = {m for name, src in sources.items() if name != "sw.js"
+                for m in re.findall(r'^import .* from "\./([\w-]+\.js)\?v=', src, flags=re.M)}
+    missing = [m for m in sorted(imported) if f'"/static/{m}?v={version}"' not in sources["sw.js"]]
+    assert not missing, missing
