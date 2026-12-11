@@ -1,27 +1,42 @@
-import { date, lang, num, setLang, t, tn, translateDom } from "./i18n.js?v=16";
+import { date, lang, num, setLang, t, tn, translateDom } from "./i18n.js?v=17";
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");
+const tabbar = document.getElementById("tabbar");
 const toasts = document.getElementById("toasts");
-const badge = document.getElementById("dl-badge");
+const live = document.getElementById("live");
+const menu = document.getElementById("menu");
 
+const svg = (body, width = 1.8) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 const ICON = {
-  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>',
-  back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
-  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
-  down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 19h14"/></svg>',
-  chevron: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
-  book: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5zM20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5z"/></svg>',
-  open: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8M18 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h4"/></svg>',
-  trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4h6v3"/></svg>',
-  bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0"/></svg>',
-  key: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3M14 9l2 2"/></svg>',
-  refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg>',
+  search: svg('<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>'),
+  back: svg('<path d="M15 5l-7 7 7 7"/>'),
+  check: svg('<path d="m5 12.5 4.5 4.5L19 7.5"/>', 2.6),
+  down: svg('<path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 19h14"/>'),
+  chevron: svg('<path d="m6 9 6 6 6-6"/>'),
+  arrow: svg('<path d="M5 12h14m0 0-5-5m5 5-5 5"/>'),
+  book: svg('<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5zM20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5z"/>'),
+  books: svg('<path d="M5 4h3v16H5zM10 4h3v16h-3zM15.2 4.8l2.9-.8 3.4 15.5-2.9.7z"/>'),
+  open: svg('<path d="M14 5h5v5M19 5l-8 8M18 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h4"/>'),
+  trash: svg('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4h6v3"/>'),
+  bell: svg('<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0"/>'),
+  key: svg('<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3M14 9l2 2"/>'),
+  refresh: svg('<path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/>'),
+  x: svg('<path d="M6 6l12 12M18 6 6 18"/>', 2),
+  plus: svg('<path d="M12 5v14M5 12h14"/>', 2),
+  minus: svg('<path d="M5 12h14"/>', 2),
+  alert: svg('<path d="M12 3.5 2.5 20h19z"/><path d="M12 10v4.5M12 17.2v.1"/>', 2),
+  clock: svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
+  pause: svg('<path d="M9 5v14M15 5v14"/>', 2.4),
+  queue: svg('<path d="M4 6h16M4 12h16M4 18h10"/>'),
+  folder: svg('<path d="M3.5 6.5a1 1 0 0 1 1-1H9l2 2h8.5a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z"/>'),
+  fileX: svg('<path d="M14 3.5H6.5a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V8z"/><path d="M14 3.5V8h4.5M10 12l4 4m0-4-4 4"/>'),
+  user: svg('<circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5c.9-3.3 3.6-5 7-5s6.1 1.7 7 5"/>'),
 };
 
 class AuthError extends Error {}
 class ApiError extends Error {
-  constructor(message, status) { super(message); this.status = status; }
+  constructor(message, status, code = null) { super(message); this.status = status; this.code = code; }
 }
 
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({
@@ -31,11 +46,10 @@ const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({
 const statusLabel = (status) => (status ? t(`status.${status}`) : "");
 const spinner = '<span class="spinner" aria-hidden="true"></span>';
 const loadingLine = () => `<p class="loading-line">${spinner}${esc(t("common.loading"))}</p>`;
+const has = (key) => t(key) !== key;
 
 function variantName(name) {
-  const key = `variant.${name}`;
-  const label = t(key);
-  return label === key ? name : label;
+  return has(`variant.${name}`) ? t(`variant.${name}`) : name;
 }
 
 function fmtSize(bytes) {
@@ -79,15 +93,17 @@ function humanVolumes(nums, withWord = true) {
   return withWord ? `${tn(list.length, "n.Volume", false)} ${text}` : text;
 }
 
-async function api(path, { method = "GET", body } = {}) {
+/** JSON API call. Errors carry the HTTP status and, when the server sends one, a machine code (kavita_down...). */
+async function api(path, { method = "GET", body, signal } = {}) {
   const headers = { "X-Lire-Lang": lang };
   if (method !== "GET") headers["X-Lire"] = "1";
   if (body !== undefined) headers["Content-Type"] = "application/json";
   let response;
   try {
-    response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: "same-origin" });
-  } catch {
-    throw new ApiError(t("err.offline"), 0);
+    response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: "same-origin", signal });
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    throw new ApiError(t("err.offline"), 0, "offline");
   }
   if (response.status === 401 && path !== "/api/login") {
     renderLogin();
@@ -95,15 +111,59 @@ async function api(path, { method = "GET", body } = {}) {
   }
   let data = null;
   try { data = await response.json(); } catch { data = null; }
-  if (!response.ok) throw new ApiError(data?.detail || t("err.status", { status: response.status }), response.status);
+  if (!response.ok) {
+    const detail = data?.detail;
+    const code = data?.code || (detail && typeof detail === "object" ? detail.code : null) || null;
+    const message = typeof detail === "string" ? detail : detail?.message || data?.message || "";
+    throw new ApiError(message, response.status, code);
+  }
   return data;
+}
+
+/** Human title and explanation for any failure, in the interface language. */
+function errorInfo(err) {
+  const code = err?.code;
+  if (code && code !== "offline" && code !== "timeout" && has(`err.${code}`)) return { title: t(`err.${code}`), body: t(`err.${code}.body`) };
+  if (code === "offline" || err?.status === 0) return { title: t("err.offlineTitle"), body: t("err.offline") };
+  if (code === "timeout") return { title: t("err.timeout"), body: t("err.timeout.body") };
+  if (!err?.message && err?.status >= 500) return { title: t("err.server"), body: t("err.server.body") };
+  return { title: t("err.title"), body: err?.message || t("err.status", { status: err?.status ?? "?" }) };
+}
+
+/** Banner for answers flagged as partial (one backend down, the rest still answered). */
+function partialBanner(data) {
+  if (!data?.partial) return "";
+  const codes = [data.down, data.codes, data.code].flat().filter((c) => typeof c === "string");
+  const what = codes.filter((c) => has(`err.${c}`)).map((c) => t(`err.${c}`)).join(", ") || t("err.server");
+  return `<div class="banner banner-warn" role="status">${ICON.alert}<p>${esc(t("err.partial", { what }))}</p></div>`;
+}
+
+function stateHtml({ error = false, icon = "", title, body = "", actions = "", compact = false }) {
+  return `<div class="state${error ? " state-error" : ""}${compact ? " state-compact" : ""}"${error ? ' role="alert"' : ""}>
+    <span class="state-icon" aria-hidden="true">${icon || (error ? ICON.alert : ICON.books)}</span>
+    <strong>${esc(title)}</strong>${body ? `<p>${esc(body)}</p>` : ""}${actions ? `<div class="state-actions">${actions}</div>` : ""}</div>`;
+}
+
+function errorState(err, { retry = true, compact = false, extra = "" } = {}) {
+  const info = errorInfo(err);
+  const again = retry ? `<button class="btn btn-secondary" type="button" data-retry>${ICON.refresh} ${esc(t("err.retry"))}</button>` : "";
+  return stateHtml({ error: true, title: info.title, body: info.body, compact, actions: again + extra });
+}
+
+/** Put an error block in a container, with a working "Réessayer". */
+function showError(box, err, retry, opts) {
+  box.innerHTML = errorState(err, opts);
+  box.querySelector("[data-retry]")?.addEventListener("click", retry);
 }
 
 function toast(message, bad = false) {
   const el = document.createElement("div");
   el.className = `toast${bad ? " bad" : ""}`;
-  el.textContent = message;
+  if (bad) el.setAttribute("role", "alert");
+  el.innerHTML = `${bad ? ICON.alert : ICON.check}<span></span>`;
+  el.querySelector("span").textContent = message;
   toasts.append(el);
+  if (!bad) live.textContent = message;
   setTimeout(() => {
     el.classList.add("out");
     setTimeout(() => el.remove(), 400);
@@ -126,38 +186,55 @@ async function loadSession() {
   me.role = s.user?.role || "";
   me.oidc = s.oidc || null;
   me.kavitaLinked = Boolean(s.kavita_linked);
-  document.getElementById("nav-accounts").hidden = me.role !== "admin";
+  document.querySelectorAll(".nav-accounts").forEach((a) => { a.hidden = me.role !== "admin"; });
   document.getElementById("me-name").textContent = me.username;
+  document.getElementById("menu-name").textContent = me.username;
+  document.getElementById("menu-role").textContent = t(me.role === "admin" ? "acc.admin" : "acc.member");
+  const initial = (me.username[0] || "?").toUpperCase();
+  document.getElementById("me-avatar").textContent = initial;
+  document.getElementById("menu-avatar").textContent = initial;
   return s.auth;
 }
 
 let renderToken = 0;
 let pollTimer = null;
-const session = { query: storageGet(sessionStorage, "lire:q") };
+let inflight = null;
+let lastNav = "library";
+let depth = 0;
+let booted = false;
 
 function setView(html, { nav = null, focus = true } = {}) {
   main.innerHTML = html;
   main.firstElementChild?.classList.add("view-enter");
+  document.body.classList.remove("has-actionbar");
   topbar.hidden = false;
-  for (const a of topbar.querySelectorAll("[data-nav]")) {
-    if (a.dataset.nav === nav) a.setAttribute("aria-current", "page");
+  tabbar.hidden = false;
+  if (nav && nav !== "series") lastNav = nav;
+  const current = nav === "series" ? lastNav : nav;
+  for (const a of document.querySelectorAll("[data-nav]")) {
+    if (a.dataset.nav === current) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   }
   if (focus) main.focus({ preventScroll: true });
 }
 
 function stopPolling() {
-  clearInterval(pollTimer);
+  clearTimeout(pollTimer);
   pollTimer = null;
 }
 
-/** Repeat a refresh while the page stays on the same view and the tab is visible. */
-function poll(token, every, fn) {
+/** Refresh while the view stays the same. fn returns the delay before its next run, or null to stop. */
+function poll(token, delay, fn) {
   stopPolling();
-  pollTimer = setInterval(() => {
-    if (token !== renderToken) return stopPolling();
-    if (!document.hidden) fn().catch(() => {});
-  }, every);
+  const tick = async () => {
+    if (token !== renderToken) return;
+    let next = delay;
+    if (!document.hidden) {
+      try { next = await fn(); } catch { next = Math.max(delay, 15000); }
+    }
+    if (token === renderToken && next) pollTimer = setTimeout(tick, next);
+  };
+  pollTimer = setTimeout(tick, delay);
 }
 
 function parseRoute() {
@@ -166,8 +243,34 @@ function parseRoute() {
   return { parts: path.split("/").filter(Boolean), params: new URLSearchParams(qs || "") };
 }
 
+/** How deep inside Lire this history entry is: "Retour" uses history.back() only when it stays in the app. */
+function trackDepth() {
+  const s = history.state;
+  if (s && typeof s.lireDepth === "number") depth = s.lireDepth;
+  else {
+    depth = booted ? depth + 1 : 0;
+    history.replaceState({ ...(s || {}), lireDepth: depth }, "");
+  }
+  booted = true;
+}
+
+function backLink(fallback = "#/chercher") {
+  return `<a class="back" href="${esc(fallback)}" data-back>${ICON.back}${esc(t("common.back"))}</a>`;
+}
+
+document.addEventListener("click", (event) => {
+  const back = event.target.closest("[data-back]");
+  if (back && depth > 0) {
+    event.preventDefault();
+    history.back();
+  }
+});
+
 async function route() {
   stopPolling();
+  inflight?.abort("nav");
+  inflight = null;
+  trackDepth();
   const token = ++renderToken;
   const { parts, params } = parseRoute();
   window.scrollTo({ top: 0 });
@@ -175,39 +278,40 @@ async function route() {
     if (parts[0] === "serie" && parts[1]) return await renderSeries(token, Number(parts[1]), params);
     if (parts[0] === "bd") return await renderSeries(token, null, params);
     if (parts[0] === "telechargements") return await renderDownloads(token);
-    if (parts[0] === "chercher") return await renderHome(token);
+    if (parts[0] === "chercher") return await renderHome(token, params);
     if (parts[0] === "comptes" && me.role === "admin") return await renderAccounts(token);
     return await renderLibrary(token, { kind: params.get("type") === "bd" ? "comics" : "manga" });
   } catch (err) {
     if (err instanceof AuthError || token !== renderToken) return;
-    setView(`<div class="page"><a class="back" href="#/chercher">${ICON.back} ${esc(t("common.back"))}</a>${errorBox(err.message, true)}</div>`);
+    const series = parts[0] === "serie" || parts[0] === "bd";
+    setView(`<div class="page">${series ? backLink() : ""}${errorState(err)}</div>`, { nav: series ? "series" : lastNav });
     main.querySelector("[data-retry]")?.addEventListener("click", route);
   }
-}
-
-function errorBox(message, retry = false) {
-  return `<div class="error-box" role="alert"><strong>${esc(t("err.title"))}</strong><p>${esc(message)}</p>${retry ? `<button class="btn" type="button" data-retry>${esc(t("err.retry"))}</button>` : ""}</div>`;
 }
 
 /* ---------- Language ---------- */
 
 function langButton(id) {
-  return `<button class="btn btn-quiet btn-small lang-switch" type="button" id="${id}" lang="${lang === "fr" ? "en" : "fr"}" aria-label="${esc(t("lang.label"))}">${esc(t("lang.switch"))}</button>`;
+  return `<button class="btn btn-quiet btn-small" type="button" id="${id}" lang="${lang === "fr" ? "en" : "fr"}" aria-label="${esc(t("lang.label"))}">${esc(t("lang.switch"))}</button>`;
 }
 
 function switchLang() {
   setLang(lang === "fr" ? "en" : "fr");
   translateDom();
   syncLangButton();
+  if (menu.matches(":popover-open")) menu.hidePopover();
   if (topbar.hidden) renderLogin();
-  else route();
+  else {
+    document.getElementById("menu-role").textContent = t(me.role === "admin" ? "acc.admin" : "acc.member");
+    route();
+  }
 }
 
 function syncLangButton() {
-  const button = document.getElementById("lang");
-  button.textContent = t("lang.switch");
-  button.setAttribute("aria-label", t("lang.label"));
-  button.lang = lang === "fr" ? "en" : "fr";
+  const label = document.getElementById("lang-label");
+  label.textContent = t("lang.label");
+  label.lang = lang === "fr" ? "en" : "fr";
+  document.getElementById("lang-code").textContent = t("lang.switch");
 }
 
 /* ---------- Login ---------- */
@@ -217,10 +321,9 @@ function ssoError() {
   const params = new URLSearchParams(location.search);
   const code = params.get("login_error");
   if (!code) return "";
-  history.replaceState(null, "", location.pathname + location.hash);
+  history.replaceState(history.state, "", location.pathname + location.hash);
   const key = `login.error.${code}`;
-  const text = t(key);
-  return text === key ? t("login.error.sso_down") : text;
+  return has(key) ? t(key) : t("login.error.sso_down");
 }
 
 /** Same domain as Kavita: when its session is open in this browser, hand the reader's own key to Lire once. */
@@ -241,39 +344,47 @@ function renderLogin() {
   stopPolling();
   renderToken++;
   topbar.hidden = true;
+  tabbar.hidden = true;
+  if (menu.matches(":popover-open")) menu.hidePopover();
+  const shelf = Array.from({ length: 8 }, (_, i) => `<i data-i="${i}"></i>`).join("");
   main.innerHTML = `
     <div class="login view-enter">
-      <form class="login-box" novalidate>
+      <div class="login-box">
+        <div class="login-shelf" aria-hidden="true">${shelf}</div>
         <div class="login-mark" aria-hidden="true">Lire<span>.</span></div>
         <h1 class="visually-hidden">${esc(t("login.title"))}</h1>
-        <p>${esc(t("app.tagline"))}</p>
-        ${me.oidc ? `<a class="btn btn-primary btn-sso" href="/api/auth/oidc/start">${ICON.key} ${esc(t("login.sso", { name: me.oidc.name }))}</a>
-          <p class="login-or"><span>${esc(t("login.or"))}</span></p>` : ""}
-        <p class="form-error" id="sso-error" aria-live="assertive">${esc(ssoError())}</p>
-        <div class="field">
-          <label for="user">${esc(t("login.user"))}</label>
-          <input class="input" id="user" name="username" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required value="${esc(storageGet(localStorage, "lire:user"))}">
-        </div>
-        <div class="field">
-          <label for="pw">${esc(t("login.password"))}</label>
-          <input class="input" id="pw" name="password" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required>
-        </div>
-        <p class="form-error" id="pw-error" aria-live="assertive"></p>
-        <button class="btn ${me.oidc ? "" : "btn-primary"}" type="submit">${esc(t("login.submit"))}</button>
-        <div class="login-lang">${langButton("login-lang")}</div>
-      </form>
+        <p class="login-tagline">${esc(t("app.tagline"))}</p>
+        <form class="login-form" novalidate>
+          ${me.oidc ? `<a class="btn btn-primary btn-sso" href="/api/auth/oidc/start">${ICON.key} ${esc(t("login.sso", { name: me.oidc.name }))}</a>
+            <p class="login-or">${esc(t("login.or"))}</p>` : ""}
+          <p class="form-error" id="sso-error" aria-live="assertive">${esc(ssoError())}</p>
+          <div class="field">
+            <label for="user">${esc(t("login.user"))}</label>
+            <input class="input" id="user" name="username" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required value="${esc(storageGet(localStorage, "lire:user"))}">
+          </div>
+          <div class="field">
+            <label for="pw">${esc(t("login.password"))}</label>
+            <input class="input" id="pw" name="password" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+          </div>
+          <p class="form-error" id="pw-error" aria-live="assertive"></p>
+          <button class="btn ${me.oidc ? "btn-secondary" : "btn-primary"}" type="submit">${esc(t("login.submit"))}</button>
+        </form>
+        <div class="login-foot">${langButton("login-lang")}</div>
+      </div>
     </div>`;
+  applyStagger(main);
   const form = main.querySelector("form");
   const userInput = form.querySelector("#user");
   const input = form.querySelector("#pw");
   const error = form.querySelector("#pw-error");
   const button = form.querySelector('button[type="submit"]');
-  form.querySelector("#login-lang").addEventListener("click", switchLang);
+  main.querySelector("#login-lang").addEventListener("click", switchLang);
   (userInput.value ? input : userInput).focus();
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const username = userInput.value.trim().toLowerCase();
     if (!username || !input.value) { error.textContent = t("login.missing"); return; }
+    error.textContent = "";
     button.disabled = true;
     button.innerHTML = `${spinner} ${esc(t("login.busy"))}`;
     try {
@@ -283,7 +394,7 @@ function renderLogin() {
       route();
       refreshBadge();
     } catch (err) {
-      error.textContent = err.message;
+      error.textContent = err.message || errorInfo(err).title;
       button.disabled = false;
       button.textContent = t("login.submit");
       input.select();
@@ -291,12 +402,14 @@ function renderLogin() {
   });
 }
 
-/* ---------- Home / search ---------- */
+/* ---------- Covers ---------- */
 
-function coverHtml(src, title) {
-  return src
-    ? `<img src="${esc(src)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">`
-    : `<span class="cover-fallback">${esc(title)}</span>`;
+/** AniList artwork: the 230 px file for cards, the 460 px one only when the screen needs it. */
+function coverHtml(src, title, sizes = "(max-width: 699px) 42vw, 180px") {
+  if (!src) return `<span class="cover-fallback">${esc(title)}</span>`;
+  const small = src.includes("/cover/large/") ? src.replace("/cover/large/", "/cover/medium/") : "";
+  const set = small ? ` srcset="${esc(small)} 230w, ${esc(src)} 460w" sizes="${sizes}"` : "";
+  return `<img src="${esc(small || src)}"${set} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">`;
 }
 
 function resultCard(card, query) {
@@ -310,21 +423,36 @@ function resultCard(card, query) {
     </a>`;
 }
 
-async function renderHome(token) {
-  const isBd = storageGet(sessionStorage, "lire:mode") === "bd";
+/* ---------- Home / search: mode and query live in the URL only (#/chercher?type=bd&q=...) ---------- */
+
+const bdHash = (q) => `#/bd?${new URLSearchParams({ q })}`;
+const fold = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+function homeHash(isBd, q) {
+  const qs = new URLSearchParams();
+  if (isBd) qs.set("type", "bd");
+  if (q) qs.set("q", q);
+  const s = qs.toString();
+  return `#/chercher${s ? `?${s}` : ""}`;
+}
+
+async function renderHome(token, params) {
+  const isBd = params.get("type") === "bd";
+  const initial = params.get("q") || "";
   setView(`
     <div class="page">
       <section class="search-hero" aria-labelledby="home-title">
-        <h1 id="home-title">${esc(t(isBd ? "home.bdTitle" : "home.mangaTitle"))}</h1>
-        <div class="editions" role="group" aria-label="${esc(t("home.kind"))}">
-          <button type="button" data-mode="manga" aria-pressed="${!isBd}">${esc(t("home.mangas"))}</button>
-          <button type="button" data-mode="bd" aria-pressed="${isBd}">${esc(t("home.comics"))}</button>
-        </div>
+        <h1 class="page-title" id="home-title">${esc(t(isBd ? "home.bdTitle" : "home.mangaTitle"))}</h1>
+        <nav class="seg" aria-label="${esc(t("home.kind"))}">
+          <a href="${homeHash(false, "")}"${isBd ? "" : ' aria-current="page"'}>${esc(t("home.mangas"))}</a>
+          <a href="${homeHash(true, "")}"${isBd ? ' aria-current="page"' : ""}>${esc(t("home.comics"))}</a>
+        </nav>
         <form class="search-box" role="search">
           ${ICON.search}
           <label class="visually-hidden" for="q">${esc(t(isBd ? "home.bdLabel" : "home.mangaLabel"))}</label>
-          <input class="input" id="q" type="search" placeholder="${esc(t(isBd ? "home.bdPlaceholder" : "home.mangaPlaceholder"))}" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" value="${esc(isBd ? storageGet(sessionStorage, "lire:qbd") : session.query)}">
+          <input class="input" id="q" type="search" placeholder="${esc(t(isBd ? "home.bdPlaceholder" : "home.mangaPlaceholder"))}" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" value="${esc(initial)}">
           <span class="spinner" id="q-spin" hidden aria-hidden="true"></span>
+          <button class="btn btn-icon btn-quiet clear" type="button" id="q-clear" aria-label="${esc(t("home.clear"))}" ${initial ? "" : "hidden"}>${ICON.x}</button>
         </form>
         <p class="hint">${esc(t(isBd ? "home.bdHint" : "home.mangaHint"))}</p>
       </section>
@@ -332,24 +460,42 @@ async function renderHome(token) {
       <div id="home-extra"></div>
     </div>`, { nav: "home", focus: false });
 
-  main.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => {
-    storageSet(sessionStorage, "lire:mode", b.dataset.mode);
-    renderHome(++renderToken);
-  }));
   const input = main.querySelector("#q");
   const spin = main.querySelector("#q-spin");
+  const clear = main.querySelector("#q-clear");
   const results = main.querySelector("#results");
   const extra = main.querySelector("#home-extra");
+  const keepQuery = (q) => history.replaceState(history.state, "", homeHash(isBd, q.trim()));
+  let picks = [];
+
+  clear.addEventListener("click", () => {
+    input.value = "";
+    input.dispatchEvent(new Event("input"));
+    input.focus();
+  });
 
   if (isBd) {
+    /* Comics have no catalogue to type-ahead against: suggest from the curated picks, the indexers run on Enter. */
+    const suggest = () => {
+      const q = input.value.trim();
+      clear.hidden = !q;
+      keepQuery(q);
+      if (q.length < 2) { results.innerHTML = ""; return; }
+      const f = fold(q);
+      const hits = picks.filter((p) => fold(p.title).includes(f) || fold(p.authors).includes(f)).slice(0, 4);
+      results.innerHTML = `<div class="suggest">
+        <a href="${esc(bdHash(q))}"><span class="go">${ICON.search}</span><span><strong>${esc(t("home.suggestGo", { q }))}</strong></span></a>
+        ${hits.map((p) => `<a href="${esc(bdHash(p.query))}"><img src="${esc(p.cover)}" alt="" loading="lazy"><span><strong>${esc(p.title)}</strong><small>${esc(p.authors)}</small></span></a>`).join("")}
+      </div>`;
+    };
+    input.addEventListener("input", suggest);
     main.querySelector("form").addEventListener("submit", (event) => {
       event.preventDefault();
       const q = input.value.trim();
-      if (q.length < 2) return;
-      storageSet(sessionStorage, "lire:qbd", q);
-      location.hash = `#/bd?${new URLSearchParams({ q })}`;
+      if (q.length >= 2) location.hash = bdHash(q);
     });
-    loadHomeExtra(token, extra, true);
+    picks = await loadHomeExtra(token, extra, true);
+    if (token === renderToken && input.value.trim()) suggest();
     return;
   }
 
@@ -357,8 +503,8 @@ async function renderHome(token) {
   let searchToken = 0;
 
   async function runSearch(q) {
-    session.query = q;
-    storageSet(sessionStorage, "lire:q", q);
+    keepQuery(q);
+    clear.hidden = !q;
     const mine = ++searchToken;
     if (q.trim().length < 2) {
       results.innerHTML = "";
@@ -367,23 +513,30 @@ async function renderHome(token) {
       return;
     }
     spin.hidden = false;
+    clear.hidden = true;
     try {
       const data = await api(`/api/search?q=${encodeURIComponent(q.trim())}`);
       if (mine !== searchToken || token !== renderToken) return;
       extra.hidden = true;
-      results.innerHTML = data.results.length
-        ? `<section class="section" aria-label="${esc(t("home.results"))}"><div class="covers">${data.results.map((c) => resultCard(c, q.trim())).join("")}</div></section>`
-        : `<div class="section empty"><strong>${esc(t("home.noResult", { q }))}</strong><span>${esc(t("home.noResultHint"))}</span></div>`;
+      results.innerHTML = partialBanner(data) + (data.results.length
+        ? `<section class="section" aria-label="${esc(t("home.results"))}"><div class="covers stagger">${data.results.map((c, i) => resultCard(c, q.trim()).replace('class="cover-link"', `class="cover-link" data-i="${Math.min(i, 20)}"`)).join("")}</div></section>`
+        : `<div class="section">${stateHtml({ icon: ICON.search, title: t("home.noResult", { q }), body: t("home.noResultHint") })}</div>`);
+      applyStagger(results);
     } catch (err) {
       if (err instanceof AuthError || mine !== searchToken) return;
-      results.innerHTML = `<div class="section">${errorBox(err.message)}</div>`;
+      results.innerHTML = '<div class="section"></div>';
+      showError(results.firstElementChild, err, () => runSearch(input.value));
     } finally {
-      if (mine === searchToken) spin.hidden = true;
+      if (mine === searchToken) {
+        spin.hidden = true;
+        clear.hidden = !input.value;
+      }
     }
   }
 
   input.addEventListener("input", () => {
     clearTimeout(timer);
+    clear.hidden = !input.value;
     timer = setTimeout(() => runSearch(input.value), 380);
   });
   main.querySelector("form").addEventListener("submit", (event) => {
@@ -393,18 +546,16 @@ async function renderHome(token) {
     runSearch(input.value);
   });
 
-  if (session.query.trim().length >= 2) runSearch(session.query);
+  if (initial.trim().length >= 2) runSearch(initial);
   loadHomeExtra(token, extra);
 }
 
 const isActive = (g) => g.status !== "done";
 
-const bdHash = (q) => `#/bd?${new URLSearchParams({ q })}`;
-
 function pickCard(p) {
   return `
     <a class="cover-link" href="${esc(bdHash(p.query))}">
-      <div class="cover">${coverHtml(p.cover, p.title)}</div>
+      <div class="cover"><img src="${esc(p.cover)}" alt="" loading="lazy" decoding="async"></div>
       <div class="cover-title">${esc(p.title)}</div>
       <div class="cover-meta">${esc(p.authors)}</div>
     </a>`;
@@ -413,38 +564,44 @@ function pickCard(p) {
 function newsRow(n) {
   const when = n.date ? relTime(Date.parse(n.date) / 1000) : "";
   return `
-    <a class="dl-row news-row" href="${esc(bdHash(n.title))}">
-      <div>
-        <div class="dl-name">${esc(n.title)}</div>
-        <div class="dl-status">${esc([when, tn(n.seeders, "n.source"), fmtSize(n.size)].filter(Boolean).join(" · "))}</div>
+    <a class="row" href="${esc(bdHash(n.title))}">
+      <span class="row-lead" aria-hidden="true">${ICON.book}</span>
+      <div class="row-main">
+        <div class="row-title">${esc(n.title)}</div>
+        <div class="row-meta">${esc([when, tn(n.seeders, "n.source"), fmtSize(n.size)].filter(Boolean).join(" · "))}</div>
       </div>
-      <div class="dl-side">${ICON.chevron}</div>
+      <div class="row-side">${ICON.arrow}</div>
     </a>`;
 }
 
+/** Downloads on the way and discovery rails. Returns the comics picks (for the type-ahead). */
 async function loadHomeExtra(token, container, isBd = false) {
+  container.innerHTML = `<div class="section">${loadingLine()}</div>`;
   const [downloads, found] = await Promise.allSettled([api("/api/downloads"), api(`/api/discover?kind=${isBd ? "comics" : "manga"}`)]);
-  if (token !== renderToken) return;
+  if (token !== renderToken) return [];
   let html = "";
-  if (downloads.status === "fulfilled") {
-    const active = downloads.value.groups.filter(isActive);
-    if (active.length) {
-      html += `<section class="section" aria-labelledby="h-active">
-        <div class="section-head"><h2 id="h-active">${esc(t("home.active"))}</h2><a href="#/telechargements">${esc(t("common.seeAll"))}</a></div>
-        <div class="dl-list">${active.slice(0, 3).map(downloadRow).join("")}</div></section>`;
-    }
+  const active = downloads.status === "fulfilled" ? downloads.value.groups.filter(isActive) : [];
+  if (active.length) {
+    html += `<section class="section" aria-labelledby="h-active">
+      <div class="section-head"><h2 id="h-active">${esc(t("home.active"))}</h2><a href="#/telechargements">${esc(t("common.seeAll"))}${ICON.arrow.replace("<svg", '<svg width="18" height="18"')}</a></div>
+      <div class="list" id="home-dl"></div></section>`;
   }
-  if (found.status === "fulfilled" && isBd) {
+  if (found.status === "rejected") {
+    if (found.reason instanceof AuthError) return [];
+    html += `<section class="section" id="home-disc-error"></section>`;
+  } else if (isBd) {
     const { picks, news } = found.value;
+    html += partialBanner(found.value);
     html += `<section class="section" aria-labelledby="h-picks">
       <div class="section-head"><h2 id="h-picks">${esc(t("disc.picks"))}</h2></div>
       <div class="rail">${picks.map(pickCard).join("")}</div></section>`;
     if (news.length) {
       html += `<section class="section" aria-labelledby="h-news">
         <div class="section-head"><h2 id="h-news">${esc(t("disc.news"))}</h2></div>
-        <div class="dl-list">${news.slice(0, 6).map(newsRow).join("")}</div></section>`;
+        <div class="list">${news.slice(0, 6).map(newsRow).join("")}</div></section>`;
     }
-  } else if (found.status === "fulfilled") {
+  } else {
+    html += partialBanner(found.value);
     for (const [key, cards] of [["disc.trending", found.value.trending], ["disc.popular", found.value.popular]]) {
       if (!cards.length) continue;
       html += `<section class="section" aria-label="${esc(t(key))}">
@@ -452,11 +609,26 @@ async function loadHomeExtra(token, container, isBd = false) {
         <div class="rail">${cards.map((c) => resultCard(c, c.title)).join("")}</div></section>`;
     }
   }
-  if (!html) {
-    html = `<section class="section empty"><strong>${esc(t("home.empty"))}</strong><span>${esc(t("home.emptyHint"))}</span></section>`;
-  }
+  if (!html) html = `<section class="section">${stateHtml({ title: t("home.empty"), body: t("home.emptyHint") })}</section>`;
   container.innerHTML = html;
+  const errBox = container.querySelector("#home-disc-error");
+  if (errBox) {
+    showError(errBox, found.reason.code ? found.reason : Object.assign(found.reason, { code: "discover" }),
+      () => loadHomeExtra(token, container, isBd), { compact: true });
+  }
+  const list = container.querySelector("#home-dl");
+  if (list) {
+    syncDlList(list, active.slice(0, 3));
+    poll(token, nextDelay(active), async () => {
+      const data = await api("/api/downloads");
+      const now = data.groups.filter(isActive);
+      syncDlList(list, now.slice(0, 3));
+      setBadge(now.length);
+      return now.length ? nextDelay(now) : null;
+    });
+  }
   applyStagger(container);
+  return found.status === "fulfilled" && isBd ? found.value.picks : [];
 }
 
 /* ---------- Series ---------- */
@@ -465,8 +637,9 @@ function releaseRow(r, { checked = false, disabled = false } = {}) {
   const kind = r.volumes.length > 1 ? t("release.pack") : t("release.single");
   const origin = r.official ? `<span class="tag good">${esc(t("release.official"))}</span>` : r.unofficial ? `<span class="tag">${esc(t("release.unofficial"))}</span>` : "";
   const fmt = r.format ? `<span class="tag">${esc(r.format.toUpperCase())}</span>` : "";
-  const state = r.state === "downloading" ? `<span class="tag state">${esc(t("release.downloading"))}</span>`
-    : r.state === "done" ? `<span class="tag state">${esc(t("release.done"))}</span>` : "";
+  const pct = r.progress != null ? ` ${Math.floor(r.progress * 100)} %` : "";
+  const state = r.state === "downloading" ? `<span class="tag state">${ICON.down}${esc(t("release.downloading"))}${pct}</span>`
+    : r.state === "done" ? `<span class="tag state">${ICON.check}${esc(t("release.done"))}</span>` : "";
   const vols = r.volumes.length ? humanVolumes(r.volumes, false) : "?";
   return `
     <label class="release"${disabled ? ' aria-disabled="true"' : ""}>
@@ -477,20 +650,37 @@ function releaseRow(r, { checked = false, disabled = false } = {}) {
         <span class="rel-desc">${origin}${fmt}${state}<span>${esc(tn(r.seeders, "n.source"))}</span></span>
         <span class="rel-raw" title="${esc(r.title)}">${esc(r.title)}</span>
       </span>
-      <span class="rel-size"><strong>${esc(fmtSize(r.size))}</strong></span>
+      <span class="rel-size">${esc(fmtSize(r.size))}</span>
     </label>`;
 }
 
+/** Progress per volume from the releases being downloaded (0 to 1). */
+function volumeProgress(data) {
+  const out = new Map();
+  for (const r of [...data.plan.picks, ...data.others]) {
+    if (r.state !== "downloading") continue;
+    for (const v of r.volumes) out.set(v, r.progress ?? 0);
+  }
+  return out;
+}
+
+function spineLabel(n, state, p) {
+  return state === "downloading" && p != null ? t("series.spineLive", { n, pct: Math.floor(p * 100) }) : t("series.spine", { n, state: t(`shelf.${state}`) });
+}
+
 function shelfHtml(data) {
-  const spines = data.shelf.map((s, i) =>
-    `<li class="spine" data-state="${s.state}" data-i="${Math.min(i, 80)}" aria-label="${esc(t("series.spine", { n: s.n, state: t(`shelf.${s.state}`) }))}"><span aria-hidden="true">${s.n}</span></li>`).join("");
+  const prog = volumeProgress(data);
+  const spines = data.shelf.map((s, i) => {
+    const p = s.state === "downloading" ? prog.get(s.n) ?? 0 : null;
+    return `<li><span class="spine" data-state="${s.state}" data-n="${s.n}" data-i="${Math.min(i, 90)}"${p != null ? ` data-p="${p}"` : ""}><span class="visually-hidden">${esc(spineLabel(s.n, s.state, p))}</span><span aria-hidden="true">${s.n}</span></span></li>`;
+  }).join("");
   const c = data.counts;
   const legend = [
     ["owned", c.owned], ["downloading", c.downloading], ["planned", c.planned],
     ["missing", Math.max(0, c.missing - c.dead)], ["dead", c.dead],
   ].filter(([, n]) => n > 0)
-    .map(([state, n]) => `<span><i data-state="${state}"></i><b>${n}</b> ${esc(t(`shelf.${state}`))}</span>`).join("");
-  return `<ol class="shelf" aria-label="${esc(t("series.shelfLabel", { n: data.shelf.length }))}">${spines}</ol><div class="legend">${legend}</div>`;
+    .map(([state, n]) => `<span><i data-state="${state}" aria-hidden="true"></i><b>${n}</b> ${esc(t(`shelf.${state}`))}</span>`).join("");
+  return `<div class="shelf-wrap"><ol class="shelf" aria-label="${esc(t("series.shelfLabel", { n: data.shelf.length }))}">${spines}</ol></div><div class="legend">${legend}</div>`;
 }
 
 function verdict(data) {
@@ -507,15 +697,17 @@ function verdict(data) {
   return [t("verdict.dead"), t("verdict.deadSub")];
 }
 
+/** CSP forbids inline style attributes: custom properties are set from data-* through the CSSOM. */
 function applyStagger(root) {
   root.querySelectorAll("[data-i]").forEach((el) => el.style.setProperty("--i", el.dataset.i));
   root.querySelectorAll("[data-p]").forEach((el) => el.style.setProperty("--p", el.dataset.p));
-  root.querySelectorAll("[data-w]").forEach((el) => { el.style.width = `${el.dataset.w}%`; });
 }
 
 function seriesUrl(id, qs) {
   return id === null ? `/api/comics?${qs}` : `/api/series/${id}?${qs}`;
 }
+
+const SERIES_TIMEOUT = 90000;
 
 async function renderSeries(token, id, params) {
   const query = params.get("q") || "";
@@ -525,25 +717,52 @@ async function renderSeries(token, id, params) {
   const steps = t("series.steps").split("|");
   setView(`
     <div class="page">
-      <a class="back" href="#/chercher">${ICON.back} ${esc(t("common.back"))}</a>
+      ${backLink()}
       <div class="series">
         <div class="series-cover"><div class="cover skel"></div></div>
         <div>
           <div class="skel skel-title"></div>
           <div class="skel skel-sub"></div>
-          <p class="loading-line">${spinner}<span id="load-step">${esc(steps[0])}</span></p>
+          <div class="loading" role="status">
+            <p class="loading-step">${spinner}<span id="load-step">${esc(steps[0])}</span></p>
+            <div class="loading-meta">
+              <span class="loading-steps" aria-hidden="true">${steps.map(() => "<i></i>").join("")}</span>
+              <span id="load-time">${esc(t("series.elapsed", { s: 0 }))}</span>
+              <button class="btn btn-small btn-quiet" type="button" data-cancel>${ICON.x} ${esc(t("series.cancel"))}</button>
+            </div>
+            <p class="hint" id="load-slow" hidden>${esc(t("series.slow"))}</p>
+          </div>
           <div class="skel-shelf" aria-hidden="true">${Array.from({ length: 24 }, (_, i) => `<i data-i="${i}"></i>`).join("")}</div>
         </div>
       </div>
-    </div>`, { nav: "home" });
+    </div>`, { nav: "series" });
   applyStagger(main);
-  let step = 0;
-  const stepTimer = setInterval(() => {
-    const el = document.getElementById("load-step");
-    if (!el) return clearInterval(stepTimer);
-    step = Math.min(step + 1, steps.length - 1);
-    el.textContent = steps[step];
-  }, 2600);
+
+  const controller = new AbortController();
+  inflight = controller;
+  const started = Date.now();
+  const bars = [...main.querySelectorAll(".loading-steps i")];
+  const tickLoading = () => {
+    const s = Math.floor((Date.now() - started) / 1000);
+    const step = Math.min(Math.floor(s / 3), steps.length - 1);
+    const stepEl = document.getElementById("load-step");
+    if (!stepEl) return;
+    stepEl.textContent = steps[step];
+    document.getElementById("load-time").textContent = t("series.elapsed", { s });
+    document.getElementById("load-slow").hidden = s < 20;
+    bars.forEach((b, i) => {
+      b.toggleAttribute("data-done", i < step);
+      b.toggleAttribute("data-now", i === step);
+    });
+  };
+  tickLoading();
+  const clock = setInterval(tickLoading, 1000);
+  const timeout = setTimeout(() => controller.abort("timeout"), SERIES_TIMEOUT);
+  main.querySelector("[data-cancel]").addEventListener("click", () => {
+    controller.abort("cancel");
+    if (depth > 0) history.back();
+    else location.hash = "#/chercher";
+  });
 
   let data;
   try {
@@ -551,9 +770,17 @@ async function renderSeries(token, id, params) {
     if (variant) qs.set("variant", variant);
     if (refresh) qs.set("refresh", "true");
     if (rlang) qs.set("rlang", rlang);
-    data = await api(seriesUrl(id, qs));
+    data = await api(seriesUrl(id, qs), { signal: controller.signal });
+  } catch (err) {
+    if (controller.signal.aborted) {
+      if (controller.signal.reason === "timeout") throw new ApiError("", 0, "timeout");
+      return;
+    }
+    throw err;
   } finally {
-    clearInterval(stepTimer);
+    clearInterval(clock);
+    clearTimeout(timeout);
+    if (inflight === controller) inflight = null;
   }
   if (token !== renderToken) return;
   drawSeries(token, id, query, data);
@@ -603,6 +830,49 @@ function followTranslation(token, root, fetcher) {
   }, 6000);
 }
 
+const squash = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+
+/** Real progress on the shelf while tomes are on the way; redraw from the server once they land. */
+function watchSeriesDownloads(token, id, query, data, qsFor) {
+  const releases = [...data.plan.picks, ...data.others].filter((r) => r.state === "downloading");
+  if (!data.counts.downloading && !releases.length) return;
+  const box = main.querySelector("#live-progress");
+  const tick = async () => {
+    const dl = await api("/api/downloads");
+    if (token !== renderToken) return null;
+    setBadge(dl.groups.filter(isActive).length);
+    const g = dl.groups.find((x) => x.folder === data.folder && x.lang === data.lang && x.kind === data.kind);
+    if (!g || g.progress >= 1) {
+      box.hidden = false;
+      box.innerHTML = `<p class="status" data-tone="live">${spinner}${esc(t("series.liveDone"))}</p>`;
+      const fresh = await api(seriesUrl(id, qsFor()));
+      if (token === renderToken) drawSeries(token, id, query, fresh);
+      return null;
+    }
+    const byName = new Map(g.items.map((i) => [squash(i.name), i.progress]));
+    const perVol = new Map();
+    for (const r of releases) {
+      const p = byName.get(squash(r.title));
+      for (const v of r.volumes) perVol.set(v, p ?? g.progress);
+    }
+    main.querySelectorAll('.spine[data-state="downloading"]').forEach((el) => {
+      const n = Number(el.dataset.n);
+      const p = perVol.get(n) ?? g.progress;
+      el.style.setProperty("--p", p);
+      el.firstElementChild.textContent = spineLabel(n, "downloading", p);
+    });
+    const pct = Math.floor(g.progress * 100);
+    const state = groupState(g);
+    const detail = state === "downloading" ? [fmtSpeed(g.speed), fmtEta(g.eta)].filter(Boolean).join(" · ") : "";
+    box.hidden = false;
+    box.innerHTML = `<div class="row-meta">${statusHtml(state)}<strong class="tnum">${esc(t("series.live", { pct }))}</strong>${detail ? `<span>${esc(detail)}</span>` : ""}</div>
+      <div class="bar" role="progressbar" aria-label="${esc(data.folder)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" data-tone="${STATUS[state].tone}"><span data-p="${g.progress}"></span></div>`;
+    applyStagger(box);
+    return state === "downloading" || state === "moving" ? 4000 : 15000;
+  };
+  tick().then((next) => { if (next && token === renderToken) poll(token, next, tick); }).catch(() => poll(token, 15000, tick));
+}
+
 function drawSeries(token, id, query, data) {
   const card = data.card;
   const title = data.fr[0] || card.title;
@@ -613,7 +883,7 @@ function drawSeries(token, id, query, data) {
   const dead = data.shelf.filter((s) => s.state === "dead").map((s) => s.n);
   const deadNote = dead.length ? t("series.deadNote", { vols: humanVolumes(dead) }) : "";
   const editions = data.variants.length > 1
-    ? `<div class="block"><h2 class="block-title">${esc(t("series.edition"))}</h2><div class="editions" role="group" aria-label="${esc(t("series.edition"))}">${data.variants.map((v) =>
+    ? `<div class="block"><h2 class="block-title">${esc(t("series.edition"))}</h2><div class="seg" role="group" aria-label="${esc(t("series.edition"))}">${data.variants.map((v) =>
       `<button type="button" data-edition="${esc(v.name)}" aria-pressed="${v.active}">${esc(variantName(v.name))}<small>${v.volumes}</small></button>`).join("")}</div></div>`
     : "";
   const others = data.others.filter((r) => r.volumes.length);
@@ -624,20 +894,22 @@ function drawSeries(token, id, query, data) {
     if (data.variant !== "Standard") qs.set("variant", data.variant);
     return qs;
   };
-  const languages = data.languages.length
-    ? `<div class="block"><h2 class="block-title">${esc(t("series.languages"))}</h2><div class="editions" role="group" aria-label="${esc(t("series.languages"))}">${data.languages.map((l) =>
+  const languages = data.languages.length > 1
+    ? `<div class="block"><h2 class="block-title">${esc(t("series.languages"))}</h2><div class="seg" role="group" aria-label="${esc(t("series.languages"))}">${data.languages.map((l) =>
       `<button type="button" data-rlang="${esc(l.code)}" aria-pressed="${l.code === data.lang}" aria-label="${esc(t(`lang.${l.code}`))}, ${esc(tn(l.volumes, "n.volume"))}">${esc(l.code === "ja" ? "JP" : l.code.toUpperCase())}<small>${l.volumes}</small></button>`).join("")}</div></div>`
     : "";
+  const ambient = card.cover ? `<div class="ambient" aria-hidden="true"><img src="${esc(card.cover.replace("/cover/large/", "/cover/medium/"))}" alt="" referrerpolicy="no-referrer"></div>` : "";
 
   setView(`
     <div class="page">
-      <a class="back" href="#/chercher">${ICON.back} ${esc(t("common.back"))}</a>
+      ${ambient}
+      ${backLink()}
       <div class="series">
         <aside class="series-cover">
-          <div class="cover">${coverHtml(card.cover, title)}</div>
-          <div class="actionbar-links">
-            ${kavita ? `<a class="btn" ${kavitaLink(kavita.url, data.kavita_same_app)}>${data.kavita_same_app ? ICON.book : ICON.open} ${esc(t("series.read"))}</a>` : ""}
-            <button class="btn btn-follow" type="button" data-follow aria-pressed="${Boolean(data.follow)}">${ICON.bell} <span>${esc(t(data.follow ? "follow.on" : "follow.off"))}</span></button>
+          <div class="cover">${coverHtml(card.cover, title, "(max-width: 699px) 120px, (max-width: 900px) 160px, 300px")}</div>
+          <div class="series-actions">
+            ${kavita ? `<a class="btn btn-secondary" ${kavitaLink(kavita.url, data.kavita_same_app)}>${data.kavita_same_app ? ICON.book : ICON.open} ${esc(t("series.read"))}</a>` : ""}
+            <button class="btn btn-follow" type="button" data-follow aria-pressed="${Boolean(data.follow)}">${data.follow ? ICON.check : ICON.bell} <span>${esc(t(data.follow ? "follow.on" : "follow.off"))}</span></button>
             <p class="hint follow-hint" ${data.follow ? "" : "hidden"}>${esc(followHint(data.follow))}</p>
             <button class="btn btn-quiet" type="button" data-refresh>${ICON.refresh} ${esc(t("series.refresh"))}</button>
           </div>
@@ -647,15 +919,18 @@ function drawSeries(token, id, query, data) {
             <h1 class="series-title">${esc(title)}</h1>
             ${subtitle ? `<p class="series-sub">${esc(subtitle)}</p>` : ""}
             <p class="facts">${facts.map((f) => `<span>${esc(f)}</span>`).join("")}</p>
-            ${synopsisHtml(data.synopsis, data.synopsis_lang, data.translating)}
           </header>
-          ${languages}
-          ${editions}
+          ${data.synopsis ? `<div class="series-synopsis">${synopsisHtml(data.synopsis, data.synopsis_lang, data.translating)}</div>` : ""}
+          ${partialBanner(data)}
+          ${languages || editions ? `<div class="choices">${languages}${editions}</div>` : ""}
           <section class="block" aria-labelledby="h-shelf">
             <h2 class="block-title" id="h-shelf">${esc(t("series.shelf"))} <small>${esc(tn(data.counts.horizon, "n.volume"))}</small></h2>
-            ${data.shelf.length ? shelfHtml(data) : `<div class="empty"><strong>${esc(t("series.noVolumes"))}</strong><span>${esc(t("series.noVolumesHint"))}</span></div>`}
-            <p class="verdict">${esc(headline)}</p>
-            <p class="verdict-sub">${esc(sub + deadNote)}</p>
+            ${data.shelf.length ? shelfHtml(data) : stateHtml({ title: t("series.noVolumes"), body: t("series.noVolumesHint") })}
+            <div class="verdict-box">
+              <p class="verdict">${esc(headline)}</p>
+              <p class="verdict-sub">${esc(sub + deadNote)}</p>
+            </div>
+            <div class="live-progress" id="live-progress" aria-live="polite" hidden></div>
           </section>
           <form id="grab-form">
             ${data.plan.picks.length ? `
@@ -669,17 +944,18 @@ function drawSeries(token, id, query, data) {
                 <p class="note">${esc(t("series.othersHint"))}${rejected ? ` ${esc(t("series.rejected", { list: rejected }))}` : ""}</p>
                 <div class="releases">${others.map((r) => releaseRow(r, { disabled: r.state !== "available" })).join("")}</div>
               </details>` : ""}
-            <div class="actionbar">
-              <div class="actionbar-text"><strong id="ab-title"></strong><span id="ab-sub"></span></div>
+            <div class="actionbar" id="actionbar" hidden>
+              <div class="actionbar-text" aria-live="polite"><strong id="ab-title"></strong><span id="ab-sub"></span></div>
               <button class="btn btn-primary" type="submit" id="ab-go">${ICON.down} ${esc(t("series.download"))}</button>
             </div>
           </form>
         </article>
       </div>
-    </div>`, { nav: "home" });
+    </div>`, { nav: "series" });
   applyStagger(main);
   wireSynopsis(main);
   if (data.translating) followTranslation(token, main, () => api(seriesUrl(id, qsFor())));
+  watchSeriesDownloads(token, id, query, data, qsFor);
 
   main.querySelectorAll("[data-edition]").forEach((btn) => btn.addEventListener("click", () => {
     location.hash = `${seriesHash(id)}?${new URLSearchParams({ q: query, rlang: data.lang, edition: btn.dataset.edition })}`;
@@ -704,12 +980,12 @@ function drawSeries(token, id, query, data) {
         toast(followHint(data.follow));
       }
       followBtn.setAttribute("aria-pressed", String(Boolean(data.follow)));
-      followBtn.querySelector("span").textContent = t(data.follow ? "follow.on" : "follow.off");
+      followBtn.innerHTML = `${data.follow ? ICON.check : ICON.bell} <span>${esc(t(data.follow ? "follow.on" : "follow.off"))}</span>`;
       const hint = main.querySelector(".follow-hint");
       hint.hidden = !data.follow;
       hint.textContent = followHint(data.follow);
     } catch (err) {
-      if (!(err instanceof AuthError)) toast(err.message, true);
+      if (!(err instanceof AuthError)) toast(errorInfo(err).title + (err.message ? ` : ${err.message}` : ""), true);
     } finally {
       followBtn.disabled = false;
     }
@@ -721,17 +997,21 @@ function drawSeries(token, id, query, data) {
   });
 
   const form = main.querySelector("#grab-form");
+  const bar = main.querySelector("#actionbar");
   const abTitle = main.querySelector("#ab-title");
   const abSub = main.querySelector("#ab-sub");
   const go = main.querySelector("#ab-go");
 
+  /* The bar only exists when there is something to decide: a complete series shows no dead button. */
   function updateBar() {
     const boxes = [...form.querySelectorAll('input[name="rel"]:checked:not(:disabled)')];
     const vols = boxes.flatMap((b) => b.dataset.vols.split(",").filter(Boolean).map(Number)).filter((n) => n >= 1);
     const size = boxes.reduce((sum, b) => sum + Number(b.dataset.size || 0), 0);
+    bar.hidden = !boxes.length && !data.plan.picks.length;
+    document.body.classList.toggle("has-actionbar", !bar.hidden);
     if (!boxes.length) {
-      abTitle.textContent = data.plan.picks.length ? t("series.noneSelected") : headline;
-      abSub.textContent = data.plan.picks.length ? t("series.tickOne") : t("series.nothingToStart");
+      abTitle.textContent = t("series.noneSelected");
+      abSub.textContent = t("series.tickOne");
       go.disabled = true;
       return;
     }
@@ -761,39 +1041,111 @@ function drawSeries(token, id, query, data) {
       if (token === renderToken) drawSeries(token, id, query, fresh);
     } catch (err) {
       if (err instanceof AuthError) return;
-      toast(err.message, true);
+      const info = errorInfo(err);
+      toast(`${info.title}. ${info.body}`, true);
       go.disabled = false;
       go.innerHTML = `${ICON.down} ${esc(t("series.download"))}`;
     }
   });
 }
 
-/* ---------- Downloads ---------- */
+/* ---------- Downloads: status = icon + word, rows patched in place ---------- */
 
-function downloadRow(g) {
+const STATUS = {
+  downloading: { icon: ICON.down, tone: "live" },
+  moving: { icon: ICON.folder, tone: "live" },
+  importing: { icon: ICON.books, tone: "live" },
+  checking: { icon: ICON.refresh, tone: "idle" },
+  searching: { icon: ICON.search, tone: "idle" },
+  waiting: { icon: ICON.clock, tone: "idle" },
+  queued: { icon: ICON.queue, tone: "idle" },
+  paused: { icon: ICON.pause, tone: "idle" },
+  error: { icon: ICON.alert, tone: "bad" },
+  missing: { icon: ICON.fileX, tone: "bad" },
+  done: { icon: ICON.check, tone: "done" },
+};
+
+/** The group status hides torrent trouble ("waiting" for a broken torrent): surface the worst item state. */
+function groupState(g) {
+  if (["done", "importing", "moving", "downloading"].includes(g.status)) return g.status;
+  const states = new Set(g.items.map((i) => i.state));
+  if (states.has("error")) return "error";
+  if (states.has("missing")) return "missing";
+  if (states.size && [...states].every((s) => s === "paused" || s === "done")) return "paused";
+  if (states.has("checking")) return "checking";
+  if (states.has("queued")) return "queued";
+  return STATUS[g.status] ? g.status : "waiting";
+}
+
+function statusHtml(state) {
+  const s = STATUS[state] || STATUS.waiting;
+  return `<span class="status" data-tone="${s.tone}">${state === "importing" ? spinner : s.icon}${esc(t(`dl.status.${state}`))}</span>`;
+}
+
+/** Poll fast only while bytes are moving; idle lists refresh every 30 s. */
+function nextDelay(groups) {
+  return groups.some((g) => ["downloading", "moving", "checking", "importing"].includes(groupState(g))) ? 4000 : 30000;
+}
+
+const dlKey = (g) => `${g.kind}|${g.lang}|${g.folder}`;
+
+function dlRowEl() {
+  const el = document.createElement("div");
+  el.className = "row";
+  el.innerHTML = `<span class="row-lead" aria-hidden="true"></span>
+    <div class="row-main"><div class="row-title"></div><div class="row-meta"></div></div>
+    <div class="row-side"></div>
+    <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span></span></div>
+    <details hidden><summary><span></span>${ICON.chevron}</summary><div class="row-items"></div></details>`;
+  el.slots = {};
+  return el;
+}
+
+/** Write a slot only when its content changed: focus, open details and screen reader position survive polling. */
+function patch(el, name, html, target) {
+  if (el.slots[name] === html) return;
+  el.slots[name] = html;
+  target.innerHTML = html;
+}
+
+function updateDlRow(el, g) {
+  const state = groupState(g);
+  const { icon, tone } = STATUS[state];
   const finished = g.progress >= 1;
-  const importing = g.status === "importing";
-  const live = !finished && g.speed > 0;
   const pct = Math.floor(g.progress * 100);
-  const detail = live ? [fmtSpeed(g.speed), fmtEta(g.eta)].filter(Boolean).join(" · ") : "";
-  const side = finished
-    ? `<strong>${esc(fmtSize(g.size))}</strong>`
-    : `<strong>${pct} %</strong>${esc(detail || fmtSize(g.size))}`;
-  const items = g.items.length > 1
-    ? `<details><summary>${esc(tn(g.items.length, "n.torrent"))}</summary><div class="dl-items">${g.items.map((i) =>
-      `<div class="dl-item"><span>${esc(i.name)}</span><span>${i.state === "done" ? esc(t("dl.status.done")) : `${Math.floor(i.progress * 100)} % · ${esc(t(`dl.status.${i.state}`))}`}</span></div>`).join("")}</div></details>`
-    : "";
-  const dot = importing ? " live" : live ? " live" : finished ? " done" : "";
-  return `
-    <div class="dl-row" data-folder="${esc(g.folder)}">
-      <div>
-        <div class="dl-name">${esc(g.folder)}</div>
-        <div class="dl-status"><span class="dot${dot}" aria-hidden="true"></span>${esc(t(`dl.status.${g.status}`))}${!finished && !live ? `<span>· ${esc(fmtSize(g.size))}</span>` : ""}</div>
-      </div>
-      <div class="dl-side">${side}</div>
-      <div class="bar${finished ? " done" : ""}" role="progressbar" aria-label="${esc(g.folder)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span data-p="${Number(g.progress) || 0}"></span></div>
-      ${items}
-    </div>`;
+  const moving = state === "downloading";
+  const detail = moving ? [fmtSpeed(g.speed), fmtEta(g.eta)].filter(Boolean).join(" · ") : "";
+  const langTag = g.lang && g.lang !== "fr" ? ` <span class="tag">${esc(g.lang === "ja" ? "JP" : g.lang.toUpperCase())}</span>` : "";
+  el.dataset.key = dlKey(g);
+  el.dataset.tone = tone;
+  patch(el, "lead", icon, el.querySelector(".row-lead"));
+  patch(el, "title", esc(g.folder) + langTag, el.querySelector(".row-title"));
+  patch(el, "meta", statusHtml(state) + (!finished && !moving ? `<span>${esc(fmtSize(g.size))}</span>` : ""), el.querySelector(".row-meta"));
+  patch(el, "side", finished ? `<strong>${esc(fmtSize(g.size))}</strong>` : `<strong>${pct} %</strong>${esc(detail)}`, el.querySelector(".row-side"));
+  const bar = el.querySelector(".bar");
+  bar.setAttribute("aria-label", g.folder);
+  bar.setAttribute("aria-valuenow", String(pct));
+  bar.dataset.tone = tone === "live" ? "live" : tone;
+  bar.firstElementChild.style.setProperty("--p", g.progress || 0);
+  const details = el.querySelector("details");
+  details.hidden = g.items.length < 2;
+  if (g.items.length > 1) {
+    patch(el, "count", esc(tn(g.items.length, "n.torrent")), details.querySelector("summary span"));
+    patch(el, "items", g.items.map((i) => `<div class="row-item"><span>${esc(i.name)}</span>${i.state === "done" ? statusHtml("done")
+      : `<span class="tnum">${Math.floor(i.progress * 100)} % ${statusHtml(i.state)}</span>`}</div>`).join(""), details.querySelector(".row-items"));
+  }
+}
+
+function syncDlList(list, groups) {
+  const old = new Map([...list.children].map((el) => [el.dataset.key, el]));
+  groups.forEach((g, i) => {
+    const key = dlKey(g);
+    const el = old.get(key) || dlRowEl();
+    old.delete(key);
+    updateDlRow(el, g);
+    if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null);
+  });
+  old.forEach((el) => el.remove());
 }
 
 function followHint(f) {
@@ -812,49 +1164,66 @@ const relTime = (ts) => {
 function followStatus(f) {
   const r = f.last_result;
   const bits = [t("follow.after", { n: f.baseline })];
+  let bad = false;
   if (!r) bits.push(t("follow.never"));
   else {
     bits.push(t("follow.checked", { ago: relTime(r.at) }));
-    if (r.error) bits.push(t("follow.error"));
+    if (r.error) { bits.push(t("follow.error")); bad = true; }
     else if (r.grabbed.length) bits.push(t("follow.grabbed", { vols: humanVolumes(r.grabbed) }));
     else if (!r.review.length) bits.push(t("follow.nothing"));
   }
   const review = r?.review?.length
-    ? `<div class="follow-review">${r.review.map((x) => esc(t("follow.review", { vols: humanVolumes(x.volumes), title: x.title }))).join("<br>")}</div>`
+    ? `<div class="row-review">${r.review.map((x) => esc(t("follow.review", { vols: humanVolumes(x.volumes), title: x.title }))).join("<br>")}</div>`
     : "";
-  return { line: bits.join(" · "), review };
+  return { line: bits.join(" · "), review, bad };
 }
 
 function followRow(f) {
-  const { line, review } = followStatus(f);
+  const { line, review, bad } = followStatus(f);
   const badge = f.lang && f.lang !== "fr" ? ` <span class="tag">${esc(f.lang === "ja" ? "JP" : f.lang.toUpperCase())}</span>` : "";
   const href = f.kind === "comics" ? `#/bd?${new URLSearchParams({ q: f.query || f.ref, rlang: f.lang })}` : `#/serie/${f.ref}?${new URLSearchParams({ q: f.query || "", rlang: f.lang })}`;
   return `
-    <div class="dl-row user-row follow-row">
-      <div>
-        <div class="dl-name"><a href="${esc(href)}">${esc(f.title)}</a>${badge}</div>
-        <div class="dl-status">${esc(line)}</div>
-        ${review}
+    <div class="row"${bad ? ' data-tone="bad"' : ""}>
+      <span class="row-lead" aria-hidden="true">${bad ? ICON.alert : ICON.bell}</span>
+      <div class="row-main">
+        <div class="row-title"><a href="${esc(href)}">${esc(f.title)}</a>${badge}</div>
+        <div class="row-meta">${bad ? `<span class="status" data-tone="bad">${ICON.alert}${esc(line)}</span>` : esc(line)}</div>
       </div>
-      <div class="user-actions">
-        <button class="btn btn-small" type="button" data-check="${f.id}">${esc(t("follow.check"))}</button>
+      <div class="row-actions">
+        <button class="btn btn-small btn-secondary" type="button" data-check="${f.id}">${ICON.refresh} ${esc(t("follow.check"))}</button>
         <button class="btn btn-small btn-quiet" type="button" data-unfollow="${f.id}">${esc(t("follow.stop"))}</button>
       </div>
+      ${review}
     </div>`;
 }
 
 async function renderFollows(token, box) {
-  const data = await api("/api/follows");
+  let data;
+  try {
+    data = await api("/api/follows");
+  } catch (err) {
+    if (err instanceof AuthError || token !== renderToken) return;
+    box.innerHTML = `<div class="section-head"><h2>${esc(t("follow.title"))}</h2></div><div></div>`;
+    showError(box.lastElementChild, err, () => renderFollows(token, box), { compact: true });
+    return;
+  }
   if (token !== renderToken) return;
-  box.innerHTML = `<div class="section-head section-gap"><h2>${esc(t("follow.title"))}</h2><span class="hint">${esc(tn(data.follows.length, "n.series"))}</span></div>
-    ${data.follows.length ? `<div class="dl-list">${data.follows.map(followRow).join("")}</div>` : `<p class="hint">${esc(t("follow.empty"))}</p>`}`;
+  box.innerHTML = `<div class="section-head"><h2>${esc(t("follow.title"))}</h2><span class="count">${esc(tn(data.follows.length, "n.series"))}</span></div>
+    ${data.follows.length ? `<div class="list">${data.follows.map(followRow).join("")}</div>` : stateHtml({ icon: ICON.bell, title: t("follow.empty"), compact: true })}`;
 }
 
 async function renderDownloads(token) {
-  setView(`<div class="page"><div class="search-hero"><h1>${esc(t("dl.title"))}</h1></div><div id="dl" class="section">${loadingLine()}</div><div id="follows" class="section"></div></div>`, { nav: "downloads" });
+  setView(`<div class="page">
+      <div class="page-head"><div><h1 class="page-title">${esc(t("dl.title"))}</h1><p class="dl-summary" id="dl-summary" aria-live="polite"></p></div></div>
+      <div id="dl-error"></div>
+      <div id="dl">${loadingLine()}</div>
+      <section id="follows" class="section"></section>
+    </div>`, { nav: "downloads" });
   const box = main.querySelector("#dl");
+  const errBox = main.querySelector("#dl-error");
+  const summary = main.querySelector("#dl-summary");
   const followBox = main.querySelector("#follows");
-  renderFollows(token, followBox).catch(() => {});
+  renderFollows(token, followBox);
   followBox.addEventListener("click", async (event) => {
     const check = event.target.closest("[data-check]");
     const stop = event.target.closest("[data-unfollow]");
@@ -871,32 +1240,63 @@ async function renderDownloads(token) {
       await renderFollows(token, followBox);
       if (check) refreshBadge();
     } catch (err) {
-      if (!(err instanceof AuthError)) toast(err.message, true);
+      if (!(err instanceof AuthError)) toast(errText(err), true);
       btn.disabled = false;
-      if (check) btn.textContent = t("follow.check");
+      if (check) btn.innerHTML = `${ICON.refresh} ${esc(t("follow.check"))}`;
     }
   });
+
+  let built = false;
   async function load() {
-    const data = await api("/api/downloads");
-    if (token !== renderToken) return;
-    const open = new Set([...box.querySelectorAll("details[open]")].map((d) => d.closest(".dl-row")?.dataset.folder));
-    const active = data.groups.filter(isActive);
-    const done = data.groups.filter((g) => !isActive(g));
-    let html = "";
-    if (!data.groups.length) {
-      html = `<div class="empty"><strong>${esc(t("dl.nothing"))}</strong><span>${esc(t("dl.nothingHint"))}</span><a class="btn empty-cta" href="#/chercher">${esc(t("dl.search"))}</a></div>`;
+    let data;
+    try {
+      data = await api("/api/downloads");
+    } catch (err) {
+      if (err instanceof AuthError || token !== renderToken) return null;
+      if (!built) {
+        summary.textContent = "";
+        showError(box, err, () => { box.innerHTML = loadingLine(); load().then((d) => d && poll(token, d, load)); });
+        return null;
+      }
+      showError(errBox, err, load, { compact: true });
+      return 30000;
     }
-    if (active.length) html += `<div class="section-head"><h2>${esc(t("dl.active"))}</h2><span class="hint">${esc(tn(active.length, "n.series"))}</span></div><div class="dl-list">${active.map(downloadRow).join("")}</div>`;
-    if (done.length) html += `<div class="section-head section-gap"><h2>${esc(t("dl.done"))}</h2><span class="hint">${esc(t("dl.doneHint"))}</span></div><div class="dl-list">${done.slice(0, 40).map(downloadRow).join("")}</div>`;
-    box.innerHTML = html;
-    applyStagger(box);
-    box.querySelectorAll(".dl-row").forEach((row) => {
-      if (open.has(row.dataset.folder)) row.querySelector("details")?.setAttribute("open", "");
-    });
+    if (token !== renderToken) return null;
+    errBox.innerHTML = "";
+    const active = data.groups.filter(isActive);
+    const done = data.groups.filter((g) => !isActive(g)).slice(0, 40);
+    const speed = active.reduce((s, g) => s + (g.speed || 0), 0);
+    summary.innerHTML = active.length
+      ? `<span><b>${esc(t("dl.summaryActive", { n: active.length }))}</b></span>${speed ? `<span>${ICON.down.replace("<svg", '<svg width="16" height="16"')} ${esc(fmtSpeed(speed))}</span>` : ""}`
+      : esc(data.groups.length ? t("dl.summaryIdle") : "");
+    if (!data.groups.length) {
+      built = false;
+      box.innerHTML = stateHtml({ icon: ICON.down, title: t("dl.nothing"), body: t("dl.nothingHint"), actions: `<a class="btn btn-secondary" href="#/chercher">${ICON.search} ${esc(t("dl.search"))}</a>` });
+    } else {
+      if (!built) {
+        box.innerHTML = `<section id="dl-active"><div class="section-head"><h2>${esc(t("dl.active"))}</h2><span class="count"></span></div><div class="list"></div></section>
+          <section id="dl-done" class="section"><div class="section-head"><h2>${esc(t("dl.done"))}</h2><span class="count">${esc(t("dl.doneHint"))}</span></div><div class="list"></div></section>`;
+        built = true;
+      }
+      const a = box.querySelector("#dl-active");
+      const d = box.querySelector("#dl-done");
+      a.hidden = !active.length;
+      d.hidden = !done.length;
+      d.classList.toggle("section", Boolean(active.length));
+      a.querySelector(".count").textContent = tn(active.length, "n.series");
+      syncDlList(a.querySelector(".list"), active);
+      syncDlList(d.querySelector(".list"), done);
+    }
     setBadge(active.length);
+    return nextDelay(data.groups);
   }
-  await load();
-  poll(token, 4000, load);
+  const first = await load();
+  if (first) poll(token, first, load);
+}
+
+function errText(err) {
+  const info = errorInfo(err);
+  return info.title === t("err.title") ? info.body || info.title : `${info.title}. ${info.body}`;
 }
 
 /* ---------- Library ---------- */
@@ -911,61 +1311,97 @@ function progressLabel(p) {
   return p.volume ? t("progress.volume", { v: p.volume, page: p.page, pages: p.pages }) : t("progress.page", { page: p.page, pages: p.pages });
 }
 
-function libraryCard(s, { manage = false } = {}) {
-  const pct = s.pages ? Math.min(100, (100 * s.read) / s.pages) : 0;
-  const badge = s.lang ? `<span class="lang-badge" aria-label="${esc(t(`lang.${s.lang}`))}">${esc(s.lang === "ja" ? "JP" : s.lang.toUpperCase())}</span>` : "";
-  const inner = `<div class="cover"><img src="${esc(s.cover)}" alt="" loading="lazy" decoding="async">${badge}${pct > 0 ? `<div class="cover-progress"><span data-w="${pct.toFixed(1)}"></span></div>` : ""}</div><div class="cover-title">${esc(s.name)}</div><div class="cover-meta">${esc(progressLabel(s.progress))}</div>`;
+const langCode = (l) => (l === "ja" ? "JP" : l.toUpperCase());
+
+function libraryCard(s, i, { manage = false } = {}) {
+  const pct = s.pages ? Math.min(1, s.read / s.pages) : 0;
+  const badge = s.lang ? `<span class="lang-badge"><span aria-hidden="true">${esc(langCode(s.lang))}</span><span class="visually-hidden">${esc(t(`lang.${s.lang}`))}</span></span>` : "";
+  const done = s.progress?.status === "done";
+  const inner = `<div class="cover"><img src="${esc(s.cover)}" alt="" loading="lazy" decoding="async">${badge}</div>
+    <div class="cover-title">${esc(s.name)}</div>
+    ${pct > 0 && !done ? `<div class="cover-progress" aria-hidden="true"><span data-p="${pct.toFixed(3)}"></span></div>` : ""}
+    <div class="cover-meta">${done ? ICON.check : ""}${esc(progressLabel(s.progress))}</div>`;
   if (manage) {
-    return `<div class="cover-link managed">${inner}<button class="cover-delete" type="button" data-delete="${s.id}" data-kind="${esc(s.kind || "manga")}" data-lang="${esc(s.lang || "")}" data-name="${esc(s.name)}" aria-label="${esc(t("lib.deleteLabel", { name: s.name }))}">${ICON.trash}</button></div>`;
+    return `<div class="cover-link managed" data-i="${Math.min(i, 24)}">${inner}<button class="cover-delete" type="button" data-delete="${s.id}" data-kind="${esc(s.kind || "manga")}" data-lang="${esc(s.lang || "")}" data-name="${esc(s.name)}" aria-label="${esc(t("lib.deleteLabel", { name: s.name }))}">${ICON.trash}</button></div>`;
   }
-  return `<button class="cover-link cover-button" type="button" data-open="${s.id}" data-kind="${esc(s.kind || "manga")}" aria-label="${esc(s.name)}, ${esc(progressLabel(s.progress))}">${inner}</button>`;
+  return `<button class="cover-link cover-button" type="button" data-i="${Math.min(i, 24)}" data-open="${s.id}" data-kind="${esc(s.kind || "manga")}">${inner}</button>`;
 }
 
 function volumeName(v) {
-  return v.number !== null ? t("detail.volumeN", { n: v.number }) : (v.name && v.name !== "0" ? v.name : t("detail.special"));
+  // Kavita files loose chapters and specials under negative or zero volume numbers (-100000): call them specials.
+  const special = !v.name || /^-?\d+$/.test(v.name) && Number(v.name) <= 0;
+  return v.number !== null && v.number > 0 ? t("detail.volumeN", { n: v.number }) : special ? t("detail.special") : v.name;
+}
+
+function volState(v) {
+  return v.pages && v.read >= v.pages ? "done" : v.read > 0 ? "reading" : "new";
+}
+
+function volStateLabel(v) {
+  const s = volState(v);
+  return s === "done" ? t("detail.volDone") : s === "reading" ? t("detail.volReading", { page: v.read, pages: v.pages }) : t("detail.volNew");
 }
 
 async function loadVolumes(id, box) {
-  let data;
-  try { data = await api(`/api/library/${id}/volumes`); } catch { return; }
-  if (!data.volumes.length) return;
   const grid = box.querySelector(".vol-grid");
   const panel = box.querySelector(".vol-panel");
+  const status = box.querySelector(".vol-status");
+  let data;
+  try {
+    data = await api(`/api/library/${id}/volumes`);
+  } catch (err) {
+    if (err instanceof AuthError) return;
+    box.hidden = false;
+    showError(status, err, () => { status.innerHTML = ""; loadVolumes(id, box); }, { compact: true });
+    return;
+  }
+  if (!data.volumes.length) return;
   grid.innerHTML = data.volumes.map((v, i) => {
-    const state = v.pages && v.read >= v.pages ? "done" : v.read > 0 ? "reading" : "new";
-    const label = v.number !== null ? v.number : "HS";
-    return `<button type="button" role="listitem" class="vol" data-i="${i}" data-state="${state}" aria-pressed="false" aria-label="${esc(volumeName(v))}, ${esc(tn(v.pages, "n.page"))}">${esc(String(label))}</button>`;
+    const state = volState(v);
+    const label = v.number !== null && v.number > 0 ? v.number : "HS";
+    const bar = state === "reading" ? `<i aria-hidden="true" data-p="${(v.read / v.pages).toFixed(3)}"></i>` : "";
+    return `<button type="button" class="vol" data-i="${i}" data-state="${state}" aria-pressed="false" aria-label="${esc(volumeName(v))}, ${esc(volStateLabel(v))}, ${esc(tn(v.pages, "n.page"))}">${esc(String(label))}${bar}</button>`;
   }).join("");
+  grid.querySelectorAll("[data-p]").forEach((el) => el.style.setProperty("--p", el.dataset.p));
   box.hidden = false;
 
   function show(i) {
     const v = data.volumes[i];
+    const max = Math.max(1, v.pages);
     grid.querySelectorAll(".vol").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.i === String(i))));
     const start = v.read > 0 && v.read < v.pages ? v.read + 1 : 1;
     panel.innerHTML = `
-      <div class="vol-head"><strong>${esc(volumeName(v))}</strong><span class="hint">${esc(tn(v.pages, "n.page"))}</span></div>
-      <label class="vol-range"><span class="visually-hidden">${esc(t("detail.pagePick"))}</span>
-        <input type="range" min="1" max="${Math.max(1, v.pages)}" value="${start}" step="1">
-        <output>${esc(t("detail.pageOf", { n: start, total: v.pages }))}</output></label>
+      <div class="vol-head"><strong>${esc(volumeName(v))}</strong><span class="hint">${esc(volStateLabel(v))}${volState(v) === "reading" ? "" : ` · ${esc(tn(v.pages, "n.page"))}`}</span></div>
+      <div class="stepper">
+        <button class="btn btn-icon btn-secondary" type="button" data-step="-1" aria-label="${esc(t("detail.prevPage"))}">${ICON.minus}</button>
+        <input type="range" min="1" max="${max}" value="${start}" step="1" aria-label="${esc(t("detail.pagePick"))}">
+        <button class="btn btn-icon btn-secondary" type="button" data-step="1" aria-label="${esc(t("detail.nextPage"))}">${ICON.plus}</button>
+      </div>
+      <output class="stepper-out" aria-live="polite">${esc(t("detail.pageOf", { n: start, total: v.pages }))}</output>
       <div class="detail-actions">
         <button class="btn btn-primary" type="button" data-go>${ICON.book} <span>${esc(t("detail.readFrom", { n: start }))}</span></button>
-        <button class="btn" type="button" data-start>${esc(t("detail.fromStart"))}</button>
+        <button class="btn btn-secondary" type="button" data-start>${esc(t("detail.fromStart"))}</button>
       </div>`;
     panel.hidden = false;
     const range = panel.querySelector("input");
     const out = panel.querySelector("output");
     const goLabel = panel.querySelector("[data-go] span");
-    range.addEventListener("input", () => {
+    const sync = () => {
       out.textContent = t("detail.pageOf", { n: range.value, total: v.pages });
       goLabel.textContent = t("detail.readFrom", { n: range.value });
-    });
+    };
+    range.addEventListener("input", sync);
+    panel.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", () => {
+      range.value = String(Math.min(max, Math.max(1, Number(range.value) + Number(b.dataset.step))));
+      sync();
+    }));
     const open = async (page, btn) => {
       btn.disabled = true;
       try {
         const res = await api(`/api/library/${id}/open`, { method: "POST", body: { volumeId: v.volumeId, page } });
         location.href = res.url;
       } catch (err) {
-        if (!(err instanceof AuthError)) toast(err.message, true);
+        if (!(err instanceof AuthError)) toast(errText(err), true);
         btn.disabled = false;
       }
     };
@@ -978,11 +1414,15 @@ async function loadVolumes(id, box) {
   });
 }
 
+let dialogSeq = 0;
+
 async function openDetails(id, kind = "manga") {
   const token = renderToken;
+  const titleId = `dlg-${++dialogSeq}`;
   const dialog = document.createElement("dialog");
   dialog.className = "sheet sheet-detail";
-  dialog.innerHTML = `<div class="detail">${loadingLine()}</div>`;
+  dialog.setAttribute("aria-labelledby", titleId);
+  dialog.innerHTML = `<div class="detail"><h2 class="visually-hidden" id="${titleId}">${esc(t("common.loading"))}</h2>${loadingLine()}</div>`;
   document.body.append(dialog);
   dialog.addEventListener("close", () => dialog.remove(), { once: true });
   dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
@@ -999,24 +1439,26 @@ async function openDetails(id, kind = "manga") {
     const pct = p.pages ? Math.min(1, p.page / p.pages) : 0;
     dialog.innerHTML = `
       <div class="detail">
-        <button class="detail-close" type="button" aria-label="${esc(t("common.close"))}">×</button>
+        <button class="btn btn-icon detail-close" type="button" aria-label="${esc(t("common.close"))}">${ICON.x}</button>
         <div class="detail-cover cover"><img src="${esc(d.cover)}" alt=""></div>
         <div class="detail-body">
-          <h2>${esc(d.title)}</h2>
+          <h2 id="${titleId}">${esc(d.title)}</h2>
           ${d.title !== d.name ? `<p class="series-sub">${esc(d.name)}</p>` : ""}
           ${facts.length ? `<p class="facts">${facts.map((f) => `<span>${esc(f)}</span>`).join("")}</p>` : ""}
           <div class="detail-progress">
             <strong>${esc(where)}</strong>
-            ${p.status === "reading" ? `<div class="bar"><span data-p="${pct}"></span></div>` : ""}
+            ${p.status === "reading" ? `<div class="bar" role="progressbar" aria-label="${esc(where)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct * 100)}"><span data-p="${pct}"></span></div>` : ""}
+            <div class="detail-actions">
+              ${p.read_url ? `<a class="btn btn-primary" href="${esc(p.read_url)}">${ICON.book} ${esc(action)}</a>` : ""}
+              <a class="btn btn-secondary" href="${esc(d.url)}">${ICON.open} ${esc(t("detail.kavita"))}</a>
+              ${p.status !== "new" ? `<button class="btn btn-quiet" type="button" data-reset>${esc(t("progress.resetShort"))}</button>` : ""}
+            </div>
           </div>
-          <div class="detail-actions">
-            ${p.read_url ? `<a class="btn btn-primary" href="${esc(p.read_url)}">${ICON.book} ${esc(action)}</a>` : ""}
-            <a class="btn" href="${esc(d.url)}">${esc(t("detail.kavita"))}</a>
-            ${p.status !== "new" ? `<button class="btn btn-quiet" type="button" data-reset>${esc(t("progress.resetShort"))}</button>` : ""}
-          </div>
-          <section class="vol-picker" aria-labelledby="h-vols" hidden>
-            <h3 class="block-title" id="h-vols">${esc(t("detail.volumes"))}</h3>
-            <div class="vol-grid" role="list"></div>
+          <section class="vol-picker" aria-labelledby="h-vols-${titleId}" hidden>
+            <h3 class="block-title" id="h-vols-${titleId}">${esc(t("detail.volumes"))} <small>${esc(t("detail.pickVolume"))}</small></h3>
+            <div class="vol-status"></div>
+            <div class="vol-grid" role="group" aria-labelledby="h-vols-${titleId}"></div>
+            <div class="vol-legend" aria-hidden="true"><span><i></i>${esc(t("detail.volNew"))}</span><span><i data-state="reading"></i>${esc(t("detail.volReadingShort"))}</span><span><i data-state="done"></i>${esc(t("detail.volDone"))}</span></div>
             <div class="vol-panel" hidden></div>
           </section>
           ${d.synopsis ? `<p class="synopsis detail-synopsis" lang="${esc(d.synopsis_lang)}">${esc(d.synopsis)}</p>
@@ -1034,7 +1476,8 @@ async function openDetails(id, kind = "manga") {
     loadVolumes(id, dialog.querySelector(".vol-picker"));
   } catch (err) {
     if (err instanceof AuthError) { dialog.close(); return; }
-    dialog.innerHTML = `<div class="detail">${errorBox(err.message)}</div>`;
+    dialog.innerHTML = `<div class="sheet-body"><h2 class="visually-hidden" id="${titleId}">${esc(t("err.title"))}</h2>${errorState(err, { retry: false, extra: `<button class="btn" type="button" data-close>${esc(t("common.close"))}</button>` })}</div>`;
+    dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
   }
 }
 
@@ -1045,14 +1488,16 @@ document.addEventListener("click", (event) => {
 
 function confirmDialog({ title, body, confirm, danger = false }) {
   return new Promise((resolve) => {
+    const id = `dlg-${++dialogSeq}`;
     const dialog = document.createElement("dialog");
     dialog.className = "sheet";
+    dialog.setAttribute("aria-labelledby", id);
     dialog.innerHTML = `
       <form method="dialog" class="sheet-body">
-        <h2>${esc(title)}</h2>
+        <h2 id="${id}">${esc(title)}</h2>
         <p>${esc(body)}</p>
         <div class="sheet-actions">
-          <button class="btn" value="cancel" type="submit">${esc(t("common.cancel"))}</button>
+          <button class="btn btn-secondary" value="cancel" type="submit">${esc(t("common.cancel"))}</button>
           <button class="btn ${danger ? "btn-danger" : "btn-primary"}" value="ok" type="submit">${esc(confirm)}</button>
         </div>
       </form>`;
@@ -1066,15 +1511,17 @@ function confirmDialog({ title, body, confirm, danger = false }) {
   });
 }
 
-function continueCard(s) {
-  const pct = s.pages ? Math.min(100, (100 * s.read) / s.pages) : 0;
-  const badge = s.lang ? `<span class="lang-badge">${esc(s.lang === "ja" ? "JP" : s.lang.toUpperCase())}</span>` : "";
-  const cover = `<div class="cover"><img src="${esc(s.cover)}" alt="" loading="lazy" decoding="async">${badge}<div class="cover-progress"><span data-w="${pct.toFixed(1)}"></span></div></div>`;
-  const text = `<div class="cover-title">${esc(s.name)}</div><div class="cover-meta">${esc(progressLabel(s.progress))}</div>`;
+function continueCard(s, i) {
+  const pct = s.pages ? Math.min(1, s.read / s.pages) : 0;
+  const label = progressLabel(s.progress);
+  const body = `<div class="cover"><img src="${esc(s.cover)}" alt="" loading="lazy" decoding="async"></div>
+    <span class="resume-body"><strong>${esc(s.name)}</strong><span>${esc(label)}</span>
+      <span class="cover-progress" aria-hidden="true"><span data-p="${pct.toFixed(3)}"></span></span>
+      <span class="resume-go">${esc(t("detail.resume"))}${ICON.arrow}</span></span>`;
   const open = s.progress?.read_url
-    ? `<a class="cover-link" href="${esc(s.progress.read_url)}" aria-label="${esc(t("detail.resume"))} ${esc(s.name)}, ${esc(progressLabel(s.progress))}">${cover}${text}</a>`
-    : `<button class="cover-link cover-button" type="button" data-open="${s.id}" data-kind="${esc(s.kind)}">${cover}${text}</button>`;
-  return `<div class="continue-item">${open}<button class="cover-delete continue-remove" type="button" data-unread="${s.id}" data-name="${esc(s.name)}" aria-label="${esc(t("progress.resetTitle", { name: s.name }))}">×</button></div>`;
+    ? `<a class="resume" href="${esc(s.progress.read_url)}" aria-label="${esc(t("detail.resume"))} ${esc(s.name)}, ${esc(label)}">${body}</a>`
+    : `<button class="resume" type="button" data-open="${s.id}" data-kind="${esc(s.kind)}" aria-label="${esc(s.name)}, ${esc(label)}">${body}</button>`;
+  return `<div class="continue-item" data-i="${i}">${open}<button class="btn btn-icon btn-quiet continue-remove" type="button" data-unread="${s.id}" data-name="${esc(s.name)}" aria-label="${esc(t("progress.resetTitle", { name: s.name }))}">${ICON.x}</button></div>`;
 }
 
 async function resetProgress(id, name) {
@@ -1085,7 +1532,7 @@ async function resetProgress(id, name) {
     toast(t("progress.resetDone", { name }));
     return true;
   } catch (err) {
-    if (!(err instanceof AuthError)) toast(err.message, true);
+    if (!(err instanceof AuthError)) toast(errText(err), true);
     return false;
   }
 }
@@ -1094,7 +1541,7 @@ async function loadContinue(token, box) {
   try {
     const data = await api("/api/continue");
     if (token !== renderToken || !data.series.length) return;
-    box.innerHTML = `<div class="section-head"><h2 id="h-continue">${esc(t("lib.continue"))}</h2></div><div class="rail">${data.series.map(continueCard).join("")}</div>`;
+    box.innerHTML = `<div class="section-head"><h2 id="h-continue">${esc(t("lib.continue"))}</h2></div><div class="rail continue-rail">${data.series.map(continueCard).join("")}</div>`;
     box.hidden = false;
     applyStagger(box);
     box.onclick = async (event) => {
@@ -1103,18 +1550,25 @@ async function loadContinue(token, box) {
       btn.closest(".continue-item").remove();
       if (!box.querySelector(".continue-item")) box.hidden = true;
     };
-  } catch { /* reading progress is a bonus, the library still works */ }
+  } catch { /* reading progress is a bonus, the library below reports its own errors */ }
 }
 
 async function renderLibrary(token, { manage = false, kind = "manga" } = {}) {
-  const tabs = `<div class="editions lib-tabs" role="tablist" aria-label="${esc(t("lib.title"))}">
-    <a role="tab" href="#/" aria-selected="${kind === "manga"}">${esc(t("home.mangas"))}</a>
-    <a role="tab" href="#/bibliotheque?type=bd" aria-selected="${kind === "comics"}">${esc(t("home.comics"))}</a></div>`;
-  setView(`<div class="page"><section class="section continue" id="lib-continue" aria-labelledby="h-continue" hidden></section><div class="search-hero lib-head"><div><h1>${esc(t("lib.title"))}</h1>${tabs}<p class="hint" id="lib-hint"></p></div><div id="lib-tools"></div></div><p class="notice notice-quiet" id="lib-link" hidden></p><p class="notice" id="lib-importing" hidden></p><div id="lib" class="section">${loadingLine()}</div></div>`, { nav: "library" });
+  const tabs = `<nav class="seg" aria-label="${esc(t("home.kind"))}">
+    <a href="#/"${kind === "manga" ? ' aria-current="page"' : ""}>${esc(t("home.mangas"))}</a>
+    <a href="#/?type=bd"${kind === "comics" ? ' aria-current="page"' : ""}>${esc(t("home.comics"))}</a></nav>`;
+  setView(`<div class="page">
+      <section class="section continue" id="lib-continue" aria-labelledby="h-continue" hidden></section>
+      <div class="page-head"><div><h1 class="page-title">${esc(t("lib.title"))}</h1><p class="page-sub" id="lib-hint"></p></div></div>
+      <div class="lib-bar">${tabs}<div id="lib-tools"></div></div>
+      <div class="banner" id="lib-link" hidden></div>
+      <div class="banner banner-live" id="lib-importing" role="status" hidden></div>
+      <div id="lib" class="lib-grid">${loadingLine()}</div>
+    </div>`, { nav: "library" });
   linkKavitaFromSession().then(() => {
     const note = main.querySelector("#lib-link");
     if (!note || me.kavitaLinked || token !== renderToken) return;
-    note.innerHTML = `${esc(t("lib.linkKavita"))} <a href="/kavita/">${esc(t("lib.openKavita"))}</a>`;
+    note.innerHTML = `${ICON.book}<p>${esc(t("lib.linkKavita"))}</p><a class="btn btn-small btn-secondary" href="/kavita/">${esc(t("lib.openKavita"))}</a>`;
     note.hidden = false;
   });
   const box = main.querySelector("#lib");
@@ -1125,33 +1579,40 @@ async function renderLibrary(token, { manage = false, kind = "manga" } = {}) {
   let signature = null;
 
   function draw() {
-    hint.textContent = t(manage ? "lib.manageHint" : "lib.hint");
+    hint.textContent = data.series.length ? `${tn(data.series.length, "n.series")} · ${t(manage ? "lib.manageHint" : "lib.hint")}` : "";
     tools.innerHTML = data.can_delete && data.series.length
-      ? `<button class="btn${manage ? " btn-on" : ""}" type="button" id="manage" aria-pressed="${manage}">${esc(t(manage ? "lib.doneManaging" : "lib.manage"))}</button>`
+      ? `<button class="btn${manage ? " btn-on" : ""}" type="button" id="manage" aria-pressed="${manage}">${manage ? ICON.check : ICON.trash} <span class="btn-label">${esc(t(manage ? "lib.doneManaging" : "lib.manage"))}</span></button>`
       : "";
     box.innerHTML = data.series.length
-      ? `<div class="covers">${data.series.map((s) => libraryCard(s, { manage })).join("")}</div>`
-      : `<div class="empty"><strong>${esc(t("lib.empty"))}</strong><span>${esc(t("lib.emptyHint"))}</span><a class="btn empty-cta" href="#/chercher">${esc(t("dl.search"))}</a></div>`;
+      ? `<div class="covers stagger">${data.series.map((s, i) => libraryCard(s, i, { manage })).join("")}</div>`
+      : stateHtml({ title: t("lib.empty"), body: t("lib.emptyHint"), actions: `<a class="btn btn-secondary" href="#/chercher">${ICON.search} ${esc(t("dl.search"))}</a>` });
     applyStagger(box);
     tools.querySelector("#manage")?.addEventListener("click", () => { manage = !manage; draw(); });
   }
 
   /* Downloads that finished but Kavita has not indexed yet: say so, and refresh until they land. */
   async function load() {
-    const [lib, dls] = await Promise.all([api(`/api/library?kind=${kind}`), api("/api/downloads").catch(() => ({ groups: [] }))]);
-    if (token !== renderToken) return;
+    let lib;
+    let dls;
+    try {
+      [lib, dls] = await Promise.all([api(`/api/library?kind=${kind}`), api("/api/downloads").catch(() => ({ groups: [] }))]);
+    } catch (err) {
+      if (err instanceof AuthError || token !== renderToken) return null;
+      if (signature === null) showError(box, err, () => { box.innerHTML = loadingLine(); load(); });
+      return null;
+    }
+    if (token !== renderToken) return null;
     lib.series.forEach((s) => { s.kind = kind; });
     const importing = dls.groups.filter((g) => g.status === "importing" && g.kind === kind).map((g) => g.folder);
     notice.hidden = !importing.length;
-    notice.innerHTML = importing.length ? `${spinner}${esc(t("lib.importing", { names: importing.join(", ") }))}` : "";
+    notice.innerHTML = importing.length ? `${spinner}<p>${esc(t("lib.importing", { names: importing.join(", ") }))}</p>` : "";
     const next = lib.series.map((s) => `${s.id}:${s.read}:${s.cover}`).join("|");
     data = lib;
     if (next !== signature && !(manage && signature)) {
       signature = next;
       draw();
     }
-    if (importing.length && !pollTimer) poll(token, 15000, load);
-    if (!importing.length && pollTimer) stopPolling();
+    return importing.length ? 15000 : null;
   }
 
   loadContinue(token, main.querySelector("#lib-continue"));
@@ -1172,12 +1633,13 @@ async function renderLibrary(token, { manage = false, kind = "manga" } = {}) {
       draw();
     } catch (err) {
       if (err instanceof AuthError) return;
-      toast(err.message, true);
+      toast(errText(err), true);
       btn.disabled = false;
       btn.innerHTML = ICON.trash;
     }
   });
-  await load();
+  const first = await load();
+  if (first) poll(token, first, load);
 }
 
 /* ---------- Accounts (admin) ---------- */
@@ -1185,14 +1647,14 @@ async function renderLibrary(token, { manage = false, kind = "manga" } = {}) {
 async function renderAccounts(token) {
   setView(`
     <div class="page">
-      <div class="search-hero"><h1>${esc(t("acc.title"))}</h1><p class="hint">${esc(t("acc.hint"))}</p></div>
+      <div class="page-head"><div><h1 class="page-title">${esc(t("acc.title"))}</h1><p class="page-sub">${esc(t("acc.hint"))}</p></div></div>
       <form class="add-user" id="add-user" autocomplete="off">
         <label class="visually-hidden" for="new-user">${esc(t("acc.newLabel"))}</label>
         <input class="input" id="new-user" placeholder="${esc(t("acc.newPlaceholder"))}" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="31" required>
-        <button class="btn btn-primary" type="submit">${esc(t("acc.create"))}</button>
+        <button class="btn btn-primary" type="submit">${ICON.plus} ${esc(t("acc.create"))}</button>
       </form>
       <div id="new-cred" aria-live="polite"></div>
-      <div id="users" class="section">${loadingLine()}</div>
+      <section id="users" class="section">${loadingLine()}</section>
     </div>`, { nav: "accounts" });
   const list = main.querySelector("#users");
   const cred = main.querySelector("#new-cred");
@@ -1210,7 +1672,7 @@ async function renderAccounts(token) {
           ${link}${password}
         </dl>
         <p class="hint">${esc(res.sso_note || res.kavita_note || t(res.sso_link ? "acc.ssoHint" : "acc.sameKavita"))}</p>
-        <button class="btn" type="button" id="copy-cred">${esc(t("acc.copy"))}</button>
+        <button class="btn btn-secondary" type="button" id="copy-cred">${esc(t("acc.copy"))}</button>
       </div>`;
     cred.querySelector("#copy-cred").addEventListener("click", async () => {
       const lines = [t("acc.msgUrl", { url: location.origin })];
@@ -1223,17 +1685,26 @@ async function renderAccounts(token) {
   }
 
   async function load() {
-    const data = await api("/api/admin/users");
+    let data;
+    try {
+      data = await api("/api/admin/users");
+    } catch (err) {
+      if (err instanceof AuthError || token !== renderToken) return;
+      showError(list, err, load);
+      return;
+    }
     if (token !== renderToken) return;
-    list.innerHTML = `<div class="dl-list">${data.users.map((u) => `
-      <div class="dl-row user-row">
-        <div>
-          <div class="dl-name">${esc(u.username)}${u.role === "admin" ? ` <span class="tag good">${esc(t("acc.admin"))}</span>` : ""}</div>
-          <div class="dl-status">${esc(tn(u.grabs, "n.started"))} · ${esc(t("acc.since", { date: date(u.created_at * 1000) }))}</div>
+    list.innerHTML = `<div class="section-head"><h2>${esc(t("acc.people"))}</h2><span class="count">${data.users.length}</span></div>
+      <div class="list">${data.users.map((u) => `
+      <div class="row">
+        <span class="avatar" aria-hidden="true">${esc((u.username[0] || "?").toUpperCase())}</span>
+        <div class="row-main">
+          <div class="row-title">${esc(u.username)}${u.role === "admin" ? ` <span class="tag good">${ICON.key}${esc(t("acc.admin"))}</span>` : ""}</div>
+          <div class="row-meta">${esc(tn(u.grabs, "n.started"))} · ${esc(t("acc.since", { date: date(u.created_at * 1000) }))}</div>
         </div>
-        <div class="user-actions">${me.oidc?.accounts ? `<button class="btn btn-small" type="button" data-sso="${u.id}" data-name="${esc(u.username)}">${esc(t("acc.ssoButton"))}</button>` : ""}${u.role === "admin" ? "" : `
-          <button class="btn btn-small btn-quiet" type="button" data-reset="${u.id}" data-name="${esc(u.username)}">${esc(t("acc.reset"))}</button>
-          <button class="btn btn-small btn-quiet" type="button" data-remove="${u.id}" data-name="${esc(u.username)}">${esc(t("common.delete"))}</button>`}
+        <div class="row-actions">${me.oidc?.accounts ? `<button class="btn btn-small btn-secondary" type="button" data-sso="${u.id}" data-name="${esc(u.username)}">${ICON.key} ${esc(t("acc.ssoButton"))}</button>` : ""}${u.role === "admin" ? "" : `
+          <button class="btn btn-small btn-secondary" type="button" data-reset="${u.id}" data-name="${esc(u.username)}">${esc(t("acc.reset"))}</button>
+          <button class="btn btn-small btn-quiet" type="button" data-remove="${u.id}" data-name="${esc(u.username)}">${ICON.trash} ${esc(t("common.delete"))}</button>`}
         </div>
       </div>`).join("")}</div>`;
   }
@@ -1249,7 +1720,7 @@ async function renderAccounts(token) {
       showCredentials(res, t("acc.created", { name: res.username }));
       await load();
     } catch (err) {
-      if (!(err instanceof AuthError)) toast(err.message, true);
+      if (!(err instanceof AuthError)) toast(errText(err), true);
     } finally {
       button.disabled = false;
     }
@@ -1282,7 +1753,8 @@ async function renderAccounts(token) {
         await load();
       }
     } catch (err) {
-      if (!(err instanceof AuthError)) toast(err.message, true);
+      if (sso) sso.disabled = false;
+      if (!(err instanceof AuthError)) toast(errText(err), true);
     }
   });
   await load();
@@ -1291,15 +1763,17 @@ async function renderAccounts(token) {
 /* ---------- Badge ---------- */
 
 function setBadge(n) {
-  badge.hidden = !n;
-  badge.textContent = n ? String(n) : "";
+  document.querySelectorAll(".dl-badge").forEach((b) => {
+    b.hidden = !n;
+    b.textContent = n ? String(n) : "";
+  });
 }
 
 async function refreshBadge() {
   try {
     const data = await api("/api/downloads");
     setBadge(data.groups.filter(isActive).length);
-  } catch { /* the badge is best effort */ }
+  } catch { /* the badge is best effort; the downloads page reports the error */ }
 }
 
 /* ---------- Boot ---------- */
@@ -1308,16 +1782,17 @@ translateDom();
 syncLangButton();
 document.getElementById("lang").addEventListener("click", switchLang);
 window.addEventListener("hashchange", route);
-main.addEventListener("error", (event) => {
+document.addEventListener("error", (event) => {
   const img = event.target;
-  if (!(img instanceof HTMLImageElement) || img.dataset.failed) return;
+  if (!(img instanceof HTMLImageElement) || img.dataset.failed || !img.closest(".cover")) return;
   img.dataset.failed = "1";
   const fallback = document.createElement("span");
   fallback.className = "cover-fallback";
-  fallback.textContent = img.closest(".cover-link")?.querySelector(".cover-title")?.textContent || "";
+  fallback.textContent = img.closest(".cover-link, .resume")?.querySelector(".cover-title, strong")?.textContent || "";
   img.replaceWith(fallback);
 }, true);
 document.getElementById("logout").addEventListener("click", async () => {
+  menu.hidePopover();
   try { await api("/api/logout", { method: "POST" }); } catch { /* the cookie is gone either way */ }
   me.username = "";
   me.role = "";
@@ -1329,7 +1804,7 @@ document.getElementById("logout").addEventListener("click", async () => {
   } catch {
     return renderLogin();
   }
-  if (new URLSearchParams(location.search).has("signed")) history.replaceState(null, "", location.pathname + location.hash);
+  if (new URLSearchParams(location.search).has("signed")) history.replaceState(history.state, "", location.pathname + location.hash);
   await linkKavitaFromSession();
   route();
   refreshBadge();
