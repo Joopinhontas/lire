@@ -54,8 +54,11 @@ class RingHandler(logging.Handler):
 
 def install_ring():
     """Called by main.py once logging is configured (adding a handler earlier would cancel basicConfig)."""
-    if not any(isinstance(h, RingHandler) for h in logging.getLogger().handlers):
-        logging.getLogger().addHandler(RingHandler(logging.DEBUG))
+    # uvicorn.error does not propagate to the root logger, and it carries the tracebacks of failed requests
+    detached = not logging.getLogger("uvicorn").propagate  # set by uvicorn's own logging config
+    for logger in (logging.getLogger(), *([logging.getLogger("uvicorn.error")] if detached else [])):
+        if not any(isinstance(h, RingHandler) for h in logger.handlers):
+            logger.addHandler(RingHandler(logging.DEBUG))
 
 LEVELS = {"DEBUG": 10, "INFO": 20, "WARNING": 30, "ERROR": 40, "CRITICAL": 50}
 
