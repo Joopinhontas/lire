@@ -2,6 +2,27 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [2.3.0] - 2026-12-11
+
+### Added
+- Member requests: with `MEMBER_APPROVAL` on (the default), a member's download becomes a request that an admin approves or refuses (with an optional reason) from the new Approbations page, reached from the account menu. Trusted members skip the queue. Automatic follow is for trusted members only, and a follow owned by an untrusted member lists new volumes for review instead of fetching them.
+- Library filters (Tout, Non lus, En cours, Terminés, Ajoutés récemment) and a title filter, kept in the address.
+- Reading card on the library: the series furthest along, volumes read this month, pages read and series finished.
+- "Reprendre" shows the next volume to open when one is finished, and offers to complete the missing volumes.
+- Stuck sources on the Downloads page for admins, with a "Remplacer la source" button that uses the watchdog's own logic.
+- Installable app: shortcuts to Search and Downloads, a maskable icon, an offline banner and a one-time install hint on iPad and iPhone.
+- "Lier mon compte SSO" in the account menu: single sign-on attaches to an existing account only when its owner asks.
+
+### Changed
+- New interface: design tokens, a bottom tab bar on phones, an account menu, live download progress, icon and word status everywhere, and an error block with "Réessayer" naming the service that does not answer.
+- The series shelf keeps rows of equal length and the cover glow fades out smoothly; "Disponible en" shows the series language again.
+- The watchdog never deletes anything: a stalled download is paused and tagged `lire-stalled`, and its release is set aside for `BLACKLIST_DAYS` (14). New settings `STALL_HOURS` (6) and `STALL_METADATA_HOURS` (1).
+- A service that does not answer returns HTTP 502 with `{"detail", "error"}` (`qbittorrent_down`, `prowlarr_down`, `kavita_down`, `anilist_down`, `search_down`, `upstream_down`); partial source searches are flagged on the series page.
+- Background loops restart after any failure and `/healthz` answers 503 when one stops beating.
+
+### Security
+- API keys stay out of logs and URLs (Kavita key sent in a header), single sign-on links by subject claim, logout revokes the session, forwarded protocol trusted only from `TRUSTED_PROXIES`, database file created with mode 0600, Pillow 13.
+
 ## [2.2.1] - 2026-10-01
 
 ### Fixed
