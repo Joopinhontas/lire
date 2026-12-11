@@ -128,6 +128,7 @@ async function loadSession() {
   me.kavitaLinked = Boolean(s.kavita_linked);
   document.getElementById("nav-accounts").hidden = me.role !== "admin";
   document.getElementById("me-name").textContent = me.username;
+  document.getElementById("sso-link").hidden = !(s.auth && s.oidc && !s.sso_linked);
   return s.auth;
 }
 
@@ -1317,6 +1318,9 @@ main.addEventListener("error", (event) => {
   fallback.textContent = img.closest(".cover-link")?.querySelector(".cover-title")?.textContent || "";
   img.replaceWith(fallback);
 }, true);
+document.getElementById("sso-link").addEventListener("click", async () => {
+  try { location.href = (await api("/api/me/sso/link", { method: "POST" })).url; } catch (e) { toast(e.message, true); }
+});
 document.getElementById("logout").addEventListener("click", async () => {
   try { await api("/api/logout", { method: "POST" }); } catch { /* the cookie is gone either way */ }
   me.username = "";

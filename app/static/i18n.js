@@ -12,6 +12,7 @@ const DICT = {
     "nav.library": "Bibliothèque",
     "nav.accounts": "Comptes",
     "nav.logout": "Quitter",
+    "nav.ssoLink": "Lier mon compte SSO",
     "lang.switch": "EN",
     "lang.label": "Passer l'interface en anglais",
 
@@ -279,6 +280,7 @@ const DICT = {
     "nav.library": "Library",
     "nav.accounts": "Accounts",
     "nav.logout": "Sign out",
+    "nav.ssoLink": "Link SSO account",
     "lang.switch": "FR",
     "lang.label": "Passer l'interface en français",
 

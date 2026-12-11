@@ -147,12 +147,13 @@ def bootstrap_admin():
 
 def get_user_by_id(uid: int):
     with db() as con:
-        row = con.execute("SELECT id, username, role, session_version, kavita_key FROM users WHERE id = ?",
+        row = con.execute("SELECT id, username, role, session_version, kavita_key, oidc_sub FROM users WHERE id = ?",
                           (uid,)).fetchone()
     if not row:
         return None
     kavita_key = row[4] or (svc.KAVITA_KEY if row[2] == "admin" else None)
-    return {"id": row[0], "username": row[1], "role": row[2], "version": row[3], "kavita_key": kavita_key}
+    return {"id": row[0], "username": row[1], "role": row[2], "version": row[3], "kavita_key": kavita_key,
+            "sso": bool(row[5])}
 
 
 def sign(payload: str) -> str:
@@ -535,7 +536,7 @@ async def session(request: Request):
     user = session_user(session_cookie(request))
     return {"auth": bool(user), "user": {"username": user["username"], "role": user["role"]} if user else None,
             "oidc": {"name": OIDC_NAME, "accounts": svc.pocket.enabled} if OIDC_ISSUER else None,
-            "kavita_linked": bool(user and user["kavita_key"])}
+            "kavita_linked": bool(user and user["kavita_key"]), "sso_linked": bool(user and user["sso"])}
 
 
 @app.post("/api/login")
@@ -609,25 +610,52 @@ def login_error(code: str):
     return RedirectResponse(f"/?{urlencode({'login_error': code})}", status_code=303)
 
 
-@app.get("/api/auth/oidc/start")
-async def oidc_start(request: Request):
-    if not OIDC_ISSUER:
-        raise HTTPException(404)
-    try:
-        meta = await oidc_meta()
-    except httpx.HTTPError:
-        return login_error("sso_down")
+async def oidc_begin(request: Request, response: Response, link: str = "0") -> str:
+    """Provider URL to send the browser to; the signed state cookie is set on `response`.
+    `link` is "0" for a sign-in, or "<user id>:<session version>" when a signed-in user links their identity."""
+    meta = await oidc_meta()
     state, nonce, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(24), secrets.token_urlsafe(48)
     challenge = b64url(hashlib.sha256(verifier.encode()).digest())
     params = {"response_type": "code", "client_id": OIDC_CLIENT_ID, "redirect_uri": oidc_redirect_uri(request),
               "scope": "openid profile email", "state": state, "nonce": nonce,
               "code_challenge": challenge, "code_challenge_method": "S256"}
-    payload = f"{state}.{verifier}.{int(time.time()) + 600}"
-    response = RedirectResponse(f"{meta['authorization_endpoint']}?{urlencode(params)}", status_code=303)
-    secure = is_https(request)
-    response.set_cookie(OIDC_COOKIE, f"{payload}.{sign(payload)}", max_age=600, httponly=True, secure=secure,
-                        samesite="lax", path="/api/auth/oidc/")
+    payload = f"{state}.{verifier}.{int(time.time()) + 600}.{link}"
+    response.set_cookie(OIDC_COOKIE, f"{payload}.{sign(payload)}", max_age=600, httponly=True,
+                        secure=is_https(request), samesite="lax", path="/api/auth/oidc/")
+    return f"{meta['authorization_endpoint']}?{urlencode(params)}"
+
+
+@app.get("/api/auth/oidc/start")
+async def oidc_start(request: Request):
+    if not OIDC_ISSUER:
+        raise HTTPException(404)
+    response = RedirectResponse("/", status_code=303)
+    try:
+        response.headers["location"] = await oidc_begin(request, response)
+    except httpx.HTTPError:
+        return login_error("sso_down")
     return response
+
+
+@app.post("/api/me/sso/link")
+async def link_sso(request: Request, response: Response):
+    """Start linking the signed-in account (any role) to the person's identity at the provider. The state is
+    bound to this very session: the callback only links when the same session comes back with it."""
+    if not OIDC_ISSUER:
+        raise HTTPException(404)
+    user = request.state.user
+    try:
+        return {"url": await oidc_begin(request, response, f"{user['id']}:{user['version']}")}
+    except httpx.HTTPError as exc:
+        raise ServiceDown("upstream_down", exc) from exc
+
+
+@app.delete("/api/me/sso/link")
+async def unlink_sso(request: Request):
+    """Forget the linked identity; the password keeps working."""
+    with db() as con:
+        con.execute("UPDATE users SET oidc_sub = NULL WHERE id = ?", (request.state.user["id"],))
+    return {"ok": True}
 
 
 def sso_account(sub: str, username: str):
@@ -664,12 +692,15 @@ def sso_account(sub: str, username: str):
 async def oidc_callback(request: Request, code: str = "", state: str = "", error: str = ""):
     raw = request.cookies.get(OIDC_COOKIE) or ""
     parts = raw.split(".")
-    if error or not code or len(parts) != 4:
+    if error or not code or len(parts) != 5:
         return login_error("sso_cancelled" if error else "sso_expired")
-    cookie_state, verifier, exp, sig = parts
-    if (not hmac.compare_digest(sig, sign(f"{cookie_state}.{verifier}.{exp}"))
+    cookie_state, verifier, exp, link, sig = parts
+    if (not hmac.compare_digest(sig, sign(f"{cookie_state}.{verifier}.{exp}.{link}"))
             or not hmac.compare_digest(cookie_state, state) or int(exp) < time.time()):
         return login_error("sso_expired")
+    current = session_user(session_cookie(request)) if link != "0" else None
+    if link != "0" and (not current or f"{current['id']}:{current['version']}" != link):
+        return login_error("sso_expired")  # a link request only counts for the session that started it
     try:
         meta = await oidc_meta()
         token = await svc.http.post(meta["token_endpoint"], auth=(OIDC_CLIENT_ID, OIDC_CLIENT_SECRET), timeout=15, data={
@@ -684,7 +715,19 @@ async def oidc_callback(request: Request, code: str = "", state: str = "", error
     except (httpx.HTTPError, KeyError, ValueError) as exc:
         log.warning("oidc callback: %s", exc)
         return login_error("sso_down")
-    row = sso_account(str(claims.get("sub") or "").strip(), (claims.get("preferred_username") or "").strip().lower())
+    sub = str(claims.get("sub") or "").strip()
+    if current:  # explicit link: the subject goes on the signed-in account, whatever name it has at the provider
+        if not sub:
+            return login_error("sso_user")
+        with db() as con:
+            if con.execute("SELECT 1 FROM users WHERE oidc_sub = ? AND id != ?", (sub, current["id"])).fetchone():
+                raise HTTPException(409, tr("sso_taken"))
+            con.execute("UPDATE users SET oidc_sub = ?, sso_legacy = 0 WHERE id = ?", (sub, current["id"]))
+        log.info("account %s linked to a single sign-on identity by its owner", current["username"])
+        response = RedirectResponse("/", status_code=303)
+        response.delete_cookie(OIDC_COOKIE, path="/api/auth/oidc/")
+        return response
+    row = sso_account(sub, (claims.get("preferred_username") or "").strip().lower())
     if not row:
         return login_error("sso_user")
     log.info("single sign-on for %s", row[2])

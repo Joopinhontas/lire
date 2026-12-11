@@ -33,6 +33,8 @@ MESSAGES = {
                           "en": "Your account is not linked to Kavita yet: sign in to Lire again."},
     "sso_user_failed": {"fr": "Le compte de connexion unique n'a pas pu être créé.",
                         "en": "The single sign-on account could not be created."},
+    "sso_taken": {"fr": "Cette identité de connexion unique est déjà liée à un autre compte.",
+                  "en": "This single sign-on identity is already linked to another account."},
     "path_refused": {"fr": "Chemin refusé.", "en": "Path refused."},
     "bad_username": {"fr": "Identifiant : lettres minuscules, chiffres, point, tiret ou souligné (2 à 31 caractères).",
                      "en": "Username: lowercase letters, digits, dot, dash or underscore (2 to 31 characters)."},

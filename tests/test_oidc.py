@@ -195,3 +195,66 @@ def test_admin_made_account_is_linked_to_the_provider_user(client, monkeypatch):
     with main.db() as con:
         assert con.execute("SELECT oidc_sub FROM users WHERE username = 'admin'").fetchone() == (None,)
     assert sign_in(main, c, monkeypatch, "pid-7", "ami")[1] == {"username": "ami", "role": "member"}
+
+
+def start_link(main, c, uid=1):
+    c.cookies.clear()
+    c.cookies.set(main.COOKIE_SECURE, main.make_session(uid, 1))
+    r = c.post("/api/me/sso/link", headers={"X-Lire": "1"})
+    assert r.status_code == 200
+    return dict(p.split("=", 1) for p in r.json()["url"].split("?", 1)[1].split("&"))["state"]
+
+
+def provider_says(main, monkeypatch, sub, username="someone"):
+    async def fake_get(url, **kw):
+        return FakeResponse({"sub": sub, "preferred_username": username})
+
+    monkeypatch.setattr(main.svc.http, "get", fake_get)
+
+
+def sub_of(main, uid):
+    with main.db() as con:
+        return con.execute("SELECT oidc_sub FROM users WHERE id = ?", (uid,)).fetchone()[0]
+
+
+def test_admin_links_his_identity_then_signs_in_with_it(client, monkeypatch):
+    main, c = client
+    assert c.post("/api/me/sso/link", headers={"X-Lire": "1"}).status_code == 401
+    state = start_link(main, c)
+    provider_says(main, monkeypatch, "sub-boss", "another-name")
+    assert c.get("/api/session").json()["sso_linked"] is False
+    r = c.get("/api/auth/oidc/callback", params={"code": "x", "state": state})
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    assert sub_of(main, 1) == "sub-boss" and c.get("/api/session").json()["sso_linked"] is True
+    assert sign_in(main, c, monkeypatch, "sub-boss", "another-name")[1] == {"username": "admin", "role": "admin"}
+    assert c.delete("/api/me/sso/link", headers={"X-Lire": "1"}).json() == {"ok": True}
+    assert sub_of(main, 1) is None
+
+
+def test_link_state_is_useless_to_another_session(client, monkeypatch):
+    main, c = client
+    with main.db() as con:
+        con.execute("INSERT INTO users (username, pw_hash, role, created_at) VALUES ('ami','x','member',0)")
+        ami = con.execute("SELECT id FROM users WHERE username = 'ami'").fetchone()[0]
+    state = start_link(main, c)
+    provider_says(main, monkeypatch, "sub-intruder")
+    for session in (main.make_session(ami, 1), None, main.make_session(1, 2)):
+        c.cookies.delete(main.COOKIE_SECURE)
+        if session:
+            c.cookies.set(main.COOKIE_SECURE, session)
+        r = c.get("/api/auth/oidc/callback", params={"code": "x", "state": state})
+        assert r.status_code == 303 and "login_error=sso_expired" in r.headers["location"]
+    assert sub_of(main, 1) is None and sub_of(main, ami) is None
+    with main.db() as con:
+        assert con.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 2  # and nobody was created on the way
+
+
+def test_identity_already_linked_elsewhere_is_refused(client, monkeypatch):
+    main, c = client
+    with main.db() as con:
+        con.execute("INSERT INTO users (username, pw_hash, role, created_at, oidc_sub) "
+                    "VALUES ('ami','x','member',0,'sub-ami')")
+    state = start_link(main, c)
+    provider_says(main, monkeypatch, "sub-ami")
+    r = c.get("/api/auth/oidc/callback", params={"code": "x", "state": state})
+    assert r.status_code == 409 and sub_of(main, 1) is None
