@@ -45,6 +45,17 @@ MESSAGES = {
                              "en": "Kavita password unchanged (no Kavita account found)."},
     "no_such_user": {"fr": "Compte introuvable.", "en": "Account not found."},
     "keep_admin": {"fr": "Impossible de supprimer le compte administrateur.", "en": "The admin account cannot be deleted."},
+    # Member requests and stuck downloads (features.py)
+    "request_not_found": {"fr": "Demande introuvable.", "en": "Request not found."},
+    "request_decided": {"fr": "Cette demande a déjà été traitée.", "en": "This request has already been handled."},
+    "request_failed": {"fr": "Aucune sortie de la demande n'a pu être lancée : recharge la fiche de la série et réessaie.",
+                       "en": "None of the requested releases could be started: reload the series page and try again."},
+    "not_lire_download": {"fr": "Ce téléchargement n'a pas été lancé par Lire.",
+                          "en": "This download was not started by Lire."},
+    "no_alternative": {"fr": "Aucune autre source vivante ne couvre ces tomes pour l'instant.",
+                       "en": "No other live source covers these volumes right now."},
+    "qbit_down": {"fr": "Le client de téléchargement ne répond pas ({err}).",
+                  "en": "The download client is not answering ({err})."},
 }
 
 

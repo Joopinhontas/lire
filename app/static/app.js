@@ -1,4 +1,5 @@
 import { date, lang, num, setLang, t, tn, translateDom } from "./i18n.js?v=17";
+import * as features from "./features.js?v=17"; // reader features (features.js)
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");
@@ -275,7 +276,9 @@ async function route() {
   const token = ++renderToken;
   const { parts, params } = parseRoute();
   window.scrollTo({ top: 0 });
+  features.routed(); // hook: approvals tab, install hint
   try {
+    if (parts[0] === "approbations" && me.role === "admin") return await features.renderApprovals(token); // hook
     if (parts[0] === "serie" && parts[1]) return await renderSeries(token, Number(parts[1]), params);
     if (parts[0] === "bd") return await renderSeries(token, null, params);
     if (parts[0] === "telechargements") return await renderDownloads(token);
@@ -955,6 +958,7 @@ function drawSeries(token, id, query, data) {
     </div>`, { nav: "series" });
   applyStagger(main);
   wireSynopsis(main);
+  features.seriesDrawn(token, data); // hook: request status, "ask" button for members
   if (data.translating) followTranslation(token, main, () => api(seriesUrl(id, qsFor())));
   watchSeriesDownloads(token, id, query, data, qsFor);
 
@@ -1031,6 +1035,7 @@ function drawSeries(token, id, query, data) {
     go.innerHTML = `${spinner} ${esc(t("series.sending"))}`;
     try {
       const res = await api(id === null ? `/api/comics/${data.slug}/grab` : `/api/series/${id}/grab`, { method: "POST", body: { keys, lang: data.lang } });
+      features.grabbed(res); // hook: request held for approval
       const bits = [];
       if (res.added.length) bits.push(tn(res.added.length, "n.started"));
       if (res.skipped.length) bits.push(tn(res.skipped.length, "n.present"));
@@ -1220,6 +1225,7 @@ async function renderDownloads(token) {
       <div id="dl">${loadingLine()}</div>
       <section id="follows" class="section"></section>
     </div>`, { nav: "downloads" });
+  features.downloadsShown(token); // hook: my requests, stuck sources
   const box = main.querySelector("#dl");
   const errBox = main.querySelector("#dl-error");
   const summary = main.querySelector("#dl-summary");
@@ -1566,6 +1572,7 @@ async function renderLibrary(token, { manage = false, kind = "manga" } = {}) {
       <div class="banner banner-live" id="lib-importing" role="status" hidden></div>
       <div id="lib" class="lib-grid">${loadingLine()}</div>
     </div>`, { nav: "library" });
+  features.libraryShown(token); // hook: reading stats, filters
   linkKavitaFromSession().then(() => {
     const note = main.querySelector("#lib-link");
     if (!note || me.kavitaLinked || token !== renderToken) return;
@@ -1588,6 +1595,7 @@ async function renderLibrary(token, { manage = false, kind = "manga" } = {}) {
       ? `<div class="covers stagger">${data.series.map((s, i) => libraryCard(s, i, { manage })).join("")}</div>`
       : stateHtml({ title: t("lib.empty"), body: t("lib.emptyHint"), actions: `<a class="btn btn-secondary" href="#/chercher">${ICON.search} ${esc(t("dl.search"))}</a>` });
     applyStagger(box);
+    features.libraryDrawn({ box, data }); // hook: filters and search
     tools.querySelector("#manage")?.addEventListener("click", () => { manage = !manage; draw(); });
   }
 
@@ -1616,7 +1624,8 @@ async function renderLibrary(token, { manage = false, kind = "manga" } = {}) {
     return importing.length ? 15000 : null;
   }
 
-  loadContinue(token, main.querySelector("#lib-continue"));
+  const continueBox = main.querySelector("#lib-continue");
+  loadContinue(token, continueBox).then(() => features.continueDrawn(token, continueBox)); // hook: next volume
 
   box.addEventListener("click", async (event) => {
     const btn = event.target.closest("[data-delete]");
@@ -1781,6 +1790,10 @@ async function refreshBadge() {
 
 translateDom();
 syncLangButton();
+features.init({ // hook: helpers handed to features.js
+  api, esc, t, tn, num, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, fmtSize, relTime,
+  refreshBadge, spinner, ICON, AuthError, me, token: () => renderToken,
+});
 document.getElementById("lang").addEventListener("click", switchLang);
 window.addEventListener("hashchange", route);
 document.addEventListener("error", (event) => {

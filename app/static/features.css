@@ -1,0 +1,153 @@
+/* Reader features (features.js). Built only on app.css variables so a new design system restyles it for free. */
+
+/* Reading stats */
+.feat-stats { margin: 28px 0 4px; }
+.feat-stats-title { font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 12px; }
+.feat-stats-grid {
+  margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 2fr); gap: 1px;
+  border-radius: var(--radius); overflow: hidden; background: var(--line); border: 1px solid var(--line);
+}
+.feat-stat { margin: 0; padding: 18px 20px 16px; background: var(--surface); display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 6px; min-width: 0; }
+.feat-stat dd { margin: 0; font-size: clamp(1.75rem, 3.2vw, 2.5rem); font-weight: 800; font-stretch: 112%; letter-spacing: -0.03em; line-height: 1; font-variant-numeric: tabular-nums; }
+.feat-stat dt { color: var(--ink-2); font-size: var(--fs-s); line-height: 1.3; }
+.feat-stat-top { flex-direction: column; gap: 10px; }
+.feat-stat-top dt { color: var(--ink-3); font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.feat-stat-top dd { font-size: inherit; font-weight: inherit; font-stretch: inherit; letter-spacing: 0; line-height: inherit; }
+.feat-top {
+  width: 100%; display: grid; grid-template-columns: 52px 1fr; gap: 14px; align-items: center; min-height: 44px;
+  padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.feat-top-cover { width: 52px; border-radius: 4px; }
+.feat-top-text { display: grid; gap: 4px; min-width: 0; }
+.feat-top-text strong { font-size: var(--fs-l); font-weight: 720; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.feat-top-text > span:not(.bar) { color: var(--ink-2); font-size: var(--fs-s); font-variant-numeric: tabular-nums; }
+.feat-top-text .bar { margin-top: 4px; height: 6px; }
+.feat-top-text .bar span { background: var(--paper); }
+@media (hover: hover) { .feat-top:hover strong { text-decoration: underline; text-underline-offset: 3px; } }
+.feat-stats-off { padding: 14px 18px; border-radius: var(--radius); background: var(--surface); color: var(--ink-3); font-size: var(--fs-s); }
+
+/* Library filters and local search */
+.feat-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin: 28px 0 -16px; }
+.feat-chips button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
+.feat-chips button svg { width: 15px; height: 15px; margin-left: -4px; }
+.feat-find { position: relative; flex: 1 1 220px; max-width: 360px; margin-left: auto; }
+.feat-find > svg { position: absolute; left: 16px; top: 50%; translate: 0 -50%; width: 20px; height: 20px; color: var(--ink-3); pointer-events: none; }
+.feat-find .input { min-height: 48px; padding-left: 46px; font-size: var(--fs-m); border-radius: 999px; }
+.feat-count { flex-basis: 100%; margin-top: -4px; font-variant-numeric: tabular-nums; }
+.feat-none { grid-column: 1 / -1; margin-top: 8px; }
+
+/* Continue reading: next volume, complete the series */
+.feat-next { display: grid; gap: 6px; margin-top: 10px; }
+.feat-next .btn { min-height: 44px; padding: 0 12px; gap: 8px; width: 100%; justify-content: flex-start; font-size: var(--fs-xs); }
+.feat-next .btn svg { width: 16px; height: 16px; }
+.feat-next-btn { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.feat-next-btn:hover { background: var(--ink-2); }
+.feat-complete { border-color: var(--line-strong); text-align: left; }
+.feat-complete span { display: grid; line-height: 1.15; }
+.feat-complete small { color: var(--ink-3); font-weight: 500; white-space: normal; }
+
+/* Requests: status everywhere is an icon plus a word, never a colour alone */
+.feat-req-state { gap: 6px; height: 30px; padding: 0 11px; font-size: var(--fs-xs); }
+.feat-req-state svg { width: 14px; height: 14px; }
+.feat-req-state[data-status="pending"] { background: transparent; border: 1px dashed var(--line-strong); color: var(--ink); }
+.feat-req-state[data-status="approved"] { background: var(--paper); color: var(--paper-ink); }
+.feat-req-state[data-status="refused"] { background: transparent; border: 1px solid var(--danger); color: var(--ink); }
+.feat-reqs { display: grid; gap: 10px; margin-top: 24px; }
+.feat-req {
+  display: grid; grid-template-columns: auto 1fr auto; gap: 14px; align-items: center;
+  padding: 14px 16px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line);
+}
+.feat-req[data-status="pending"] { border-style: dashed; border-color: var(--line-strong); }
+.feat-req-text { display: grid; gap: 2px; min-width: 0; }
+.feat-req-text strong { font-weight: 650; }
+.feat-req-text span, .feat-req-reason { color: var(--ink-2); font-size: var(--fs-s); }
+.feat-req-reason { font-style: italic; }
+.feat-ask-hint { margin: 28px 0 -12px; }
+.feat-req-row .dl-name a, .feat-appr h3 a { color: inherit; text-decoration: none; }
+.feat-req-row .dl-name a:hover, .feat-appr h3 a:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* Approvals (admin) */
+.feat-appr-link { text-decoration: none; color: var(--ink); margin-top: 28px; min-height: 56px; }
+.feat-appr-link svg { width: 22px; height: 22px; flex: none; color: var(--signal); }
+.feat-appr-link strong { margin-left: auto; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
+.feat-appr-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 16px; }
+.feat-appr {
+  display: grid; grid-template-columns: 112px 1fr; gap: 18px; padding: 16px; border-radius: 14px;
+  background: var(--surface); border: 1px solid var(--line); animation: view-in var(--t) var(--ease);
+}
+.feat-appr-cover { align-self: start; border-radius: var(--radius-s); }
+.feat-appr-body { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.feat-appr-who { display: flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: var(--fs-s); }
+.feat-avatar {
+  width: 26px; height: 26px; border-radius: 50%; display: inline-grid; place-items: center; flex: none;
+  background: var(--surface-2); border: 1px solid var(--line-strong); color: var(--ink); font-size: 0.75rem; font-weight: 750;
+}
+.feat-appr h3 { font-size: var(--fs-xl); font-weight: 760; font-stretch: 108%; letter-spacing: -0.015em; line-height: 1.15; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.feat-appr-vols { font-weight: 650; }
+.feat-appr-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.feat-appr-actions .btn-primary { min-height: 48px; padding: 0 22px; font-size: var(--fs-s); }
+.feat-appr-actions svg { width: 18px; height: 18px; }
+.feat-trust[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.feat-trust svg { width: 16px; height: 16px; }
+.feat-reason { min-height: 96px; padding: 12px 16px; font-size: var(--fs-m); resize: vertical; line-height: 1.45; }
+
+/* Stuck downloads (admin) */
+.feat-stuck-row .btn svg { width: 18px; height: 18px; }
+.feat-stuck-row .rel-raw { margin-top: 4px; max-width: 60ch; }
+.feat-stuck-mark {
+  width: 20px; height: 20px; display: inline-grid; place-items: center; flex: none;
+  border: 1.5px solid var(--signal); border-radius: 50%;
+  color: var(--ink); font-size: 0.7rem; font-weight: 800;
+}
+
+/* Offline banner */
+.feat-offline {
+  position: relative; z-index: calc(var(--z-sticky) + 1);
+  display: flex; align-items: center; gap: 12px; padding: 12px var(--pad);
+  background: var(--paper); color: var(--paper-ink); font-size: var(--fs-s);
+  animation: view-in var(--t) var(--ease);
+}
+.feat-offline svg { width: 22px; height: 22px; flex: none; }
+.feat-offline strong { font-weight: 750; }
+
+/* Install hint (iPad, iPhone) */
+.feat-install {
+  position: fixed; z-index: var(--z-toast); left: 50%; translate: -50% 0;
+  bottom: calc(env(safe-area-inset-bottom) + 20px); width: min(560px, calc(100% - 28px));
+  display: grid; grid-template-columns: 56px 1fr; gap: 6px 16px; align-items: center;
+  padding: 18px; border-radius: 20px; background: var(--surface-2); border: 1px solid oklch(0.67 0.2 33 / 0.5);
+  box-shadow: 0 30px 70px -24px oklch(0 0 0); animation: toast-in 420ms var(--ease);
+}
+/* iPad Safari keeps its Share button top right: point at it */
+.feat-install[data-device="iPad"] {
+  left: auto; right: max(16px, env(safe-area-inset-right)); translate: none; bottom: auto;
+  top: calc(env(safe-area-inset-top) + 12px); width: min(440px, calc(100% - 32px));
+}
+.feat-install[data-device="iPad"]::before {
+  content: ""; position: absolute; top: -8px; right: 30px; width: 14px; height: 14px; rotate: 45deg;
+  background: var(--surface-2); border-left: 1px solid oklch(0.67 0.2 33 / 0.5); border-top: 1px solid oklch(0.67 0.2 33 / 0.5);
+}
+.feat-install img { width: 56px; height: 56px; border-radius: 13px; }
+.feat-install h2 { font-size: var(--fs-l); font-weight: 740; letter-spacing: -0.01em; }
+.feat-install p { color: var(--ink-2); font-size: var(--fs-s); margin-top: 2px; }
+.feat-install .btn { grid-column: 1 / -1; justify-self: end; min-height: 44px; }
+.feat-share {
+  display: inline-grid; place-items: center; width: 30px; height: 30px; vertical-align: middle; margin: -4px 2px 0;
+  border-radius: 8px; background: var(--bg); color: var(--ink); border: 1px solid var(--line-strong);
+}
+.feat-share svg { width: 18px; height: 18px; }
+
+@media (max-width: 860px) {
+  .feat-stats-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .feat-stat-top { grid-column: 1 / -1; }
+}
+@media (max-width: 560px) {
+  .feat-stat { padding: 14px 14px 12px; }
+  .feat-stat dd { font-size: 1.5rem; letter-spacing: -0.02em; }
+  .feat-stat dt { font-size: var(--fs-xs); }
+  .feat-find { max-width: none; flex-basis: 100%; }
+  .feat-appr { grid-template-columns: 84px 1fr; gap: 14px; }
+  .feat-req { grid-template-columns: 1fr; justify-items: start; }
+  .feat-chips { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
+  .feat-chips button { white-space: nowrap; }
+}
