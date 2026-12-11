@@ -181,14 +181,24 @@ def session_cookie(request: Request):
     return request.cookies.get(COOKIE_SECURE) or request.cookies.get(COOKIE_PLAIN)
 
 
+def from_trusted_proxy(request: Request) -> bool:
+    try:
+        peer = ipaddress.ip_address(request.client.host if request.client else "")
+    except ValueError:
+        return False
+    return any(peer in net for net in TRUSTED_PROXIES)
+
+
 def client_ip(request: Request) -> str:
     peer = request.client.host if request.client else ""
-    try:
-        trusted = any(ipaddress.ip_address(peer) in net for net in TRUSTED_PROXIES)
-    except ValueError:
-        trusted = False
-    forwarded = request.headers.get("x-real-ip") if trusted else None
+    forwarded = request.headers.get("x-real-ip") if from_trusted_proxy(request) else None
     return forwarded or peer or "?"
+
+
+def is_https(request: Request) -> bool:
+    """HTTPS as the browser sees it: X-Forwarded-Proto only counts when a trusted proxy sent it."""
+    forwarded = request.headers.get("x-forwarded-proto") if from_trusted_proxy(request) else None
+    return (forwarded or request.url.scheme) == "https"
 
 
 def throttled(bucket: dict, key: str, limit: int, window: float) -> bool:
@@ -540,7 +550,7 @@ async def login(body: Login, request: Request, response: Response):
     attempts.pop(ip, None)
     user_failures.pop(username, None)
     asyncio.create_task(link_kavita(row[0], username, body.password.strip()))
-    secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+    secure = is_https(request)
     response.set_cookie(COOKIE_SECURE if secure else COOKIE_PLAIN, make_session(row[0], row[2]),
                         max_age=SESSION_DAYS * 86400, httponly=True, secure=secure, samesite="lax", path="/")
     return {"ok": True}
@@ -608,7 +618,7 @@ async def oidc_start(request: Request):
               "code_challenge": challenge, "code_challenge_method": "S256"}
     payload = f"{state}.{verifier}.{int(time.time()) + 600}"
     response = RedirectResponse(f"{meta['authorization_endpoint']}?{urlencode(params)}", status_code=303)
-    secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+    secure = is_https(request)
     response.set_cookie(OIDC_COOKIE, f"{payload}.{sign(payload)}", max_age=600, httponly=True, secure=secure,
                         samesite="lax", path="/api/auth/oidc/")
     return response
@@ -673,7 +683,7 @@ async def oidc_callback(request: Request, code: str = "", state: str = "", error
         return login_error("sso_user")
     log.info("single sign-on for %s", row[2])
     response = RedirectResponse(await after_sign_in(), status_code=303)
-    secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+    secure = is_https(request)
     response.set_cookie(COOKIE_SECURE if secure else COOKIE_PLAIN, make_session(row[0], row[1]),
                         max_age=SESSION_DAYS * 86400, httponly=True, secure=secure, samesite="lax", path="/")
     response.delete_cookie(OIDC_COOKIE, path="/api/auth/oidc/")
