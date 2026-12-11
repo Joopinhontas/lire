@@ -480,6 +480,35 @@ async def guard(request: Request, call_next):
 app.add_middleware(GZipMiddleware, minimum_size=600, compresslevel=6)
 
 
+class ServiceDown(Exception):
+    """A service Lire depends on does not answer. Becomes HTTP 502 {"detail": readable, "error": stable code}."""
+
+    def __init__(self, code: str, exc: Exception | None = None):
+        self.code, self.err = code, exc.__class__.__name__ if exc else ""
+
+
+def down_response(code: str, err: str):
+    return JSONResponse({"detail": tr(code, err=err), "error": code}, status_code=502)
+
+
+@app.exception_handler(ServiceDown)
+async def on_service_down(_request, exc: ServiceDown):
+    return down_response(exc.code, exc.err)
+
+
+@app.exception_handler(httpx.HTTPError)
+async def on_upstream_error(request: Request, exc: httpx.HTTPError):
+    """Safety net: an upstream failure no endpoint handled is a 502 naming the service, never a bare 500."""
+    if isinstance(exc, svc.QbitDown):
+        code, err = "qbittorrent_down", str(exc)
+    elif isinstance(exc, svc.ProwlarrDown):
+        code, err = "prowlarr_down", str(exc)
+    else:
+        code, err = "upstream_down", exc.__class__.__name__
+    log.warning("%s on %s: %r", code, request.url.path, exc)
+    return down_response(code, err)
+
+
 class Login(BaseModel):
     username: str = Field(max_length=60)
     password: str = Field(max_length=200)
@@ -702,7 +731,7 @@ async def search(q: str):
     try:
         return {"results": await svc.search_series(q)}
     except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("anilist_down", err=exc.__class__.__name__))
+        raise ServiceDown("anilist_down", exc) from exc
 
 
 def release_key(raw):
@@ -719,13 +748,13 @@ async def load_series(anilist_id: int, query: str, refresh: bool):
     synopsis_fr = await svc.french_synopsis(card)
     queries = set((hit or {}).get("queries", set())) | ({query} if query else set())
     names = svc.match_aliases(card, fr, query)
-    raws = await svc.prowlarr_many(svc.search_terms(card, fr, query))
+    raws, failed = await svc.prowlarr_many(svc.search_terms(card, fr, query))
     aliases = [alias_tokens(a) for a in names]
     releases = [analyse(r, aliases, lang=None) for r in raws]
     entry = {"at": time.time(), "card": card, "fr": fr, "names": names, "queries": queries,
              "releases": releases, "by_key": {release_key(r.raw): r for r in releases},
              "folder": svc.folder_name(card, fr), "kind": "manga", "tag": f"lire-{anilist_id}",
-             "anilist_id": anilist_id, "synopsis_fr": synopsis_fr}
+             "anilist_id": anilist_id, "synopsis_fr": synopsis_fr, "partial": failed > 0}
     cache[anilist_id] = entry
     return entry
 
@@ -740,7 +769,7 @@ async def load_comics(slug: str, query: str, refresh: bool):
     if hit and not refresh and time.time() - hit["at"] < CACHE_TTL:
         return hit
     title = query.strip() or (hit or {}).get("card", {}).get("title") or slug.replace("-", " ")
-    raws = await svc.prowlarr_many([title])
+    raws, _ = await svc.prowlarr_many([title])
     releases = [analyse(r, [alias_tokens(title)], categories=COMICS_CATEGORIES, lang=None) for r in raws]
     display = " ".join(w if w.isupper() else w[:1].upper() + w[1:] for w in title.split())
     card = {"id": slug, "title": display, "romaji": None, "english": None, "synonyms": [], "format": "COMIC",
@@ -813,8 +842,10 @@ def release_view(key, r, vols, by_hash):
 async def series(anilist_id: int, q: str = "", variant: str = "", refresh: bool = False, rlang: str = ""):
     try:
         entry = await load_series(anilist_id, q.strip()[:120], refresh)
+    except svc.ProwlarrDown:
+        raise
     except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("search_down", err=exc.__class__.__name__))
+        raise ServiceDown("search_down", exc) from exc
     return await series_view(entry, variant, rlang)
 
 
@@ -825,8 +856,10 @@ async def comics(q: str, variant: str = "", refresh: bool = False, rlang: str = 
         raise HTTPException(400, tr("two_letters"))
     try:
         entry = await load_comics(comics_slug(q), q, refresh)
+    except svc.ProwlarrDown:
+        raise
     except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("search_down", err=exc.__class__.__name__))
+        raise ServiceDown("search_down", exc) from exc
     return await series_view(entry, variant, rlang)
 
 
@@ -873,6 +906,7 @@ async def series_view(entry, variant, lang=""):
         "others": others[:60],
         "rejected": rejected.most_common(6),
         "found": len([r for r in releases if r.reject != "wrong_category"]),
+        "partial": entry.get("partial", False),  # some searches failed: the list may be incomplete
         "kavita": [{"id": sid, "name": name, "url": f"{web}/library/{lib}/series/{sid}"}
                    for sid, name in kseries.items()],
         "kavita_same_app": web.startswith("/"), "kind": entry["kind"],
@@ -927,7 +961,11 @@ async def grab_comics(slug: str, body: Grab, request: Request):
 
 async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG):
     target = shelf(entry["kind"], lang)
-    if await ensure_library(target) is None:
+    try:
+        library = await ensure_library(target)
+    except httpx.HTTPError as exc:
+        raise ServiceDown("kavita_down", exc) from exc
+    if library is None:
         raise HTTPException(409, tr("no_library", library=target["library"], folder=target["kavita"]))
     folder = folder_for(entry, lang)
     save = f"{target['save']}/{folder}"
@@ -1302,7 +1340,7 @@ async def library(request: Request, kind: str = "manga"):
             states = await reading_states(series_list, lib, key) if key else [None] * len(series_list)
             items += [(s, state, lib, lang) for s, state in zip(series_list, states)]
     except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("kavita_down", err=exc.__class__.__name__))
+        raise ServiceDown("kavita_down", exc) from exc
     items.sort(key=lambda it: it[0].get("lastChapterAdded") or "", reverse=True)
     return {"can_delete": user["role"] == "admin", "same_app": web.startswith("/"), "kind": kind,
             "has_kavita": bool(key),
@@ -1332,7 +1370,7 @@ async def continue_reading(request: Request):
         states = await asyncio.gather(*(svc.kavita.reading_state(s, s["libraryId"], key) for s in deck),
                                       return_exceptions=True)
     except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("kavita_down", err=exc.__class__.__name__))
+        raise ServiceDown("kavita_down", exc) from exc
     web = await svc.kavita_web_base()
     out = []
     for s, state in zip(deck, states):
@@ -1355,12 +1393,12 @@ async def discover(kind: str = "manga"):
             news = await svc.latest_releases(COMICS_CATEGORIES)
         except httpx.HTTPError as exc:
             log.warning("latest releases: %s", exc)
-            news = []
+            return {"picks": picks, "news": [], "news_error": "prowlarr_down"}
         return {"picks": picks, "news": news}
     try:
         trending, popular = await asyncio.gather(svc.discover("trending"), svc.discover("popular"))
     except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("anilist_down", err=exc.__class__.__name__))
+        raise ServiceDown("anilist_down", exc) from exc
     return {"trending": trending, "popular": popular}
 
 
@@ -1449,7 +1487,7 @@ async def library_details(series_id: int, request: Request, kind: str = "manga")
         lib = series.get("libraryId") or await svc.kavita.library(shelf(kind)["library"])
         state = (await reading_states([series], lib, user["kavita_key"]))[0] if user["kavita_key"] else None
     except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("kavita_down", err=exc.__class__.__name__))
+        raise ServiceDown("kavita_down", exc) from exc
     web = await svc.kavita_web_base()
     info = await series_details(series) if kind == "manga" else {
         "title": series["name"], "synopsis": "", "synopsis_lang": "fr", "authors": [], "year": None,
@@ -1475,7 +1513,7 @@ async def delete_series(series_id: int, request: Request, kind: str = "manga", l
         lib_id = await svc.kavita.library(paths["library"])
         others = await svc.kavita.recent_series(limit=500, library_id=lib_id)
     except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("kavita_down", err=exc.__class__.__name__))
+        raise ServiceDown("kavita_down", exc) from exc
     root = paths["kavita"].rstrip("/")
     folder = (target.get("folderPath") or "").rstrip("/")
     rel = folder[len(root) + 1:] if folder.startswith(root + "/") else ""
@@ -1659,7 +1697,7 @@ async def library_volumes(series_id: int, request: Request):
     try:
         vols = await svc.kavita.volumes(series_id, key)
     except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("kavita_down", err=exc.__class__.__name__)) from exc
+        raise ServiceDown("kavita_down", exc) from exc
     out = [volume_view(v, bool(key)) for v in vols if v.get("chapters")]
     out.sort(key=lambda v: (v["number"] is None, v["number"] or 0, v["name"] or ""))
     return {"volumes": out}
@@ -1688,7 +1726,7 @@ async def open_at(series_id: int, body: OpenAt, request: Request):
         if key:
             await svc.kavita.save_progress(key, series_id, series["libraryId"], volume["id"], chapter["id"], page)
     except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("kavita_down", err=exc.__class__.__name__)) from exc
+        raise ServiceDown("kavita_down", exc) from exc
     web = await svc.kavita_web_base()
     segment = svc.READER_SEGMENT.get(series.get("format"), "manga")
     return {"url": f"{web}/library/{series['libraryId']}/series/{series_id}/{segment}/{chapter['id']}"}
@@ -1705,9 +1743,9 @@ async def reset_progress(series_id: int, request: Request):
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code < 500:
             raise HTTPException(404) from exc
-        raise HTTPException(502, tr("kavita_down", err=exc.__class__.__name__)) from exc
+        raise ServiceDown("kavita_down", exc) from exc
     except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("kavita_down", err=exc.__class__.__name__)) from exc
+        raise ServiceDown("kavita_down", exc) from exc
     return {"ok": True}
 
 

@@ -265,8 +265,21 @@ async def prowlarr_search(term):
     return data if isinstance(data, list) else []
 
 
+class ProwlarrDown(httpx.HTTPError):
+    """Every search of a batch failed: Prowlarr is unreachable or refuses the requests."""
+
+
+class QbitDown(httpx.HTTPError):
+    """qBittorrent is unreachable, refuses the login or answers a server error."""
+
+
 async def prowlarr_many(terms):
+    """(releases, failed): merged results of one search per term and how many of those searches failed.
+    Raises ProwlarrDown when none went through, so an outage is never mistaken for 'no result'."""
     results = await asyncio.gather(*(prowlarr_search(t) for t in terms), return_exceptions=True)
+    errors = [res for res in results if isinstance(res, Exception)]
+    if errors and len(errors) == len(results):
+        raise ProwlarrDown(errors[0].__class__.__name__) from errors[0]
     merged, seen = [], set()
     for res in results:
         if isinstance(res, Exception):
@@ -277,7 +290,7 @@ async def prowlarr_many(terms):
                 continue
             seen.add(key)
             merged.append(r)
-    return merged
+    return merged, len(errors)
 
 
 async def fetch_torrent(download_url):
@@ -311,11 +324,16 @@ class Qbit:
         r.raise_for_status()
 
     async def call(self, method, path, **kw):
-        r = await self.client.request(method, path, **kw)
-        if r.status_code == 403:
-            async with self.lock:
-                await self.login()
+        try:
             r = await self.client.request(method, path, **kw)
+            if r.status_code == 403:
+                async with self.lock:
+                    await self.login()
+                r = await self.client.request(method, path, **kw)
+        except httpx.HTTPError as exc:
+            raise QbitDown(exc.__class__.__name__) from exc
+        if r.status_code == 403 or r.status_code >= 500:
+            raise QbitDown(f"HTTP {r.status_code}")
         r.raise_for_status()
         return r
 
