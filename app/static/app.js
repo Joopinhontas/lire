@@ -1,5 +1,6 @@
 import { date, lang, num, setLang, t, tn, translateDom } from "./i18n.js?v=18";
 import * as features from "./features.js?v=18"; // reader features (features.js)
+import * as ops from "./ops.js?v=18"; // admin operations: activity, settings, system, admin navigation (ops.js)
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");
@@ -275,7 +276,9 @@ async function route() {
   const { parts, params } = parseRoute();
   window.scrollTo({ top: 0 });
   features.routed(); // hook: approvals tab, install hint
+  ops.routed(parts); // hook: admin navigation
   try {
+    if (ops.owns(parts[0])) return await ops.render(token, parts, params); // hook: activity, settings, system
     if (parts[0] === "approbations" && me.role === "admin") return await features.renderApprovals(token); // hook
     if (parts[0] === "serie" && parts[1]) return await renderSeries(token, Number(parts[1]), params);
     if (parts[0] === "bd") return await renderSeries(token, null, params);
@@ -967,6 +970,7 @@ function drawSeries(token, id, query, data) {
   main.querySelectorAll(".shelf").forEach((el) => shelfFit.observe(el));
   wireSynopsis(main);
   features.seriesDrawn(token, data); // hook: request status, "ask" button for members
+  ops.seriesDrawn(token, data, query); // hook: interactive search link
   if (data.translating) followTranslation(token, main, () => api(seriesUrl(id, qsFor())));
   watchSeriesDownloads(token, id, query, data, qsFor);
 
@@ -1802,6 +1806,10 @@ features.init({ // hook: helpers handed to features.js
   api, esc, t, tn, num, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, fmtSize, relTime,
   refreshBadge, spinner, ICON, AuthError, me, token: () => renderToken, errText, stateHtml, statusHtml,
 });
+ops.init({ // hook: helpers handed to ops.js
+  api, esc, t, tn, num, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, fmtSize, fmtSpeed, fmtEta,
+  refreshBadge, spinner, ICON, AuthError, me, token: () => renderToken, errText, stateHtml, showError, poll, backLink, has,
+});
 document.getElementById("lang").addEventListener("click", switchLang);
 window.addEventListener("hashchange", route);
 document.addEventListener("error", (event) => {
@@ -1832,6 +1840,7 @@ document.getElementById("logout").addEventListener("click", async () => {
   }
   if (new URLSearchParams(location.search).has("signed")) history.replaceState(history.state, "", location.pathname + location.hash);
   await linkKavitaFromSession();
+  if (await ops.loadUi(setLang)) { translateDom(); syncLangButton(); } // hook: Settings > UI default language
   route();
   refreshBadge();
   setInterval(() => { if (!document.hidden) refreshBadge(); }, 30000);
