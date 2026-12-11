@@ -113,10 +113,9 @@ async function api(path, { method = "GET", body, signal } = {}) {
   let data = null;
   try { data = await response.json(); } catch { data = null; }
   if (!response.ok) {
-    const detail = data?.detail;
-    const code = data?.code || (detail && typeof detail === "object" ? detail.code : null) || null;
-    const message = typeof detail === "string" ? detail : detail?.message || data?.message || "";
-    throw new ApiError(message, response.status, code);
+    // Server contract: {"detail": readable message, "error": stable code} (code only for services that are down).
+    const message = typeof data?.detail === "string" ? data.detail : "";
+    throw new ApiError(message, response.status, typeof data?.error === "string" ? data.error : null);
   }
   return data;
 }
@@ -131,12 +130,11 @@ function errorInfo(err) {
   return { title: t("err.title"), body: err?.message || t("err.status", { status: err?.status ?? "?" }) };
 }
 
-/** Banner for answers flagged as partial (one backend down, the rest still answered). */
+/** Banner for answers that came back incomplete: `partial` (some source searches failed) or `news_error` (a code). */
 function partialBanner(data) {
-  if (!data?.partial) return "";
-  const codes = [data.down, data.codes, data.code].flat().filter((c) => typeof c === "string");
-  const what = codes.filter((c) => has(`err.${c}`)).map((c) => t(`err.${c}`)).join(", ") || t("err.server");
-  return `<div class="banner banner-warn" role="status">${ICON.alert}<p>${esc(t("err.partial", { what }))}</p></div>`;
+  const text = data?.news_error ? t("err.partialNews", { what: has(`err.${data.news_error}`) ? t(`err.${data.news_error}`) : t("err.server") })
+    : data?.partial ? t("err.partialSources") : "";
+  return text ? `<div class="banner banner-warn" role="status">${ICON.alert}<p>${esc(text)}</p></div>` : "";
 }
 
 function stateHtml({ error = false, icon = "", title, body = "", actions = "", compact = false }) {

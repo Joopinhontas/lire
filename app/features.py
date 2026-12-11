@@ -141,7 +141,7 @@ async def resume(request: Request):
     try:
         data = await overview(user)
     except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("kavita_down", err=exc.__class__.__name__)) from exc
+        raise m.ServiceDown("kavita_down", exc) from exc
     finished = [(s, sh, lib, st) for s, sh, lib, st in data["touched"] if st["current"] and st["current"]["done"]]
     finished.sort(key=lambda it: it[3]["last"], reverse=True)
     out = []
@@ -293,7 +293,7 @@ async def approve_request(rid: int, request: Request):
         entry = (await m.load_series(int(r["ref"]), r["query"] or "", False) if r["kind"] == "manga"
                  else await m.load_comics(r["ref"], r["query"] or r["ref"], False))
     except httpx.HTTPError as exc:
-        raise HTTPException(502, tr("search_down", err=exc.__class__.__name__)) from exc
+        raise m.ServiceDown("search_down", exc) from exc
     res = await m.grab_entry(entry, r["keys"], r["user_id"], m.pick_lang(r["lang"]))
     if not res["added"] and not res["skipped"]:
         raise HTTPException(409, tr("request_failed"))
