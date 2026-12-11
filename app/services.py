@@ -439,9 +439,29 @@ class Qbit:
                 raise
             await self.call("POST", "/torrents/pause", data=data)
 
-    async def delete(self, hashes):
-        """Remove torrents AND their files: only for a series an admin deletes, never for automatic clean-up."""
-        await self.call("POST", "/torrents/delete", data={"hashes": "|".join(hashes), "deleteFiles": "true"})
+    async def start(self, hashes):
+        """Resume torrents ('start' since qBittorrent 5, 'resume' before)."""
+        data = {"hashes": "|".join(hashes)}
+        try:
+            await self.call("POST", "/torrents/start", data=data)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 404:
+                raise
+            await self.call("POST", "/torrents/resume", data=data)
+
+    async def recheck(self, hashes):
+        await self.call("POST", "/torrents/recheck", data={"hashes": "|".join(hashes)})
+
+    async def queue_move(self, hashes, where):
+        """Move in qBittorrent's queue: top, bottom, up or down (HTTP 409 when queueing is off)."""
+        path = {"top": "topPrio", "bottom": "bottomPrio", "up": "increasePrio", "down": "decreasePrio"}[where]
+        await self.call("POST", f"/torrents/{path}", data={"hashes": "|".join(hashes)})
+
+    async def delete(self, hashes, files=True):
+        """Remove torrents, with their files unless files=False. Only on an admin's explicit request, never for
+        automatic clean-up."""
+        await self.call("POST", "/torrents/delete", data={"hashes": "|".join(hashes),
+                                                           "deleteFiles": "true" if files else "false"})
 
 
 qbit = Qbit()

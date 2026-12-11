@@ -1180,4 +1180,12 @@ export function translateDom(root = document) {
 
 export const KEYS = { fr: Object.keys(DICT.fr), en: Object.keys(DICT.en) };
 
+/** Add a module's own strings ({fr: {...}, en: {...}}, same rules as DICT). */
+export function extend(more) {
+  for (const code of Object.keys(DICT)) {
+    Object.assign(DICT[code], more[code] || {});
+    KEYS[code] = Object.keys(DICT[code]);
+  }
+}
+
 document.documentElement.lang = lang;

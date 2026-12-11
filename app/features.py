@@ -310,7 +310,14 @@ async def approve_request(rid: int, request: Request):
                     (time.time(), request.state.user["id"], json.dumps(res), rid))
     m.log.info("request %s approved by %s", rid, request.state.user["username"])
     m.notify.notify(r["user_id"], "approved", r["title"] or "", m.fmt_volumes(set(r["volumes"] or [])), series_link(r))
+    request_event("request_approved", r, request.state.user["id"])
     return {**res, "request": request_view(request_rows("WHERE r.id = ?", (rid,))[0])}
+
+
+def request_event(event, r, decider, **details):
+    import activity
+    activity.record(event, series=r["title"], volumes=core().fmt_volumes(set(r["volumes"] or [])), user_id=decider,
+                    kind=r["kind"], ref=r["ref"], lang=r["lang"], member=r["username"], **details)
 
 
 class Refusal(BaseModel):
@@ -324,6 +331,7 @@ async def refuse_request(rid: int, body: Refusal, request: Request):
         con.execute("UPDATE requests SET status = 'refused', reason = ?, decided_at = ?, decided_by = ? WHERE id = ?",
                     (body.reason.strip() or None, time.time(), request.state.user["id"], rid))
     core().notify.notify(r["user_id"], "refused", r["title"] or "", body.reason.strip(), series_link(r))
+    request_event("request_refused", r, request.state.user["id"], reason=body.reason.strip() or None)
     return {"request": request_view(request_rows("WHERE r.id = ?", (rid,))[0])}
 
 

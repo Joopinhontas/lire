@@ -1,0 +1,191 @@
+// Settings: one page per section, fields built from /api/admin/settings. Every field shows where its value
+// comes from (saved here, environment, default); secrets are write-only ("set" / "not set").
+import { h, ICON, badge, busy, fmtDate, page, tabs, ui } from "./ops-core.js?v=18";
+
+const SECTIONS = [
+  ["media", "gestion-medias", [["naming", ["media.naming", "media.rename", "media.cleanup_empty", "media.pack_images"]],
+    ["shelves", ["media.manga_save_root", "media.comics_save_root", "media.manga_kavita_root", "media.comics_kavita_root", "media.manga_library", "media.comics_library"]],
+    ["kavita", ["media.kavita_url", "media.kavita_key"], "kavita"]]],
+  ["indexers", "indexeurs", [["prowlarr", ["indexers.prowlarr_url", "indexers.prowlarr_key"], "prowlarr"],
+    ["categories", ["indexers.search_categories", "indexers.manga_categories", "indexers.comics_categories"]]]],
+  ["download", "client", [["qbit", ["download.qbit_url", "download.qbit_user", "download.qbit_password"], "qbittorrent"],
+    ["categories", ["download.manga_category", "download.comics_category", "download.top_priority"]],
+    ["watchdog", ["download.stall_hours", "download.blocklist_days"]]]],
+  ["lists", "listes", []],
+  ["connect", "notifications", [["events", "connect."]]],
+  ["tags", "etiquettes", [["extra", ["download.extra_tags"]]]],
+  ["general", "general", [["apikey", []], ["logs", ["general.log_level"]], ["backup", ["general.backup_every_hours", "general.backup_keep"]]]],
+  ["ui", "interface", [["display", ["ui.language", "ui.date_format", "ui.first_day"]]]],
+];
+const TEST_KEYS = { kavita: ["media.kavita_url", null, "media.kavita_key"], prowlarr: ["indexers.prowlarr_url", null, "indexers.prowlarr_key"],
+  qbittorrent: ["download.qbit_url", "download.qbit_user", "download.qbit_password"] };
+const LIRE_TAGS =["lire", "lire-<id>", "lire-c-<bd>", "lire-lang-<xx>", "lire-scanned", "lire-stalled"];
+
+const label = (key) => h.t(`ops.set.${key}`);
+const help = (key) => (h.has(`ops.set.${key}.help`) ? h.t(`ops.set.${key}.help`) : "");
+
+function source(f) {
+  if (f.source === "db") return `<span class="ops-src">${h.esc(h.t("ops.src.db"))}</span><button class="btn btn-quiet btn-small" type="button" data-reset="${h.esc(f.key)}">${h.esc(h.t("ops.src.reset"))}</button>`;
+  if (f.source === "env") return `<span class="ops-src">${h.esc(h.t("ops.src.env", { env: f.env }))}</span>`;
+  return `<span class="ops-src">${h.esc(h.t("ops.src.default"))}</span>`;
+}
+
+function input(f) {
+  const id = `set-${f.key.replace(/\W/g, "-")}`;
+  const described = help(f.key) ? ` aria-describedby="${id}-help"` : "";
+  if (f.type === "bool") {
+    return `<label class="ops-switch" for="${id}"><input type="checkbox" role="switch" id="${id}" name="${f.key}"${f.value ? " checked" : ""}${described}><span>${h.esc(label(f.key))}</span></label>`;
+  }
+  let control;
+  if (f.type === "choice") {
+    control = `<select class="input" id="${id}" name="${f.key}"${described}>${f.options.map((o) => `<option value="${h.esc(o)}"${o === f.value ? " selected" : ""}>${h.esc(h.t(`ops.opt.${f.key}.${o || "auto"}`))}</option>`).join("")}</select>`;
+  } else if (f.type === "secret") {
+    control = `<div class="ops-secret"><input class="input" type="password" id="${id}" name="${f.key}" autocomplete="new-password" placeholder="${h.esc(h.t(f.set ? "ops.secret.keep" : "ops.secret.empty"))}"${described}>
+      ${badge(f.set ? ICON.check : ICON.x, h.t(f.set ? "ops.secret.set" : "ops.secret.notSet"), f.set ? "done" : "bad")}</div>`;
+  } else {
+    const type = f.type === "int" || f.type === "float" ? "number" : f.type === "url" ? "url" : "text";
+    const step = f.type === "float" ? ' step="0.5"' : f.type === "int" ? ' step="1"' : "";
+    control = `<input class="input" type="${type}"${step} id="${id}" name="${f.key}" value="${h.esc(f.value ?? "")}" autocomplete="off" spellcheck="false"${described}>`;
+  }
+  return `<label for="${id}">${h.esc(label(f.key))}</label>${control}`;
+}
+
+function fieldHtml(f) {
+  const id = `set-${f.key.replace(/\W/g, "-")}`;
+  return `<div class="field ops-field" data-field="${h.esc(f.key)}">${input(f)}
+    ${help(f.key) ? `<p class="hint" id="${id}-help">${h.esc(help(f.key))}</p>` : ""}
+    <div class="ops-field-src">${source(f)}</div>
+    ${f.key === "media.naming" ? '<div class="ops-preview" id="ops-naming" aria-live="polite"></div>' : ""}</div>`;
+}
+
+function shelvesHtml(shelves) {
+  const rows = shelves.filter((s) => s.exists || s.lang === "fr");
+  return `<div class="ops-table-wrap"><table class="ops-table"><caption class="visually-hidden">${h.esc(h.t("ops.set.shelvesCaption"))}</caption>
+    <thead><tr><th scope="col">${h.esc(h.t("ops.set.shelf"))}</th><th scope="col">${h.esc(h.t("ops.set.library"))}</th><th scope="col">${h.esc(h.t("ops.set.folder"))}</th><th scope="col">${h.esc(h.t("ops.set.found"))}</th></tr></thead>
+    <tbody>${rows.map((s) => `<tr><th scope="row">${h.esc(h.t(`ops.kind.${s.kind}`))} ${h.esc(s.lang.toUpperCase())}</th><td>${h.esc(s.library)}</td><td><code>${h.esc(s.local)}</code></td>
+      <td>${s.exists ? badge(ICON.check, h.t("ops.set.present"), "done") : badge(ICON.alert, h.t("ops.set.missing"), "bad")}</td></tr>`).join("")}</tbody></table></div>`;
+}
+
+async function apiKeyHtml() {
+  const k = await h.api("/api/admin/apikey");
+  return `<div class="ops-apikey" id="ops-apikey">
+    <p>${k.set ? badge(ICON.key, h.t("ops.key.set", { hint: k.hint }), "done") : badge(ICON.x, h.t("ops.key.none"), "idle")}${k.created_at ? ` <span class="hint">${h.esc(h.t("ops.key.made", { when: fmtDate(k.created_at) }))}</span>` : ""}</p>
+    <div class="ops-key-out" id="ops-key-out" hidden></div>
+    <div class="ops-row-btns"><button class="btn btn-secondary btn-small" type="button" data-key="new">${ICON.key}<span>${h.esc(h.t(k.set ? "ops.key.regen" : "ops.key.make"))}</span></button>
+      ${k.set ? `<button class="btn btn-quiet btn-small" type="button" data-key="revoke">${ICON.x}<span>${h.esc(h.t("ops.key.revoke"))}</span></button>` : ""}</div>
+    <details class="more"><summary><span>${h.esc(h.t("ops.key.routes", { n: k.routes.length }))}</span></summary>
+      <p class="note">${h.esc(h.t("ops.key.howto"))}</p><pre class="ops-code">curl -H "X-Api-Key: …" ${h.esc(location.origin)}/api/admin/queue</pre>
+      <ul class="ops-routes">${k.routes.map((r) => `<li><code>${h.esc(r.method)} ${h.esc(r.path)}</code><span>${h.esc(r.summary)}</span></li>`).join("")}</ul>
+      <p class="note"><a href="/api/docs/openapi.json" target="_blank" rel="noopener">openapi.json</a></p></details></div>`;
+}
+
+export async function render(token, parts) {
+  const current = SECTIONS.find((s) => s[1] === parts[1]) || SECTIONS[0];
+  const [section, , groups] = current;
+  const box = page({ title: h.t("ops.set.title"), nav: "settings", cls: "ops-settings",
+    tabsHtml: tabs(h.t("ops.set.sections"), SECTIONS.map(([id, slug]) => [id, `#/reglages/${slug}`, h.t(`ops.sec.${id}`)]), section) });
+  const data = await h.api("/api/admin/settings");
+  if (token !== h.token()) return;
+  const byKey = Object.fromEntries(data.fields.map((f) => [f.key, f]));
+  let html = `<p class="page-sub ops-sec-hint">${h.esc(h.t(`ops.sec.${section}.hint`))}</p>`;
+  if (section === "lists") {
+    html += h.stateHtml({ icon: ICON.books, title: h.t("ops.lists.title"), body: h.t("ops.lists.body"), compact: true });
+  }
+  const fieldsets = [];
+  for (const [group, keys, service] of groups) {
+    const list = typeof keys === "string" ? data.fields.filter((f) => f.key.startsWith(keys)) : keys.map((k) => byKey[k]);
+    let extra = "";
+    if (group === "shelves") extra = shelvesHtml(data.shelves);
+    if (group === "apikey") extra = await apiKeyHtml();
+    if (group === "extra") extra = `<ul class="ops-routes">${LIRE_TAGS.map((tag) => `<li><code>${h.esc(tag)}</code><span>${h.esc(h.t(`ops.tag.${tag.replace(/<.*>/, "x")}`))}</span></li>`).join("")}</ul>`;
+    const test = service ? `<div class="ops-row-btns"><button class="btn btn-secondary btn-small" type="button" data-test="${service}">${ICON.play2}<span>${h.esc(h.t("ops.test"))}</span></button><span class="ops-test" id="ops-test-${service}" role="status"></span></div>` : "";
+    fieldsets.push(`<fieldset class="ops-group"><legend>${h.esc(h.t(`ops.grp.${group}`))}</legend>${extra}${list.map(fieldHtml).join("")}${test}</fieldset>`);
+  }
+  const hasFields = groups.some(([g, keys]) => typeof keys === "string" || keys.length);
+  html += `<form class="ops-form" id="ops-form" novalidate>${fieldsets.join("")}
+    ${hasFields ? `<div class="ops-save"><button class="btn btn-primary" type="submit">${ICON.check}<span>${h.esc(h.t("ops.save"))}</span></button><span class="hint" id="ops-dirty" aria-live="polite"></span></div>` : ""}</form>`;
+  box.innerHTML = html;
+  const form = box.querySelector("#ops-form");
+
+  const changed = () => {
+    const out = {};
+    for (const el of form.elements) {
+      const f = byKey[el.name];
+      if (!f) continue;
+      if (f.type === "secret") { if (el.value) out[f.key] = el.value; continue; }
+      const value = f.type === "bool" ? el.checked : f.type === "int" || f.type === "float" ? Number(el.value) : el.value;
+      if (String(value) !== String(f.value ?? "")) out[f.key] = value;
+    }
+    return out;
+  };
+  const naming = box.querySelector("#ops-naming");
+  let timer = null;
+  async function preview() {
+    const pattern = form.elements["media.naming"]?.value;
+    if (!naming || !pattern) return;
+    try {
+      const res = await h.api("/api/admin/settings/naming-preview", { method: "POST", body: { pattern } });
+      naming.innerHTML = `<span class="hint">${h.esc(h.t("ops.set.preview"))}</span>${res.examples.map((e) => `<code>${h.esc(e)}</code>`).join("")}`;
+    } catch (err) {
+      if (!(err instanceof h.AuthError)) naming.innerHTML = badge(ICON.alert, h.t("ops.set.badPattern"), "bad");
+    }
+  }
+  preview();
+  form.addEventListener("input", (event) => {
+    const n = Object.keys(changed()).length;
+    box.querySelector("#ops-dirty").textContent = n ? h.tn(n, "ops.n.change") : "";
+    if (event.target.name === "media.naming") { clearTimeout(timer); timer = setTimeout(preview, 250); }
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const values = changed();
+    if (!Object.keys(values).length) return h.toast(h.t("ops.nothingChanged"));
+    const btn = form.querySelector('[type="submit"]');
+    if (await busy(btn, () => h.api("/api/admin/settings", { method: "PUT", body: { values } }))) {
+      h.toast(h.t("ops.saved"));
+      if (values["ui.date_format"] || values["ui.first_day"] || values["ui.language"] !== undefined) Object.assign(ui, await h.api("/api/ui-settings"));
+      render(token, parts);
+    }
+  });
+  box.addEventListener("click", async (event) => {
+    const reset = event.target.closest("[data-reset]");
+    const test = event.target.closest("[data-test]");
+    const key = event.target.closest("[data-key]");
+    if (reset && await busy(reset, () => h.api(`/api/admin/settings/${encodeURIComponent(reset.dataset.reset)}`, { method: "DELETE" }))) {
+      h.toast(h.t("ops.resetDone", { field: label(reset.dataset.reset) }));
+      render(token, parts);
+    }
+    if (test) {
+      const [urlKey, userKey, secretKey] = TEST_KEYS[test.dataset.test];
+      const out = box.querySelector(`#ops-test-${test.dataset.test}`);
+      const body = { url: form.elements[urlKey].value, user: userKey ? form.elements[userKey].value : "", secret: form.elements[secretKey].value };
+      out.innerHTML = "";
+      const res = await busy(test, () => h.api(`/api/admin/settings/test/${test.dataset.test}`, { method: "POST", body }));
+      if (res) out.innerHTML = res.ok ? badge(ICON.check, h.t("ops.test.ok", { version: res.version || "" }).trim(), "done") : badge(ICON.alert, h.t(`ops.test.${res.detail}`, { err: res.error || "" }), "bad");
+    }
+    if (key) await apiKey(key, box);
+  });
+}
+
+async function apiKey(btn, box) {
+  if (btn.dataset.key === "revoke") {
+    if (!await h.confirmDialog({ title: h.t("ops.key.revokeTitle"), body: h.t("ops.key.revokeBody"), confirm: h.t("ops.key.revoke"), danger: true })) return;
+    if (await busy(btn, () => h.api("/api/admin/apikey", { method: "DELETE" }))) box.querySelector("#ops-apikey").outerHTML = await apiKeyHtml();
+    return;
+  }
+  const had = Boolean(box.querySelector('[data-key="revoke"]'));
+  if (had && !await h.confirmDialog({ title: h.t("ops.key.regenTitle"), body: h.t("ops.key.regenBody"), confirm: h.t("ops.key.regen") })) return;
+  const res = await busy(btn, () => h.api("/api/admin/apikey", { method: "POST" }));
+  if (!res) return;
+  box.querySelector("#ops-apikey").outerHTML = await apiKeyHtml();
+  const out = box.querySelector("#ops-key-out");
+  out.hidden = false;
+  out.innerHTML = `<label for="ops-key-value">${h.esc(h.t("ops.key.once"))}</label><div class="ops-secret"><input class="input ops-mono" id="ops-key-value" readonly value="${h.esc(res.key)}">
+    <button class="btn btn-secondary btn-small" type="button" id="ops-key-copy">${ICON.copy}<span>${h.esc(h.t("ops.key.copy"))}</span></button></div>`;
+  const field = out.querySelector("input");
+  field.focus();
+  field.select();
+  out.querySelector("#ops-key-copy").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(res.key); h.toast(h.t("ops.key.copied")); } catch { field.select(); }
+  });
+}
