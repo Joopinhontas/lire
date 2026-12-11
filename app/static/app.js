@@ -1,5 +1,6 @@
 import { date, lang, num, setLang, t, tn, translateDom } from "./i18n.js?v=18";
 import * as features from "./features.js?v=18"; // reader features (features.js)
+import * as servarr from "./servarr.js?v=18"; // monitored series, wanted, calendar, profiles (servarr.js)
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");
@@ -277,6 +278,7 @@ async function route() {
   features.routed(); // hook: approvals tab, install hint
   try {
     if (parts[0] === "approbations" && me.role === "admin") return await features.renderApprovals(token); // hook
+    if (servarr.ROUTES.includes(parts[0])) return await servarr.render(token, parts, params); // hook
     if (parts[0] === "serie" && parts[1]) return await renderSeries(token, Number(parts[1]), params);
     if (parts[0] === "bd") return await renderSeries(token, null, params);
     if (parts[0] === "telechargements") return await renderDownloads(token);
@@ -1801,6 +1803,10 @@ syncLangButton();
 features.init({ // hook: helpers handed to features.js
   api, esc, t, tn, num, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, fmtSize, relTime,
   refreshBadge, spinner, ICON, AuthError, me, token: () => renderToken, errText, stateHtml, statusHtml,
+});
+servarr.init({ // hook: helpers handed to servarr.js
+  api, esc, t, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, relTime, spinner, ICON, AuthError,
+  me, token: () => renderToken, errText, stateHtml, showError, coverHtml, backLink,
 });
 document.getElementById("lang").addEventListener("click", switchLang);
 window.addEventListener("hashchange", route);

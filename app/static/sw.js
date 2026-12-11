@@ -7,6 +7,8 @@ const SHELL = [
   "/static/features.css?v=18",
   "/static/app.js?v=18",
   "/static/features.js?v=18",
+  "/static/servarr.css?v=18",
+  "/static/servarr.js?v=18",
   "/static/i18n.js?v=18",
   "/static/fonts/archivo-latin-standard-normal.woff2",
   "/static/fonts/archivo-latin-ext-standard-normal.woff2",

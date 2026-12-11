@@ -623,3 +623,16 @@ def test_healthz_watches_the_monitor_loops(lire):
     main, *_ = lire
     assert {"monitor_refresh", "monitor_search", "monitor_rss"} <= set(main.LOOP_PLAN)
     assert "follow" not in main.LOOP_PLAN
+
+
+
+def test_servarr_strings_have_french_and_english():
+    import re
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "static" / "servarr.js").read_text(encoding="utf-8")
+    fr, en = source.split("\n  en: {", 1)
+    en = en.split("\n};", 1)[0]
+    key = re.compile(r'^\s+"(srv\.[\w.]+)":', re.M)
+    assert set(key.findall(fr)) == set(key.findall(en)) and len(key.findall(en)) > 100
+    code = source.split("export const KEYS", 1)[1]
+    assert set(re.findall(r'"(srv\.[\w.]+)"', code)) <= set(key.findall(en))  # every literal key exists
