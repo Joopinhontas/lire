@@ -29,7 +29,7 @@ export function init(helpers) {
     c.toast(c.t("feat.online"));
   });
   if (!navigator.onLine) offlineBanner(true);
-  document.getElementById("menu-anilist")?.addEventListener("click", () => document.getElementById("menu")?.hidePopover?.());
+  for (const a of document.querySelectorAll("#menu a.menu-item")) a.addEventListener("click", () => document.getElementById("menu").hidePopover());
 }
 
 const hashParams = () => new URLSearchParams((location.hash.split("?")[1]) || "");
@@ -74,7 +74,7 @@ export function libraryShown(token) {
   loadStats(token);
 }
 
-/** Library entry points: the year in review in December and January, completing the collection always. */
+/** Library entry points: the year in review in December and January, the missing volumes always. */
 function libraryLinks() {
   const now = new Date();
   const month = now.getMonth() + 1;
@@ -86,7 +86,7 @@ function libraryLinks() {
       ${c.ICON.arrow}
     </a>` : "";
   return `<div class="feat-links">${wrapped}
-    <a class="btn btn-quiet btn-small" href="#/collection">${ICON.gaps}<span>${c.esc(c.t("col.nav"))}</span></a></div>`;
+    <a class="btn btn-quiet btn-small" href="#/manquants">${ICON.gaps}<span>${c.esc(c.t("nav.wanted"))}</span></a></div>`;
 }
 
 async function loadStats(token) {
@@ -381,29 +381,17 @@ const seriesHref = (r) => (r.kind === "comics"
 
 let lastCount = 0;
 
-/** Admins reach Approvals from the account menu (every screen size); the avatar carries the pending count. */
+/** The pending count rides on the Approvals entry of the navigation (and on "Plus" where it is tucked away). */
 function syncNav() {
-  const link = document.getElementById("menu-approvals");
-  if (!link) return;
-  for (const item of [link, document.getElementById("menu-tidy")]) if (item) item.hidden = c.me.role !== "admin";
-  if (!link.dataset.ready) {
-    link.dataset.ready = "1";
-    for (const a of document.querySelectorAll("#menu a.menu-item")) a.addEventListener("click", () => document.getElementById("menu")?.hidePopover?.());
-  }
-  if (c.me.role !== "admin") document.getElementById("me-badge").hidden = true;
-  if (c.me.role === "admin" && Date.now() - lastCount > 30000) refreshCount();
+  if (c.me.role !== "admin") return c.setCount("req", 0);
+  if (Date.now() - lastCount > 30000) refreshCount();
 }
 
 async function refreshCount(data = null) {
   lastCount = Date.now();
   try {
     const q = data || await c.api("/api/admin/requests");
-    const n = q.pending.length;
-    for (const badge of document.querySelectorAll("#req-badge, #me-badge")) {
-      badge.hidden = !n;
-      badge.textContent = n ? String(n) : "";
-    }
-    document.getElementById("req-badge").setAttribute("aria-label", c.tn(n, "feat.n.toApprove"));
+    c.setCount("req", q.pending.length, c.tn(q.pending.length, "feat.n.toApprove"));
   } catch { /* best effort */ }
 }
 
@@ -546,7 +534,7 @@ function tidyCard(p) {
 export async function renderTidy(token) {
   c.setView(`<div class="page feat-tidy">
     <div class="page-head"><div><h1 class="page-title">${c.esc(c.t("feat.tidy.title"))}</h1><p class="page-sub">${c.esc(c.t("feat.tidy.hint"))}</p></div></div>
-    <div id="feat-tidy">${c.loadingLine()}</div></div>`, { nav: "tidy" });
+    <div id="feat-tidy">${c.loadingLine()}</div></div>`, { nav: "settings" });
   const box = document.getElementById("feat-tidy");
   let data;
 
@@ -558,11 +546,8 @@ export async function renderTidy(token) {
     const running = data.running ? `<div class="banner" role="status">${c.spinner}<p>${c.esc(c.t("feat.tidy.running"))}</p></div>` : "";
     const restores = data.restores ? `<div class="banner">${ICON.clock}<p>${c.esc(c.tn(data.restores, "feat.n.restore"))}</p></div>` : "";
     box.innerHTML = `${running}${restores}
-      <section class="tidy-auto row" aria-labelledby="h-tidy-auto">
-        <div class="row-main"><div class="row-title" id="h-tidy-auto">${c.esc(c.t("feat.tidy.auto"))}</div>
-          <div class="row-meta">${c.esc(c.t(data.auto ? "feat.tidy.autoOn" : "feat.tidy.autoOff"))}</div></div>
-        <div class="row-actions"><button class="btn btn-small${data.auto ? " btn-on" : ""}" type="button" data-auto aria-pressed="${data.auto}">${data.auto ? ICON.check : ICON.swap}<span>${c.esc(c.t("feat.tidy.autoBtn"))}</span></button></div>
-      </section>
+      <div class="banner">${data.auto ? ICON.check : ICON.clock}<p>${c.esc(c.t(data.auto ? "feat.tidy.onImport" : "feat.tidy.onImportOff"))}</p>
+        <a class="btn btn-quiet btn-small" href="#/reglages/gestion-medias">${c.esc(c.t("feat.tidy.settings"))}</a></div>
       <div class="stats tidy-stats">
         <div class="stat"><strong>${c.num(tot.moves)}</strong><span>${c.esc(c.tn(tot.moves, "feat.n.rename", false))}</span></div>
         <div class="stat"><strong>${c.num(tot.duplicates)}</strong><span>${c.esc(c.tn(tot.duplicates, "feat.n.duplicate", false))}</span></div>
@@ -580,21 +565,14 @@ export async function renderTidy(token) {
   }
 
   box.addEventListener("click", async (event) => {
-    const auto = event.target.closest("[data-auto]");
     const apply = event.target.closest("[data-apply]");
-    if (!auto && !apply) return;
+    if (!apply) return;
     try {
-      if (auto) {
-        auto.disabled = true;
-        await c.api("/api/admin/tidy/auto", { method: "POST", body: { auto: auto.getAttribute("aria-pressed") !== "true" } });
-      }
-      if (apply) {
-        const ok = await c.confirmDialog({ title: c.t("feat.tidy.confirmTitle"), body: c.t("feat.tidy.confirmBody", { n: data.totals.moves }), confirm: c.t("feat.tidy.apply") });
-        if (!ok) return;
-        apply.disabled = true;
-        await c.api("/api/admin/tidy", { method: "POST", body: {} });
-        c.toast(c.t("feat.tidy.started"));
-      }
+      const ok = await c.confirmDialog({ title: c.t("feat.tidy.confirmTitle"), body: c.t("feat.tidy.confirmBody", { n: data.totals.moves }), confirm: c.t("feat.tidy.apply") });
+      if (!ok) return;
+      apply.disabled = true;
+      await c.api("/api/admin/tidy", { method: "POST", body: {} });
+      c.toast(c.t("feat.tidy.started"));
       await refresh();
     } catch (err) {
       if (err instanceof c.AuthError) return;
@@ -608,150 +586,15 @@ export async function renderTidy(token) {
     if (next && token === c.token()) setTimeout(() => { if (token === c.token()) refresh().catch(() => {}); }, next);
   }
   await refresh();
+}
+
 /* ---------- Year in review (wrapped.js, loaded on demand) ---------- */
 
 /** Route #/bilan?y=YYYY. */
 export async function renderWrapped(token, params) {
-  const wrapped = await import("./wrapped.js?v=18");
+  const wrapped = await import("./wrapped.js?v=19");
   if (token === c.token()) await wrapped.render(token, params, c);
 }
-
-/* ---------- Complete the collection ---------- */
-
-const SHELF_MAX = 120; // longer series show their text list only
-
-/** Owned volumes as filled blocks, missing ones as dashed empty blocks: shape and text, never colour alone. */
-function gapStrip(s) {
-  const top = Math.max(s.last, s.total || 0, ...s.missing);
-  if (top > SHELF_MAX) return "";
-  const missing = new Set(s.missing);
-  return `<span class="col-strip" aria-hidden="true">${Array.from({ length: top }, (_, i) =>
-    `<span${missing.has(i + 1) ? ' class="is-missing"' : ""}></span>`).join("")}</span>`;
-}
-
-function colTotal(s) {
-  if (!s.total) return c.t("col.totalUnknown");
-  return c.t("col.total", { n: s.total, source: s.source === "mangaupdates" ? "MangaUpdates" : "AniList" });
-}
-
-function colRow(s, approval) {
-  const lang = s.lang ? `<span class="tag">${c.esc(s.lang === "ja" ? "JP" : s.lang.toUpperCase())}</span>` : "";
-  const ignore = s.ignored
-    ? `<button class="btn btn-quiet btn-small" type="button" data-col-ignore="${s.id}" data-on="0" aria-label="${c.esc(c.t("col.unignoreLabel", { name: s.name }))}">${ICON.eye}<span>${c.esc(c.t("col.unignore"))}</span></button>`
-    : `<button class="btn btn-quiet btn-small" type="button" data-col-ignore="${s.id}" data-on="1" aria-label="${c.esc(c.t("col.ignoreLabel", { name: s.name }))}">${ICON.eyeOff}<span>${c.esc(c.t("col.ignore"))}</span></button>`;
-  return `
-    <article class="row col-row" data-id="${s.id}">
-      <button class="cover cover-button col-cover" type="button" data-open="${s.id}" data-kind="${c.esc(s.kind)}" aria-label="${c.esc(s.name)}"><img src="${c.esc(s.cover)}" alt="" loading="lazy" decoding="async"></button>
-      <div class="row-main">
-        <h3 class="row-title">${c.esc(s.name)}${lang}</h3>
-        <p class="col-missing"><strong>${c.esc(c.tn(s.missing.length, "feat.n.missing"))}</strong> ${c.esc(c.humanVolumes(s.missing))}</p>
-        ${gapStrip(s)}
-        <p class="row-meta"><span>${c.esc(c.tn(s.owned, "col.n.owned"))}</span><span>${c.esc(colTotal(s))}</span></p>
-      </div>
-      <div class="row-actions col-actions">
-        ${s.ignored ? "" : `<button class="btn btn-secondary btn-small" type="button" data-col-search="${s.id}" aria-label="${c.esc(c.t("col.searchLabel", { name: s.name }))}">${ICON.search}<span>${c.esc(c.t(approval ? "col.searchAsk" : "col.search"))}</span></button>`}
-        ${ignore}
-      </div>
-    </article>`;
-}
-
-/** Route #/collection: series of the whole library with missing volumes. */
-export async function renderCollection(token) {
-  c.setView(`<div class="page col-page">
-    <div class="page-head"><div><h1 class="page-title">${c.esc(c.t("col.title"))}</h1><p class="page-sub" id="col-sub">${c.esc(c.t("col.hint"))}</p></div></div>
-    <div id="col">${c.loadingLine()}<p class="hint">${c.esc(c.t("col.slow"))}</p></div></div>`, { nav: "library" });
-  const box = document.getElementById("col");
-  let data;
-
-  function draw() {
-    const shown = data.series.filter((s) => !s.ignored);
-    const hidden = data.series.filter((s) => s.ignored);
-    const volumes = shown.reduce((n, s) => n + s.missing.length, 0);
-    document.getElementById("col-sub").textContent = shown.length
-      ? c.t("col.summary", { series: c.tn(shown.length, "n.series"), volumes: c.tn(volumes, "feat.n.missing") }) : c.t("col.hint");
-    const list = shown.length
-      ? `<div class="list col-list">${shown.map((s) => colRow(s, data.approval_required)).join("")}</div>`
-      : c.stateHtml({ icon: ICON.check, title: c.t("col.none"), body: c.t("col.noneHint") });
-    const ignored = hidden.length ? `
-      <details class="col-ignored"><summary>${c.esc(c.t("col.ignored", { n: hidden.length }))}</summary>
-        <div class="list">${hidden.map((s) => colRow(s, data.approval_required)).join("")}</div></details>` : "";
-    const ask = data.approval_required ? `<p class="hint col-ask">${c.esc(c.t("feat.req.askHint"))}</p>` : "";
-    box.innerHTML = `${ask}${list}${ignored}`;
-  }
-
-  async function load() {
-    data = await c.api("/api/collection");
-    if (token !== c.token()) return;
-    draw();
-  }
-
-  const vols = (list) => `${c.tn(list.length, "n.volume", false)} ${c.humanVolumes(list, false)}`;
-
-  /** Search, then plan; true once a grab or a request went out (the button then gives way to a status). */
-  async function searchAndGrab(s) {
-    const plan = await c.api(`/api/collection/${s.id}/plan`, { method: "POST" });
-    if (!plan.keys.length) {
-      c.toast(c.t("col.nothing", { vols: vols(plan.uncovered) }), true);
-      return null;
-    }
-    const body = [c.t("col.planBody", { releases: c.tn(plan.releases, "n.release"), vols: vols(plan.covered), size: c.fmtSize(plan.size) }),
-      plan.uncovered.length ? c.t("col.planLeft", { vols: vols(plan.uncovered) }) : "",
-      plan.approval_required ? c.t("feat.req.askHint") : ""].filter(Boolean).join(" ");
-    const ok = await c.confirmDialog({ title: c.t("col.planTitle", { name: s.name }), body, confirm: c.t(plan.approval_required ? "feat.req.ask" : "col.grab") });
-    if (!ok) return null;
-    const path = plan.kind === "comics" ? `/api/comics/${encodeURIComponent(plan.ref)}/grab` : `/api/series/${plan.ref}/grab`;
-    const res = await c.api(path, { method: "POST", body: { keys: plan.keys, lang: plan.lang } });
-    if (res.request) grabbed(res);
-    else c.toast(c.t("col.started", { name: s.name, vols: vols(plan.covered) }));
-    for (const e of res.errors || []) c.toast(c.t("grab.error", { title: e.title || c.t("grab.unknown"), error: e.error }), true);
-    if (!res.request) c.refreshBadge();
-    return res;
-  }
-
-  async function search(btn) {
-    const s = data.series.find((x) => String(x.id) === btn.dataset.colSearch);
-    const label = btn.innerHTML;
-    btn.disabled = true;
-    btn.innerHTML = `${c.spinner} ${c.esc(c.t("col.busy"))}`;
-    let res = null;
-    try {
-      res = await searchAndGrab(s);
-    } catch (err) {
-      if (err instanceof c.AuthError) return;
-      c.toast(c.errText(err), true);
-    }
-    if (res) {
-      btn.closest(".col-actions").insertAdjacentHTML("afterbegin", `<span class="status" data-tone="${res.request ? "idle" : "done"}">${res.request ? ICON.clock : ICON.check}${c.esc(c.t(res.request ? "feat.req.pending" : "col.launched"))}</span>`);
-      btn.remove();
-    } else if (btn.isConnected) {
-      btn.disabled = false;
-      btn.innerHTML = label;
-    }
-  }
-
-  box.addEventListener("click", async (event) => {
-    const find = event.target.closest("[data-col-search]");
-    const ignore = event.target.closest("[data-col-ignore]");
-    if (find) return search(find);
-    if (!ignore) return;
-    ignore.disabled = true;
-    try {
-      const on = ignore.dataset.on === "1";
-      await c.api(`/api/collection/${ignore.dataset.colIgnore}/ignore`, { method: "POST", body: { ignored: on } });
-      const s = data.series.find((x) => String(x.id) === ignore.dataset.colIgnore);
-      s.ignored = on;
-      c.toast(c.t(on ? "col.ignoredToast" : "col.unignoredToast", { name: s.name }));
-      draw();
-    } catch (err) {
-      if (err instanceof c.AuthError) return;
-      c.toast(c.errText(err), true);
-      ignore.disabled = false;
-    }
-  });
-  await load();
-}
-
-/* ---------- PWA: offline banner, install hint ---------- */
 
 function offlineBanner(on) {
   let el = document.getElementById("feat-offline");
@@ -831,7 +674,7 @@ function notifText(n) {
   if (!n.body && EMPTY_BODY.has(n.kind)) return c.t(`notif.${n.kind}0`);
   return c.t(`notif.${n.kind}`, { body: n.body || "" });
 }
-const EMPTY_BODY = new Set(["landed", "approved", "refused"]);
+const EMPTY_BODY = new Set(["imported", "failed", "blocklisted", "request_approved", "request_refused"]);
 
 function notifItem(n) {
   const tag = n.link ? "a" : "button";

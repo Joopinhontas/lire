@@ -1,7 +1,8 @@
-import { date, lang, num, setLang, t, tn, translateDom } from "./i18n.js?v=18";
-import * as features from "./features.js?v=18"; // reader features (features.js)
-import * as servarr from "./servarr.js?v=18"; // monitored series, wanted, calendar, profiles (servarr.js)
-import * as ops from "./ops.js?v=18"; // admin operations: activity, settings, system, admin navigation (ops.js)
+import { date, lang, num, setLang, t, tn, translateDom } from "./i18n.js?v=19";
+import * as features from "./features.js?v=19"; // reader features (features.js)
+import * as servarr from "./servarr.js?v=19"; // monitored series, wanted, calendar, profiles (servarr.js)
+import * as ops from "./ops.js?v=19"; // admin operations: activity, settings, system (ops.js)
+import * as nav from "./nav.js?v=19"; // the navigation, one list for every role and screen (nav.js)
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");
@@ -187,7 +188,7 @@ async function loadSession() {
   me.role = s.user?.role || "";
   me.oidc = s.oidc || null;
   me.kavitaLinked = Boolean(s.kavita_linked);
-  document.querySelectorAll(".nav-accounts").forEach((a) => { a.hidden = me.role !== "admin"; });
+  nav.build(me.role);
   document.getElementById("me-name").textContent = me.username;
   document.getElementById("sso-link").hidden = !(s.auth && s.oidc && !s.sso_linked);
   document.getElementById("menu-name").textContent = me.username;
@@ -205,18 +206,14 @@ let lastNav = "library";
 let depth = 0;
 let booted = false;
 
-function setView(html, { nav = null, focus = true } = {}) {
+function setView(html, { nav: section = null, focus = true } = {}) {
   main.innerHTML = html;
   main.firstElementChild?.classList.add("view-enter");
   document.body.classList.remove("has-actionbar");
   topbar.hidden = false;
   tabbar.hidden = false;
-  if (nav && nav !== "series") lastNav = nav;
-  const current = nav === "series" ? lastNav : nav;
-  for (const a of document.querySelectorAll("[data-nav]")) {
-    if (a.dataset.nav === current) a.setAttribute("aria-current", "page");
-    else a.removeAttribute("aria-current");
-  }
+  if (section && section !== "series") lastNav = section;
+  nav.mark(section === "series" ? lastNav : section); // a series page keeps the section it was opened from
   if (focus) main.focus({ preventScroll: true });
 }
 
@@ -276,14 +273,13 @@ async function route() {
   const token = ++renderToken;
   const { parts, params } = parseRoute();
   window.scrollTo({ top: 0 });
-  features.routed(); // hook: approvals tab, install hint
-  ops.routed(parts); // hook: admin navigation
+  features.routed(); // hook: approvals count, install hint
   try {
     if (ops.owns(parts[0])) return await ops.render(token, parts, params); // hook: activity, settings, system
     if (parts[0] === "approbations" && me.role === "admin") return await features.renderApprovals(token); // hook
     if (parts[0] === "ranger" && me.role === "admin") return await features.renderTidy(token); // hook
     if (parts[0] === "bilan") return await features.renderWrapped(token, params); // hook: year in review
-    if (parts[0] === "collection") return await features.renderCollection(token); // hook: missing volumes
+    if (parts[0] === "collection") return location.replace("#/manquants"); // 2.3 link: Wanted lists missing volumes
     if (parts[0] === "anilist") return await features.renderAniList(token); // hook
     if (servarr.ROUTES.includes(parts[0])) return await servarr.render(token, parts, params); // hook
     if (parts[0] === "serie" && parts[1]) return await renderSeries(token, Number(parts[1]), params);
@@ -310,6 +306,7 @@ function switchLang() {
   setLang(lang === "fr" ? "en" : "fr");
   translateDom();
   syncLangButton();
+  nav.build(me.role);
   if (menu.matches(":popover-open")) menu.hidePopover();
   if (topbar.hidden) renderLogin();
   else {
@@ -930,7 +927,7 @@ function drawSeries(token, id, query, data) {
           <div class="series-actions">
             ${kavita ? `<a class="btn btn-secondary" ${kavitaLink(kavita.url, data.kavita_same_app)}>${data.kavita_same_app ? ICON.book : ICON.open} ${esc(t("series.read"))}</a>` : ""}
             <button class="btn btn-follow" type="button" data-follow aria-pressed="${Boolean(data.follow)}">${data.follow ? ICON.check : ICON.bell} <span>${esc(t(data.follow ? "follow.on" : "follow.off"))}</span></button>
-            <p class="hint follow-hint" ${data.follow ? "" : "hidden"}>${esc(followHint(data.follow))}</p>
+            <p class="hint follow-hint" ${data.follow ? "" : "hidden"}>${followHintHtml(data.follow)}</p>
             <button class="btn btn-quiet" type="button" data-refresh>${ICON.refresh} ${esc(t("series.refresh"))}</button>
           </div>
         </aside>
@@ -992,11 +989,11 @@ function drawSeries(token, id, query, data) {
     followBtn.disabled = true;
     try {
       if (data.follow) {
-        await api(`/api/follows/${data.follow.id}`, { method: "DELETE" });
+        await api(`/api/servarr/series/${data.follow.id}`, { method: "POST", body: { monitored: false } });
         data.follow = null;
         toast(t("follow.removed"));
       } else {
-        const res = await api("/api/follows", { method: "POST", body: {
+        const res = await api("/api/servarr/follow", { method: "POST", body: {
           kind: data.kind, ref: String(data.card.id), query, lang: data.lang,
           variant: data.variant === "Standard" ? "" : data.variant } });
         data.follow = res.follow;
@@ -1006,7 +1003,7 @@ function drawSeries(token, id, query, data) {
       followBtn.innerHTML = `${data.follow ? ICON.check : ICON.bell} <span>${esc(t(data.follow ? "follow.on" : "follow.off"))}</span>`;
       const hint = main.querySelector(".follow-hint");
       hint.hidden = !data.follow;
-      hint.textContent = followHint(data.follow);
+      hint.innerHTML = followHintHtml(data.follow);
     } catch (err) {
       if (!(err instanceof AuthError)) toast(errorInfo(err).title + (err.message ? ` : ${err.message}` : ""), true);
     } finally {
@@ -1177,6 +1174,8 @@ function followHint(f) {
   return f.baseline ? t("follow.hint", { n: f.baseline }) : t("follow.hintAll");
 }
 
+const followHintHtml = (f) => (f ? `${esc(followHint(f))} <a href="#/series/${f.id}">${esc(t("follow.open"))}</a>` : "");
+
 const relTime = (ts) => {
   const fmt = new Intl.RelativeTimeFormat(lang, { numeric: "auto" });
   const min = Math.round((ts * 1000 - Date.now()) / 60000);
@@ -1185,92 +1184,16 @@ const relTime = (ts) => {
   return Math.abs(h) < 48 ? fmt.format(h, "hour") : fmt.format(Math.round(h / 24), "day");
 };
 
-function followStatus(f) {
-  const r = f.last_result;
-  const bits = [t("follow.after", { n: f.baseline })];
-  let bad = false;
-  if (!r) bits.push(t("follow.never"));
-  else {
-    bits.push(t("follow.checked", { ago: relTime(r.at) }));
-    if (r.error) { bits.push(t("follow.error")); bad = true; }
-    else if (r.grabbed.length) bits.push(t("follow.grabbed", { vols: humanVolumes(r.grabbed) }));
-    else if (!r.review.length) bits.push(t("follow.nothing"));
-  }
-  const review = r?.review?.length
-    ? `<div class="row-review">${r.review.map((x) => esc(t("follow.review", { vols: humanVolumes(x.volumes), title: x.title }))).join("<br>")}</div>`
-    : "";
-  return { line: bits.join(" · "), review, bad };
-}
-
-function followRow(f) {
-  const { line, review, bad } = followStatus(f);
-  const badge = f.lang && f.lang !== "fr" ? ` <span class="tag">${esc(f.lang === "ja" ? "JP" : f.lang.toUpperCase())}</span>` : "";
-  const href = f.kind === "comics" ? `#/bd?${new URLSearchParams({ q: f.query || f.ref, rlang: f.lang })}` : `#/serie/${f.ref}?${new URLSearchParams({ q: f.query || "", rlang: f.lang })}`;
-  return `
-    <div class="row"${bad ? ' data-tone="bad"' : ""}>
-      <span class="row-lead" aria-hidden="true">${bad ? ICON.alert : ICON.bell}</span>
-      <div class="row-main">
-        <div class="row-title"><a href="${esc(href)}">${esc(f.title)}</a>${badge}</div>
-        <div class="row-meta">${bad ? `<span class="status" data-tone="bad">${ICON.alert}${esc(line)}</span>` : esc(line)}</div>
-      </div>
-      <div class="row-actions">
-        <button class="btn btn-small btn-secondary" type="button" data-check="${f.id}">${ICON.refresh} ${esc(t("follow.check"))}</button>
-        <button class="btn btn-small btn-quiet" type="button" data-unfollow="${f.id}">${esc(t("follow.stop"))}</button>
-      </div>
-      ${review}
-    </div>`;
-}
-
-async function renderFollows(token, box) {
-  let data;
-  try {
-    data = await api("/api/follows");
-  } catch (err) {
-    if (err instanceof AuthError || token !== renderToken) return;
-    box.innerHTML = `<div class="section-head"><h2>${esc(t("follow.title"))}</h2></div><div></div>`;
-    showError(box.lastElementChild, err, () => renderFollows(token, box), { compact: true });
-    return;
-  }
-  if (token !== renderToken) return;
-  box.innerHTML = `<div class="section-head"><h2>${esc(t("follow.title"))}</h2><span class="count">${esc(tn(data.follows.length, "n.series"))}</span></div>
-    ${data.follows.length ? `<div class="list">${data.follows.map(followRow).join("")}</div>` : stateHtml({ icon: ICON.bell, title: t("follow.empty"), compact: true })}`;
-}
-
 async function renderDownloads(token) {
   setView(`<div class="page">
       <div class="page-head"><div><h1 class="page-title">${esc(t("dl.title"))}</h1><p class="dl-summary" id="dl-summary" aria-live="polite"></p></div></div>
       <div id="dl-error"></div>
       <div id="dl">${loadingLine()}</div>
-      <section id="follows" class="section"></section>
     </div>`, { nav: "downloads" });
   features.downloadsShown(token); // hook: my requests, stuck sources
   const box = main.querySelector("#dl");
   const errBox = main.querySelector("#dl-error");
   const summary = main.querySelector("#dl-summary");
-  const followBox = main.querySelector("#follows");
-  renderFollows(token, followBox);
-  followBox.addEventListener("click", async (event) => {
-    const check = event.target.closest("[data-check]");
-    const stop = event.target.closest("[data-unfollow]");
-    const btn = check || stop;
-    if (!btn) return;
-    btn.disabled = true;
-    if (check) btn.innerHTML = spinner;
-    try {
-      if (check) await api(`/api/follows/${check.dataset.check}/check`, { method: "POST" });
-      if (stop) {
-        await api(`/api/follows/${stop.dataset.unfollow}`, { method: "DELETE" });
-        toast(t("follow.removed"));
-      }
-      await renderFollows(token, followBox);
-      if (check) refreshBadge();
-    } catch (err) {
-      if (!(err instanceof AuthError)) toast(errText(err), true);
-      btn.disabled = false;
-      if (check) btn.innerHTML = `${ICON.refresh} ${esc(t("follow.check"))}`;
-    }
-  });
-
   let built = false;
   async function load() {
     let data;
@@ -1791,10 +1714,7 @@ async function renderAccounts(token) {
 /* ---------- Badge ---------- */
 
 function setBadge(n) {
-  document.querySelectorAll(".dl-badge").forEach((b) => {
-    b.hidden = !n;
-    b.textContent = n ? String(n) : "";
-  });
+  nav.setCount("dl", n);
 }
 
 async function refreshBadge() {
@@ -1811,10 +1731,11 @@ syncLangButton();
 features.init({ // hook: helpers handed to features.js
   api, esc, t, tn, num, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, fmtSize, relTime,
   refreshBadge, spinner, ICON, AuthError, me, token: () => renderToken, errText, stateHtml, statusHtml,
+  setCount: nav.setCount,
 });
 servarr.init({ // hook: helpers handed to servarr.js
-  api, esc, t, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, relTime, spinner, ICON, AuthError,
-  me, token: () => renderToken, errText, stateHtml, showError, coverHtml, backLink,
+  api, esc, t, tn, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, relTime, spinner, ICON, AuthError,
+  me, token: () => renderToken, errText, stateHtml, showError, coverHtml, backLink, settingsTabs: ops.settingsTabs,
 });
 ops.init({ // hook: helpers handed to ops.js
   api, esc, t, tn, num, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, fmtSize, fmtSpeed, fmtEta,
