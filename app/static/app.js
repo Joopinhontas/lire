@@ -1,4 +1,5 @@
-import { date, lang, num, setLang, t, tn, translateDom } from "./i18n.js?v=16";
+import { date, lang, num, setLang, t, tn, translateDom } from "./i18n.js?v=17";
+import * as features from "./features.js?v=17"; // reader features (features.js)
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");
@@ -171,7 +172,9 @@ async function route() {
   const token = ++renderToken;
   const { parts, params } = parseRoute();
   window.scrollTo({ top: 0 });
+  features.routed(); // hook: approvals tab, install hint
   try {
+    if (parts[0] === "approbations" && me.role === "admin") return await features.renderApprovals(token); // hook
     if (parts[0] === "serie" && parts[1]) return await renderSeries(token, Number(parts[1]), params);
     if (parts[0] === "bd") return await renderSeries(token, null, params);
     if (parts[0] === "telechargements") return await renderDownloads(token);
@@ -679,6 +682,7 @@ function drawSeries(token, id, query, data) {
     </div>`, { nav: "home" });
   applyStagger(main);
   wireSynopsis(main);
+  features.seriesDrawn(token, data); // hook: request status, "ask" button for members
   if (data.translating) followTranslation(token, main, () => api(seriesUrl(id, qsFor())));
 
   main.querySelectorAll("[data-edition]").forEach((btn) => btn.addEventListener("click", () => {
@@ -750,6 +754,7 @@ function drawSeries(token, id, query, data) {
     go.innerHTML = `${spinner} ${esc(t("series.sending"))}`;
     try {
       const res = await api(id === null ? `/api/comics/${data.slug}/grab` : `/api/series/${id}/grab`, { method: "POST", body: { keys, lang: data.lang } });
+      features.grabbed(res); // hook: request held for approval
       const bits = [];
       if (res.added.length) bits.push(tn(res.added.length, "n.started"));
       if (res.skipped.length) bits.push(tn(res.skipped.length, "n.present"));
@@ -852,6 +857,7 @@ async function renderFollows(token, box) {
 
 async function renderDownloads(token) {
   setView(`<div class="page"><div class="search-hero"><h1>${esc(t("dl.title"))}</h1></div><div id="dl" class="section">${loadingLine()}</div><div id="follows" class="section"></div></div>`, { nav: "downloads" });
+  features.downloadsShown(token); // hook: my requests, stuck sources
   const box = main.querySelector("#dl");
   const followBox = main.querySelector("#follows");
   renderFollows(token, followBox).catch(() => {});
@@ -1111,6 +1117,7 @@ async function renderLibrary(token, { manage = false, kind = "manga" } = {}) {
     <a role="tab" href="#/" aria-selected="${kind === "manga"}">${esc(t("home.mangas"))}</a>
     <a role="tab" href="#/bibliotheque?type=bd" aria-selected="${kind === "comics"}">${esc(t("home.comics"))}</a></div>`;
   setView(`<div class="page"><section class="section continue" id="lib-continue" aria-labelledby="h-continue" hidden></section><div class="search-hero lib-head"><div><h1>${esc(t("lib.title"))}</h1>${tabs}<p class="hint" id="lib-hint"></p></div><div id="lib-tools"></div></div><p class="notice notice-quiet" id="lib-link" hidden></p><p class="notice" id="lib-importing" hidden></p><div id="lib" class="section">${loadingLine()}</div></div>`, { nav: "library" });
+  features.libraryShown(token); // hook: reading stats, filters
   linkKavitaFromSession().then(() => {
     const note = main.querySelector("#lib-link");
     if (!note || me.kavitaLinked || token !== renderToken) return;
@@ -1133,6 +1140,7 @@ async function renderLibrary(token, { manage = false, kind = "manga" } = {}) {
       ? `<div class="covers">${data.series.map((s) => libraryCard(s, { manage })).join("")}</div>`
       : `<div class="empty"><strong>${esc(t("lib.empty"))}</strong><span>${esc(t("lib.emptyHint"))}</span><a class="btn empty-cta" href="#/chercher">${esc(t("dl.search"))}</a></div>`;
     applyStagger(box);
+    features.libraryDrawn({ box, data }); // hook: filters and search
     tools.querySelector("#manage")?.addEventListener("click", () => { manage = !manage; draw(); });
   }
 
@@ -1154,7 +1162,8 @@ async function renderLibrary(token, { manage = false, kind = "manga" } = {}) {
     if (!importing.length && pollTimer) stopPolling();
   }
 
-  loadContinue(token, main.querySelector("#lib-continue"));
+  const continueBox = main.querySelector("#lib-continue");
+  loadContinue(token, continueBox).then(() => features.continueDrawn(token, continueBox)); // hook: next volume
 
   box.addEventListener("click", async (event) => {
     const btn = event.target.closest("[data-delete]");
@@ -1306,6 +1315,10 @@ async function refreshBadge() {
 
 translateDom();
 syncLangButton();
+features.init({ // hook: helpers handed to features.js
+  api, esc, t, tn, num, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, fmtSize, relTime,
+  refreshBadge, spinner, ICON, AuthError, me, token: () => renderToken,
+});
 document.getElementById("lang").addEventListener("click", switchLang);
 window.addEventListener("hashchange", route);
 main.addEventListener("error", (event) => {
