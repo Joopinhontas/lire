@@ -9,6 +9,7 @@ const DICT = {
     "nav.sections": "Sections",
     "nav.search": "Chercher",
     "nav.downloads": "Téléchargements",
+    "nav.servarr": "Suivi",
     "nav.library": "Bibliothèque",
     "nav.accounts": "Comptes",
     "nav.logout": "Se déconnecter",
@@ -481,6 +482,8 @@ const DICT = {
     "notif.refused0": "Demande refusée",
     "notif.request": "{body} demande cette série, à approuver",
     "notif.set_aside": "Téléchargement bloqué mis de côté, une autre source le remplace ({body})",
+    "notif.grabbed": "Tomes manquants trouvés, téléchargement lancé : {body}",
+    "notif.upgraded": "Meilleure version trouvée, en route : tome {body}",
     // Year in review (wrapped.js) and completing the collection (features.js)
     "wr.nav": "Mon année de lecture",
     "wr.title": "Ton année {year} en lecture",
@@ -570,6 +573,7 @@ const DICT = {
     "nav.sections": "Sections",
     "nav.search": "Search",
     "nav.downloads": "Downloads",
+    "nav.servarr": "Series",
     "nav.library": "Library",
     "nav.accounts": "Accounts",
     "nav.logout": "Sign out",
@@ -1042,6 +1046,8 @@ const DICT = {
     "notif.refused0": "Request declined",
     "notif.request": "{body} asked for this series, to approve",
     "notif.set_aside": "Stuck download set aside, another source replaces it ({body})",
+    "notif.grabbed": "Missing volumes found, downloading: {body}",
+    "notif.upgraded": "Better version found, on its way: volume {body}",
     // Year in review (wrapped.js) and completing the collection (features.js)
     "wr.nav": "My year in reading",
     "wr.title": "Your {year} in reading",

@@ -120,7 +120,7 @@ def test_sync_follows_only_new_current_series(al):
     assert not main.follow_rows()  # not due yet, and nothing new
     lists["CURRENT"].append(media(30001, "Monster"))
     anilist.save(admin_id, last_sync=time.time() - main.FOLLOW_EVERY - 1)
-    asyncio.run(main.follow_pass())  # the sync rides on the follow loop
+    asyncio.run(main.LOOP_PLAN["anilist"][0]())  # the sync runs in its own loop
     rows = main.follow_rows()
     assert [(f["ref"], f["lang"]) for f in rows] == [("30001", "en")]
     assert anilist.link_of(admin_id)["last_result"]["followed"] == 1

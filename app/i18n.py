@@ -71,6 +71,13 @@ MESSAGES = {
     "anilist_nothing": {"fr": "Rien à suivre dans ta liste.", "en": "Nothing to follow in your list."},
     "anilist_nothing_found": {"fr": "Aucune sortie trouvée pour cette série pour l'instant.",
                               "en": "No release found for this series right now."},
+    "series_unknown": {"fr": "Série inconnue : recharge la liste.", "en": "Unknown series: reload the list."},
+    "series_unmatched": {"fr": "Cette série n'est reliée à aucune fiche : cherche-la une fois depuis « Chercher ».",
+                         "en": "This series is not linked to any entry: look it up once from Search."},
+    "bad_profile": {"fr": "Profil invalide : vérifie les formats, le seuil et les tailles.",
+                    "en": "Invalid profile: check the formats, the cutoff and the sizes."},
+    "profile_exists": {"fr": "Un profil porte déjà ce nom.", "en": "A profile already has this name."},
+    "profile_last": {"fr": "Il faut garder au moins un profil.", "en": "At least one profile must remain."},
 }
 
 

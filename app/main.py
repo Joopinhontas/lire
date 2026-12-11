@@ -30,6 +30,7 @@ import anilist
 import features
 import i18n
 import notify
+import monitor
 import services as svc
 import tidy
 import wrapped
@@ -441,19 +442,10 @@ async def watchdog_pass():
     await watchdog(torrents)
 
 
-async def follow_pass():
-    try:  # AniList sync first: the follows it adds are due at once (last_check 0)
-        await anilist.sync_pass()
-    except Exception as exc:  # never at the expense of the follows themselves
-        log.warning("anilist sync: %r", exc)
-    due = follow_rows("WHERE last_check < ? ORDER BY last_check LIMIT 2", (time.time() - FOLLOW_EVERY,))
-    for f in due:  # two series per pass keeps indexers happy
-        await check_follow(f)
-
-
 # name: (one pass, seconds between passes, seconds without a heartbeat before /healthz reports it, first delay)
 LOOP_PLAN = {"scanner": (scanner_pass, 45, 900, 0), "watchdog": (watchdog_pass, 60, 1800, 30),
-             "follow": (follow_pass, 600, 3600, 60), "tidy": (tidy.tidy_pass, 120, 3600 * 8, 90)}
+             "tidy": (tidy.tidy_pass, 120, 3600 * 8, 90), "anilist": (anilist.sync_pass, 600, 3600, 60),
+             **monitor.LOOP_PLAN}  # monitored series supersede the follow loop (follows are adopted by monitor)
 LOOPS: dict[str, dict] = {}
 
 
@@ -512,7 +504,8 @@ async def guard(request: Request, call_next):
     path = request.url.path
     request.state.user = None
     i18n.lang.set(i18n.pick(request.headers.get("x-lire-lang") or request.headers.get("accept-language")))
-    if path.startswith("/api/") and path not in ("/api/login", "/api/session") and not path.startswith("/api/auth/oidc/"):
+    if (path.startswith("/api/") and path not in ("/api/login", "/api/session", "/api/calendar.ics")
+            and not path.startswith("/api/auth/oidc/")):  # the iCal feed carries its own token
         user = session_user(session_cookie(request))
         if not user:
             return JSONResponse({"detail": "auth"}, status_code=401)
@@ -1363,6 +1356,7 @@ async def add_follow(body: Follow, request: Request):
                     (body.kind, body.ref, body.query, lang, body.variant or None,
                      (entry["fr"][0] if entry["fr"] and lang == "fr" else card["title"]), card.get("cover"),
                      baseline, request.state.user["id"], time.time(), time.time()))
+    monitor.follow_changed(body.kind, body.ref, lang, True)
     return {"follow": follow_view(follow_rows("WHERE kind = ? AND ref = ? AND lang = ?", (body.kind, body.ref, lang))[0])}
 
 
@@ -1377,9 +1371,10 @@ def own_follow(fid, user):
 
 @app.delete("/api/follows/{fid}")
 async def remove_follow(fid: int, request: Request):
-    own_follow(fid, request.state.user)
+    f = own_follow(fid, request.state.user)
     with db() as con:
         con.execute("DELETE FROM follows WHERE id = ?", (fid,))
+    monitor.follow_changed(f["kind"], f["ref"], f["lang"], False)
     return {"ok": True}
 
 
@@ -1937,6 +1932,10 @@ app.include_router(tidy.router)
 app.include_router(wrapped.router)
 app.include_router(collection.router)
 app.include_router(anilist.router)
+# monitored-series events (grabs, upgrades) reach the admins' notification centre
+monitor.NOTIFY_HOOKS.append(lambda event, title, body, link: notify.notify_admins(event, title, body, link))
+for monitor_router in monitor.ROUTERS:
+    app.include_router(monitor_router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 

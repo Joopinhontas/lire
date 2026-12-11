@@ -1,8 +1,8 @@
 """A reader's AniList account: their public CURRENT and PLANNING manga lists, what Lire already has of them, and
 following what they read. Only the AniList username and user id are stored: public lists need no token.
 
-Members who need approval get requests instead of follows. The optional sync runs inside the follow loop
-(main.follow_pass), never in a loop of its own."""
+Members who need approval get requests instead of follows. The optional sync runs in its own supervised loop
+(main.LOOP_PLAN["anilist"]); the follows it makes are adopted by the monitored series (monitor.adopt_follows)."""
 import json
 import re
 import time
@@ -16,7 +16,7 @@ router = APIRouter()
 
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{2,30}$")  # AniList usernames: letters, digits, and a few separators
 LIST_TTL = 300
-PENDING_PER_PASS = 2  # requests made per follow-loop pass: each one searches the indexers
+PENDING_PER_PASS = 2  # requests made per sync pass: each one searches the indexers
 _lists: dict[int, tuple[float, dict]] = {}
 
 USER_QUERY = "query ($name: String) { User(name: $name) { id name } }"

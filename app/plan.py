@@ -53,7 +53,8 @@ def default_variant(releases):
     return max(summary, key=lambda k: len(summary[k]["seeded"]))
 
 
-def build_plan(releases, variant, owned=frozenset(), known_volumes=None, status=None):
+def build_plan(releases, variant, owned=frozenset(), known_volumes=None, status=None, weight=None):
+    """`weight(release)` replaces Release.quality in the choice (quality profiles); None keeps the default."""
     found = [v for r in releases if not r.reject and r.variant == variant for v in r.volumes]
     cap = plausible_cap(known_volumes, status, found)
     pool, seen = [], set()
@@ -85,7 +86,7 @@ def build_plan(releases, variant, owned=frozenset(), known_volumes=None, status=
             if not new:
                 continue
             overlap = len(vols & (covered | set(owned)))
-            score = r.quality * (len(new) - 0.15 * overlap)
+            score = (weight(r) if weight else r.quality) * (len(new) - 0.15 * overlap)
             key = (score, r.seeders, r.official, -r.size)
             if best_key is None or key > best_key:
                 best, best_key = (r, vols), key
