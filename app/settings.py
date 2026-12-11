@@ -235,7 +235,10 @@ def field_view(key, saved):
 @router.get("/api/admin/settings")
 async def read_settings():
     saved = stored()
-    return {"fields": [field_view(k, saved) for k in FIELDS], "events": EVENTS}
+    shelves = [{"kind": sh["kind"], "lang": sh["lang"], "save": sh["save"], "kavita": sh["kavita"],
+                "library": sh["library"], "local": str(sh["local"]), "exists": sh["local"].is_dir()}
+               for sh in core().shelves()]
+    return {"fields": [field_view(k, saved) for k in FIELDS], "events": EVENTS, "shelves": shelves}
 
 
 class Values(BaseModel):
