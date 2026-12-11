@@ -305,10 +305,12 @@ async def approve_request(rid: int, request: Request):
 
 
 def request_event(event, r, decider, **details):
-    """A request was decided: the history keeps it and the member who asked is told."""
-    events.emit(event, series=r["title"], volumes=core().fmt_volumes(set(r["volumes"] or [])), user_id=decider,
-                kind=r["kind"], ref=r["ref"], lang=r["lang"], member=r["username"], users=[r["user_id"]],
-                link=series_link(r), **details)
+    """A request was decided: the history keeps it and the member who asked is told (a refusal says why)."""
+    volumes = core().fmt_volumes(set(r["volumes"] or []))
+    events.emit(event, series=r["title"], volumes=volumes, user_id=decider, kind=r["kind"], ref=r["ref"], lang=r["lang"],
+                member=r["username"], **details)
+    events.tell(event, r["title"], (details.get("reason") or "") if "reason" in details else volumes, series_link(r),
+                users=[r["user_id"]])
 
 
 class Refusal(BaseModel):

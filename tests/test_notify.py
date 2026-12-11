@@ -35,7 +35,7 @@ def test_member_request_flow_notifies_admins_then_the_member(lire, monkeypatch):
     assert (kind, title, body) == ("request_approved", "Berserk", "1-2") and link.startswith("#/serie/30002?")
     rid = member.post("/api/series/30002/grab", json={"keys": keys[2:3], "lang": "fr"}, headers=CSRF).json()["request"]["id"]
     admin.post(f"/api/admin/requests/{rid}/refuse", json={"reason": "already on paper"}, headers=CSRF)
-    assert inbox(main, "ami")[-1][:2] == ("request_refused", "Berserk")
+    assert inbox(main, "ami")[-1][:3] == ("request_refused", "Berserk", "already on paper")
     with main.db() as con:  # the same events are the history, with who decided
         assert [r[0] for r in con.execute("SELECT event FROM history ORDER BY id")] == ["request_approved",
                                                                                        "request_refused"]

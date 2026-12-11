@@ -84,7 +84,8 @@ INSERT INTO history (at, event, series, release, info_hash, details)
 # Columns added to tables that older databases already have.
 COLUMNS = (("grabs", "user_id", "INTEGER"), ("users", "session_version", "INTEGER NOT NULL DEFAULT 1"),
            ("users", "kavita_key", "TEXT"), ("users", "oidc_sub", "TEXT"),
-           ("users", "trusted", "INTEGER NOT NULL DEFAULT 0"))
+           ("users", "trusted", "INTEGER NOT NULL DEFAULT 0"),
+           ("series_monitor", "loose", "INTEGER NOT NULL DEFAULT 0"))  # databases of 2.4.0 development builds
 
 
 def columns(con, table) -> set:
