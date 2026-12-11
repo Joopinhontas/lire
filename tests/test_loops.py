@@ -84,6 +84,6 @@ def test_loops_start_with_the_app_and_stay_up_when_services_are_down(app_module,
     monkeypatch.setattr(main.svc.kavita, "request", down)
     with TestClient(main.app) as client:
         time.sleep(0.3)
-        assert set(main.LOOPS) == {"scanner", "watchdog", "follow"}
+        assert set(main.LOOPS) == set(main.LOOP_PLAN) >= {"scanner", "watchdog", "follow", "backup"}
         assert client.get("/healthz").json() == {"ok": True}
         assert not any(state["task"].done() for state in main.LOOPS.values())

@@ -56,6 +56,23 @@ MESSAGES = {
                           "en": "This download was not started by Lire."},
     "no_alternative": {"fr": "Aucune autre source vivante ne couvre ces tomes pour l'instant.",
                        "en": "No other live source covers these volumes right now."},
+    # Activity, Settings, System (activity.py, settings.py, system.py)
+    "bad_setting": {"fr": "Valeur refusée pour {field}.", "en": "Value refused for {field}."},
+    "bad_date": {"fr": "Date attendue au format AAAA-MM-JJ.", "en": "Date expected as YYYY-MM-DD."},
+    "not_blocklisted": {"fr": "Cette sortie n'est pas dans la liste noire.", "en": "This release is not on the blocklist."},
+    "queueing_off": {"fr": "La file d'attente de qBittorrent est désactivée : active-la dans ses options pour changer l'ordre.",
+                     "en": "qBittorrent's queueing is off: turn it on in its options to change the order."},
+    "override_trusted": {"fr": "Forcer une sortie écartée est réservé aux comptes de confiance.",
+                         "en": "Forcing a skipped release is for trusted accounts only."},
+    "needs_override": {"fr": "Certaines sorties choisies sont écartées : confirme pour les forcer.",
+                       "en": "Some chosen releases are skipped: confirm to force them."},
+    "no_such_task": {"fr": "Tâche inconnue.", "en": "Unknown task."},
+    "task_running": {"fr": "Cette tâche tourne déjà.", "en": "This task is already running."},
+    "no_such_backup": {"fr": "Sauvegarde introuvable.", "en": "Backup not found."},
+    "bad_backup": {"fr": "Ce fichier n'est pas une sauvegarde de Lire lisible : rien n'a été restauré.",
+                   "en": "This file is not a readable Lire backup: nothing was restored."},
+    "api_key_route": {"fr": "Cette adresse n'est pas ouverte à la clé d'API.",
+                      "en": "This endpoint is not open to the API key."},
 }
 
 

@@ -25,9 +25,12 @@ from PIL import Image
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import activity
 import features
 import i18n
 import services as svc
+import settings as conf
+import system
 from i18n import tr
 from pack import pack_images
 from parse import COMICS_CATEGORIES, DEFAULT_LANG, LANGS, alias_tokens, analyse, fmt_volumes
@@ -61,6 +64,7 @@ redact = RedactSecrets([svc.KAVITA_KEY, svc.PROWLARR_KEY, svc.QBIT_PASS, os.envi
                         os.environ.get("POCKET_ID_API_KEY", "")])
 for handler in logging.getLogger().handlers:
     handler.addFilter(redact)
+system.install_ring()  # Events and Logs pages (secrets cleaned there too)
 
 BOOTSTRAP_USER = os.environ.get("LIRE_ADMIN", "admin")
 BOOTSTRAP_PASSWORD = os.environ["LIRE_PASSWORD"]
@@ -79,7 +83,7 @@ user_failures: dict[str, list[float]] = {}
 api_hits: dict[str, list[float]] = {}
 cover_tries: dict[int, float] = {}
 COVER_DIR = STATE_DIR / "covers"
-RATE_LIMITS = {"/api/series/": (30, 60), "/api/search": (90, 60)}
+RATE_LIMITS = {"/api/series/": (30, 60), "/api/search": (90, 60), "/api/releases": (30, 60)}
 
 
 def db():
@@ -111,6 +115,7 @@ def db():
     except sqlite3.OperationalError:
         pass
     con.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_oidc_sub ON users (oidc_sub) WHERE oidc_sub IS NOT NULL")
+    activity.migrate(con, STATE_DIR)
     return con
 
 
@@ -391,6 +396,8 @@ async def scanner_pass():
             await pack_torrent(by_hash[h])
         await svc.kavita.scan_folder(f"{shelf(kind, lang)['kavita']}/{folder}")
         await svc.qbit.add_tags(hashes, "lire-scanned")
+        for h in hashes:
+            activity.record("imported", series=folder, release=by_hash[h].get("name"), info_hash=h, kind=kind, lang=lang)
         scan["rescan"] = True
         log.info("kavita scan requested for %s/%s", kind, folder)
     if scan["rescan"] and not any(t.get("state") == "moving" for t in torrents):
@@ -411,24 +418,42 @@ async def follow_pass():
 
 # name: (one pass, seconds between passes, seconds without a heartbeat before /healthz reports it, first delay)
 LOOP_PLAN = {"scanner": (scanner_pass, 45, 900, 0), "watchdog": (watchdog_pass, 60, 1800, 30),
-             "follow": (follow_pass, 600, 3600, 60)}
+             "follow": (follow_pass, 600, 3600, 60), "backup": (system.backup_pass, 3600, 7200, 120)}
 LOOPS: dict[str, dict] = {}
+
+
+async def nap(state, seconds):
+    """Sleep between passes; System > Tasks "run now" sets the loop's wake event to cut it short."""
+    wake = state.get("wake")
+    if wake is None:
+        return await asyncio.sleep(seconds)
+    try:
+        await asyncio.wait_for(wake.wait(), seconds)
+    except asyncio.TimeoutError:
+        pass
+    wake.clear()
 
 
 async def run_forever(name, step, every, delay=0):
     """Run `step` every `every` seconds for ever. A failed pass is logged and backed off, never fatal."""
     state = LOOPS.setdefault(name, {})
     failures = 0
-    await asyncio.sleep(delay)
+    state["next"] = time.time() + delay
+    await nap(state, delay)
     while True:
+        state.update(running=True, started=time.time())
         try:
             await step()
             failures = 0
+            state["error"] = None
         except Exception as exc:  # an upstream outage or a bug in one pass must not end the loop
             failures += 1
+            state["error"] = repr(exc)[:300]
             log.warning("%s loop: pass failed (%d in a row): %r", name, failures, exc, exc_info=failures == 1)
-        state["beat"] = time.time()
-        await asyncio.sleep(min(every * 2 ** min(failures, 5), max(every, 300)))
+        pause = min(every * 2 ** min(failures, 5), max(every, 300))
+        state.update(beat=time.time(), finished=time.time(), duration=time.time() - state["started"],
+                     running=False, forced=False, next=time.time() + pause)
+        await nap(state, pause)
 
 
 def loop_problems() -> dict:
@@ -441,8 +466,9 @@ def loop_problems() -> dict:
 @asynccontextmanager
 async def lifespan(_app):
     bootstrap_admin()
+    conf.apply()  # settings saved from the Settings page win over the environment
     for name, (step, every, stale, delay) in LOOP_PLAN.items():
-        LOOPS[name] = {"beat": time.time(), "stale": stale + delay}
+        LOOPS[name] = {"beat": time.time(), "stale": stale + delay, "wake": asyncio.Event()}
         LOOPS[name]["task"] = asyncio.create_task(run_forever(name, step, every, delay))
     yield
     for state in LOOPS.values():
@@ -472,9 +498,13 @@ async def guard(request: Request, call_next):
     i18n.lang.set(i18n.pick(request.headers.get("x-lire-lang") or request.headers.get("accept-language")))
     if path.startswith("/api/") and path not in ("/api/login", "/api/session") and not path.startswith("/api/auth/oidc/"):
         user = session_user(session_cookie(request))
+        if not user and request.headers.get("x-api-key"):  # other tools: allowed routes only (system.API_ROUTES)
+            user, denied = system.key_user(request)
+            if denied:
+                return denied
         if not user:
             return JSONResponse({"detail": "auth"}, status_code=401)
-        if request.method in ("POST", "PUT", "DELETE") and request.headers.get("x-lire") != "1":
+        if request.method in ("POST", "PUT", "DELETE") and request.headers.get("x-lire") != "1" and not user.get("api"):
             return JSONResponse({"detail": "csrf"}, status_code=403)
         if path.startswith("/api/admin/") and user["role"] != "admin":
             return JSONResponse({"detail": tr("admin_only")}, status_code=403)
@@ -981,13 +1011,15 @@ class Grab(BaseModel):
     lang: str = Field(default="", max_length=8)
 
 
-async def add_release(entry, r, user_id, lang=DEFAULT_LANG):
+async def add_release(entry, r, user_id, lang=DEFAULT_LANG, override=False):
     target = shelf(entry["kind"], lang)
     folder = folder_for(entry, lang)
     save = f"{target['save']}/{folder}"
     kind, payload = await svc.fetch_torrent(r.raw["downloadUrl"])
-    await svc.qbit.add(kind, payload, save, f"lire,{entry['tag']},lire-lang-{lang}", category=target["category"])
-    if r.info_hash:
+    extra = conf.get("download.extra_tags").strip(" ,")
+    await svc.qbit.add(kind, payload, save, f"lire,{entry['tag']},lire-lang-{lang}{',' + extra if extra else ''}",
+                       category=target["category"])
+    if r.info_hash and conf.get("download.top_priority"):
         try:
             await svc.qbit.top_priority([r.info_hash])
         except httpx.HTTPError:
@@ -996,6 +1028,10 @@ async def add_release(entry, r, user_id, lang=DEFAULT_LANG):
         con.execute("INSERT INTO grabs (anilist_id, series, folder, release, info_hash, volumes, created_at, user_id)"
                     " VALUES (?,?,?,?,?,?,?,?)", (entry["anilist_id"], entry["card"]["title"], folder, r.title,
                                                   r.info_hash, fmt_volumes(r.volumes), time.time(), user_id))
+    activity.record("grabbed", series=entry["card"]["title"], volumes=fmt_volumes(r.volumes), release=r.title,
+                    info_hash=r.info_hash, user_id=user_id, kind=entry["kind"], lang=lang,
+                    ref=entry["anilist_id"] or entry["card"]["id"], indexer=r.raw.get("indexer"), size=r.size,
+                    **({"override": True} if override else {}))
 
 
 def failed_hashes() -> set:
@@ -1025,7 +1061,7 @@ async def grab_comics(slug: str, body: Grab, request: Request):
     return await grab_entry(entry, body.keys, request.state.user["id"], pick_lang(body.lang))
 
 
-async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG):
+async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG, override=False):
     target = shelf(entry["kind"], lang)
     try:
         library = await ensure_library(target)
@@ -1040,14 +1076,14 @@ async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG):
     added, skipped, errors = [], [], []
     for key in dict.fromkeys(keys):
         r = entry["by_key"].get(key)
-        if r is None or r.reject:
+        if r is None or (r.reject and not override):
             errors.append({"key": key, "error": tr("unknown_release")})
             continue
         if r.info_hash and r.info_hash in have:
             skipped.append(r.title)
             continue
         try:
-            await add_release(entry, r, user_id, lang)
+            await add_release(entry, r, user_id, lang, override=override)
             added.append(r.title)
         except Exception as exc:
             log.warning("grab %s: %s", r.title, exc)
@@ -1092,7 +1128,7 @@ async def entry_for_tag(tag):
     return await load_series(int(tag[len("lire-"):]), "", refresh=True)
 
 
-async def replace_source(info_hash: str, torrents: list | None = None) -> dict:
+async def replace_source(info_hash: str, torrents: list | None = None, user_id=None) -> dict:
     """Replace one download by the best live release(s) covering the same volumes.
 
     Works for any torrent Lire added; the watchdog calls it for stalled ones. Nothing downloaded is ever deleted:
@@ -1133,8 +1169,7 @@ async def replace_source(info_hash: str, torrents: list | None = None) -> dict:
     await svc.qbit.add_tags([t["hash"]], STALLED_TAG)
     with db() as con:
         con.execute("DELETE FROM failed WHERE created_at <= ?", (time.time() - FAILED_TTL,))
-        con.execute("INSERT OR REPLACE INTO failed (info_hash, release, created_at) VALUES (?,?,?)",
-                    (h, stalled.title, time.time()))
+    activity.block(h, stalled.title, user_id, reason="replaced" if user_id else "stalled")
     log.info("paused stalled %r, replaced by %s", stalled.title, added)
     return {"replaced": True, "added": added, "reason": None}
 
@@ -1161,6 +1196,9 @@ async def watchdog(torrents):
         limit = DEAD_AFTER.get(t.get("state"), STALL_AFTER)
         if now - w["since"] < limit or now < w["retry"]:
             continue
+        if not w["retry"]:
+            activity.record("failed", series=series_folder(t), release=t.get("name"), info_hash=h, lang=torrent_lang(t),
+                            reason="stalled", state=t.get("state"), hours=round((now - w["since"]) / 3600, 1))
         try:
             replaced = (await replace_source(t["hash"], torrents))["replaced"]
         except Exception as exc:
@@ -1615,6 +1653,8 @@ async def delete_series(series_id: int, request: Request, kind: str = "manga", l
     freed = sum(t.get("size", 0) for t in torrents)
     log.info("series %s (%s) deleted by %s, %d torrents", target.get("name"), rel,
              request.state.user["username"], len(torrents))
+    activity.record("deleted", series=target.get("name"), user_id=request.state.user["id"], kind=kind,
+                    lang=pick_lang(lang), folder=rel, torrents=len(torrents), freed=freed)
     return {"name": target.get("name"), "torrents": len(torrents), "freed": freed}
 
 
@@ -1849,6 +1889,8 @@ async def healthz():
 
 
 app.include_router(features.router)  # before the SPA catch-all below
+for module in (activity, conf, system):  # Activity, Settings, System (operations side)
+    app.include_router(module.router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
