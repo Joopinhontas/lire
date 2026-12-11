@@ -58,6 +58,7 @@ CASES = [
     ("Vagabond [T01.T08] FR CBZ", ["Vagabond"], True, (1, 8), None),  # a bracketed pair is a range
     ("Vagabond.T01.T02.T03.FR.CBZ", ["Vagabond"], True, (1, 3), None),  # dots between words are still a list
     ("Vagabond.T05.FRENCH.CBZ", ["Vagabond"], True, {5}, None),
+    ("Vagabond - Tome #05 - [V2] FR CBZ", ["Vagabond"], True, {5}, None),  # "#" before the number, "[V2]" = reupload
 ]
 
 

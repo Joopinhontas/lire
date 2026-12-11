@@ -74,7 +74,7 @@ READABLE = {"cbz", "cbr", "cb7", "pdf", "epub"}
 FORMAT_WEIGHT = {"cbz": 1.0, "cbr": 0.95, "cb7": 0.9, "pdf": 0.8, "epub": 0.8, None: 0.9}
 
 MARKER = r"(?:\bt|\btomes?|\btomos?|\bband|\bvol(?:ume)?s?|\bv)"
-NUM = r"0*(\d{1,3})"
+NUM = r"#?0*(\d{1,3})"
 SEP = r"(?:a|au|-|>|to|~)"
 RANGE_RE = re.compile(rf"{MARKER}\s*{NUM}\s*{SEP}\s*(?:{MARKER})?\s*{NUM}(?!\d)")
 PAREN_RANGE_RE = re.compile(rf"\(\s*{NUM}\s*-\s*{NUM}\s*(?:\+[^)]*)?\)")
@@ -94,7 +94,7 @@ JUNK_RES = [
     re.compile(r"\d{3,4}\s*x\s*\d{3,4}"), re.compile(r"(?:digital|officiel)\s*-\s*\d+\w?"), re.compile(r"\b\d{3,4}p\b"),
     re.compile(r"\b[xh]\.?26[45]\b"), re.compile(r"\b\d+\s*bits?\b"), re.compile(r"\b\d+\s*kb(?:ps|/s)?\b"),
     re.compile(r"\b\d\.\d\b"), re.compile(r"\(\s*\d+\s*/\s*\d+\s*\)"), re.compile(r"\b(?:19|20)\d\d\b"),
-    re.compile(r"\bmp3\b|\bm4b\b"),
+    re.compile(r"\bmp3\b|\bm4b\b"), re.compile(r"[\[(]\s*v\d\s*[\])]"),  # "[V3]": third upload, not volume 3
 ]
 
 
