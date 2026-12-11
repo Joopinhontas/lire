@@ -75,7 +75,7 @@ def series_state(s, volumes):
     if current and current["done"] and current["number"] is not None:
         nxt = next((r for r in numbered if r["number"] > current["number"] and not r["done"]), None)
     return {"rows": rows, "current": current, "next": nxt, "owned": {r["number"] for r in numbered},
-            "last": current["last"] if current else ""}
+            "last": current["last"] if current else "", "volumes": volumes}
 
 
 async def overview(user):

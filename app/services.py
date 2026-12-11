@@ -194,6 +194,51 @@ async def series_card(anilist_id):
     return anilist_card((await anilist(query, {"id": anilist_id}))["Media"])
 
 
+MANGAUPDATES_URL = "https://api.mangaupdates.com/v1"
+_mangaupdates_cache: dict[str, tuple[float, dict | None]] = {}
+
+
+def mangaupdates_count(detail):
+    """Volume count and status from a MangaUpdates series ("80 Volumes (Ongoing)"), or None when it says nothing."""
+    words = (detail.get("status") or "").split()
+    count = int(words[0]) if len(words) > 1 and words[0].isdigit() and words[1].lower().startswith("vol") else None
+    if not count:
+        return None
+    finished = detail.get("completed") or "(complete" in (detail.get("status") or "").lower()
+    return {"volumes": count, "status": "FINISHED" if finished else "RELEASING"}
+
+
+async def mangaupdates_total(titles):
+    """Second source for the volume count when AniList has none. Only an exact title match counts, answers are
+    kept a day, and any failure means "unknown": the caller never waits long or breaks on it."""
+    wanted = [t for t in dict.fromkeys(titles) if t]
+    key = "|".join(" ".join(tokens(t)) for t in wanted)
+    hit = _mangaupdates_cache.get(key)
+    if hit and time.time() - hit[0] < 86400:
+        return hit[1]
+    found = None
+    names = {" ".join(tokens(t)) for t in wanted}
+    try:
+        for title in wanted[:2]:
+            r = await http.post(f"{MANGAUPDATES_URL}/series/search", json={"search": title, "perpage": 5}, timeout=6)
+            r.raise_for_status()
+            match = next((h["record"]["series_id"] for h in r.json().get("results", [])
+                          if names & {" ".join(tokens(h.get("hit_title") or "")),
+                                      " ".join(tokens(h["record"].get("title") or ""))}), None)
+            if match:
+                r = await http.get(f"{MANGAUPDATES_URL}/series/{match}", timeout=6)
+                r.raise_for_status()
+                found = mangaupdates_count(r.json())
+                break
+    except (httpx.HTTPError, ValueError, KeyError) as exc:
+        logging.getLogger("lire").info("mangaupdates: %s", exc)
+        return None  # not cached: the next look tries again
+    if len(_mangaupdates_cache) > 2000:
+        _mangaupdates_cache.clear()
+    _mangaupdates_cache[key] = (time.time(), found)
+    return found
+
+
 _mangadex_cache: dict[int, dict] = {}
 
 
@@ -393,6 +438,17 @@ def volume_number(volume):
     return number if 0 < number < 100000 else None
 
 
+def owned_numbers(volumes):
+    """Volume numbers a Kavita series holds, from Kavita's own parse (a "T01-T03" file counts for 1, 2 and 3).
+    Loose chapters (-100000) and specials (100000) carry no volume number and are left out."""
+    owned = set()
+    for v in volumes:
+        lo, hi = int(v.get("minNumber") or 0), int(v.get("maxNumber") or 0)
+        if 0 < lo <= hi < 400:
+            owned.update(range(lo, hi + 1))
+    return owned
+
+
 def resume_point(volumes):
     """Where to pick up: the chapter read most recently, or the next one when it is finished.
 
@@ -495,10 +551,7 @@ class Kavita:
                 if s.get("libraryId") == lib and names & wanted:
                     series[s["seriesId"]] = s.get("name")
         for sid in series:
-            for v in (await self.request("GET", "/Series/volumes", params={"seriesId": sid})).json():
-                lo, hi = int(v.get("minNumber") or 0), int(v.get("maxNumber") or 0)
-                if 0 < lo <= hi < 400:
-                    owned.update(range(lo, hi + 1))
+            owned |= owned_numbers((await self.request("GET", "/Series/volumes", params={"seriesId": sid})).json())
         return owned, series
 
     async def create_library(self, name, template, folder):
@@ -561,6 +614,9 @@ class Kavita:
         r = await self.request("POST", "/Series/on-deck", api_key, params={"PageNumber": 1, "PageSize": limit,
                                                                          "libraryId": 0}, json={})
         return r.json()
+
+    async def metadata(self, series_id, api_key=None):
+        return (await self.request("GET", "/Series/metadata", api_key, params={"seriesId": series_id})).json()
 
     async def series(self, series_id, api_key=None):
         return (await self.request("GET", f"/Series/{series_id}", api_key)).json()

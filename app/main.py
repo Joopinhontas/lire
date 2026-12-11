@@ -25,9 +25,11 @@ from PIL import Image
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import collection
 import features
 import i18n
 import services as svc
+import wrapped
 from i18n import tr
 from pack import pack_images
 from parse import COMICS_CATEGORIES, DEFAULT_LANG, LANGS, alias_tokens, analyse, fmt_volumes
@@ -1849,6 +1851,8 @@ async def healthz():
 
 
 app.include_router(features.router)  # before the SPA catch-all below
+app.include_router(wrapped.router)
+app.include_router(collection.router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
