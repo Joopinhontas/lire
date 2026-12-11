@@ -34,6 +34,32 @@ from plan import build_plan, default_variant, variants_summary
 
 log = logging.getLogger("lire")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+for noisy in ("httpx", "httpcore"):  # they log every request URL at INFO, query string included
+    logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+class RedactSecrets(logging.Filter):
+    """Last line of defence: upstream errors quote the URL they failed on, and some carry a key."""
+
+    def __init__(self, values=()):
+        super().__init__()
+        literals = "|".join(re.escape(v) for v in values if v and len(v) >= 8)
+        self.pattern = re.compile(r"(?i)(?<=apikey=)[^&\s'\"]+" + (f"|{literals}" if literals else ""))
+
+    def clean(self, text: str) -> str:
+        return self.pattern.sub("[redacted]", text)
+
+    def filter(self, record):
+        record.msg, record.args = self.clean(record.getMessage()), None
+        if record.exc_info and not record.exc_text:
+            record.exc_text = self.clean(logging.Formatter().formatException(record.exc_info))
+        return True
+
+
+redact = RedactSecrets([svc.KAVITA_KEY, svc.PROWLARR_KEY, svc.QBIT_PASS, os.environ.get("OIDC_CLIENT_SECRET", ""),
+                        os.environ.get("POCKET_ID_API_KEY", "")])
+for handler in logging.getLogger().handlers:
+    handler.addFilter(redact)
 
 BOOTSTRAP_USER = os.environ.get("LIRE_ADMIN", "admin")
 BOOTSTRAP_PASSWORD = os.environ["LIRE_PASSWORD"]

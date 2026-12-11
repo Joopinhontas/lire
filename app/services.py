@@ -388,8 +388,10 @@ class Kavita:
         self.client = httpx.AsyncClient(base_url=f"{KAVITA_URL}/api", timeout=30, headers=UA)
         self.tokens: dict[str, tuple[str, float]] = {}
         self.libraries: dict[str, int] = {}
+        self.legacy = False  # True once a Kavita too old for the x-api-key header has been detected
 
     async def token_for(self, api_key=None):
+        """Session token for Kavita versions without header keys (their only sign-in takes the key in the URL)."""
         key = api_key or KAVITA_KEY
         hit = self.tokens.get(key)
         if hit and time.time() - hit[1] < 3000:
@@ -401,11 +403,19 @@ class Kavita:
         return token
 
     async def request(self, method, path, api_key=None, **kw):
+        key = api_key or KAVITA_KEY
+        if not self.legacy:  # the key travels in a header, never in a URL that ends up in logs
+            r = await self.client.request(method, path, headers={"x-api-key": key}, **kw)
+            if r.status_code != 401:
+                r.raise_for_status()
+                return r
+            await self.token_for(key)  # raises when the key itself is wrong
+            self.legacy = True
         for attempt in (0, 1):
-            token = await self.token_for(api_key)
+            token = await self.token_for(key)
             r = await self.client.request(method, path, headers={"Authorization": f"Bearer {token}"}, **kw)
             if r.status_code == 401 and attempt == 0:
-                self.tokens.pop(api_key or KAVITA_KEY, None)
+                self.tokens.pop(key, None)
                 continue
             r.raise_for_status()
             return r
@@ -550,8 +560,8 @@ class Kavita:
         await self.request("DELETE", "/Users/delete-user", params={"username": username})
 
     async def cover(self, series_id):
-        r = await self.client.get("/image/series-cover", params={"seriesId": series_id, "apiKey": KAVITA_KEY})
-        r.raise_for_status()
+        params = {"seriesId": series_id, **({"apiKey": KAVITA_KEY} if self.legacy else {})}
+        r = await self.request("GET", "/image/series-cover", params=params)
         return r.content, r.headers.get("content-type", "image/png")
 
 
