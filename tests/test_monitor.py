@@ -434,7 +434,21 @@ def test_refresh_reads_files_dates_and_totals(lire, monkeypatch):
 
     monkeypatch.setattr(rc, "mangaupdates_total", mu)
     asyncio.run(monitor.refresh_series(monitor.one_series(s["id"])))
-    assert max(v["number"] for v in monitor.volume_rows(s["id"])) == 8
+    assert max(v["number"] for v in monitor.volume_rows(s["id"])) == 8 and monitor.one_series(s["id"])["total"] == 8
+
+    with monitor.db() as con:  # a homonym with fewer volumes than owned is not this series
+        con.execute("UPDATE series_monitor SET total = NULL WHERE id = ?", (s["id"],))
+
+    async def mu_short(title):
+        return 1, True
+
+    async def volumes_many(sid, api_key=None):
+        return [{"minNumber": 3, "maxNumber": 3, "chapters": [{"files": [{"filePath": "/manga/Berserk/T03.cbz"}]}]}]
+
+    monkeypatch.setattr(rc, "mangaupdates_total", mu_short)
+    monkeypatch.setattr(main.svc.kavita, "volumes", volumes_many)
+    asyncio.run(monitor.refresh_series(monitor.one_series(s["id"])))
+    assert monitor.one_series(s["id"])["total"] is None
 
 
 def test_library_import_links_and_adds_unmonitored(lire, monkeypatch):

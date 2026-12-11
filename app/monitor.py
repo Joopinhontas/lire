@@ -358,6 +358,8 @@ async def refresh_series(s):
         files = files_by_volume(await m.svc.kavita.volumes(kavita_id))
     if s["kind"] == "manga" and status == "FINISHED" and not total:
         total, _ = await rc.mangaupdates_total((card or {}).get("romaji") or title)
+    if total and files and max(files) > total:  # owned volumes past the count: the count belongs to a homonym
+        total = None
     dates = await rc.google_books(title, [alias_tokens(n) for n in names], s["lang"], s["variant"] or "Standard")
     prof = profiles.profile(s["profile_id"])
     have = {v["number"] for v in volume_rows(s["id"])}
