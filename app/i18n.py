@@ -56,6 +56,13 @@ MESSAGES = {
                           "en": "This download was not started by Lire."},
     "no_alternative": {"fr": "Aucune autre source vivante ne couvre ces tomes pour l'instant.",
                        "en": "No other live source covers these volumes right now."},
+    "series_unknown": {"fr": "Série inconnue : recharge la liste.", "en": "Unknown series: reload the list."},
+    "series_unmatched": {"fr": "Cette série n'est reliée à aucune fiche : cherche-la une fois depuis « Chercher ».",
+                         "en": "This series is not linked to any entry: look it up once from Search."},
+    "bad_profile": {"fr": "Profil invalide : vérifie les formats, le seuil et les tailles.",
+                    "en": "Invalid profile: check the formats, the cutoff and the sizes."},
+    "profile_exists": {"fr": "Un profil porte déjà ce nom.", "en": "A profile already has this name."},
+    "profile_last": {"fr": "Il faut garder au moins un profil.", "en": "At least one profile must remain."},
 }
 
 
