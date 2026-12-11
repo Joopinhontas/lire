@@ -638,4 +638,102 @@ function maybeInstallHint() {
 export function routed() {
   syncNav();
   maybeInstallHint();
+  setupBell();
+  setUnread(unread); // the language may have changed: relabel the bell
+}
+
+/* ---------- Notifications: bell, badge and panel ---------- */
+
+const NOTIF_POLL = 60000;
+let unread = 0;
+let notifPolled = 0;
+let notifOldest = 0;
+
+function setUnread(n) {
+  unread = Number(n) || 0;
+  const badge = document.getElementById("bell-badge");
+  const bell = document.getElementById("bell");
+  if (!badge || !bell) return;
+  badge.hidden = !unread;
+  badge.textContent = unread > 99 ? "99+" : String(unread);
+  bell.setAttribute("aria-label", unread ? `${c.t("notif.title")}, ${c.tn(unread, "notif.n.unread")}` : c.t("notif.title"));
+  document.getElementById("notif-all").hidden = !unread;
+}
+
+async function pollUnread(force = false) {
+  if (!c.me.username || document.hidden || (!force && Date.now() - notifPolled < NOTIF_POLL - 1000)) return;
+  notifPolled = Date.now();
+  try {
+    setUnread((await c.api("/api/notifications/unread")).unread);
+  } catch { /* best effort: the next tick retries */ }
+}
+
+/** Sentence for one event: the title is the subject (series or release), the body its detail. */
+function notifText(n) {
+  if (!n.body && EMPTY_BODY.has(n.kind)) return c.t(`notif.${n.kind}0`);
+  return c.t(`notif.${n.kind}`, { body: n.body || "" });
+}
+const EMPTY_BODY = new Set(["landed", "approved", "refused"]);
+
+function notifItem(n) {
+  const tag = n.link ? "a" : "button";
+  const attrs = n.link ? `href="${c.esc(n.link)}"` : `type="button"`;
+  return `<li><${tag} class="notif-item${n.read_at ? "" : " is-unread"}" ${attrs} data-id="${n.id}">
+    <span class="notif-dot" aria-hidden="true"></span>
+    <span class="notif-body">
+      ${n.read_at ? "" : `<span class="visually-hidden">${c.esc(c.t("notif.unread"))}, </span>`}
+      <strong>${c.esc(n.title)}</strong>
+      <span>${c.esc(notifText(n))}</span>
+      <time datetime="${new Date(n.created_at * 1000).toISOString()}">${c.esc(c.relTime(n.created_at))}</time>
+    </span></${tag}></li>`;
+}
+
+async function loadNotifs(more = false) {
+  const list = document.getElementById("notif-list");
+  const moreBtn = document.getElementById("notif-more");
+  if (!more) list.innerHTML = `<li class="notif-empty">${c.esc(c.t("notif.loading"))}</li>`;
+  try {
+    const data = await c.api(`/api/notifications${more ? `?before=${notifOldest}` : ""}`);
+    setUnread(data.unread);
+    notifPolled = Date.now();
+    if (!more) list.innerHTML = "";
+    list.insertAdjacentHTML("beforeend", data.items.map(notifItem).join(""));
+    if (!list.children.length) list.innerHTML = `<li class="notif-empty">${c.esc(c.t("notif.empty"))}</li>`;
+    if (data.items.length) notifOldest = data.items[data.items.length - 1].id;
+    moreBtn.hidden = !data.more;
+  } catch (err) {
+    if (!more) list.innerHTML = `<li class="notif-empty">${c.esc(c.errText(err))}</li>`;
+  }
+}
+
+function markItemRead(item) {
+  item.classList.remove("is-unread");
+  item.querySelector(".visually-hidden")?.remove();
+}
+
+function setupBell() {
+  const panel = document.getElementById("notif-panel");
+  if (!panel || panel.dataset.ready) return;
+  panel.dataset.ready = "1";
+  panel.addEventListener("toggle", (event) => { if (event.newState === "open") loadNotifs(); });
+  document.getElementById("notif-more").addEventListener("click", () => loadNotifs(true));
+  document.getElementById("notif-all").addEventListener("click", async () => {
+    try {
+      setUnread((await c.api("/api/notifications/read-all", { method: "POST" })).unread);
+      panel.querySelectorAll(".is-unread").forEach(markItemRead);
+    } catch (err) { c.toast(c.errText(err), true); }
+  });
+  document.getElementById("notif-list").addEventListener("click", (event) => {
+    const item = event.target.closest(".notif-item");
+    if (!item) return;
+    if (item.classList.contains("is-unread")) {
+      markItemRead(item);
+      c.api(`/api/notifications/${item.dataset.id}/read`, { method: "POST" }).then((r) => setUnread(r.unread), () => {});
+    }
+    panel.hidePopover(); // a link item then follows its href
+  });
+  document.addEventListener("visibilitychange", () => pollUnread(true));
+  window.addEventListener("focus", () => pollUnread(true));
+  setInterval(() => pollUnread(), NOTIF_POLL);
+  pollUnread(true);
 }
