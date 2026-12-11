@@ -1,7 +1,9 @@
 {
+  "id": "/",
   "name": "Lire",
   "short_name": "Lire",
   "description": "Find a manga, fetch every French volume, read it in Kavita.",
+  "lang": "fr",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -9,8 +11,24 @@
   "background_color": "#131313",
   "theme_color": "#131313",
   "icons": [
-    { "src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/static/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    {
+      "name": "Chercher",
+      "short_name": "Chercher",
+      "description": "Search a manga or a comic",
+      "url": "/#/chercher",
+      "icons": [{ "src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Téléchargements",
+      "short_name": "Téléchargements",
+      "description": "Downloads in progress",
+      "url": "/#/telechargements",
+      "icons": [{ "src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
   ]
 }
