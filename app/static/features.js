@@ -16,6 +16,9 @@ const ICON = {
   share: svg('<path d="M12 3v12M8 7l4-4 4 4M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/>'),
   offline: svg('<path d="M3 3l18 18M8.5 16.5a5 5 0 0 1 7 0M5 12.5a10 10 0 0 1 4.2-2.4M12 9a10 10 0 0 1 7 3.5M2 8.8A15 15 0 0 1 6.4 6M10 4.1A15 15 0 0 1 22 8.8"/><circle cx="12" cy="20" r="0.6" fill="currentColor"/>'),
   shield: svg('<path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/><path d="m9 12 2 2 4-4"/>'),
+  gaps: svg('<path d="M4 4h3v16H4zM9 4h3v16H9zM16 4h4v16h-4z"/><path d="M14 8v8" stroke-dasharray="2 2.5"/>'),
+  eyeOff: svg('<path d="M3 3l18 18M10.6 6.1A9.6 9.6 0 0 1 12 6c5 0 8.5 4.5 9.5 6a15 15 0 0 1-3 3.6M6.6 7.6A15 15 0 0 0 2.5 12c1 1.5 4.5 6 9.5 6a9 9 0 0 0 4-.9M9.9 9.9a3 3 0 0 0 4.2 4.2"/>'),
+  eye: svg('<path d="M2.5 12c1-1.5 4.5-6 9.5-6s8.5 4.5 9.5 6c-1 1.5-4.5 6-9.5 6s-8.5-4.5-9.5-6z"/><circle cx="12" cy="12" r="3"/>'),
 };
 
 export function init(helpers) {
@@ -66,7 +69,23 @@ export function libraryShown(token) {
   if (!head || !bar) return;
   head.insertAdjacentHTML("afterend", '<section class="feat-stats" id="feat-stats" aria-labelledby="h-feat-stats" hidden></section>');
   bar.insertAdjacentHTML("afterend", '<div class="feat-filters" id="feat-filters" hidden></div>');
+  document.getElementById("feat-stats").insertAdjacentHTML("afterend", libraryLinks());
   loadStats(token);
+}
+
+/** Library entry points: the year in review in December and January, completing the collection always. */
+function libraryLinks() {
+  const now = new Date();
+  const month = now.getMonth() + 1;
+  const year = month === 1 ? now.getFullYear() - 1 : now.getFullYear();
+  const wrapped = month === 12 || month === 1 ? `
+    <a class="wr-teaser" href="#/bilan?y=${year}">
+      <span class="wr-teaser-year tnum" aria-hidden="true">${year}</span>
+      <span class="wr-teaser-text"><strong>${c.esc(c.t("wr.teaser.title", { year }))}</strong><span>${c.esc(c.t("wr.teaser.body"))}</span></span>
+      ${c.ICON.arrow}
+    </a>` : "";
+  return `<div class="feat-links">${wrapped}
+    <a class="btn btn-quiet btn-small" href="#/collection">${ICON.gaps}<span>${c.esc(c.t("col.nav"))}</span></a></div>`;
 }
 
 async function loadStats(token) {
@@ -368,7 +387,7 @@ function syncNav() {
   link.hidden = c.me.role !== "admin";
   if (!link.dataset.ready) {
     link.dataset.ready = "1";
-    link.addEventListener("click", () => document.getElementById("menu")?.hidePopover?.());
+    for (const a of document.querySelectorAll("#menu a.menu-item")) a.addEventListener("click", () => document.getElementById("menu")?.hidePopover?.());
   }
   if (c.me.role !== "admin") document.getElementById("me-badge").hidden = true;
   if (c.me.role === "admin" && Date.now() - lastCount > 30000) refreshCount();
@@ -498,6 +517,149 @@ export async function renderApprovals(token) {
       if (err instanceof c.AuthError) return;
       c.toast(c.errText(err), true);
       await load().catch(() => {});
+    }
+  });
+  await load();
+}
+
+/* ---------- Year in review (wrapped.js, loaded on demand) ---------- */
+
+/** Route #/bilan?y=YYYY. */
+export async function renderWrapped(token, params) {
+  const wrapped = await import("./wrapped.js?v=18");
+  if (token === c.token()) await wrapped.render(token, params, c);
+}
+
+/* ---------- Complete the collection ---------- */
+
+const SHELF_MAX = 120; // longer series show their text list only
+
+/** Owned volumes as filled blocks, missing ones as dashed empty blocks: shape and text, never colour alone. */
+function gapStrip(s) {
+  const top = Math.max(s.last, s.total || 0, ...s.missing);
+  if (top > SHELF_MAX) return "";
+  const missing = new Set(s.missing);
+  return `<span class="col-strip" aria-hidden="true">${Array.from({ length: top }, (_, i) =>
+    `<span${missing.has(i + 1) ? ' class="is-missing"' : ""}></span>`).join("")}</span>`;
+}
+
+function colTotal(s) {
+  if (!s.total) return c.t("col.totalUnknown");
+  return c.t("col.total", { n: s.total, source: s.source === "mangaupdates" ? "MangaUpdates" : "AniList" });
+}
+
+function colRow(s, approval) {
+  const lang = s.lang ? `<span class="tag">${c.esc(s.lang === "ja" ? "JP" : s.lang.toUpperCase())}</span>` : "";
+  const ignore = s.ignored
+    ? `<button class="btn btn-quiet btn-small" type="button" data-col-ignore="${s.id}" data-on="0" aria-label="${c.esc(c.t("col.unignoreLabel", { name: s.name }))}">${ICON.eye}<span>${c.esc(c.t("col.unignore"))}</span></button>`
+    : `<button class="btn btn-quiet btn-small" type="button" data-col-ignore="${s.id}" data-on="1" aria-label="${c.esc(c.t("col.ignoreLabel", { name: s.name }))}">${ICON.eyeOff}<span>${c.esc(c.t("col.ignore"))}</span></button>`;
+  return `
+    <article class="row col-row" data-id="${s.id}">
+      <button class="cover cover-button col-cover" type="button" data-open="${s.id}" data-kind="${c.esc(s.kind)}" aria-label="${c.esc(s.name)}"><img src="${c.esc(s.cover)}" alt="" loading="lazy" decoding="async"></button>
+      <div class="row-main">
+        <h3 class="row-title">${c.esc(s.name)}${lang}</h3>
+        <p class="col-missing"><strong>${c.esc(c.tn(s.missing.length, "feat.n.missing"))}</strong> ${c.esc(c.humanVolumes(s.missing))}</p>
+        ${gapStrip(s)}
+        <p class="row-meta"><span>${c.esc(c.tn(s.owned, "col.n.owned"))}</span><span>${c.esc(colTotal(s))}</span></p>
+      </div>
+      <div class="row-actions col-actions">
+        ${s.ignored ? "" : `<button class="btn btn-secondary btn-small" type="button" data-col-search="${s.id}" aria-label="${c.esc(c.t("col.searchLabel", { name: s.name }))}">${ICON.search}<span>${c.esc(c.t(approval ? "col.searchAsk" : "col.search"))}</span></button>`}
+        ${ignore}
+      </div>
+    </article>`;
+}
+
+/** Route #/collection: series of the whole library with missing volumes. */
+export async function renderCollection(token) {
+  c.setView(`<div class="page col-page">
+    <div class="page-head"><div><h1 class="page-title">${c.esc(c.t("col.title"))}</h1><p class="page-sub" id="col-sub">${c.esc(c.t("col.hint"))}</p></div></div>
+    <div id="col">${c.loadingLine()}<p class="hint">${c.esc(c.t("col.slow"))}</p></div></div>`, { nav: "library" });
+  const box = document.getElementById("col");
+  let data;
+
+  function draw() {
+    const shown = data.series.filter((s) => !s.ignored);
+    const hidden = data.series.filter((s) => s.ignored);
+    const volumes = shown.reduce((n, s) => n + s.missing.length, 0);
+    document.getElementById("col-sub").textContent = shown.length
+      ? c.t("col.summary", { series: c.tn(shown.length, "n.series"), volumes: c.tn(volumes, "feat.n.missing") }) : c.t("col.hint");
+    const list = shown.length
+      ? `<div class="list col-list">${shown.map((s) => colRow(s, data.approval_required)).join("")}</div>`
+      : c.stateHtml({ icon: ICON.check, title: c.t("col.none"), body: c.t("col.noneHint") });
+    const ignored = hidden.length ? `
+      <details class="col-ignored"><summary>${c.esc(c.t("col.ignored", { n: hidden.length }))}</summary>
+        <div class="list">${hidden.map((s) => colRow(s, data.approval_required)).join("")}</div></details>` : "";
+    const ask = data.approval_required ? `<p class="hint col-ask">${c.esc(c.t("feat.req.askHint"))}</p>` : "";
+    box.innerHTML = `${ask}${list}${ignored}`;
+  }
+
+  async function load() {
+    data = await c.api("/api/collection");
+    if (token !== c.token()) return;
+    draw();
+  }
+
+  const vols = (list) => `${c.tn(list.length, "n.volume", false)} ${c.humanVolumes(list, false)}`;
+
+  /** Search, then plan; true once a grab or a request went out (the button then gives way to a status). */
+  async function searchAndGrab(s) {
+    const plan = await c.api(`/api/collection/${s.id}/plan`, { method: "POST" });
+    if (!plan.keys.length) {
+      c.toast(c.t("col.nothing", { vols: vols(plan.uncovered) }), true);
+      return null;
+    }
+    const body = [c.t("col.planBody", { releases: c.tn(plan.releases, "n.release"), vols: vols(plan.covered), size: c.fmtSize(plan.size) }),
+      plan.uncovered.length ? c.t("col.planLeft", { vols: vols(plan.uncovered) }) : "",
+      plan.approval_required ? c.t("feat.req.askHint") : ""].filter(Boolean).join(" ");
+    const ok = await c.confirmDialog({ title: c.t("col.planTitle", { name: s.name }), body, confirm: c.t(plan.approval_required ? "feat.req.ask" : "col.grab") });
+    if (!ok) return null;
+    const path = plan.kind === "comics" ? `/api/comics/${encodeURIComponent(plan.ref)}/grab` : `/api/series/${plan.ref}/grab`;
+    const res = await c.api(path, { method: "POST", body: { keys: plan.keys, lang: plan.lang } });
+    if (res.request) grabbed(res);
+    else c.toast(c.t("col.started", { name: s.name, vols: vols(plan.covered) }));
+    for (const e of res.errors || []) c.toast(c.t("grab.error", { title: e.title || c.t("grab.unknown"), error: e.error }), true);
+    if (!res.request) c.refreshBadge();
+    return res;
+  }
+
+  async function search(btn) {
+    const s = data.series.find((x) => String(x.id) === btn.dataset.colSearch);
+    const label = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = `${c.spinner} ${c.esc(c.t("col.busy"))}`;
+    let res = null;
+    try {
+      res = await searchAndGrab(s);
+    } catch (err) {
+      if (err instanceof c.AuthError) return;
+      c.toast(c.errText(err), true);
+    }
+    if (res) {
+      btn.closest(".col-actions").insertAdjacentHTML("afterbegin", `<span class="status" data-tone="${res.request ? "idle" : "done"}">${res.request ? ICON.clock : ICON.check}${c.esc(c.t(res.request ? "feat.req.pending" : "col.launched"))}</span>`);
+      btn.remove();
+    } else if (btn.isConnected) {
+      btn.disabled = false;
+      btn.innerHTML = label;
+    }
+  }
+
+  box.addEventListener("click", async (event) => {
+    const find = event.target.closest("[data-col-search]");
+    const ignore = event.target.closest("[data-col-ignore]");
+    if (find) return search(find);
+    if (!ignore) return;
+    ignore.disabled = true;
+    try {
+      const on = ignore.dataset.on === "1";
+      await c.api(`/api/collection/${ignore.dataset.colIgnore}/ignore`, { method: "POST", body: { ignored: on } });
+      const s = data.series.find((x) => String(x.id) === ignore.dataset.colIgnore);
+      s.ignored = on;
+      c.toast(c.t(on ? "col.ignoredToast" : "col.unignoredToast", { name: s.name }));
+      draw();
+    } catch (err) {
+      if (err instanceof c.AuthError) return;
+      c.toast(c.errText(err), true);
+      ignore.disabled = false;
     }
   });
   await load();
