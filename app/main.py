@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 
 import features
 import i18n
+import notify
 import services as svc
 import tidy
 from i18n import tr
@@ -113,6 +114,10 @@ def db():
         pass
     con.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_oidc_sub ON users (oidc_sub) WHERE oidc_sub IS NOT NULL")
     con.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)")
+    con.execute("""CREATE TABLE IF NOT EXISTS notifications (
+        id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT,
+        link TEXT, created_at REAL NOT NULL, read_at REAL)""")
+    con.execute("CREATE INDEX IF NOT EXISTS notifications_user ON notifications (user_id, id)")
     con.execute("""CREATE TABLE IF NOT EXISTS tidy_restore (
         id INTEGER PRIMARY KEY, kind TEXT NOT NULL, lang TEXT NOT NULL, folder TEXT NOT NULL, data TEXT NOT NULL,
         created_at REAL NOT NULL)""")
@@ -403,10 +408,28 @@ async def scanner_pass():
         await svc.qbit.add_tags(hashes, "lire-scanned")
         scan["rescan"] = True
         log.info("kavita scan requested for %s/%s", kind, folder)
+        notify_landed(hashes)
     if scan["rescan"] and not any(t.get("state") == "moving" for t in torrents):
         for sh in shelves():
             await svc.kavita.scan_library(sh["library"])
         scan["rescan"] = False
+
+
+def notify_landed(hashes):
+    """Tell each reader whose grab just reached Kavita: one notification per reader and series."""
+    marks = ",".join("?" * len(hashes))
+    with db() as con:
+        rows = con.execute(f"SELECT user_id, anilist_id, series, folder, volumes FROM grabs WHERE user_id IS NOT NULL "
+                           f"AND info_hash IN ({marks})", [h.lower() for h in hashes]).fetchall()
+    landed: dict[tuple, set] = {}
+    for uid, aid, series, folder, vols in rows:
+        for part in (vols or "").split(","):
+            bounds = part.strip().split("-")
+            if bounds[0].isdigit() and bounds[-1].isdigit():
+                landed.setdefault((uid, aid, series or folder), set()).update(range(int(bounds[0]), int(bounds[-1]) + 1))
+    for (uid, aid, series), vols in landed.items():
+        link = f"#/serie/{aid}?{urlencode({'q': series})}" if aid else f"#/bd?{urlencode({'q': series})}"
+        notify.notify(uid, "landed", series, fmt_volumes(vols), link)
 
 
 async def watchdog_pass():
@@ -546,6 +569,7 @@ class Login(BaseModel):
 async def session(request: Request):
     user = session_user(session_cookie(request))
     return {"auth": bool(user), "user": {"username": user["username"], "role": user["role"]} if user else None,
+            "unread": notify.unread(user["id"]) if user else 0,
             "oidc": {"name": OIDC_NAME, "accounts": svc.pocket.enabled} if OIDC_ISSUER else None,
             "kavita_linked": bool(user and user["kavita_key"]), "sso_linked": bool(user and user["sso"])}
 
@@ -1178,6 +1202,7 @@ async def watchdog(torrents):
             replaced = False
         if replaced:
             watch.pop(h, None)
+            notify.notify_admins("set_aside", t.get("name") or h, series_folder(t), "#/telechargements")
         else:
             w["retry"] = now + max(3600, STALL_AFTER)
     for h in set(watch) - alive:
@@ -1252,6 +1277,9 @@ async def check_follow(f):
                     (result["at"], json.dumps(result), top, f["id"]))
     if result["grabbed"]:
         log.info("follow %s: grabbed volumes %s", f["title"], result["grabbed"])
+        params = urlencode({"q": f["query"] or f["title"] or "", "rlang": f["lang"]})
+        notify.notify(f["user_id"], "follow", f["title"] or "", fmt_volumes(result["grabbed"]),
+                      f"#/serie/{f['ref']}?{params}" if f["kind"] == "manga" else f"#/bd?{params}")
     return result
 
 
@@ -1731,6 +1759,7 @@ async def delete_user(uid: int, request: Request):
             log.warning("sso account removal %s: %s", user["username"], exc)
     with db() as con:
         con.execute("DELETE FROM users WHERE id = ?", (uid,))
+        con.execute("DELETE FROM notifications WHERE user_id = ?", (uid,))
     return {"ok": True}
 
 
@@ -1859,6 +1888,7 @@ async def healthz():
 
 
 app.include_router(features.router)  # before the SPA catch-all below
+app.include_router(notify.router)
 app.include_router(tidy.router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
