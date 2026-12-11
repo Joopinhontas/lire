@@ -30,7 +30,7 @@ import i18n
 import services as svc
 from i18n import tr
 from pack import pack_images
-from parse import COMICS_CATEGORIES, DEFAULT_LANG, LANGS, alias_tokens, analyse, fmt_volumes
+from parse import COMICS_CATEGORIES, DEFAULT_LANG, LANGS, alias_tokens, analyse, fmt_volumes, tokens
 from plan import build_plan, default_variant, variants_summary
 
 log = logging.getLogger("lire")
@@ -815,7 +815,9 @@ async def load_series(anilist_id: int, query: str, refresh: bool):
     raws, failed = await svc.prowlarr_many(svc.search_terms(card, fr, query))
     aliases = [alias_tokens(a) for a in names]
     loose = svc.loose_aliases(card, fr, names)
-    releases = [analyse(r, aliases, lang=None, loose=loose) for r in raws]
+    authors = {t for name in card.get("authors") or [] for t in tokens(name) if len(t) > 2}
+    complete = card.get("volumes") if card.get("status") == "FINISHED" else None
+    releases = [analyse(r, aliases, lang=None, loose=loose, authors=authors, complete=complete) for r in raws]
     entry = {"at": time.time(), "card": card, "fr": fr, "names": names, "queries": queries,
              "releases": releases, "by_key": {release_key(r.raw): r for r in releases},
              "folder": svc.folder_name(card, fr), "kind": "manga", "tag": f"lire-{anilist_id}",

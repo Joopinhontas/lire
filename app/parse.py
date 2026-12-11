@@ -219,7 +219,8 @@ def _keep_volume_parens(match):
 
 
 def _strip_meta(title):
-    body = re.sub(r"\[[^\]]*\]|\{[^}]*\}|\[[^\]]*\}", " ", title)
+    body = re.sub(r"(?<=[\])}])\s*-\s*\w+\s*$", " ", title)  # release group glued after the last tag: "[CBZ]-Group"
+    body = re.sub(r"\[[^\]]*\]|\{[^}]*\}|\[[^\]]*\}", " ", body)
     body = re.sub(r"\(([^)]*)\)", _keep_volume_parens, body)
     return body
 
@@ -235,24 +236,37 @@ def _subtitle(toks, known):
                                     or re.fullmatch(r"(?:[tv]\d{1,3}|c\d{2,4}|a|au|to|hs)", t))]
 
 
-def match_series(title, aliases, loose=frozenset()):
+def _squash(toks):
+    """'it s' and 'its' are the same word once an apostrophe is dropped or turned into a dot."""
+    out = []
+    for t in toks:
+        if t == "s" and out:
+            out[-1] += "s"
+        else:
+            out.append(t)
+    return out
+
+
+def match_series(title, aliases, loose=frozenset(), authors=frozenset()):
     """Return (matched, variant, reason, alias) for the first alias found at the start of the title.
 
     `loose` aliases are short forms ("Eden" for "Eden: It's an Endless World!"): a release matching only one of
-    them must not carry extra title words after its volume marker, or it is another work sharing the short name."""
+    them must not carry extra title words after its volume marker, or it is another work sharing the short name.
+    `authors` are name tokens a release may add after the title ("Eden It's an Endless World - Hiroki Endo")."""
     body = _strip_meta(title)
-    known = {t for alias in aliases for t in alias}
+    known = {t for alias in aliases for t in alias} | set(authors)
     segments = re.split(r"\s[/|]\s|\s\|\s", body)
     best_reason = "other_title"
-    for segment in segments:
+    for segment, squash in ((s, q) for s in segments for q in (False, True)):
         colon_parts = segment.split(":")
-        toks_full = tokens(segment)
+        toks_full = _squash(tokens(segment)) if squash else tokens(segment)
         for alias in aliases:
             if not alias:
                 continue
-            n = len(alias)
+            want = _squash(alias) if squash else alias
+            n = len(want)
             for i in range(len(toks_full) - n + 1):
-                if toks_full[i:i + n] != alias:
+                if toks_full[i:i + n] != want:
                     continue
                 prefix = toks_full[:i]
                 author_prefix = len(colon_parts) > 1 and alias[0] in tokens(":".join(colon_parts[1:]))[:3]
@@ -268,7 +282,7 @@ def match_series(title, aliases, loose=frozenset()):
                         variant = VARIANTS[tok]
                     elif tok in EXTRAS:
                         return False, variant, "spin_off", alias
-                    elif tok not in NOISE and tok not in ARTICLES and tok not in REMAINDER_FILLER:
+                    elif tok not in NOISE and tok not in ARTICLES and tok not in REMAINDER_FILLER and tok not in authors:
                         leftover.append(tok)
                 if leftover or (tuple(alias) in loose and _subtitle(rest, known)):
                     best_reason = "other_series"
@@ -292,7 +306,9 @@ def release_langs(title, toks, indexer_id, categories):
     return {DEFAULT_LANG}
 
 
-def analyse(raw, aliases, categories=MANGA_CATEGORIES, lang=DEFAULT_LANG, loose=frozenset()):
+def analyse(raw, aliases, categories=MANGA_CATEGORIES, lang=DEFAULT_LANG, loose=frozenset(), authors=frozenset(),
+            complete=None):
+    """`complete`: volume count of a finished series, so a bare "intégrale" release means all of them."""
     r = Release(
         title=raw["title"], seeders=int(raw.get("seeders") or 0), size=int(raw.get("size") or 0),
         info_hash=(raw.get("infoHash") or "").lower() or None, indexer_id=raw.get("indexerId"),
@@ -302,7 +318,7 @@ def analyse(raw, aliases, categories=MANGA_CATEGORIES, lang=DEFAULT_LANG, loose=
     if categories and not (r.categories & categories):
         r.reject = "wrong_category"
         return r
-    ok, variant, reason, alias = match_series(r.title, aliases, loose)
+    ok, variant, reason, alias = match_series(r.title, aliases, loose, authors)
     r.variant, r.loose = variant, tuple(alias or ()) in loose
     if not ok:
         r.reject = reason
@@ -333,6 +349,8 @@ def analyse(raw, aliases, categories=MANGA_CATEGORIES, lang=DEFAULT_LANG, loose=
         r.fmt = "cbz"
     vols, chapters_only, extras = parse_volumes(r.title)
     r.volumes = vols or _bare_volumes(r.title, alias)
+    if not r.volumes and complete and toks & {"integrale", "integral", "complete"}:
+        r.volumes = set(range(1, complete + 1))
     r.has_extras_after_range = extras
     r.chapters_only = chapters_only and not r.volumes
     if r.chapters_only:
