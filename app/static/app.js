@@ -1790,7 +1790,7 @@ translateDom();
 syncLangButton();
 features.init({ // hook: helpers handed to features.js
   api, esc, t, tn, num, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, fmtSize, relTime,
-  refreshBadge, spinner, ICON, AuthError, me, token: () => renderToken,
+  refreshBadge, spinner, ICON, AuthError, me, token: () => renderToken, errText, stateHtml, statusHtml,
 });
 document.getElementById("lang").addEventListener("click", switchLang);
 window.addEventListener("hashchange", route);

@@ -61,9 +61,11 @@ function matches(s, filter) {
 
 /** Hook: the library page is on screen (before its grid loads). */
 export function libraryShown(token) {
-  const head = document.querySelector(".lib-head");
-  if (!head) return;
-  head.insertAdjacentHTML("afterend", '<section class="feat-stats" id="feat-stats" aria-labelledby="h-feat-stats" hidden></section><div class="feat-filters" id="feat-filters" hidden></div>');
+  const head = document.querySelector(".page-head");
+  const bar = document.querySelector(".lib-bar");
+  if (!head || !bar) return;
+  head.insertAdjacentHTML("afterend", '<section class="feat-stats" id="feat-stats" aria-labelledby="h-feat-stats" hidden></section>');
+  bar.insertAdjacentHTML("afterend", '<div class="feat-filters" id="feat-filters" hidden></div>');
   loadStats(token);
 }
 
@@ -74,33 +76,28 @@ async function loadStats(token) {
   if (token !== c.token() || !box) return;
   if (!s.available) {
     if (s.reason === "kavita_down") {
-      box.innerHTML = `<h2 class="visually-hidden" id="h-feat-stats">${c.esc(c.t("feat.stats.title"))}</h2><p class="feat-stats-off">${c.esc(c.t("feat.stats.down"))}</p>`;
+      box.innerHTML = `<h2 class="visually-hidden" id="h-feat-stats">${c.esc(c.t("feat.stats.title"))}</h2><div class="banner">${c.ICON.alert}<p>${c.esc(c.t("feat.stats.down"))}</p></div>`;
       box.hidden = false;
     }
     return;
   }
-  const figure = (value, label) => `<div class="feat-stat"><dt>${c.esc(label)}</dt><dd>${c.esc(c.num(value))}</dd></div>`;
+  const figure = (value, label, i) => `<div class="stat" data-i="${i}"><strong>${c.esc(c.num(value))}</strong><span>${c.esc(label)}</span></div>`;
   const top = s.top ? `
-    <div class="feat-stat feat-stat-top">
-      <dt>${c.esc(c.t("feat.stats.top"))}</dt>
-      <dd>
-        <button class="feat-top" type="button" data-open="${s.top.id}" data-kind="manga">
-          <span class="feat-top-cover cover"><img src="${c.esc(s.top.cover)}" alt="" loading="lazy" decoding="async"></span>
-          <span class="feat-top-text"><strong>${c.esc(s.top.name)}</strong>
-            <span>${c.esc(s.top.volume ? c.t("feat.stats.topVolume", { v: s.top.volume, pct: s.top.pct }) : c.t("feat.stats.topPct", { pct: s.top.pct }))}</span>
-            <span class="bar" role="progressbar" aria-label="${c.esc(s.top.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${s.top.pct}"><span data-p="${s.top.pct / 100}"></span></span>
-          </span>
-        </button>
-      </dd>
-    </div>` : "";
+    <button class="stat stat-top" type="button" data-open="${s.top.id}" data-kind="manga" data-i="3">
+      <span class="cover"><img src="${c.esc(s.top.cover)}" alt="" loading="lazy" decoding="async"></span>
+      <span class="stat-top-text"><small>${c.esc(c.t("feat.stats.top"))}</small><b>${c.esc(s.top.name)}</b>
+        <span>${c.esc(s.top.volume ? c.t("feat.stats.topVolume", { v: s.top.volume, pct: s.top.pct }) : c.t("feat.stats.topPct", { pct: s.top.pct }))}</span>
+        <span class="bar" role="progressbar" aria-label="${c.esc(s.top.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${s.top.pct}"><span data-p="${s.top.pct / 100}"></span></span>
+      </span>
+    </button>` : "";
   box.innerHTML = `
-    <h2 class="feat-stats-title" id="h-feat-stats">${c.esc(c.t("feat.stats.title"))}</h2>
-    <dl class="feat-stats-grid">
-      ${figure(s.volumes_month, c.tn(s.volumes_month, "feat.n.volumeMonth", false))}
-      ${figure(s.pages, c.tn(s.pages, "feat.n.pageRead", false))}
-      ${figure(s.series_done, c.tn(s.series_done, "feat.n.seriesDone", false))}
+    <h2 class="visually-hidden" id="h-feat-stats">${c.esc(c.t("feat.stats.title"))}</h2>
+    <div class="stats stagger">
+      ${figure(s.volumes_month, c.tn(s.volumes_month, "feat.n.volumeMonth", false), 0)}
+      ${figure(s.pages, c.tn(s.pages, "feat.n.pageRead", false), 1)}
+      ${figure(s.series_done, c.tn(s.series_done, "feat.n.seriesDone", false), 2)}
       ${top}
-    </dl>`;
+    </div>`;
   c.applyStagger(box);
   box.hidden = false;
 }
@@ -115,12 +112,12 @@ export function libraryDrawn({ box, data }) {
   lib = { box, data, counts: Object.fromEntries(FILTERS.map((f) => [f, data.series.filter((s) => matches(s, f)).length])) };
   if (!bar.dataset.ready) {
     bar.innerHTML = `
-      <div class="editions feat-chips" role="group" aria-label="${c.esc(c.t("feat.filter.label"))}"></div>
-      <div class="feat-find">${ICON.search}
+      <div class="chips feat-chips" role="group" aria-label="${c.esc(c.t("feat.filter.label"))}"></div>
+      <div class="search-box search-box-compact feat-find">${ICON.search}
         <label class="visually-hidden" for="feat-q">${c.esc(c.t("feat.filter.search"))}</label>
         <input class="input" id="feat-q" type="search" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" placeholder="${c.esc(c.t("feat.filter.placeholder"))}">
       </div>
-      <p class="hint feat-count" aria-live="polite"></p>`;
+      <p class="hint feat-count tnum" aria-live="polite"></p>`;
     bar.dataset.ready = "1";
     const input = bar.querySelector("#feat-q");
     input.value = hashParams().get("q") || "";
@@ -145,7 +142,7 @@ function applyFilters() {
   const q = fold(p.get("q"));
   // status chips are always there (even at 0, so "Terminés" never vanishes); "recent" only when it has series
   bar.querySelector(".feat-chips").innerHTML = FILTERS.filter((x) => x !== "recent" || x === f || counts[x]).map((x) =>
-    `<button type="button" data-f="${x}" aria-pressed="${x === f}">${x === f ? ICON.check : ""}${c.esc(c.t(`feat.filter.${x}`))}<small>${counts[x]}</small></button>`).join("");
+    `<button class="chip" type="button" data-f="${x}" aria-pressed="${x === f}">${x === f ? ICON.check : ""}${c.esc(c.t(`feat.filter.${x}`))}<small>${counts[x]}</small></button>`).join("");
   const byId = new Map(data.series.map((s) => [String(s.id), s]));
   let shown = 0;
   for (const card of box.querySelectorAll(".covers > *")) {
@@ -156,10 +153,8 @@ function applyFilters() {
     shown += visible ? 1 : 0;
   }
   box.querySelector(".feat-none")?.remove();
-  if (!shown) box.insertAdjacentHTML("beforeend", `<div class="empty feat-none"><strong>${c.esc(c.t("feat.filter.none"))}</strong><span>${c.esc(c.t("feat.filter.noneHint"))}</span></div>`);
-  bar.querySelector(".feat-count").textContent = f === "all" && !q
-    ? c.tn(data.series.length, "n.series")
-    : c.t("feat.filter.count", { shown, total: data.series.length });
+  if (!shown) box.insertAdjacentHTML("beforeend", `<div class="feat-none">${c.stateHtml({ icon: ICON.search, title: c.t("feat.filter.none"), body: c.t("feat.filter.noneHint") })}</div>`);
+  bar.querySelector(".feat-count").textContent = f === "all" && !q ? "" : c.t("feat.filter.count", { shown, total: data.series.length });
 }
 
 /* ---------- Continue reading: next volume, complete the series ---------- */
@@ -170,30 +165,30 @@ export async function continueDrawn(token, box) {
   try { data = await c.api("/api/resume"); } catch { return; }
   if (token !== c.token() || !data.series.length) return;
   if (!box.querySelector(".rail")) {
-    box.innerHTML = `<div class="section-head"><h2 id="h-continue">${c.esc(c.t("lib.continue"))}</h2></div><div class="rail"></div>`;
+    box.innerHTML = `<div class="section-head"><h2 id="h-continue">${c.esc(c.t("lib.continue"))}</h2></div><div class="rail continue-rail"></div>`;
   }
   const rail = box.querySelector(".rail");
   for (const s of data.series) {
-    let item = rail.querySelector(`[data-unread="${Number(s.id)}"]`)?.closest(".continue-item");
-    if (!item) {
-      const badge = s.lang ? `<span class="lang-badge">${c.esc(s.lang === "ja" ? "JP" : s.lang.toUpperCase())}</span>` : "";
-      rail.insertAdjacentHTML("beforeend", `<div class="continue-item feat-added">
-        <button class="cover-link cover-button" type="button" data-open="${s.id}" data-kind="${c.esc(s.kind)}">
-          <div class="cover"><img src="${c.esc(s.cover)}" alt="" loading="lazy" decoding="async">${badge}<div class="cover-progress"><span data-w="100"></span></div></div>
-          <div class="cover-title">${c.esc(s.name)}</div>
-          <div class="cover-meta">${c.esc(s.finished ? c.t("feat.next.finished", { n: s.finished }) : c.t("progress.done"))}</div>
-        </button></div>`);
-      item = rail.lastElementChild;
-    }
+    const badge = s.lang ? `<span class="lang-badge">${c.esc(s.lang === "ja" ? "JP" : s.lang.toUpperCase())}</span>` : "";
+    const done = s.finished ? c.t("feat.next.finished", { n: s.finished }) : c.t("progress.done");
+    const missing = s.missing.length ? c.tn(s.missing.length, "feat.n.missing") : "";
     const actions = [];
     if (s.next) {
-      actions.push(`<button class="btn btn-small feat-next-btn" type="button" data-feat-next="${s.id}" data-volume="${s.next.volumeId}" aria-label="${c.esc(c.t("feat.next.openLabel", { n: s.next.number, name: s.name }))}">${ICON.next}<span>${c.esc(c.t("feat.next.open", { n: s.next.number }))}</span></button>`);
+      actions.push(`<button class="btn btn-secondary btn-small" type="button" data-feat-next="${s.id}" data-volume="${s.next.volumeId}" aria-label="${c.esc(c.t("feat.next.openLabel", { n: s.next.number, name: s.name }))}">${ICON.next}<span>${c.esc(c.t("feat.next.open", { n: s.next.number }))}</span></button>`);
     }
     if (s.complete) {
-      const label = s.missing.length ? c.tn(s.missing.length, "feat.n.missing") : c.t("feat.next.more");
-      actions.push(`<a class="btn btn-small btn-quiet feat-complete" href="${c.esc(s.complete)}" aria-label="${c.esc(c.t("feat.next.completeLabel", { name: s.name, what: label }))}">${ICON.plus}<span>${c.esc(c.t("feat.next.complete"))}<small>${c.esc(label)}</small></span></a>`);
+      actions.push(`<a class="btn btn-quiet btn-small" href="${c.esc(s.complete)}" aria-label="${c.esc(c.t("feat.next.completeLabel", { name: s.name, what: missing || c.t("feat.next.more") }))}">${ICON.plus}<span>${c.esc(c.t("feat.next.complete"))}</span></a>`);
     }
-    if (actions.length) item.insertAdjacentHTML("beforeend", `<div class="feat-next">${actions.join("")}</div>`);
+    // One card per series: cover opens the sheet, the body says where the reader stands and what comes next.
+    const card = `<div class="resume resume-next">
+        <button class="cover cover-button" type="button" data-open="${s.id}" data-kind="${c.esc(s.kind)}" aria-label="${c.esc(s.name)}"><img src="${c.esc(s.cover)}" alt="" loading="lazy" decoding="async">${badge}</button>
+        <span class="resume-body"><strong>${c.esc(s.name)}</strong>
+          <span class="status" data-tone="done">${ICON.check}${c.esc([done, missing].filter(Boolean).join(" · "))}</span>
+          ${actions.length ? `<span class="resume-actions">${actions.join("")}</span>` : ""}</span>
+      </div>`;
+    const item = rail.querySelector(`[data-unread="${Number(s.id)}"]`)?.closest(".continue-item");
+    if (item) item.querySelector(".resume").outerHTML = card;
+    else rail.insertAdjacentHTML("afterbegin", `<div class="continue-item">${card}</div>`);
   }
   box.hidden = false;
   c.applyStagger(box);
@@ -205,7 +200,7 @@ export async function continueDrawn(token, box) {
       const res = await c.api(`/api/library/${btn.dataset.featNext}/open`, { method: "POST", body: { volumeId: Number(btn.dataset.volume), page: 1 } });
       location.href = res.url;
     } catch (err) {
-      if (!(err instanceof c.AuthError)) c.toast(err.message, true);
+      if (!(err instanceof c.AuthError)) c.toast(c.errText(err), true);
       btn.disabled = false;
     }
   });
@@ -213,7 +208,10 @@ export async function continueDrawn(token, box) {
 
 /* ---------- Requests: series sheet ---------- */
 
-const reqState = (status) => `<span class="tag feat-req-state" data-status="${c.esc(status)}">${status === "approved" ? ICON.check : status === "refused" ? ICON.cross : ICON.clock}${c.esc(c.t(`feat.req.${status}`))}</span>`;
+const REQ_ICON = { approved: () => ICON.check, refused: () => ICON.cross, pending: () => ICON.clock };
+const REQ_TONE = { approved: "done", refused: "bad", pending: "idle" };
+const reqIcon = (status) => (REQ_ICON[status] || REQ_ICON.pending)();
+const reqState = (status) => `<span class="status" data-tone="${REQ_TONE[status] || "idle"}">${reqIcon(status)}${c.esc(c.t(`feat.req.${status}`))}</span>`;
 
 function requestLine(r, { withTitle = false } = {}) {
   const when = r.status === "pending" ? c.relTime(r.created_at) : c.relTime(r.decided_at || r.created_at);
@@ -238,15 +236,13 @@ export async function seriesDrawn(token, data) {
   const shown = res.requests.filter((r) => r.status === "pending" || Date.now() / 1000 - (r.decided_at || 0) < 14 * 86400).slice(0, 3);
   if (!shown.length) return;
   const html = shown.map((r) => `
-    <div class="feat-req" data-status="${c.esc(r.status)}">
-      ${reqState(r.status)}
-      <div class="feat-req-text">
-        <strong>${c.esc(c.t(`feat.req.${r.status}Line`, { who: r.username || "" }))}</strong>
+    <div class="banner feat-req${r.status === "refused" ? " banner-warn" : ""}" data-status="${c.esc(r.status)}">
+      ${reqIcon(r.status)}
+      <p><strong>${c.esc(c.t(`feat.req.${r.status}Line`, { who: r.username || "" }))}</strong>
         <span>${c.esc(requestLine(r))}</span>
-        ${r.reason ? `<span class="feat-req-reason">${c.esc(c.t("feat.req.reason", { reason: r.reason }))}</span>` : ""}
-      </div>
-      ${r.status === "pending" && !res.approval_required && c.me.role === "admin" ? `<a class="btn btn-small" href="#/approbations">${c.esc(c.t("feat.appr.open"))}</a>` : ""}
-      ${r.status === "pending" && c.me.role !== "admin" ? `<button class="btn btn-small btn-quiet" type="button" data-cancel-req="${r.id}">${c.esc(c.t("feat.req.cancel"))}</button>` : ""}
+        ${r.reason ? `<span class="feat-req-reason">${c.esc(c.t("feat.req.reason", { reason: r.reason }))}</span>` : ""}</p>
+      ${r.status === "pending" && !res.approval_required && c.me.role === "admin" ? `<a class="btn btn-secondary btn-small" href="#/approbations">${c.esc(c.t("feat.appr.open"))}</a>` : ""}
+      ${r.status === "pending" && c.me.role !== "admin" ? `<button class="btn btn-quiet btn-small" type="button" data-cancel-req="${r.id}">${c.esc(c.t("feat.req.cancel"))}</button>` : ""}
     </div>`).join("");
   const anchor = document.querySelector("#h-shelf")?.closest("section");
   if (!anchor) return;
@@ -260,7 +256,7 @@ export async function seriesDrawn(token, data) {
       c.toast(c.t("feat.req.cancelled"));
       btn.closest(".feat-req").remove();
     } catch (err) {
-      if (!(err instanceof c.AuthError)) c.toast(err.message, true);
+      if (!(err instanceof c.AuthError)) c.toast(c.errText(err), true);
       btn.disabled = false;
     }
   });
@@ -275,9 +271,9 @@ export function grabbed(res) {
 
 /** Hook: the downloads page is on screen. */
 export async function downloadsShown(token) {
-  const hero = document.querySelector(".page > .search-hero");
-  if (!hero) return;
-  hero.insertAdjacentHTML("afterend", '<div id="feat-dl"></div>');
+  const head = document.querySelector(".page > .page-head");
+  if (!head) return;
+  head.insertAdjacentHTML("afterend", '<div id="feat-dl"></div>');
   const box = document.getElementById("feat-dl");
   box.addEventListener("click", onDownloadsClick);
   await drawDownloads(token, box);
@@ -294,34 +290,27 @@ async function drawDownloads(token, box) {
   let html = "";
   const pending = queue.value?.pending?.length || 0;
   if (pending) {
-    html += `<a class="notice feat-appr-link" href="#/approbations">${ICON.shield}<span>${c.esc(c.tn(pending, "feat.n.toApprove"))}</span><strong>${c.esc(c.t("feat.appr.open"))}</strong></a>`;
+    html += `<div class="banner banner-warn feat-appr-link">${ICON.shield}<p><strong>${c.esc(c.tn(pending, "feat.n.toApprove"))}</strong></p><a class="btn btn-secondary btn-small" href="#/approbations">${c.esc(c.t("feat.appr.open"))}${c.ICON.arrow}</a></div>`;
   }
   if (stuck.value?.items?.length) {
     html += `<section class="section feat-stuck" aria-labelledby="h-feat-stuck">
-      <div class="section-head"><h2 id="h-feat-stuck">${c.esc(c.t("feat.stuck.title"))}</h2><span class="hint">${c.esc(c.t("feat.stuck.hint"))}</span></div>
-      <div class="dl-list">${stuck.value.items.map((i) => `
-        <div class="dl-row user-row feat-stuck-row">
-          <div>
-            <div class="dl-name">${c.esc(i.folder)}</div>
-            <div class="dl-status"><span class="feat-stuck-mark" aria-hidden="true">!</span>${c.esc([c.t(`dl.status.${i.state}`), `${Math.floor(i.progress * 100)} %`, c.tn(i.seeds, "n.source"), i.stuck_for ? c.t("feat.stuck.for", { min: Math.max(1, Math.round(i.stuck_for / 60)) }) : null].filter(Boolean).join(" · "))}</div>
+      <div class="section-head"><h2 id="h-feat-stuck">${c.esc(c.t("feat.stuck.title"))}</h2><span class="count">${c.esc(c.t("feat.stuck.hint"))}</span></div>
+      <div class="list">${stuck.value.items.map((i) => `
+        <div class="row feat-stuck-row" data-tone="bad">
+          <span class="row-lead" aria-hidden="true">${c.ICON.alert}</span>
+          <div class="row-main">
+            <div class="row-title">${c.esc(i.folder)}</div>
+            <div class="row-meta">${c.statusHtml(i.state)}<span class="tnum">${Math.floor(i.progress * 100)} %</span><span>${c.esc(c.tn(i.seeds, "n.source"))}</span>${i.stuck_for ? `<span>${c.esc(c.t("feat.stuck.for", { min: Math.max(1, Math.round(i.stuck_for / 60)) }))}</span>` : ""}</div>
             <div class="rel-raw" title="${c.esc(i.name)}">${c.esc(i.name)}</div>
           </div>
-          <div class="user-actions"><button class="btn btn-small" type="button" data-replace="${c.esc(i.hash)}" data-name="${c.esc(i.folder)}">${ICON.swap}<span>${c.esc(c.t("feat.stuck.replace"))}</span></button></div>
+          <div class="row-actions"><button class="btn btn-secondary btn-small" type="button" data-replace="${c.esc(i.hash)}" data-name="${c.esc(i.folder)}">${ICON.swap}<span>${c.esc(c.t("feat.stuck.replace"))}</span></button></div>
         </div>`).join("")}</div></section>`;
   }
   const reqs = mine.value?.requests || [];
   if (reqs.length) {
     html += `<section class="section feat-mine" aria-labelledby="h-feat-mine">
-      <div class="section-head"><h2 id="h-feat-mine">${c.esc(c.t("feat.req.mine"))}</h2><span class="hint">${c.esc(c.t(mine.value.approval_required ? "feat.req.mineHint" : "feat.req.trustedHint"))}</span></div>
-      <div class="dl-list">${reqs.slice(0, 12).map((r) => `
-        <div class="dl-row user-row feat-req-row" data-status="${c.esc(r.status)}">
-          <div>
-            <div class="dl-name"><a href="${c.esc(seriesHref(r))}">${c.esc(r.title)}</a></div>
-            <div class="dl-status">${c.esc(requestLine(r))}</div>
-            ${r.reason ? `<div class="feat-req-reason">${c.esc(c.t("feat.req.reason", { reason: r.reason }))}</div>` : ""}
-          </div>
-          <div class="user-actions">${reqState(r.status)}</div>
-        </div>`).join("")}</div></section>`;
+      <div class="section-head"><h2 id="h-feat-mine">${c.esc(c.t("feat.req.mine"))}</h2><span class="count">${c.esc(c.t(mine.value.approval_required ? "feat.req.mineHint" : "feat.req.trustedHint"))}</span></div>
+      <div class="list">${reqs.slice(0, 12).map(reqRow).join("")}</div></section>`;
   }
   box.innerHTML = html;
 }
@@ -336,13 +325,29 @@ async function onDownloadsClick(event) {
   try {
     await c.api(`/api/admin/downloads/${encodeURIComponent(btn.dataset.replace)}/replace`, { method: "POST" });
     c.toast(c.t("feat.stuck.done", { name: btn.dataset.name }));
-    btn.closest(".feat-stuck-row").remove();
+    const row = btn.closest(".feat-stuck-row");
+    if (!row.parentElement.querySelector(".feat-stuck-row:not(:only-child)")) row.closest(".feat-stuck").remove();
+    else row.remove();
   } catch (err) {
     if (err instanceof c.AuthError) return;
-    c.toast(err.message, true);
+    c.toast(c.errText(err), true);
     btn.disabled = false;
     btn.innerHTML = `${ICON.swap}<span>${c.esc(c.t("feat.stuck.replace"))}</span>`;
   }
+}
+
+/** One request as a list row: status icon, title, volumes and age, the state in words. */
+function reqRow(r, { who = false } = {}) {
+  return `
+    <div class="row feat-req-row" data-tone="${REQ_TONE[r.status] || "idle"}">
+      <span class="row-lead" aria-hidden="true">${reqIcon(r.status)}</span>
+      <div class="row-main">
+        <div class="row-title"><a href="${c.esc(seriesHref(r))}">${c.esc(r.title)}</a></div>
+        <div class="row-meta">${c.esc([who ? r.username : null, requestLine(r)].filter(Boolean).join(" · "))}</div>
+        ${r.reason ? `<div class="row-meta feat-req-reason">${c.esc(c.t("feat.req.reason", { reason: r.reason }))}</div>` : ""}
+      </div>
+      <div class="row-side">${reqState(r.status)}</div>
+    </div>`;
 }
 
 const seriesHref = (r) => (r.kind === "comics"
@@ -353,17 +358,16 @@ const seriesHref = (r) => (r.kind === "comics"
 
 let lastCount = 0;
 
-/** Shows the Approvals tab to admins, with the number of pending requests. */
+/** Admins reach Approvals from the account menu (every screen size); the avatar carries the pending count. */
 function syncNav() {
-  let link = document.getElementById("nav-approvals");
-  const anchor = document.getElementById("nav-accounts");
-  if (!link && anchor) {
-    anchor.insertAdjacentHTML("beforebegin", `<a href="#/approbations" data-nav="approvals" id="nav-approvals" hidden><span class="feat-nav-label">${c.esc(c.t("feat.appr.nav"))}</span><span class="badge" id="req-badge" hidden></span></a>`);
-    link = document.getElementById("nav-approvals");
-  }
+  const link = document.getElementById("menu-approvals");
   if (!link) return;
-  link.querySelector(".feat-nav-label").textContent = c.t("feat.appr.nav");
   link.hidden = c.me.role !== "admin";
+  if (!link.dataset.ready) {
+    link.dataset.ready = "1";
+    link.addEventListener("click", () => document.getElementById("menu")?.hidePopover?.());
+  }
+  if (c.me.role !== "admin") document.getElementById("me-badge").hidden = true;
   if (c.me.role === "admin" && Date.now() - lastCount > 30000) refreshCount();
 }
 
@@ -372,11 +376,11 @@ async function refreshCount(data = null) {
   try {
     const q = data || await c.api("/api/admin/requests");
     const n = q.pending.length;
-    const badge = document.getElementById("req-badge");
-    if (!badge) return;
-    badge.hidden = !n;
-    badge.textContent = n ? String(n) : "";
-    badge.setAttribute("aria-label", c.tn(n, "feat.n.toApprove"));
+    for (const badge of document.querySelectorAll("#req-badge, #me-badge")) {
+      badge.hidden = !n;
+      badge.textContent = n ? String(n) : "";
+    }
+    document.getElementById("req-badge").setAttribute("aria-label", c.tn(n, "feat.n.toApprove"));
   } catch { /* best effort */ }
 }
 
@@ -388,10 +392,10 @@ function askReason(r) {
       <form method="dialog" class="sheet-body">
         <h2>${c.esc(c.t("feat.appr.refuseTitle", { title: r.title }))}</h2>
         <p>${c.esc(c.t("feat.appr.refuseBody", { who: r.username || "" }))}</p>
-        <label class="field"><span>${c.esc(c.t("feat.appr.reason"))}</span>
-          <textarea class="input feat-reason" maxlength="300" rows="3" placeholder="${c.esc(c.t("feat.appr.reasonPlaceholder"))}"></textarea></label>
+        <div class="field"><label for="feat-reason">${c.esc(c.t("feat.appr.reason"))}</label>
+          <textarea class="input feat-reason" id="feat-reason" maxlength="300" rows="3" placeholder="${c.esc(c.t("feat.appr.reasonPlaceholder"))}"></textarea></div>
         <div class="sheet-actions">
-          <button class="btn" value="cancel" type="submit">${c.esc(c.t("common.cancel"))}</button>
+          <button class="btn btn-secondary" value="cancel" type="submit">${c.esc(c.t("common.cancel"))}</button>
           <button class="btn btn-danger" value="ok" type="submit">${c.esc(c.t("feat.appr.refuse"))}</button>
         </div>
       </form>`;
@@ -405,19 +409,19 @@ function askReason(r) {
   });
 }
 
-function pendingCard(r) {
+function pendingCard(r, i) {
   const lang = r.lang && r.lang !== "fr" ? `<span class="tag">${c.esc(r.lang === "ja" ? "JP" : r.lang.toUpperCase())}</span>` : "";
   return `
-    <article class="feat-appr" data-id="${r.id}">
-      <a class="feat-appr-cover cover" href="${c.esc(seriesHref(r))}" aria-label="${c.esc(r.title)}">${r.cover ? `<img src="${c.esc(r.cover)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : `<span class="cover-fallback">${c.esc(r.title)}</span>`}</a>
-      <div class="feat-appr-body">
-        <p class="feat-appr-who"><span class="feat-avatar" aria-hidden="true">${c.esc((r.username || "?").slice(0, 1).toUpperCase())}</span>${c.esc(c.t("feat.appr.asks", { who: r.username || c.t("feat.appr.gone") }))} · ${c.esc(c.relTime(r.created_at))}</p>
-        <h3><a href="${c.esc(seriesHref(r))}">${c.esc(r.title)}</a> ${lang}</h3>
-        <p class="feat-appr-vols">${c.esc(r.volumes?.length ? c.humanVolumes(r.volumes) : c.tn(r.releases, "n.release"))}</p>
-        <p class="hint">${c.esc([c.tn(r.releases, "n.torrent"), r.size ? c.fmtSize(r.size) : null].filter(Boolean).join(" · "))}</p>
-        <div class="feat-appr-actions">
-          <button class="btn btn-primary" type="button" data-approve="${r.id}">${ICON.check}<span>${c.esc(c.t("feat.appr.approve"))}</span></button>
-          <button class="btn" type="button" data-refuse="${r.id}">${ICON.cross}<span>${c.esc(c.t("feat.appr.refuse"))}</span></button>
+    <article class="appr" data-id="${r.id}" data-i="${i}">
+      <a class="cover" href="${c.esc(seriesHref(r))}" aria-label="${c.esc(r.title)}" tabindex="-1">${r.cover ? `<img src="${c.esc(r.cover)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : `<span class="cover-fallback">${c.esc(r.title)}</span>`}</a>
+      <div class="appr-body">
+        <p class="appr-who"><span class="avatar" aria-hidden="true">${c.esc((r.username || "?").slice(0, 1))}</span><span>${c.esc(c.t("feat.appr.asks", { who: r.username || c.t("feat.appr.gone") }))}</span><span class="appr-when">${c.esc(c.relTime(r.created_at))}</span></p>
+        <h3><a href="${c.esc(seriesHref(r))}">${c.esc(r.title)}</a>${lang}</h3>
+        <p class="appr-vols">${c.esc(r.volumes?.length ? c.humanVolumes(r.volumes) : c.tn(r.releases, "n.release"))}</p>
+        <p class="appr-meta tnum">${c.esc([c.tn(r.releases, "n.torrent"), r.size ? c.fmtSize(r.size) : null].filter(Boolean).join(" · "))}</p>
+        <div class="appr-actions">
+          <button class="btn btn-on btn-small" type="button" data-approve="${r.id}">${ICON.check}<span>${c.esc(c.t("feat.appr.approve"))}</span></button>
+          <button class="btn btn-small" type="button" data-refuse="${r.id}">${ICON.cross}<span>${c.esc(c.t("feat.appr.refuse"))}</span></button>
         </div>
       </div>
     </article>`;
@@ -426,8 +430,8 @@ function pendingCard(r) {
 /** Route #/approbations (admins only). */
 export async function renderApprovals(token) {
   c.setView(`<div class="page feat-approvals">
-    <div class="search-hero"><h1>${c.esc(c.t("feat.appr.title"))}</h1><p class="hint">${c.esc(c.t("feat.appr.hint"))}</p></div>
-    <div id="feat-appr" class="section">${c.loadingLine()}</div></div>`, { nav: "approvals" });
+    <div class="page-head"><div><h1 class="page-title">${c.esc(c.t("feat.appr.title"))}</h1><p class="page-sub">${c.esc(c.t("feat.appr.hint"))}</p></div></div>
+    <div id="feat-appr">${c.loadingLine()}</div></div>`, { nav: "approvals" });
   const box = document.getElementById("feat-appr");
   let data;
 
@@ -435,32 +439,29 @@ export async function renderApprovals(token) {
     data = await c.api("/api/admin/requests");
     if (token !== c.token()) return;
     refreshCount(data);
-    const off = data.approval ? "" : `<p class="notice notice-quiet">${c.esc(c.t("feat.appr.off"))}</p>`;
+    const off = data.approval ? "" : `<div class="banner">${c.ICON.alert}<p>${c.esc(c.t("feat.appr.off"))}</p></div>`;
     const pending = data.pending.length
-      ? `<div class="feat-appr-list">${data.pending.map(pendingCard).join("")}</div>`
-      : `<div class="empty"><strong>${c.esc(c.t("feat.appr.empty"))}</strong><span>${c.esc(c.t("feat.appr.emptyHint"))}</span></div>`;
+      ? `<section aria-labelledby="h-feat-pending"><div class="section-head"><h2 id="h-feat-pending">${c.esc(c.t("feat.appr.pending"))}</h2><span class="count">${c.esc(c.tn(data.pending.length, "feat.n.toApprove"))}</span></div>
+        <div class="appr-list stagger">${data.pending.map(pendingCard).join("")}</div></section>`
+      : c.stateHtml({ icon: ICON.shield, title: c.t("feat.appr.empty"), body: c.t("feat.appr.emptyHint") });
     const recent = data.recent.length ? `
       <section class="section" aria-labelledby="h-feat-recent">
         <div class="section-head"><h2 id="h-feat-recent">${c.esc(c.t("feat.appr.recent"))}</h2></div>
-        <div class="dl-list">${data.recent.map((r) => `
-          <div class="dl-row user-row feat-req-row" data-status="${c.esc(r.status)}">
-            <div><div class="dl-name"><a href="${c.esc(seriesHref(r))}">${c.esc(r.title)}</a></div>
-              <div class="dl-status">${c.esc([r.username, requestLine(r)].filter(Boolean).join(" · "))}</div>
-              ${r.reason ? `<div class="feat-req-reason">${c.esc(c.t("feat.req.reason", { reason: r.reason }))}</div>` : ""}</div>
-            <div class="user-actions">${reqState(r.status)}</div>
-          </div>`).join("")}</div>
+        <div class="list">${data.recent.map((r) => reqRow(r, { who: true })).join("")}</div>
       </section>` : "";
     const members = data.members.length ? `
       <section class="section" aria-labelledby="h-feat-trust">
-        <div class="section-head"><h2 id="h-feat-trust">${c.esc(c.t("feat.appr.trustTitle"))}</h2><span class="hint">${c.esc(c.t("feat.appr.trustHint"))}</span></div>
-        <div class="dl-list">${data.members.map((m) => `
-          <div class="dl-row user-row">
-            <div><div class="dl-name">${c.esc(m.username)}</div>
-              <div class="dl-status">${c.esc(c.t(m.trusted ? "feat.appr.trustedOn" : "feat.appr.trustedOff"))}</div></div>
-            <div class="user-actions"><button class="btn btn-small feat-trust" type="button" data-trust="${m.id}" aria-pressed="${m.trusted}" aria-label="${c.esc(c.t("feat.appr.trustLabel", { name: m.username }))}">${m.trusted ? ICON.check : ""}<span>${c.esc(c.t("feat.appr.trust"))}</span></button></div>
+        <div class="section-head"><h2 id="h-feat-trust">${c.esc(c.t("feat.appr.trustTitle"))}</h2><span class="count">${c.esc(c.t("feat.appr.trustHint"))}</span></div>
+        <div class="list">${data.members.map((m) => `
+          <div class="row">
+            <span class="avatar" aria-hidden="true">${c.esc(m.username.slice(0, 1))}</span>
+            <div class="row-main"><div class="row-title">${c.esc(m.username)}</div>
+              <div class="row-meta">${c.esc(c.t(m.trusted ? "feat.appr.trustedOn" : "feat.appr.trustedOff"))}</div></div>
+            <div class="row-actions"><button class="btn btn-small${m.trusted ? " btn-on" : ""}" type="button" data-trust="${m.id}" aria-pressed="${m.trusted}" aria-label="${c.esc(c.t("feat.appr.trustLabel", { name: m.username }))}">${m.trusted ? ICON.check : ICON.shield}<span>${c.esc(c.t("feat.appr.trust"))}</span></button></div>
           </div>`).join("")}</div>
       </section>` : "";
     box.innerHTML = `${off}${pending}${recent}${members}`;
+    c.applyStagger(box);
   }
 
   box.addEventListener("click", async (event) => {
@@ -492,7 +493,7 @@ export async function renderApprovals(token) {
       await load();
     } catch (err) {
       if (err instanceof c.AuthError) return;
-      c.toast(err.message, true);
+      c.toast(c.errText(err), true);
       await load().catch(() => {});
     }
   });
@@ -505,7 +506,7 @@ function offlineBanner(on) {
   let el = document.getElementById("feat-offline");
   if (!on) { el?.remove(); return; }
   if (el) return;
-  document.body.insertAdjacentHTML("afterbegin", `<div class="feat-offline" id="feat-offline" role="status">${ICON.offline}<span><strong>${c.esc(c.t("feat.offline.title"))}</strong> ${c.esc(c.t("feat.offline.body"))}</span></div>`);
+  document.getElementById("main").insertAdjacentHTML("beforebegin", `<div class="banner banner-warn banner-offline feat-offline" id="feat-offline" role="status">${ICON.offline}<p><strong>${c.esc(c.t("feat.offline.title"))}</strong> ${c.esc(c.t("feat.offline.body"))}</p></div>`);
   el = document.getElementById("feat-offline");
 }
 
@@ -534,7 +535,7 @@ function maybeInstallHint() {
         <h2 id="feat-install-title">${c.esc(c.t("feat.install.title", { device }))}</h2>
         <p>${c.esc(c.t("feat.install.step1"))} <span class="feat-share">${ICON.share}<span class="visually-hidden">${c.esc(c.t("feat.install.share"))}</span></span> ${c.esc(c.t("feat.install.step2"))}</p>
       </div>
-      <button class="btn btn-small" type="button" data-install-ok>${c.esc(c.t("feat.install.ok"))}</button>
+      <button class="btn btn-secondary btn-small" type="button" data-install-ok>${c.esc(c.t("feat.install.ok"))}</button>
     </aside>`);
   const el = document.getElementById("feat-install");
   el.querySelector("[data-install-ok]").addEventListener("click", () => el.remove());
