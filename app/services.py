@@ -343,7 +343,18 @@ class Qbit:
     async def top_priority(self, hashes):
         await self.call("POST", "/torrents/topPrio", data={"hashes": "|".join(hashes)})
 
+    async def stop(self, hashes):
+        """Pause torrents, their data stays ('stop' since qBittorrent 5, 'pause' before)."""
+        data = {"hashes": "|".join(hashes)}
+        try:
+            await self.call("POST", "/torrents/stop", data=data)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 404:
+                raise
+            await self.call("POST", "/torrents/pause", data=data)
+
     async def delete(self, hashes):
+        """Remove torrents AND their files: only for a series an admin deletes, never for automatic clean-up."""
         await self.call("POST", "/torrents/delete", data={"hashes": "|".join(hashes), "deleteFiles": "true"})
 
 

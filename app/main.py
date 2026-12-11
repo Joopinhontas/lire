@@ -903,8 +903,10 @@ async def add_release(entry, r, user_id, lang=DEFAULT_LANG):
 
 
 def failed_hashes() -> set:
+    """Releases the watchdog set aside. The ban lifts after BLACKLIST_DAYS: a source that comes back is offered again."""
     with db() as con:
-        return {row[0] for row in con.execute("SELECT info_hash FROM failed")}
+        return {row[0] for row in con.execute("SELECT info_hash FROM failed WHERE created_at > ?",
+                                              (time.time() - FAILED_TTL,))}
 
 
 @app.post("/api/series/{anilist_id}/grab")
@@ -959,9 +961,20 @@ async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG):
     return {"added": added, "skipped": skipped, "moved": len(stray), "errors": errors, "folder": folder}
 
 
-DEAD_AFTER = {"metaDL": 600}
-STALL_AFTER = 1200
+# A download counts as stalled after this long without a single byte. Rare series often wait hours for a seed.
+STALL_AFTER = float(os.environ.get("STALL_HOURS", "6")) * 3600
+DEAD_AFTER = {"metaDL": float(os.environ.get("STALL_METADATA_HOURS", "1")) * 3600}
+FAILED_TTL = float(os.environ.get("BLACKLIST_DAYS", "14")) * 86400
+STALLED_TAG = "lire-stalled"
 watch: dict[str, dict] = {}
+
+
+def torrent_tags(t) -> set:
+    return {x.strip() for x in (t.get("tags") or "").split(",") if x.strip()}
+
+
+def series_tag(tags):
+    return next((x for x in sorted(tags) if (x.startswith("lire-") and x[5:].isdigit()) or x.startswith("lire-c-")), None)
 
 
 async def entry_for_tag(tag):
@@ -975,38 +988,62 @@ async def entry_for_tag(tag):
     return await load_series(int(tag[len("lire-"):]), "", refresh=True)
 
 
-async def replace_dead(t, tag, lang=DEFAULT_LANG):
-    """Swap a torrent that no longer progresses for the best live release covering the same tomes."""
-    h = t["hash"].lower()
-    entry = await entry_for_tag(tag) if isinstance(tag, str) else await load_series(tag, "", refresh=True)
-    dead = failed_hashes() | {h}
+async def replace_source(info_hash: str, torrents: list | None = None) -> dict:
+    """Replace one download by the best live release(s) covering the same volumes.
+
+    Works for any torrent Lire added; the watchdog calls it for stalled ones. Nothing downloaded is ever deleted:
+    the replaced torrent is paused and tagged 'lire-stalled' in qBittorrent, where it can be resumed or removed by
+    hand, and its release is set aside for BLACKLIST_DAYS. Calling it twice is safe: volumes another torrent of
+    the series already brings (an interrupted earlier replacement included) are not grabbed again.
+
+    `torrents` is an optional qBittorrent listing to reuse instead of fetching one. Returns
+    {"replaced": bool, "added": [release titles], "reason": None or one of "unknown_torrent", "not_lire",
+    "unknown_release", "no_alternative"}. Upstream failures raise (httpx.HTTPError, RuntimeError)."""
+    h = info_hash.lower()
+    by_hash = {t["hash"].lower(): t for t in (torrents if torrents is not None else await svc.qbit.torrents())}
+    t = by_hash.get(h)
+    if t is None:
+        return {"replaced": False, "added": [], "reason": "unknown_torrent"}
+    tag, lang = series_tag(torrent_tags(t)), torrent_lang(t)
+    if tag is None:
+        return {"replaced": False, "added": [], "reason": "not_lire"}
+    entry = await entry_for_tag(tag)
     stalled = next((r for r in entry["releases"] if r.info_hash == h), None)
     if stalled is None or not stalled.volumes:
-        return False
-    target = {v for v in stalled.volumes if v >= 1}
-    others = [r for r in in_lang(entry["releases"], lang) if not r.reject and r.info_hash not in dead]
-    everything = set().union(*[r.volumes for r in others], target)
-    plan = build_plan(others, stalled.variant, owned=everything - target)
-    if not plan.picks:
-        return False
-    for r, _ in plan.picks:
-        await add_release(entry, r, None, lang)
-    await svc.qbit.delete([t["hash"]])
+        return {"replaced": False, "added": [], "reason": "unknown_release"}
+    releases = [r for r in in_lang(entry["releases"], lang) if not r.reject and r.info_hash != h]
+    coming = [r for r in releases if r.info_hash in by_hash and STALLED_TAG not in torrent_tags(by_hash[r.info_hash])]
+    missing = {v for v in stalled.volumes if v >= 1} - set().union(*[r.volumes for r in coming])
+    added = []
+    if missing:
+        dead = failed_hashes()
+        others = [r for r in releases if r.info_hash not in dead and r.info_hash not in by_hash]
+        everything = set().union(*[r.volumes for r in others], missing)
+        plan = build_plan(others, stalled.variant, owned=everything - missing)
+        if not plan.picks:
+            return {"replaced": False, "added": [], "reason": "no_alternative"}
+        for r, _ in plan.picks:
+            await add_release(entry, r, None, lang)
+            added.append(r.title)
+    await svc.qbit.stop([t["hash"]])
+    await svc.qbit.add_tags([t["hash"]], STALLED_TAG)
     with db() as con:
-        con.execute("INSERT OR IGNORE INTO failed (info_hash, release, created_at) VALUES (?,?,?)",
+        con.execute("DELETE FROM failed WHERE created_at <= ?", (time.time() - FAILED_TTL,))
+        con.execute("INSERT OR REPLACE INTO failed (info_hash, release, created_at) VALUES (?,?,?)",
                     (h, stalled.title, time.time()))
-    log.info("replaced dead %r by %s", stalled.title, [r.title for r, _ in plan.picks])
-    return True
+    log.info("paused stalled %r, replaced by %s", stalled.title, added)
+    return {"replaced": True, "added": added, "reason": None}
 
 
 async def watchdog(torrents):
+    """Replace downloads that stopped moving. Torrents paused by hand or already replaced are left alone."""
     now = time.time()
     alive = set()
     for t in torrents:
-        tags = {x.strip() for x in (t.get("tags") or "").split(",")}
-        ids = [x for x in tags if (x.startswith("lire-") and x[5:].isdigit()) or x.startswith("lire-c-")]
+        tags = torrent_tags(t)
         h = t["hash"].lower()
-        if not ids or t.get("progress", 0) >= 1:
+        if (series_tag(tags) is None or t.get("progress", 0) >= 1 or STALLED_TAG in tags
+                or t.get("state") in ("pausedDL", "stoppedDL")):
             continue
         alive.add(h)
         w = watch.setdefault(h, {"progress": t.get("progress", 0), "since": now, "retry": 0})
@@ -1021,15 +1058,14 @@ async def watchdog(torrents):
         if now - w["since"] < limit or now < w["retry"]:
             continue
         try:
-            lang = next((x[len("lire-lang-"):] for x in tags if x.startswith("lire-lang-")), DEFAULT_LANG)
-            replaced = await replace_dead(t, ids[0], pick_lang(lang))
+            replaced = (await replace_source(t["hash"], torrents))["replaced"]
         except Exception as exc:
-            log.warning("watchdog %s: %s", t.get("name"), exc)
+            log.warning("watchdog %s: %r", t.get("name"), exc)
             replaced = False
         if replaced:
             watch.pop(h, None)
         else:
-            w["retry"] = now + 3600
+            w["retry"] = now + max(3600, STALL_AFTER)
     for h in set(watch) - alive:
         watch.pop(h, None)
 

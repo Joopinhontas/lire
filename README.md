@@ -34,7 +34,7 @@ Lire does that reading for you. It is built for people who self-host their libra
 - **Plans the cheapest complete download.** A weighted set cover picks the fewest, healthiest releases (official digital editions and CBZ first) that cover every volume you do not own yet.
 - **Shows the answer as a shelf.** Owned, on the way, planned, missing and dead volumes read at a glance, before any text.
 - **Follows ongoing series.** Tap "Follow new volumes" and Lire checks your indexers on a schedule, grabbing every volume after the last one you have. A new volume that only exists inside a big pack is flagged for you instead of pulling gigabytes you already own.
-- **Never leaves a download stuck.** A watchdog replaces downloads that stop moving with the best available release covering the same volumes.
+- **Never leaves a download stuck.** A watchdog replaces downloads that have not moved for hours with the best available release covering the same volumes. It never deletes anything: the stalled download is paused in qBittorrent, tagged `lire-stalled`.
 - **Files everything for Kavita.** One folder per series, Kavita scan triggered when files land, missing covers pushed from AniList, and an "Adding to the library" state until Kavita has indexed it.
 - **Picks up where you left off.** The library opens on a "Continue reading" row (Kavita's On Deck, per account): one tap and the reader opens at your page.
 - **Helps you find the next one.** The search page shows trending and all-time favourite manga from AniList, and for comics a curated list of essentials plus the latest releases on your indexers.
