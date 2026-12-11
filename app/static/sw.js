@@ -1,9 +1,11 @@
-const VERSION = "lire-16";
+const VERSION = "lire-17";
+const COVERS = "lire-covers-1";
+const COVER_LIMIT = 400;
 const SHELL = [
   "/",
-  "/static/app.css?v=16",
-  "/static/app.js?v=16",
-  "/static/i18n.js?v=16",
+  "/static/app.css?v=17",
+  "/static/app.js?v=17",
+  "/static/i18n.js?v=17",
   "/static/fonts/archivo-latin-standard-normal.woff2",
   "/static/fonts/archivo-latin-ext-standard-normal.woff2",
   "/static/icon-180.png",
@@ -18,16 +20,35 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== VERSION).map((key) => caches.delete(key))))
+      .then((keys) => Promise.all(keys.filter((key) => key !== VERSION && key !== COVERS).map((key) => caches.delete(key))))
       .then(() => self.clients.claim()),
   );
 });
+
+/** Keep the cover cache bounded: drop the oldest entries past the limit. */
+async function trim(cache) {
+  const keys = await cache.keys();
+  await Promise.all(keys.slice(0, Math.max(0, keys.length - COVER_LIMIT)).map((key) => cache.delete(key)));
+}
+
+/* Covers are versioned in their URL (?v=...), so a cached copy never goes stale: cache first. */
+function coverFirst(request) {
+  return caches.open(COVERS).then((cache) => cache.match(request).then((hit) => hit || fetch(request).then((response) => {
+    if (response.ok) cache.put(request, response.clone()).then(() => trim(cache));
+    return response;
+  })));
+}
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
+  // AniList artwork is cross-origin (the worker's CSP only connects to 'self'): the HTTP cache keeps it for a month.
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith("/api/picks/cover/") || (url.pathname.startsWith("/api/cover/") && url.searchParams.get("v") && url.searchParams.get("v") !== "none")) {
+    event.respondWith(coverFirst(request));
+    return;
+  }
   if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/kavita")) return;
 
   if (url.pathname.startsWith("/static/")) {
