@@ -59,6 +59,10 @@ class Kind:
     shares: str = ""  # kind whose folders it uses ("" its own): audiobooks sit in the books folder, next to ebooks
     dir: str = ""  # name of its folders in the defaults: /data/<dir>, /<dir> in the readers, /library/<dir> here
     required: bool = True  # a missing folder is a health error; False: optional, its library is made once mounted
+    flatten: bool = False  # a release's files are lifted into the work folder (audiobooks: one folder per work, the
+    # way Audiobookshelf reads it): qBittorrent drops the release folder at grab time, book_tidy lifts it on import
+    service: str = ""  # module whose `client` must be configured before the kind is offered (shown()): "abs" for
+    # audiobooks, nobody could listen to them without Audiobookshelf
 
     def named(self, ref) -> bool:
         """True when the series can be looked up: an AniList kind needs a matched id ('k12' is a library series
@@ -99,11 +103,11 @@ KINDS = {k.name: k for k in (
          categories=parse.BOOK_CATEGORIES, search=parse.BOOK_SEARCH, category="books", route="#/livre/{ref}",
          folder=AUTHOR_TITLE, max_volume=1, formats=("epub", "azw3", "mobi", "pdf"), profile="Ebook", library=BOOK,
          dir="books", required=False),
-    Kind(name="audiobook", source=OPENLIBRARY, loader="", tag="lire-a-", cache="a:",
+    Kind(name="audiobook", source=OPENLIBRARY, loader="load_audiobook", tag="lire-a-", cache="a:",
          categories=parse.AUDIOBOOK_CATEGORIES, search=parse.AUDIOBOOK_SEARCH, category="audiobooks",
-         route="#/livre/{ref}", folder=AUTHOR_TITLE, max_volume=1, enabled=False,
-         formats=("m4b", "mp3", "flac", "opus"), profile="Audiobook", library=NO_LIBRARY, shares="book", dir="books",
-         required=False),
+         route="#/livre/{ref}", folder=AUTHOR_TITLE, max_volume=1, formats=("m4b", "mp3", "flac", "opus"),
+         profile="Audiobook", library=NO_LIBRARY, shares="book", dir="books", required=False, flatten=True,
+         service="abs"),
     Kind(name="magazine", source=WIKIDATA, loader="", tag="lire-m-", cache="m:",
          categories=parse.MAGAZINE_CATEGORIES, search=parse.MAGAZINE_SEARCH, category="magazines",
          route="#/magazine/{ref}", folder=TITLE, max_volume=999999, enabled=False, formats=("pdf", "cbz", "epub"),
@@ -116,6 +120,14 @@ DEFAULT = "manga"  # what an unknown or missing kind stands for
 def enabled() -> tuple:
     """The kinds in use: pages, routes, shelves, categories and request bodies only know these."""
     return tuple(k.name for k in KINDS.values() if k.enabled)
+
+
+def shown() -> tuple:
+    """The enabled kinds whose service is set up: what pages, profiles and follow choices offer. A kind waiting for
+    its service (audiobooks without Audiobookshelf) still works underneath, it is just not offered."""
+    import importlib
+    return tuple(k.name for k in KINDS.values()
+                 if k.enabled and (not k.service or importlib.import_module(k.service).client.configured))
 
 
 def homes() -> tuple:

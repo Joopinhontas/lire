@@ -53,7 +53,8 @@ def test_disabled_kinds_have_no_shelf_category_or_health_check(app_module, monke
     main = app_module
     import system
     assert {sh["kind"] for sh in main.shelves()} == {"manga", "comics", "book"}  # books: enabled since M2
-    assert set(main.CATEGORY_KIND.values()) == {"manga", "comics", "book"} and "magazines" not in main.CATEGORY_KIND
+    assert set(main.CATEGORY_KIND.values()) == {"manga", "comics", "book", "audiobook"}  # audiobooks: since M3
+    assert "magazines" not in main.CATEGORY_KIND
     assert main.torrent_shelf({"category": "magazines", "save_path": "/data/magazines/X"})["kind"] == "manga"
     for kind in ("manga", "comics"):
         monkeypatch.setitem(main.KINDS[kind], "local", tmp_path / kind)
@@ -167,6 +168,11 @@ def test_kind_profiles_stay_hidden_until_their_kind_is_on(app_module, monkeypatc
     audio = profiles.profile(None, "audiobook")
     assert audio["formats"] == ["m4b", "mp3"] and audio["cutoff"] == "m4b" and audio["min_mb"] == 20
     enable(main, monkeypatch, "book", "audiobook")
+    assert [p["name"] for p in profiles.listed()] == ["Standard", "Ebook"]  # audiobooks: once Audiobookshelf is set up
+    import importlib
+    client = importlib.import_module("abs")
+    monkeypatch.setattr(client, "ABS_URL", "http://abs.test")
+    monkeypatch.setattr(client, "ABS_KEY", "k")
     assert [p["name"] for p in profiles.listed()] == ["Standard", "Ebook", "Audiobook"]
     assert profiles.shown_formats() == ("cbz", "cbr", "cb7", "pdf", "epub", "azw3", "mobi", "m4b", "mp3", "flac",
                                         "opus")
