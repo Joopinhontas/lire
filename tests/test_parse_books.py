@@ -220,7 +220,7 @@ def test_category_size_and_seeders():
     assert r.reject is None and not r.alive
 
 
-def test_audiobook_medium_for_the_next_milestone():
+def test_audiobook_medium():
     r = pb.analyse(raw("Claire Vautrin - La Maison des Brumes [M4B] 128kbps lu par Anne Roy", cats=(3030,)), MAISON,
                    categories={3030}, medium=pb.AUDIO)
     assert r.reject is None and r.fmt == "m4b" and r.bitrate == 128
@@ -230,6 +230,21 @@ def test_audiobook_medium_for_the_next_milestone():
     r = pb.analyse(raw("Claire Vautrin - The House of Mists [EPUB]", cats=(3030,)), MAISON, categories={3030},
                    medium=pb.AUDIO)
     assert r.reject == "wrong_medium"
+
+
+def test_audiobook_discs_bitrates_and_folders():
+    def audio(title):
+        return pb.analyse(raw(title, size=300 * 2**20, cats=(3030,)), MAISON, categories={3030}, medium=pb.AUDIO)
+    r = audio("Claire Vautrin - La Maison des Brumes - Livre audio 2CD [MP3 64k]")
+    assert r.reject is None and r.fmt == "mp3" and r.bitrate == 64 and r.discs == 2
+    r = audio("Claire Vautrin - La Maison des Brumes (CD1 CD2 CD3) mp3")
+    assert r.reject is None and r.discs == 3
+    r = audio("Claire Vautrin - La Maison des Brumes [M4B a 125 kb/s] Unabridged")
+    assert r.reject is None and r.fmt == "m4b" and r.bitrate == 125 and not r.abridged
+    r = audio("Claire Vautrin - La Maison des Brumes Disque 1 flac")
+    assert r.reject is None and r.fmt == "flac" and r.discs == 1
+    ebook = pb.analyse(raw("Claire Vautrin - La Maison des Brumes 2CD [MP3]"), MAISON, lang="fr")
+    assert ebook.reject == "wrong_medium"  # the ebook search never takes an audiobook
 
 
 def test_side_books_of_an_author():

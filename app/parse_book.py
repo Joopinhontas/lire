@@ -38,7 +38,10 @@ STOP = {"l", "le", "la", "les", "the", "a", "an", "un", "une", "de", "du", "des"
         "in", "au", "aux", "on", "s"}
 AUDIO_WORDS = {"audiobook", "audiobooks", "audiolivre", "audiolivres", "narrated", "narrator", "unabridged",
                "abridged", "hoerbuch", "audiolibro", "kbps"}
-AUDIO_PHRASES = ("livre audio", "livres audio", "lu par", "read by", "audio book")
+AUDIO_PHRASES = ("livre audio", "livres audio", "lu par", "read by", "audio book", "audio cd")
+# A release cut on several discs ('2CD', 'CD1', 'Disc 1', 'Disque 2'): an audiobook, whatever else it says.
+DISC_RE = re.compile(r"\b(?:\d{1,2}\s*cds?|cds?\s*\d{1,2}|dis[ckq]u?e?\s*\d{1,2})\b")
+BITRATE_RE = re.compile(r"\b(\d{2,3})\s*(?:kbps|kbits?|kbs|kb s|k)\b")  # '64kbps', '125 kb/s', 'MP3 64k'
 COMIC_WORDS = {"cbz", "cbr", "cb7", "bd", "comic", "comics", "manga", "mangas", "webtoon"}
 COMIC_PHRASES = ("graphic novel", "roman graphique", "bande dessinee")
 COLLECTION_WORDS = {"collection", "integrale", "integral", "coffret", "boxset", "omnibus", "trilogie", "trilogy",
@@ -72,7 +75,8 @@ STUDY_PHRASES = ("study guide", "fiche de lecture", "fiches de lecture", "readin
 BY_WORDS = {"by", "par"}  # 'Title by Author': the word after the title is the author's introduction
 # Words that qualify a release rather than name another book: they may stand right after the title.
 QUALIFIERS = NOISE | BY_WORDS | SAMPLE_WORDS | AUDIO_WORDS | COMIC_WORDS | COLLECTION_WORDS | STUDY_WORDS | {
-    "inclus", "included", "grp", "box", "set", "boxed", "lu", "read", "audio", "graphic", "graphique", "abridged"}
+    "inclus", "included", "grp", "box", "set", "boxed", "lu", "read", "audio", "graphic", "graphique", "abridged",
+    "cd", "cds", "disc", "disk", "disque", "kb", "kbs", "kbit", "mp3", "m4b", "flac", "opus", "audible"}
 NUMBER_RE = re.compile(r"\b(?:tomes?|t|books?|vol(?:ume)?|livre|n|no|numero)\s*0*(\d{1,3})(?!\d)")
 TRAILING_NUMBER_RE = re.compile(r"\(([^()]*[^\W\d][^()]*?)\s+#?0*(\d{1,3})\)")  # '(Les Veilleurs 2)'
 
@@ -84,6 +88,7 @@ class BookRelease(Release):
     retail: bool = False
     abridged: bool | None = None  # audiobooks: True abridged, False unabridged, None unsaid
     bitrate: int | None = None  # audiobooks: kbps when the name says it
+    discs: int | None = None  # audiobooks: how many CDs the name says it holds ('2CD', 'CD1 CD2'), None unsaid
     alias_lang: str | None = None  # language of the title it matched, when that title belongs to one language
 
 
@@ -187,7 +192,7 @@ def _separated(text, left, right) -> bool:
 def _glued(word, author_toks) -> bool:
     """A word next to the title that may make it another title: not a qualifier, not a year, not the author."""
     return not (word in QUALIFIERS or word in author_toks or word.isdigit()
-                or re.fullmatch(r"[tv]\d{1,3}|\d{1,4}p?|x\d+|\d{2,3}kbps", word))
+                or re.fullmatch(r"[tv]\d{1,3}|\d{1,4}p?|x\d+|\d{2,3}(?:kbps|k)|cd\d{1,2}|\d{1,2}cds?", word))
 
 
 def _neighbour(words):
@@ -289,7 +294,7 @@ def analyse(raw, work: Work, categories=BOOK_CATEGORIES, lang=None, medium=EBOOK
         return r
     ebook = {EBOOK_FORMATS[t] for t in toks if t in EBOOK_FORMATS}
     audio = {AUDIO_FORMATS[t] for t in toks if t in AUDIO_FORMATS}
-    said_audio = bool(audio or words & AUDIO_WORDS or any(p in folded for p in AUDIO_PHRASES))
+    said_audio = bool(audio or words & AUDIO_WORDS or any(p in folded for p in AUDIO_PHRASES) or DISC_RE.search(folded))
     r.medium = AUDIO if said_audio and not (medium == EBOOK and ebook and not audio) else EBOOK if ebook else medium
     r.formats = audio if medium == AUDIO else ebook
     order = AUDIO_ORDER if medium == AUDIO else EBOOK_ORDER
@@ -299,8 +304,10 @@ def analyse(raw, work: Work, categories=BOOK_CATEGORIES, lang=None, medium=EBOOK
     if medium == AUDIO:
         r.abridged = True if re.search(r"\b(?:abridged|abrege)\b", folded) and "unabridged" not in words else (
             False if words & {"unabridged", "integral"} or "version integrale" in folded else None)
-        kbps = re.search(r"\b(\d{2,3})\s*kbps\b", folded)
+        kbps = BITRATE_RE.search(folded)
         r.bitrate = int(kbps.group(1)) if kbps else None
+        r.discs = len({int(n) for n in re.findall(r"\b(?:cds?|dis[ckq]u?e?)\s*(\d{1,2})\b", folded)}) or (
+            int(m.group(1)) if (m := re.search(r"\b(\d{1,2})\s*cds?\b", folded)) else None)
     author_toks = author_tokens(work.authors)
     alias, alias_lang, reason = match_title(title, work, author_toks)
     if alias is None:
