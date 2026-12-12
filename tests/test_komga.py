@@ -1,0 +1,487 @@
+"""Komga as a reader: the client against a fake Komga (tests/fake_komga.py), then the app with Komga alone and with
+Kavita and Komga side by side (the reader switch, accounts, single sign-on, the tidy snapshot)."""
+import asyncio
+
+import pytest
+from conftest import fresh_app
+from fake_komga import ADMIN_KEY, BASE, install
+from fastapi.testclient import TestClient
+
+CSRF = {"X-Lire": "1"}
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def berserk(fake, sid="S1"):
+    fake.add_series(sid, "LIBM", "Berserk", [("B0", "Berserk SP01.cbz", 50), ("B1", "Berserk T01.cbz", 200),
+                                             ("B2", "Berserk T02.cbz", 210), ("B3", "Berserk T03-T04.cbz", 400)],
+                    genres=["Action", "Dark Fantasy"])
+
+
+@pytest.fixture()
+def komga_only(tmp_path, monkeypatch):
+    main = fresh_app(monkeypatch, tmp_path, KAVITA_URL="", KAVITA_API_KEY="", KOMGA_URL=BASE, KOMGA_API_KEY=ADMIN_KEY)
+    fake = install(main, monkeypatch)
+    berserk(fake)
+    return main, fake
+
+
+@pytest.fixture()
+def both(tmp_path, monkeypatch):
+    main = fresh_app(monkeypatch, tmp_path, KOMGA_URL=BASE, KOMGA_API_KEY=ADMIN_KEY)
+    fake = install(main, monkeypatch)
+    berserk(fake)
+    return main, fake
+
+
+def member(main, username="ami", **cols):
+    names = ", ".join(["username", "pw_hash", "role", "created_at", *cols])
+    marks = ", ".join("?" * (4 + len(cols)))
+    with main.db() as con:
+        con.execute(f"INSERT INTO users ({names}) VALUES ({marks})", (username, "x", "member", 0, *cols.values()))
+        uid, version = con.execute("SELECT id, session_version FROM users WHERE username = ?", (username,)).fetchone()
+    client = TestClient(main.app)
+    client.cookies.set(main.COOKIE_PLAIN, main.make_session(uid, version))
+    return client, uid
+
+
+def admin(main):
+    with main.db() as con:
+        uid, version = con.execute("SELECT id, session_version FROM users WHERE role = 'admin'").fetchone()
+    client = TestClient(main.app)
+    client.cookies.set(main.COOKIE_PLAIN, main.make_session(uid, version))
+    return client
+
+
+# ---------- Books read as volumes ----------
+
+def test_books_become_volumes_numbered_by_file_name(komga_only):
+    import komga
+    vols = {v["minNumber"]: v for v in run(komga.komga.volumes("S1"))}
+    assert sorted(vols) == [1, 2, 3, 100000]  # SP01 is a special, never "volume 1" (Komga sorts it first)
+    assert vols[3]["maxNumber"] == 4 and vols[3]["pages"] == 400  # a T03-T04 file counts for both, like Kavita
+    assert vols[100000]["chapters"][0]["isSpecial"]
+    assert vols[1]["chapters"][0]["files"][0]["filePath"] == "/manga/Berserk/Berserk T01.cbz"
+    import services
+    assert services.owned_numbers(list(vols.values())) == {1, 2, 3, 4}
+
+
+def test_loose_books_keep_their_album_number(komga_only):
+    import komga
+    import services
+    _, fake = komga_only
+    fake.add_series("C1", "LIBC", "Blacksad", [("C10", "Blacksad - 01 - Quelque part.cbz", 60),
+                                               ("C11", "Blacksad - 02 - Arctic Nation.cbz", 60)])
+    vols = run(komga.komga.volumes("C1"))
+    assert [v["minNumber"] for v in vols] == [-100000]
+    assert services.owned_numbers(vols, albums=True) == {1, 2}
+
+
+def test_progress_is_the_page_on_screen_and_a_finished_book_counts_whole(komga_only):
+    import komga
+    _, fake = komga_only
+    fake.set_progress("UADMIN", "B1", completed=True, date="2026-02-01T10:00:00Z")
+    fake.set_progress("UADMIN", "B2", page=30, date="2026-02-03T10:00:00Z")
+    s = run(komga.komga.series("S1"))
+    assert s["pages"] == 860 and s["pagesRead"] == 229 and s["reader"] == "komga"  # page 30 on screen: 29 read
+    state = run(komga.komga.reading_state(s, "LIBM"))
+    assert state == {"volume": 2, "page": 29, "pages": 210, "path": "/book/B2/read"}
+
+
+def test_nothing_read_opens_the_first_volume_and_epub_uses_its_reader(komga_only):
+    import komga
+    _, fake = komga_only
+    fake.add_series("E1", "LIBM", "Roman", [("E10", "Roman T01.epub", 10)])
+    assert run(komga.komga.reading_state({"id": "S1"}, "LIBM"))["path"] == "/book/B1/read"
+    assert run(komga.komga.reading_state({"id": "E1"}, "LIBM"))["path"] == "/book/E10/read-epub"
+
+
+def test_save_progress_marks_the_end_as_read(komga_only):
+    import komga
+    _, fake = komga_only
+    run(komga.komga.save_progress(ADMIN_KEY, "S1", "LIBM", "B1", "B1", 0))
+    assert fake.progress[("UADMIN", "B1")]["page"] == 1  # nothing read yet: Komga's first page is 1
+    run(komga.komga.save_progress(ADMIN_KEY, "S1", "LIBM", "B1", "B1", 120))
+    assert fake.progress[("UADMIN", "B1")]["page"] == 121
+    assert run(komga.komga.volumes("S1"))[1]["pagesRead"] == 120  # read back as it was written
+    run(komga.komga.save_progress(ADMIN_KEY, "S1", "LIBM", "B1", "B1", 200))
+    assert fake.progress[("UADMIN", "B1")]["completed"] is True
+    run(komga.komga.mark_unread("S1", ADMIN_KEY))
+    assert not fake.progress
+
+
+def test_recent_series_asks_one_library_without_deleted_items(komga_only):
+    import komga
+    _, fake = komga_only
+    found = run(komga.komga.recent_series(limit=10, library_id="LIBM"))
+    assert [s["name"] for s in found] == ["Berserk"] and found[0]["folderPath"] == "/manga/Berserk"
+    listing = [c for c in fake.calls if c[1] == "/v1/series/list"][-1][2]["condition"]["allOf"]
+    assert {"libraryId": {"operator": "is", "value": "LIBM"}} in listing
+    assert {"deleted": {"operator": "isFalse"}} in listing
+
+
+def test_a_series_without_any_readable_book_has_no_cover_but_a_pending_one_has(komga_only):
+    import komga
+    _, fake = komga_only
+    fake.add_series("X1", "LIBM", "Broken", [("X10", "Broken T01.cbz", 0, "ERROR")])
+    fake.add_series("P1", "LIBM", "Pending", [("P10", "Pending T01.cbz", 0, "UNKNOWN")])
+    by_name = {s["name"]: s for s in run(komga.komga.recent_series(limit=10, library_id="LIBM"))}
+    assert by_name["Broken"]["coverImage"] == "" and by_name["Pending"]["coverImage"]
+
+
+def test_owned_volumes_match_series_by_name(komga_only):
+    import komga
+    owned, found = run(komga.komga.owned_volumes(["berserk"], "Mangas"))
+    assert owned == {1, 2, 3, 4} and found == {"S1": "Berserk"}
+    assert run(komga.komga.owned_volumes(["vagabond"], "Mangas")) == (set(), {})
+
+
+def test_libraries_scans_and_language_shelves(komga_only):
+    import komga
+    _, fake = komga_only
+    run(komga.komga.scan_folder("/manga/Berserk"))
+    run(komga.komga.scan_folder("/elsewhere/Berserk"))
+    assert fake.scans == ["LIBM"]
+    lib = run(komga.komga.create_library("Mangas EN", "Mangas", "/manga-lang/en"))
+    made = next(x for x in fake.libraries if x["id"] == lib)
+    assert made["root"] == "/manga-lang/en" and made["scanCbx"] and made["seriesCover"] == "FIRST"
+    assert run(komga.komga.skip_loose_images("Mangas")) is False  # Komga never reads loose images
+
+
+def test_cover_is_uploaded_from_the_artwork_url(komga_only, monkeypatch):
+    import komga
+    import services
+    import httpx
+    _, fake = komga_only
+
+    async def fetch(url, **kw):
+        return httpx.Response(200, content=b"anilist-jpeg", headers={"content-type": "image/jpeg"},
+                              request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(services.http, "get", fetch)
+    run(komga.komga.set_cover_url("S1", "https://s4.anilist.co/x.jpg"))
+    assert b"anilist-jpeg" in fake.thumbs["S1"]
+
+
+def test_twin_accounts_their_keys_password_and_removal(komga_only):
+    import komga
+    _, fake = komga_only
+    key = run(komga.komga.create_user("ami", "pass-1"))
+    user = next(u for u in fake.users.values() if u["email"] == "ami@lire.invalid")
+    assert user["roles"] == ["FILE_DOWNLOAD", "PAGE_STREAMING"] and user["shared"] == {"all": True, "libraryIds": []}
+    assert fake.keys[key] == user["id"]  # minted by the account itself, with its password
+    assert run(komga.komga.key_owner(key)) == "ami@lire.invalid"
+    run(komga.komga.set_password("ami", "pass-2"))
+    assert run(komga.komga.login_key("ami", "pass-2"))
+    run(komga.komga.delete_user("ami"))
+    assert all(u["email"] != "ami@lire.invalid" for u in fake.users.values())
+    run(komga.komga.delete_user("admin", "admin@example.org"))  # Komga's admin is never removed
+    assert "UADMIN" in fake.users
+
+
+# ---------- The app with Komga alone ----------
+
+def test_komga_alone_drives_the_library(komga_only):
+    main, fake = komga_only
+    c, uid = member(main, komga_key=None)
+    run(main.link_readers(uid, "ami", "pw"))  # no twin in Komga: nothing linked, nothing breaks
+    import komga
+    key = run(komga.komga.create_user("ami", "pw"))
+    with main.db() as con:
+        con.execute("UPDATE users SET komga_key = ? WHERE id = ?", (key, uid))
+    fake.set_progress(fake.keys[key], "B2", page=20)
+    lib = c.get("/api/library").json()
+    assert lib["reader"] == {"name": "komga", "label": "Komga"} and lib["has_kavita"]
+    s = lib["series"][0]
+    assert s["id"] == "S1" and s["cover"].endswith("&r=komga") and s["url"] == f"{BASE}/series/S1"
+    assert s["progress"]["read_url"] == f"{BASE}/book/B2/read" and s["progress"]["volume"] == 2
+    cover = c.get(s["cover"])
+    assert cover.status_code == 200 and cover.headers["content-type"] == "image/webp"
+    assert list((main.COVER_DIR).glob("komga-S1-*.webp"))  # apart from Kavita's: ids of both can collide
+    session = c.get("/api/session").json()
+    assert session["reader"]["name"] == "komga" and session["reader"]["available"] == [{"name": "komga", "label": "Komga"}]
+
+
+def test_open_at_a_page_and_mark_unread(komga_only):
+    main, fake = komga_only
+    import komga
+    key = run(komga.komga.create_user("ami", "pw"))
+    c, _ = member(main, komga_key=key)
+    vols = c.get("/api/library/S1/volumes").json()["volumes"]
+    second = next(v for v in vols if v["number"] == 2)
+    out = c.post("/api/library/S1/open", json={"volumeId": second["volumeId"], "page": 15}, headers=CSRF).json()
+    assert out["url"] == f"{BASE}/book/B2/read?page=15"
+    assert fake.progress[(fake.keys[key], "B2")]["page"] == 15  # the page the reader opens on
+    assert c.delete("/api/library/S1/progress", headers=CSRF).json() == {"ok": True}
+    assert not fake.progress
+    assert c.get("/api/library/bad.id/volumes").status_code == 404
+
+
+def test_stats_and_year_in_review_read_komga(komga_only):
+    main, fake = komga_only
+    import komga
+    import time
+    key = run(komga.komga.create_user("ami", "pw"))
+    c, _ = member(main, komga_key=key)
+    year = time.gmtime().tm_year
+    fake.set_progress(fake.keys[key], "B1", completed=True, date=f"{year}-02-01T10:00:00Z")
+    fake.set_progress(fake.keys[key], "B2", page=10, date=f"{year}-02-02T10:00:00Z")
+    stats = c.get("/api/stats").json()
+    assert stats["available"] and stats["pages"] == 209 and stats["reading"] == 1
+    wrapped = c.get(f"/api/wrapped?year={year}").json()
+    assert wrapped["available"] and wrapped["pages"] == 209 and wrapped["volumes"] == 1
+    assert [g["name"] for g in wrapped["genres"]] == ["Action", "Dark Fantasy"]
+    nobody, _ = member(main, "nobody")
+    assert nobody.get("/api/stats").json() == {"available": False, "reason": "no_komga"}
+
+
+def test_language_library_is_created_in_komga(komga_only, tmp_path, monkeypatch):
+    main, fake = komga_only
+    monkeypatch.setitem(main.KINDS["manga"], "local", tmp_path / "manga")
+    lib = run(main.ensure_library(main.shelf("manga", "en")))
+    assert lib and next(x for x in fake.libraries if x["id"] == lib)["name"] == "Mangas EN"
+
+
+# ---------- Kavita and Komga side by side ----------
+
+def test_each_person_reads_in_the_reader_they_pick(both, monkeypatch):
+    main, fake = both
+    import komga
+    called = []
+
+    async def kavita_library(name="Mangas"):
+        called.append(name)
+        return 7
+
+    async def kavita_series(limit=24, library_id=None, api_key=None):
+        return [{"id": 3, "name": "Berserk", "pages": 10, "pagesRead": 0, "coverImage": "c", "libraryId": 7}]
+
+    monkeypatch.setattr(main.svc.kavita, "library", kavita_library)
+    monkeypatch.setattr(main.svc.kavita, "recent_series", kavita_series)
+    key = run(komga.komga.create_user("ami", "pw"))
+    c, uid = member(main, kavita_key="kavita-key", komga_key=key)
+    assert c.get("/api/session").json()["reader"]["name"] == "kavita"  # the default of Settings
+    assert c.get("/api/library").json()["series"][0]["id"] == 3
+    assert c.put("/api/me/reader", json={"reader": "nope"}, headers=CSRF).status_code == 400
+    out = c.put("/api/me/reader", json={"reader": "komga"}, headers=CSRF).json()["reader"]
+    assert out["name"] == "komga" and out["choice"] == "komga" and len(out["available"]) == 2
+    called.clear()
+    assert c.get("/api/library").json()["series"][0]["id"] == "S1" and not called
+    assert c.put("/api/me/reader", json={"reader": None}, headers=CSRF).json()["reader"]["name"] == "kavita"
+    main.conf.put({"media.default_reader": "komga"})
+    assert c.get("/api/session").json()["reader"]["name"] == "komga"
+
+
+def test_series_page_links_to_the_persons_reader(both, monkeypatch):
+    main, fake = both
+    from test_follow import entry_from
+
+    async def kavita_owned(aliases, library_name="Mangas", albums=False):
+        return {1, 2}, {3: "Berserk"}
+
+    async def kavita_library(name="Mangas"):
+        return 7
+
+    async def no_torrents(**kw):
+        return []
+
+    monkeypatch.setattr(main.svc.kavita, "owned_volumes", kavita_owned)
+    monkeypatch.setattr(main.svc.kavita, "library", kavita_library)
+    monkeypatch.setattr(main.svc.qbit, "torrents", no_torrents)
+    entry = entry_from(main, ["Berserk - Tome 01 [CBZ]"])
+    entry["card"].update(description="", volumes=43)
+    reader = main.get_user_by_id(1)
+    view = run(main.series_view(entry, "", "fr", reader))
+    assert view["kavita"][0]["id"] == 3 and view["reader"]["name"] == "kavita"
+    with main.db() as con:
+        con.execute("UPDATE users SET reader = 'komga' WHERE id = 1")
+    view = run(main.series_view(entry, "", "fr", main.get_user_by_id(1)))
+    assert view["kavita"] == [{"id": "S1", "name": "Berserk", "url": f"{BASE}/series/S1"}]
+    assert view["counts"]["owned"] == 2  # ownership stays the index reader's (Kavita)
+
+
+def test_accounts_get_a_twin_in_both_readers(both, monkeypatch):
+    main, fake = both
+    made = []
+
+    async def kavita_user(username, password):
+        made.append(username)
+        return "kavita-key"
+
+    async def kavita_delete(username):
+        made.remove(username)
+
+    monkeypatch.setattr(main.svc.kavita, "create_user", kavita_user)
+    monkeypatch.setattr(main.svc.kavita, "delete_user", kavita_delete)
+    a = admin(main)
+    out = a.post("/api/admin/users", json={"username": "lou"}, headers=CSRF).json()
+    assert out["kavita_note"] is None and out["readers"] == ["Kavita", "Komga"]
+    lou = main.get_user_by_id(2)
+    assert lou["kavita_key"] == "kavita-key" and fake.keys[lou["komga_key"]]
+    twin = fake.users[fake.keys[lou["komga_key"]]]
+    assert twin["email"] == "lou@lire.invalid" and twin["password"] == out["password"]
+    reset = a.post("/api/admin/users/2/password", headers=CSRF).json()
+    assert twin["password"] == reset["password"]
+    assert a.delete("/api/admin/users/2", headers=CSRF).json() == {"ok": True}
+    assert made == [] and all(u["email"] != "lou@lire.invalid" for u in fake.users.values())
+
+
+def test_a_komga_failure_is_a_note_not_a_failed_account(both, monkeypatch):
+    main, fake = both
+
+    async def kavita_user(username, password):
+        return "kavita-key"
+
+    monkeypatch.setattr(main.svc.kavita, "create_user", kavita_user)
+    fake.users["U9"] = {"id": "U9", "email": "lou@lire.invalid", "password": "x", "roles": []}
+    out = admin(main).post("/api/admin/users", json={"username": "lou"}, headers=CSRF).json()
+    assert out["kavita_note"] == "Le compte Komga n'a pas pu être créé (le nom y existe peut-être déjà)."
+    assert main.get_user_by_id(2)["kavita_key"] == "kavita-key"
+
+
+def test_password_sign_in_links_the_komga_key(both, monkeypatch):
+    main, fake = both
+    import komga
+    run(komga.komga.create_user("ami", "the-pass"))
+    _, uid = member(main, kavita_key="kavita-key")
+
+    async def kavita_login(username, password):
+        raise AssertionError("Kavita already linked")
+
+    monkeypatch.setattr(main.svc.kavita, "login_key", kavita_login)
+    run(main.link_readers(uid, "ami", "the-pass"))
+    key = main.get_user_by_id(uid)["komga_key"]
+    assert fake.users[fake.keys[key]]["email"] == "ami@lire.invalid"
+
+
+def test_komga_key_from_the_shared_session_must_be_the_persons(both):
+    main, fake = both
+    import komga
+    mine = run(komga.komga.create_user("ami", "pw"))
+    other = run(komga.komga.create_user("zoe", "pw"))
+    c, uid = member(main)
+    assert c.post("/api/me/komga-key", json={"key": other}, headers=CSRF).status_code == 403
+    assert c.post("/api/me/komga-key", json={"key": "k" * 32}, headers=CSRF).status_code == 400
+    assert c.post("/api/me/komga-key", json={"key": mine}, headers=CSRF).json() == {"ok": True}
+    assert main.get_user_by_id(uid)["komga_key"] == mine
+
+
+def test_tidy_keeps_progress_in_both_readers(both, monkeypatch):
+    main, fake = both
+    import komga
+    import tidy
+    key = run(komga.komga.create_user("ami", "pw"))
+    _, uid = member(main, kavita_key="k-ami", komga_key=key)
+    fake.set_progress(fake.keys[key], "B2", page=42)
+
+    async def kavita_library(name="Mangas"):
+        return 0  # Kavita does not list this folder: only Komga has progress to keep
+
+    monkeypatch.setattr(main.svc.kavita, "library", kavita_library)
+    sh = main.shelf("manga")
+    assert run(tidy.snapshot(sh, "Berserk")) == 1
+    fake.progress.clear()  # the rename made Komga see new books: progress gone
+    run(tidy.restore_pass())
+    assert fake.progress[(fake.keys[key], "B2")]["page"] == 42
+    with main.db() as con:
+        assert con.execute("SELECT COUNT(*) FROM tidy_restore").fetchone()[0] == 0
+
+
+def test_import_scans_the_folder_in_every_reader(both, monkeypatch):
+    main, fake = both
+    import importer
+    scanned = []
+
+    async def kavita_scan(folder):
+        scanned.append(folder)
+
+    async def tags(hashes, tag):
+        return None
+
+    monkeypatch.setattr(main.svc.kavita, "scan_folder", kavita_scan)
+    monkeypatch.setattr(main.svc.qbit, "add_tags", tags)
+    run(importer.import_folder("manga", "fr", "Berserk", []))
+    assert scanned == ["/manga/Berserk"] and fake.scans == ["LIBM"]
+
+
+def test_settings_give_komga_its_own_folders_and_names(both):
+    main, _ = both
+    import komga
+    main.conf.put({"media.manga_komga_root": "/books/manga", "media.manga_komga_library": "Manga"})
+    en = main.shelf("manga", "en")
+    assert en["komga"] == "/books/manga-lang/en" and en["komga_library"] == "Manga EN"
+    assert en["kavita"] == "/manga-lang/en" and en["library"] == "Mangas EN"
+    main.conf.put({"media.komga_url": "http://other:25600/komga"})
+    assert str(komga.komga.client.base_url).startswith("http://other:25600/komga/api")
+    fields = {f["key"]: f for f in admin(main).get("/api/admin/settings").json()["fields"]}
+    assert fields["media.komga_key"] == {**fields["media.komga_key"], "set": True, "type": "secret"}
+    assert "value" not in fields["media.komga_key"]
+
+
+# ---------- Single sign-on reaches Komga too ----------
+
+@pytest.fixture()
+def sso(tmp_path, monkeypatch):
+    main = fresh_app(monkeypatch, tmp_path, KAVITA_URL="", KAVITA_API_KEY="", KOMGA_URL=BASE, KOMGA_API_KEY=ADMIN_KEY,
+                     OIDC_ISSUER="https://id.example", OIDC_CLIENT_ID="lire", OIDC_CLIENT_SECRET="s",
+                     PUBLIC_URL="https://lire.example")
+    fake = install(main, monkeypatch)
+    fake.providers = [{"name": "Pocket ID", "registrationId": "pocketid"}]
+    main._oidc_meta.update(authorization_endpoint="https://id.example/authorize",
+                           token_endpoint="https://id.example/token", userinfo_endpoint="https://id.example/userinfo")
+    from test_oidc import FakeResponse
+
+    async def fake_post(url, **kw):
+        return FakeResponse({"access_token": "at"})
+
+    async def fake_get(url, **kw):
+        return FakeResponse({"sub": "sub-lucas", "preferred_username": "Lucas", "email": "Lucas@Example.org",
+                             "email_verified": True})
+
+    async def same_app():
+        return "/komga"
+
+    import komga
+    monkeypatch.setattr(main.svc.http, "post", fake_post)
+    monkeypatch.setattr(main.svc.http, "get", fake_get)
+    monkeypatch.setattr(komga.komga, "web_base", same_app)
+    return main, fake, TestClient(main.app, base_url="https://lire.example", follow_redirects=False)
+
+
+def sign_in(c):
+    start = c.get("/api/auth/oidc/start")
+    state = dict(p.split("=", 1) for p in start.headers["location"].split("?", 1)[1].split("&"))["state"]
+    return c.get("/api/auth/oidc/callback", params={"code": "x", "state": state})
+
+
+def test_one_sign_in_opens_lire_then_komga_then_comes_back(sso):
+    main, fake, c = sso
+    r = sign_in(c)
+    assert r.status_code == 303 and r.headers["location"] == "/komga/oauth2/authorization/pocketid"
+    assert c.cookies.get("lire_next") == "%2F%3Fsigned%3D1"  # read by the overlay script on Komga's page
+    lucas = main.get_user_by_id(2)
+    assert lucas["username"] == "lucas" and lucas["sso_email"] == "lucas@example.org"
+    twin = fake.users[fake.keys[lucas["komga_key"]]]  # made under the provider email, so Komga's sign-in finds it
+    assert twin["email"] == "lucas@example.org"
+    session = c.get("/api/session").json()
+    assert session["reader"]["sso"] == "/komga/oauth2/authorization/pocketid" and session["reader"]["same_app"]
+
+
+def test_an_existing_komga_account_is_left_to_the_session_link(sso):
+    main, fake, c = sso
+    fake.users["U7"] = {"id": "U7", "email": "lucas@example.org", "password": "theirs", "roles": ["PAGE_STREAMING"]}
+    sign_in(c)
+    lucas = main.get_user_by_id(2)
+    assert lucas["komga_key"] is None and fake.users["U7"]["password"] == "theirs"
+    key = run(main.komga.komga.key_with_password("lucas@example.org", "theirs"))
+    assert c.post("/api/me/komga-key", json={"key": key}, headers=CSRF).json() == {"ok": True}
+
+
+def test_without_a_provider_in_komga_sign_in_lands_home(sso):
+    main, fake, c = sso
+    fake.providers = []
+    main.komga.komga._oidc = None
+    r = sign_in(c)
+    assert r.headers["location"] == "/" and "lire_next" not in c.cookies

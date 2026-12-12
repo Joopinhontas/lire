@@ -31,6 +31,7 @@ EVENTS = ("grabbed", "imported", "renamed", "failed", "blocklisted", "upgraded",
           "request_approved", "request_refused")  # what the history records (events.emit)
 ADMIN_NEWS = ("grabbed", "upgraded", "failed", "blocklisted", "request_created")  # what can ring the admins' bell
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+READERS = ("kavita", "komga")
 
 # key: (section, environment variable or None, type, default, options)
 # types: str, url, path, secret, bool, int, float, csv (comma separated integers), choice (one of options)
@@ -45,6 +46,15 @@ FIELDS = {
     "media.comics_library": ("media", "KAVITA_COMICS_LIBRARY", "str", "Comics & BD", None),
     "media.kavita_url": ("media", "KAVITA_URL", "url", "", None),
     "media.kavita_key": ("media", "KAVITA_API_KEY", "secret", "", None),
+    "media.default_reader": ("media", "DEFAULT_READER", "choice", "kavita", READERS),
+    "media.komga_url": ("media", "KOMGA_URL", "url", "", None),
+    "media.komga_key": ("media", "KOMGA_API_KEY", "secret", "", None),
+    "media.komga_user": ("media", "KOMGA_USER", "str", "", None),
+    "media.komga_password": ("media", "KOMGA_PASSWORD", "secret", "", None),
+    "media.manga_komga_root": ("media", "KOMGA_MANGA_ROOT", "path", "", None),  # empty: the Kavita folder
+    "media.comics_komga_root": ("media", "KOMGA_COMICS_ROOT", "path", "", None),
+    "media.manga_komga_library": ("media", "KOMGA_LIBRARY", "str", "", None),  # empty: the Kavita name
+    "media.comics_komga_library": ("media", "KOMGA_COMICS_LIBRARY", "str", "", None),
     "indexers.prowlarr_url": ("indexers", "PROWLARR_URL", "url", "", None),
     "indexers.prowlarr_key": ("indexers", "PROWLARR_API_KEY", "secret", "", None),
     "indexers.search_categories": ("indexers", "PROWLARR_CATEGORIES", "csv", "7000", None),
@@ -110,7 +120,7 @@ def convert(key, raw):
         raise ValueError(key)
     if kind == "url" and value and not re.match(r"^https?://[^\s/]+", value):
         raise ValueError(key)
-    if kind == "path" and not value.startswith("/"):
+    if kind == "path" and not value.startswith("/") and not (value == "" and FIELDS[key][3] == ""):
         raise ValueError(key)
     if kind == "csv" and not re.fullmatch(r"\d{1,6}(\s*,\s*\d{1,6})*", value):
         raise ValueError(key)
@@ -193,11 +203,21 @@ def apply():
         svc.kavita.client.base_url = f"{svc.KAVITA_URL}/api"
         svc.kavita.libraries.clear()
         svc.kavita.tokens.clear()
+    import komga
+    komga.KOMGA_URL, komga.KOMGA_KEY = values["media.komga_url"], values["media.komga_key"]
+    komga.KOMGA_USER, komga.KOMGA_PASSWORD = values["media.komga_user"], values["media.komga_password"]
+    komga.KOMGA_PUBLIC_URL = os.environ.get("KOMGA_PUBLIC_URL", "").rstrip("/") or komga.KOMGA_URL
+    if str(komga.komga.client.base_url).rstrip("/") != f"{komga.KOMGA_URL}/api":
+        komga.komga.client.base_url = f"{komga.KOMGA_URL}/api"
+        komga.komga.libraries.clear()
+        komga._web.update(at=0.0, base=None)
     m.STALL_AFTER = values["download.stall_hours"] * 3600
     m.FAILED_TTL = values["download.blocklist_days"] * 86400
     for kind in ("manga", "comics"):
         m.KINDS[kind].update(save=values[f"media.{kind}_save_root"], kavita=values[f"media.{kind}_kavita_root"],
-                             library=values[f"media.{kind}_library"], category=values[f"download.{kind}_category"])
+                             library=values[f"media.{kind}_library"], category=values[f"download.{kind}_category"],
+                             komga=values[f"media.{kind}_komga_root"] or values[f"media.{kind}_kavita_root"],
+                             komga_library=values[f"media.{kind}_komga_library"] or values[f"media.{kind}_library"])
     svc.MANGA_SAVE_ROOT, svc.COMICS_SAVE_ROOT = values["media.manga_save_root"], values["media.comics_save_root"]
     svc.KAVITA_MANGA_ROOT, svc.KAVITA_COMICS_ROOT = values["media.manga_kavita_root"], values["media.comics_kavita_root"]
     svc.KAVITA_LIBRARY, svc.KAVITA_COMICS_LIBRARY = values["media.manga_library"], values["media.comics_library"]
@@ -228,9 +248,12 @@ def field_view(key, saved):
 async def read_settings():
     saved = stored()
     shelves = [{"kind": sh["kind"], "lang": sh["lang"], "save": sh["save"], "kavita": sh["kavita"],
-                "library": sh["library"], "local": str(sh["local"]), "exists": sh["local"].is_dir()}
+                "library": sh["library"], "komga": sh["komga"], "komga_library": sh["komga_library"],
+                "local": str(sh["local"]), "exists": sh["local"].is_dir()}
                for sh in core().shelves()]
-    return {"fields": [field_view(k, saved) for k in FIELDS], "events": EVENTS, "shelves": shelves}
+    import readers
+    return {"fields": [field_view(k, saved) for k in FIELDS], "events": EVENTS, "shelves": shelves,
+            "readers": readers.names()}
 
 
 class Values(BaseModel):
@@ -289,6 +312,14 @@ async def test_service(service: str, url: str, user: str, secret: str) -> dict:
                 return {"ok": False, "detail": "key_refused"}
             r.raise_for_status()
             return {"ok": True, "detail": "connected"}
+        if service == "komga":  # an API key, or else the account and password
+            headers = {"X-Requested-With": "XMLHttpRequest", **({"X-API-Key": secret} if secret else {})}
+            auth = None if secret else (user, get("media.komga_password"))
+            r = await http.get(f"{url}/api/v2/users/me", timeout=10, headers=headers, auth=auth)
+            if r.status_code in (401, 403):
+                return {"ok": False, "detail": "key_refused"}
+            r.raise_for_status()
+            return {"ok": True, "detail": "connected"}
     except (httpx.HTTPError, ValueError) as exc:
         return {"ok": False, "detail": "unreachable", "error": exc.__class__.__name__}
     raise HTTPException(404)
@@ -296,7 +327,8 @@ async def test_service(service: str, url: str, user: str, secret: str) -> dict:
 
 PROBE_KEYS = {"prowlarr": ("indexers.prowlarr_url", None, "indexers.prowlarr_key"),
               "qbittorrent": ("download.qbit_url", "download.qbit_user", "download.qbit_password"),
-              "kavita": ("media.kavita_url", None, "media.kavita_key")}
+              "kavita": ("media.kavita_url", None, "media.kavita_key"),
+              "komga": ("media.komga_url", "media.komga_user", "media.komga_key")}
 
 
 @router.post("/api/admin/settings/test/{service}")

@@ -46,8 +46,9 @@ def test_a_2_3_0_database_opens_keeps_everything_and_migrates_once(tmp_path, mon
     import monitor
     with main.db() as con:
         after = dump(con)
-    for table in before:  # nothing rewritten, nothing lost, no second admin
-        assert after[table] == before[table], table
+    for table in before:  # nothing rewritten, nothing lost, no second admin (new columns only come after)
+        assert [row[:len(old_row)] for row, old_row in zip(after[table], before[table])] == before[table], table
+        assert len(after[table]) == len(before[table]), table
     assert [(h[2], h[6], h[10]) for h in after["history"]] == [
         ("grabbed", "Berserk", 2), ("grabbed", "Blacksad", 1), ("blocklisted", "Berserk", None)]
     series = {s["title"]: s for s in monitor.series_rows()}
@@ -75,3 +76,37 @@ def test_restoring_an_older_backup_brings_it_up_to_date(tmp_path, monkeypatch):
     assert [s["title"] for s in monitor.series_rows("ORDER BY title")] == ["Berserk", "Blacksad"]  # tables are back
     with main.db() as con:
         assert con.execute("SELECT COUNT(*) FROM history").fetchone()[0] == 3
+
+
+# The users table as 2.4.2 leaves it (columns in the order older versions added them).
+V242_USERS = """
+CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT UNIQUE COLLATE NOCASE NOT NULL, pw_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'member', created_at REAL NOT NULL, session_version INTEGER NOT NULL DEFAULT 1,
+    kavita_key TEXT, oidc_sub TEXT, trusted INTEGER NOT NULL DEFAULT 0, sso_legacy INTEGER NOT NULL DEFAULT 0);
+CREATE UNIQUE INDEX users_oidc_sub ON users (oidc_sub) WHERE oidc_sub IS NOT NULL;
+INSERT INTO users (username, pw_hash, role, created_at, kavita_key, trusted) VALUES
+    ('admin', 'scrypt$00$00', 'admin', 1, NULL, 0), ('ami', 'scrypt$00$00', 'member', 2, 'k-ami', 1);
+"""
+
+
+def test_a_2_4_database_gains_the_reader_columns_in_place(tmp_path, monkeypatch):
+    """2.5.0 adds each person's reader choice, their Komga key and the email their provider vouched for: a 2.4.x
+    database opens as is, every account reads in the default reader, and a second start changes nothing."""
+    old = sqlite3.connect(tmp_path / "lire.db")
+    old.executescript(V242_USERS)
+    before = dump(old)["users"]
+    old.close()
+    main = fresh_app(monkeypatch, tmp_path)
+    import db
+    with main.db() as con:
+        cols = [row[1] for row in con.execute("PRAGMA table_info(users)")]
+        rows = con.execute("SELECT * FROM users ORDER BY id").fetchall()
+        assert [row[:10] for row in rows] == before  # nothing rewritten
+        assert {"komga_key", "reader", "sso_email"} <= set(cols)
+        assert con.execute("SELECT komga_key, reader, sso_email FROM users").fetchall() == [(None, None, None)] * 2
+        after = dump(con)
+    db.reset()
+    with main.db() as con:
+        assert dump(con) == after
+    ami = main.get_user_by_id(2)
+    assert ami["reader"] == "kavita" and ami["reader_key"] == "k-ami" and ami["komga_key"] is None

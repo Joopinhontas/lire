@@ -49,6 +49,12 @@ def core():
     return main
 
 
+def registry():
+    """readers.py, imported on use: the plan functions above stay importable without any service configured."""
+    import readers
+    return readers
+
+
 # ---------- Plan (pure: file names in, moves out) ----------
 
 def strip_series(stem: str, series: str) -> str:
@@ -236,21 +242,32 @@ def norm(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", fold(name or ""))
 
 
-async def folder_series(sh, folder):
-    m = core()
-    lib = await m.svc.kavita.library(sh["library"])
+async def folder_series(sh, folder, rd=None):
+    rd = rd or registry().index()
+    lib = await rd.library(rd.lib_name(sh))
     if not lib:
         return None, []
-    root = sh["kavita"].rstrip("/") + "/"
-    return lib, [s for s in await m.svc.kavita.recent_series(limit=2000, library_id=lib)
+    root = rd.root(sh).rstrip("/") + "/"
+    return lib, [s for s in await rd.recent_series(limit=2000, library_id=lib)
                  if (s.get("folderPath") or "").removeprefix(root).split("/")[0] == folder]
 
 
-def readers():
-    m = core()
+def readers(rd=None):
+    """(account id, key) of every account with a key in this reader (Kavita by default)."""
+    m, column = core(), "komga_key" if rd is not None and rd.name == "komga" else "kavita_key"
     with m.db() as con:
         ids = [r[0] for r in con.execute("SELECT id FROM users")]
-    return [(uid, u["kavita_key"]) for uid in ids if (u := m.get_user_by_id(uid)) and u["kavita_key"]]
+    return [(uid, u[column]) for uid in ids if (u := m.get_user_by_id(uid)) and u[column]]
+
+
+def saved_key(rd, uid) -> str:
+    """Key of one account's progress in the snapshot: the account id for Kavita (as before 2.5), 'komga:<id>'."""
+    return f"komga:{uid}" if rd.name == "komga" else str(uid)
+
+
+def from_saved_key(key: str):
+    name, _, uid = key.rpartition(":")
+    return registry().get(name or "kavita"), int(uid)
 
 
 def chapter_key(v, ch, renames=None):
@@ -263,18 +280,20 @@ def chapter_key(v, ch, renames=None):
 
 
 async def snapshot(sh, folder, moves=()) -> int:
-    """Every reader's progress in a series folder, kept until Kavita shows it again. `moves` are the renames
-    about to happen, so a special is found again under its new file name."""
+    """Every person's progress in a series folder, in every reader (Kavita and Komga each keep their own), kept
+    until the reader shows the series again. `moves` are the renames about to happen, so a special is found again
+    under its new file name."""
     m = core()
-    _, series = await folder_series(sh, folder)
     renames = {PurePosixPath(mv["from"]).name: PurePosixPath(mv["to"]).name for mv in moves}
     saved = {}
-    for uid, key in readers():
-        for s in series:
-            for v in await m.svc.kavita.volumes(s["id"], key):
-                for ch in v.get("chapters") or []:
-                    if ch.get("pagesRead") and (ck := chapter_key(v, ch, renames)):
-                        saved.setdefault(str(uid), {})[ck] = ch["pagesRead"]
+    for rd in registry().configured() or [registry().index()]:
+        _, series = await folder_series(sh, folder, rd)
+        for uid, key in readers(rd):
+            for s in series:
+                for v in await rd.volumes(s["id"], key):
+                    for ch in v.get("chapters") or []:
+                        if ch.get("pagesRead") and (ck := chapter_key(v, ch, renames)):
+                            saved.setdefault(saved_key(rd, uid), {})[ck] = ch["pagesRead"]
     if saved:
         with m.db() as con:
             con.execute("INSERT INTO tidy_restore (kind, lang, folder, data, created_at) VALUES (?,?,?,?,?)",
@@ -283,41 +302,45 @@ async def snapshot(sh, folder, moves=()) -> int:
 
 
 async def restore_pass():
-    """Put saved progress back on the tidied series once Kavita lists its volumes; a row ends when all is back."""
+    """Put saved progress back on the tidied series once each reader lists its volumes; a row ends when all is
+    back."""
     m = core()
     with m.db() as con:
         rows = con.execute("SELECT id, kind, lang, folder, data, created_at FROM tidy_restore").fetchall()
     for rid, kind, lang, folder, data, created in rows:
         sh = m.shelf(kind, lang)
-        lib, series = await folder_series(sh, folder)
-        target = [s for s in series if norm(s["name"]) == norm(folder)] or (series if len(series) == 1 else [])
-        saved, left = json.loads(data), {}
-        keys = dict(readers())
-        for uid, items in saved.items():
-            key = keys.get(int(uid))
+        saved, left, listed = json.loads(data), {}, {}
+        for who, items in saved.items():
+            rd, uid = from_saved_key(who)
+            if rd.name not in listed:
+                lib, series = await folder_series(sh, folder, rd) if rd.configured else (None, [])
+                target = [s for s in series if norm(s["name"]) == norm(folder)] or (series if len(series) == 1 else [])
+                listed[rd.name] = (lib, target, dict(readers(rd)))
+            lib, target, keys = listed[rd.name]
+            key = keys.get(uid)
             if not key or not target:
                 if key:
-                    left[uid] = items
+                    left[who] = items
                 continue
             s = target[0]
             found = {}
-            for v in await m.svc.kavita.volumes(s["id"], key):
+            for v in await rd.volumes(s["id"], key):
                 for ch in v.get("chapters") or []:
                     # by file name too: a book Kavita filed as a loose chapter is a numbered volume once renamed
                     for ck in {chapter_key(v, ch), chapter_key({}, ch)} - {None}:
                         found.setdefault(ck, (v, ch))
             for ck, pages in items.items():
                 if ck not in found:
-                    left.setdefault(uid, {})[ck] = pages
+                    left.setdefault(who, {})[ck] = pages
                     continue
                 v, ch = found[ck]
                 if (ch.get("pagesRead") or 0) < pages:
-                    await m.svc.kavita.save_progress(key, s["id"], s.get("libraryId") or lib, v["id"], ch["id"], pages)
+                    await rd.save_progress(key, s["id"], s.get("libraryId") or lib, v["id"], ch["id"], pages)
         with m.db() as con:
             if not left or time.time() - created > RESTORE_TTL:
                 con.execute("DELETE FROM tidy_restore WHERE id = ?", (rid,))
                 if left:
-                    m.log.warning("tidy %s: progress of %d chapters not found again in Kavita", folder,
+                    m.log.warning("tidy %s: progress of %d chapters not found again in the readers", folder,
                                   sum(len(v) for v in left.values()))
             else:
                 con.execute("UPDATE tidy_restore SET data = ? WHERE id = ?", (json.dumps(left), rid))
@@ -348,11 +371,12 @@ async def run(plans, held, scan=True) -> dict:
             events.emit("renamed", series=plan["folder"], kind=plan["kind"], lang=plan["lang"], moved=res["moved"],
                         skipped=len(res["skipped"]))
             monitor.refresh_soon(plan["kind"], plan["lang"], plan["folder"])  # owned volumes read after the rescan
-            try:
-                if scan:
-                    await m.svc.kavita.scan_folder(f"{sh['kavita']}/{plan['folder']}")
-            except httpx.HTTPError as exc:
-                m.log.warning("tidy %s: kavita scan: %s", plan["folder"], exc)
+            if scan:
+                for rd in registry().configured():
+                    try:
+                        await rd.scan_folder(f"{rd.root(sh)}/{plan['folder']}")
+                    except httpx.HTTPError as exc:
+                        m.log.warning("tidy %s: %s scan: %s", plan["folder"], rd.name, exc)
     state["last"] = report
     return report
 

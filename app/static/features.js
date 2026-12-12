@@ -92,7 +92,7 @@ async function loadStats(token) {
   try { s = await c.api("/api/stats"); } catch { return; }
   if (token !== c.token() || !box) return;
   if (!s.available) {
-    if (s.reason === "kavita_down") {
+    if (/^(kavita|komga)_down$/.test(s.reason)) {
       box.innerHTML = `<h2 class="visually-hidden" id="h-feat-stats">${c.esc(c.t("feat.stats.title"))}</h2><div class="banner">${c.ICON.alert}<p>${c.esc(c.t("feat.stats.down"))}</p></div>`;
       box.hidden = false;
     }
@@ -206,7 +206,7 @@ export async function continueDrawn(token, box) {
           <span class="status" data-tone="done">${ICON.check}${c.esc([done, missing].filter(Boolean).join(" · "))}</span>
           ${actions.length ? `<span class="resume-actions">${actions.join("")}</span>` : ""}</span>
       </div>`;
-    const item = rail.querySelector(`[data-unread="${Number(s.id)}"]`)?.closest(".continue-item");
+    const item = rail.querySelector(`[data-unread="${CSS.escape(String(s.id))}"]`)?.closest(".continue-item");
     if (item) item.querySelector(".resume").outerHTML = card;
     else rail.insertAdjacentHTML("afterbegin", `<div class="continue-item">${card}</div>`);
   }
@@ -217,8 +217,8 @@ export async function continueDrawn(token, box) {
     if (!btn) return;
     btn.disabled = true;
     try {
-      const res = await c.api(`/api/library/${btn.dataset.featNext}/open`, { method: "POST", body: { volumeId: Number(btn.dataset.volume), page: 1 } });
-      location.href = res.url;
+      const res = await c.api(`/api/library/${btn.dataset.featNext}/open`, { method: "POST", body: { volumeId: btn.dataset.volume, page: 1 } });
+      await c.goReader(res.url);
     } catch (err) {
       if (!(err instanceof c.AuthError)) c.toast(c.errText(err), true);
       btn.disabled = false;
@@ -589,7 +589,7 @@ export async function renderTidy(token) {
 
 /** Route #/bilan?y=YYYY. */
 export async function renderWrapped(token, params) {
-  const wrapped = await import("./wrapped.js?v=19");
+  const wrapped = await import("./wrapped.js?v=20");
   if (token === c.token()) await wrapped.render(token, params, c);
 }
 

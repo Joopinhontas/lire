@@ -1,11 +1,11 @@
 """Import: the one path every finished Lire download takes into the library.
 
     loose images packed into CBZ -> volumes renamed (Settings > Media management) -> the file an upgrade replaces
-    set aside -> Kavita scans the series folder -> events (history, the reader's notification)
+    set aside -> each reader (Kavita, Komga) scans the series folder -> events (history, the reader's notification)
 
 The scanner loop looks at qBittorrent every pass and imports each series folder whose downloads are complete and
 not yet tagged 'lire-scanned'. A folder is never imported while a tidy run is moving files: it waits one pass.
-Reading progress is saved before a rename (tidy.snapshot) and put back by the tidy task once Kavita has rescanned.
+Reading progress is saved before a rename (tidy.snapshot) and put back by the tidy task once the readers rescanned.
 Nothing downloaded is deleted here: a replaced file only gets a '.replaced' suffix."""
 import asyncio
 import logging
@@ -18,6 +18,7 @@ import httpx
 import events
 import monitor
 import profiles
+import readers
 import settings as conf
 import tidy
 from pack import ARCHIVES, pack_images
@@ -26,7 +27,7 @@ from parse import fmt_volumes
 log = logging.getLogger("lire")
 SCANNED_TAG = "lire-scanned"
 scan = {"tick": 0, "rescan": False}
-cover_tries: dict[int, float] = {}
+cover_tries: dict[str, float] = {}
 
 
 def core():
@@ -66,24 +67,34 @@ async def prepare_libraries():
     m = core()
     if not conf.get("media.pack_images"):
         return
-    for sh in m.shelves():
-        try:
-            if await m.svc.kavita.skip_loose_images(sh["library"]):
-                log.info("kavita library %s no longer indexes loose images", sh["library"])
-        except httpx.HTTPError as exc:
-            log.warning("library %s: %s", sh["library"], exc)
+    for rd in readers.configured():  # Komga never indexes loose images: nothing to change there
+        for sh in m.shelves():
+            try:
+                if await rd.skip_loose_images(rd.lib_name(sh)):
+                    log.info("%s library %s no longer indexes loose images", rd.name, rd.lib_name(sh))
+            except httpx.HTTPError as exc:
+                log.warning("library %s: %s", rd.lib_name(sh), exc)
 
 
 async def ensure_covers():
-    """Give every Kavita series without a cover the AniList artwork (also visible inside Kavita)."""
+    """Give every manga series without a cover the AniList artwork, in each reader (visible inside it too)."""
+    for rd in readers.configured():
+        try:
+            await reader_covers(rd)
+        except httpx.HTTPError as exc:
+            log.warning("covers in %s: %s", rd.name, exc)
+
+
+async def reader_covers(rd):
     svc = core().svc
-    root = svc.KAVITA_MANGA_ROOT.rstrip("/") + "/"
+    root = rd.root(core().shelf("manga")).rstrip("/") + "/"
     with core().db() as con:
         by_folder = dict(con.execute("SELECT folder, anilist_id FROM grabs WHERE anilist_id IS NOT NULL").fetchall())
-    for s in await svc.kavita.recent_series(limit=500):
-        if s.get("coverImage") or time.time() - cover_tries.get(s["id"], 0) < 86400:
+    for s in await rd.recent_series(limit=500):
+        tried = f"{rd.name}:{s['id']}"
+        if s.get("coverImage") or time.time() - cover_tries.get(tried, 0) < 86400:
             continue
-        cover_tries[s["id"]] = time.time()
+        cover_tries[tried] = time.time()
         folder = (s.get("folderPath") or "").removeprefix(root).split("/")[0]
         url = None
         if folder in by_folder:
@@ -94,8 +105,8 @@ async def ensure_covers():
         url = url or await svc.anilist_cover(s["name"])
         if url:
             try:
-                await svc.kavita.set_cover_url(s["id"], url)
-                log.info("cover set for %s", s["name"])
+                await rd.set_cover_url(s["id"], url)
+                log.info("cover set for %s in %s", s["name"], rd.name)
             except httpx.HTTPError as exc:
                 log.warning("cover %s: %s", s["name"], exc)
 
@@ -181,9 +192,15 @@ async def import_folder(kind, lang, folder, torrents):
         upgraded = await finish_upgrades(sh, folder, hashes)
     except Exception as exc:  # noqa: BLE001  renaming is a nicety, never block an import
         log.warning("import %s: tidy or upgrade step failed: %r", folder, exc)
-    await m.svc.kavita.scan_folder(f"{sh['kavita']}/{folder}")
+    for rd in readers.configured() or [readers.index()]:
+        try:
+            await rd.scan_folder(f"{rd.root(sh)}/{folder}")
+        except httpx.HTTPError:
+            if rd is readers.index():
+                raise  # the folder is tried again next pass
+            log.warning("%s scan of %s/%s failed", rd.name, kind, folder)
     await m.svc.qbit.add_tags(hashes, SCANNED_TAG)
-    log.info("kavita scan requested for %s/%s", kind, folder)
+    log.info("scan requested for %s/%s", kind, folder)
     monitor.refresh_soon(kind, lang, folder)
     for t in torrents:
         events.emit("imported", series=folder, release=t.get("name"), info_hash=t["hash"], kind=kind, lang=lang)
@@ -219,6 +236,7 @@ async def scanner_pass():
         await import_folder(kind, lang, folder, found)
         scan["rescan"] = True
     if scan["rescan"] and not any(t.get("state") == "moving" for t in torrents):
-        for sh in m.shelves():
-            await m.svc.kavita.scan_library(sh["library"])
+        for rd in readers.configured() or [readers.index()]:
+            for sh in m.shelves():
+                await rd.scan_library(rd.lib_name(sh))
         scan["rescan"] = False

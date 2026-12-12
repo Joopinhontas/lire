@@ -213,6 +213,19 @@ main:focus { outline: none; }
 .menu-item:hover { background: var(--surface-2); }
 .menu-item svg { width: 20px; height: 20px; color: var(--ink-2); }
 .menu-item small { margin-left: auto; color: var(--ink-3); font-weight: 650; letter-spacing: 0.06em; }
+/* Account menu: which reader opens the books (Kavita or Komga). The chosen one carries a check mark and the
+   signal outline, the other a book icon: never colour alone. */
+.menu-reader { padding: var(--s-2) var(--s-3) var(--s-3); border-bottom: 1px solid var(--line); margin-bottom: var(--s-2); }
+.menu-reader-label { display: block; color: var(--ink-3); font-size: var(--fs-2); margin-bottom: var(--s-2); }
+.reader-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: var(--r-s); background: var(--surface-2); }
+.reader-switch button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 var(--s-2);
+  border: 1px solid transparent; border-radius: calc(var(--r-s) - 2px); background: none; color: var(--ink-2); font-weight: 600; cursor: pointer;
+}
+.reader-switch button svg { width: 18px; height: 18px; }
+.reader-switch button:hover { color: var(--ink); }
+.reader-switch button[aria-pressed="true"] { background: var(--signal-soft); border-color: var(--signal-line); color: var(--ink); font-weight: 720; }
+.reader-switch button[aria-pressed="true"] svg { color: var(--signal); }
 @keyframes pop-in { from { opacity: 0; transform: translateY(-6px) scale(0.98); } }
 
 /* ---------- Shell: bottom tab bar (phones) ---------- */
