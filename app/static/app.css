@@ -894,6 +894,10 @@ body.has-actionbar { --toast-lift: 96px; }
   .series-head .facts { display: grid; gap: 2px; font-size: var(--fs-2); }
   .series-head .facts span + span::before { display: none; }
   .lib-bar { flex-wrap: nowrap; }
+  .lib-bar > .seg { flex: 0 1 auto; min-width: 0; } /* the kind switch shrinks and scrolls, never under the button */
+  .lib-bar > .seg > a { padding: 0 12px; }
+  .lib-bar > .seg.seg-more { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); } /* more tabs to the right */
+  #lib-tools { flex: none; }
   .lib-bar .btn { width: 48px; padding: 0; justify-content: center; flex: 0 0 auto; }
   .lib-bar .btn .btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }

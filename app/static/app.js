@@ -1589,6 +1589,9 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
       <div id="lib" class="lib-grid">${loadingLine()}</div>
     </div>`, { nav: "library" });
   features.libraryShown(token); // hook: reading stats, filters
+  const kindSeg = main.querySelector(".lib-bar .seg"); // many kinds on a phone: the current one in view, a fade says there are more
+  kindSeg.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  kindSeg.classList.toggle("seg-more", kindSeg.scrollWidth > kindSeg.clientWidth + 1);
   Promise.all([linkKavitaFromSession(), linkKomgaFromSession()]).then(() => {
     const note = main.querySelector("#lib-link");
     const komga = me.reader?.name === "komga";
