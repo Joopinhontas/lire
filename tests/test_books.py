@@ -235,7 +235,7 @@ def test_author_follow_baseline_new_books_side_books_and_late_translations(bk, m
     main, books, cat, root, grabbed = bk
     admin = as_user(main, "admin")
     res = admin.post("/api/books/author/OL1A/follow", json={"lang": "fr", "audiobook": True}, headers=CSRF).json()
-    assert res["follow"] == {"ebook": True, "audiobook": False, "since": TODAY}  # ebook only until audiobooks exist
+    assert res["follow"] == {"ebook": True, "audiobook": False, "since": TODAY}  # ebook only without Audiobookshelf
     page = admin.get("/api/books/author/OL1A?lang=fr").json()
     assert page["follow"]["ebook"] and not page["follow"]["audiobook"]
     assert [w["ref"] for w in page["works"] if w["in_lang"]] == ["OL3W", "OL1W"]  # newest first

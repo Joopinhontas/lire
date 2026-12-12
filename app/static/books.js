@@ -1,10 +1,12 @@
 // Books (2.6): the Books search tab, the book page "#/livre/<OL...W>", the author page "#/auteur/<OL...A>" with its
-// Follow sheet, and the free books row. app.js hands over its helpers through init() and routes these two pages here.
+// Follow sheet, and the free books and free audiobooks rows. app.js hands over its helpers through init() and routes
+// these two pages here.
 //
 // A book is one work: its page reuses the series page frame (cover column, title block) and shows one tile per
 // format. Each tile says its state in words with an icon (never colour alone) and carries at most ONE primary
-// button: Get, or Request for members whose grabs need approval. Audiobooks (2.6, M3) add a second tile in the
-// [data-formats] container (formatTiles below): same state words, same single button.
+// button: Get, or Request for members whose grabs need approval. The audiobook tile (only once Audiobookshelf is set
+// up) is built the same way; the page keeps ONE primary button: the audiobook's action turns secondary when the
+// ebook tile already has the primary one. Its Listen link opens the Audiobookshelf page of the work.
 
 import { lang as uiLang } from "./i18n.js?v=20";
 
@@ -148,6 +150,11 @@ async function homeRows(token, box, rlang) {
       <div class="section-head"><h2 id="h-bk-free">${esc(c.t("bk.free"))}</h2></div>
       <p class="hint bk-free-hint">${esc(c.t("bk.freeHint"))}</p>
       <div id="bk-free">${c.loadingLine().replace(c.t("common.loading"), c.t("bk.freeLoading"))}</div>
+    </section>
+    <section class="section bk-free" id="bk-free-audio-box" aria-labelledby="h-bk-free-audio" hidden>
+      <div class="section-head"><h2 id="h-bk-free-audio">${esc(c.t("bk.freeAudio"))}</h2></div>
+      <p class="hint bk-free-hint">${esc(c.t("bk.freeAudioHint"))}</p>
+      <div id="bk-free-audio">${c.loadingLine().replace(c.t("common.loading"), c.t("bk.freeAudioLoading"))}</div>
     </section>`;
   c.api("/api/discover?kind=book").then((found) => {
     const recent = found.recent || [];
@@ -158,6 +165,57 @@ async function homeRows(token, box, rlang) {
     el.hidden = false;
   }).catch(() => { /* the row is a bonus: nothing to say when it fails */ });
   freeRow(token, box.querySelector("#bk-free"), rlang, 0);
+  freeAudioRow(token, box.querySelector("#bk-free-audio-box"), rlang, 0);
+}
+
+/** LibriVox: shown only once Audiobookshelf is set up (the API says so); loads in the background like the free
+ * books. The Add button starts a download that runs on the server: the item says so until it is done. */
+async function freeAudioRow(token, box, rlang, tries) {
+  let data;
+  try {
+    data = await c.api(`/api/books/free/audio?${qs({ lang: rlang })}`);
+  } catch { return; /* a bonus row: the free books row above reports errors */ }
+  if (token !== c.token() || !box || !data.shown) return;
+  box.hidden = false;
+  const el = box.querySelector("#bk-free-audio");
+  if (data.loading) {
+    if (tries < 8) setTimeout(() => freeAudioRow(token, box, rlang, tries + 1), 2500 + tries * 1500);
+    else el.innerHTML = `<p class="hint">${esc(c.t("bk.freeAudioEmpty"))}</p>`;
+    return;
+  }
+  if (!data.books.length) {
+    el.innerHTML = `<p class="hint">${esc(c.t("bk.freeAudioEmpty"))}</p>`;
+    return;
+  }
+  const busy = `<p class="status bk-free-busy" data-tone="live">${c.ICON.down}<span>${esc(c.t("bk.freeAudioBusy"))}</span></p>`;
+  el.innerHTML = `<div class="rail bk-free-rail">${data.books.map((b) => `
+    <div class="bk-free-item" data-free-audio="${b.id}">
+      <div class="cover">${c.coverHtml(b.cover, b.title)}${b.owned ? badge("owned") : ""}</div>
+      <div class="cover-title">${esc(b.title)}</div>
+      <div class="cover-meta">${esc([(b.authors || []).slice(0, 2).join(", "), b.minutes ? duration(b.minutes) : ""].filter(Boolean).join(" · "))}</div>
+      ${b.owned ? "" : b.state === "downloading" ? busy : `<button class="btn btn-secondary btn-small" type="button" data-free-audio-get="${b.id}" data-title="${esc(b.title)}" aria-label="${esc(c.t("bk.freeGetLabel", { title: b.title }))}">${c.ICON.plus}<span>${esc(c.t("bk.freeGet"))}</span></button>`}
+    </div>`).join("")}</div>`;
+  el.querySelectorAll("[data-free-audio-get]").forEach((btn) => btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    btn.innerHTML = `${c.spinner}<span>${esc(c.t("bk.freeGet"))}</span>`;
+    try {
+      await c.api(`/api/books/free/audio/${btn.dataset.freeAudioGet}/get`, { method: "POST", body: { lang: rlang } });
+      c.toast(c.t("bk.freeAudioStarted", { title: btn.dataset.title }));
+      btn.outerHTML = busy;
+    } catch (err) {
+      if (err instanceof c.AuthError) return;
+      c.toast(c.errText(err), true);
+      btn.disabled = false;
+      btn.innerHTML = `${c.ICON.plus}<span>${esc(c.t("bk.freeGet"))}</span>`;
+    }
+  }));
+}
+
+/** "9 h 12", "45 min": a length said in words, never a bare number. */
+function duration(minutes) {
+  const h = Math.floor(minutes / 60);
+  const m = Math.round(minutes % 60);
+  return h ? c.t("bk.hours", { h, m: String(m).padStart(2, "0") }) : c.t("bk.minutes", { m });
 }
 
 /** Gutendex is slow: the first call starts the fetch and answers "loading"; ask again a few times. */
@@ -249,66 +307,80 @@ function factsOf(data) {
   return facts;
 }
 
-/** The format tiles. M3 adds the audiobook tile next to the ebook one, built the same way. */
+/** The format tiles: the ebook, then the audiobook once Audiobookshelf is set up. One primary button per page:
+ * the audiobook's action is secondary when the ebook tile already shows the primary one. */
 function formatTiles(data) {
+  const ebook = tileParts(data.ebook, data, "ebook");
+  const audio = data.audiobook ? tileParts(data.audiobook, data, "audiobook") : null;
   return `<div class="bk-tiles" data-formats>
-    ${ebookTile(data)}
-    <!-- audiobook tile (2.6 M3): data-format="audiobook", same state words and single primary button -->
+    ${tileHtml("ebook", data.ebook, ebook, true)}
+    ${audio ? tileHtml("audiobook", data.audiobook, audio, !ebook.primary) : ""}
   </div>`;
 }
 
-function ebookTile(data) {
-  const e = data.ebook;
+/** What a tile says and offers for its state: at most one main action, a quiet one, a hint. */
+function tileParts(e, data, format) {
   const ask = !data.can_get;
-  let primary = "";
-  let quiet = "";
-  let hint = "";
+  const out = { primary: null, quiet: "", hint: "", link: null };
+  const listenFacts = format === "audiobook" ? [e.narrator ? c.t("bk.narrator", { name: e.narrator }) : "", e.minutes ? duration(e.minutes) : ""].filter(Boolean).join(" · ") : "";
   if (e.state === "owned") {
-    hint = e.file ? c.t("bk.file", { file: e.file }) : "";
+    out.hint = format === "audiobook"
+      ? [listenFacts, e.files > 1 ? c.tn(e.files, "bk.nFiles") : e.file ? c.t("bk.file", { file: e.file }) : ""].filter(Boolean).join(" · ")
+      : e.file ? c.t("bk.file", { file: e.file }) : "";
+    if (format === "audiobook" && e.listen) out.link = { href: e.listen, icon: c.ICON.headphones, label: c.t("bk.listen") };
+    else if (format === "audiobook") out.hint = [out.hint, c.t("bk.listenSoon")].filter(Boolean).join(" · ");
   } else if (e.state === "downloading") {
-    hint = e.best ? c.t("bk.best", { what: releaseWhat(e.best) }) : "";
+    out.hint = e.best ? c.t("bk.best", { what: releaseWhat(e.best) }) : "";
   } else if (e.state === "requested") {
-    hint = c.t("bk.requestedHint");
+    out.hint = c.t("bk.requestedHint");
   } else if (e.state === "unreleased") {
-    if (e.monitored) hint = c.t("bk.watchHint");
-    else primary = button("get", c.ICON.bell, ask ? c.t("bk.request") : c.t("bk.notify"));
+    if (e.monitored) out.hint = c.t("bk.watchHint");
+    else out.primary = { action: "get", icon: c.ICON.bell, label: ask ? c.t("bk.request") : c.t("bk.notify") };
   } else if (e.state === "wanted") {
-    hint = c.t("bk.watchHint");
+    out.hint = c.t("bk.watchHint");
   } else if (e.state === "ready") {
-    primary = button("get", c.ICON.down, ask ? c.t("bk.request") : c.t("bk.get"));
-    hint = e.best ? c.t("bk.best", { what: releaseWhat(e.best) }) : "";
+    out.primary = { action: "get", icon: c.ICON.down, label: ask ? c.t("bk.request") : c.t("bk.get") };
+    out.hint = e.best ? c.t("bk.best", { what: releaseWhat(e.best) }) : "";
   } else {
-    primary = button("get", ask ? c.ICON.down : c.ICON.bell, ask ? c.t("bk.request") : c.t("bk.watch"));
-    hint = ask ? "" : c.t("bk.watchHint");
+    out.primary = { action: "get", icon: ask ? c.ICON.down : c.ICON.bell, label: ask ? c.t("bk.request") : c.t("bk.watch") };
+    out.hint = ask ? "" : c.t("bk.watchHint");
   }
+  if (format === "audiobook" && e.state !== "owned" && listenFacts) out.hint = [c.t("bk.audible", { what: listenFacts }), out.hint].filter(Boolean).join(" ");
   if (e.monitored && !ask && ["wanted", "unreleased"].includes(e.state)) {
-    quiet = `<button class="btn btn-quiet btn-small" type="button" data-bk="stop">${c.ICON.x}<span>${esc(c.t("bk.stop"))}</span></button>`;
+    out.quiet = `<button class="btn btn-quiet btn-small" type="button" data-bk="stop" data-format="${format}">${c.ICON.x}<span>${esc(c.t("bk.stop"))}</span></button>`;
   }
-  return `<div class="bk-tile" data-format="ebook" data-state="${esc(e.state)}">
-      <div class="bk-tile-head"><span class="bk-tile-icon" aria-hidden="true">${c.ICON.book}</span><h3>${esc(c.t("bk.ebook"))}</h3></div>
-      ${stateLine(e.state, e.date)}
-      ${hint ? `<p class="hint bk-tile-hint">${esc(hint)}</p>` : ""}
-      ${primary || quiet ? `<div class="bk-tile-actions">${primary}${quiet}</div>` : ""}
-    </div>`;
+  return out;
 }
 
-const button = (action, icon, label) => `<button class="btn btn-primary" type="button" data-bk="${action}">${icon}<span>${esc(label)}</span></button>`;
+function tileHtml(format, e, parts, main) {
+  const cls = main ? "btn-primary" : "btn-secondary";
+  const primary = parts.link
+    ? `<a class="btn ${cls}" href="${esc(parts.link.href)}" target="_blank" rel="noopener">${parts.link.icon}<span>${esc(parts.link.label)}</span></a>`
+    : parts.primary ? `<button class="btn ${cls}" type="button" data-bk="${parts.primary.action}" data-format="${format}">${parts.primary.icon}<span>${esc(parts.primary.label)}</span></button>` : "";
+  const icon = format === "audiobook" ? c.ICON.headphones : c.ICON.book;
+  return `<div class="bk-tile" data-format="${format}" data-state="${esc(e.state)}">
+      <div class="bk-tile-head"><span class="bk-tile-icon" aria-hidden="true">${icon}</span><h3>${esc(c.t(format === "audiobook" ? "bk.audiobook" : "bk.ebook"))}</h3></div>
+      ${stateLine(e.state, e.date)}
+      ${parts.hint ? `<p class="hint bk-tile-hint">${esc(parts.hint)}</p>` : ""}
+      ${primary || parts.quiet ? `<div class="bk-tile-actions">${primary}${parts.quiet}</div>` : ""}
+    </div>`;
+}
 
 function releaseWhat(r) {
   return [r.format ? r.format.toUpperCase() : null, r.size ? c.fmtSize(r.size) : null, c.tn(r.seeders, "n.source")].filter(Boolean).join(" · ");
 }
 
-function releaseRows(data) {
+function releaseRows(data, releases = data.releases, format = "ebook") {
   const ask = !data.can_get;
-  return data.releases.map((r) => `
+  return releases.map((r) => `
     <div class="row bk-release">
-      <span class="row-lead" aria-hidden="true">${r.state === "available" ? c.ICON.book : r.state === "done" ? c.ICON.check : c.ICON.down}</span>
+      <span class="row-lead" aria-hidden="true">${r.state === "available" ? (format === "audiobook" ? c.ICON.headphones : c.ICON.book) : r.state === "done" ? c.ICON.check : c.ICON.down}</span>
       <div class="row-main">
         <div class="row-title bk-release-title">${esc(r.title)}</div>
         <div class="row-meta">${r.format ? `<span class="tag">${esc(r.format.toUpperCase())}</span>` : ""}${r.collection ? `<span class="tag state">${esc(c.t("bk.collection"))}</span>` : ""}${r.official ? `<span class="tag good">${esc(c.t("release.official"))}</span>` : ""}<span>${esc([r.size ? c.fmtSize(r.size) : null, c.tn(r.seeders, "n.source")].filter(Boolean).join(" · "))}</span></div>
       </div>
       <div class="row-actions">${r.state === "available"
-        ? `<button class="btn btn-secondary btn-small" type="button" data-bk="key" data-key="${esc(r.key)}">${esc(c.t(ask ? "bk.askThis" : "bk.getThis"))}</button>`
+        ? `<button class="btn btn-secondary btn-small" type="button" data-bk="key" data-format="${format}" data-key="${esc(r.key)}">${esc(c.t(ask ? "bk.askThis" : "bk.getThis"))}</button>`
         : `<span class="status" data-tone="${r.state === "done" ? "done" : "live"}">${r.state === "done" ? c.ICON.check : c.ICON.down}${esc(c.t(r.state === "done" ? "bk.badge.owned" : "bk.badge.downloading"))}</span>`}</div>
     </div>`).join("");
 }
@@ -358,6 +430,12 @@ function drawBook(token, data) {
               <p class="note">${esc(c.t("bk.othersHint"))}${rejected ? ` ${esc(c.t("bk.rejected", { list: rejected }))}` : ""}</p>
               <div class="list">${releaseRows(data)}</div>
             </details>` : rejected ? `<p class="hint bk-rejected">${esc(c.t("bk.noSource"))} ${esc(c.t("bk.rejected", { list: rejected }))}</p>` : ""}
+          ${data.audiobook?.releases?.length ? `
+            <details class="more">
+              <summary><span>${esc(c.t("bk.othersAudio"))} <span class="hint">(${data.audiobook.releases.length})</span></span>${c.ICON.chevron}</summary>
+              <p class="note">${esc(c.t("bk.othersHint"))}</p>
+              <div class="list">${releaseRows(data, data.audiobook.releases, "audiobook")}</div>
+            </details>` : ""}
         </article>
       </div>
     </div>`, { nav: "series" });
@@ -380,11 +458,12 @@ function wireBook(token, data) {
     btn.innerHTML = `${c.spinner}<span>${btn.textContent.trim()}</span>`;
     try {
       const path = action === "stop" ? "stop" : "get";
-      const next = await c.api(`/api/books/${encodeURIComponent(data.ref)}/${path}`, { method: "POST", body: { lang: data.lang, key: btn.dataset.key || "" } });
+      const format = btn.dataset.format || "ebook";
+      const next = await c.api(`/api/books/${encodeURIComponent(data.ref)}/${path}`, { method: "POST", body: { lang: data.lang, key: btn.dataset.key || "", format } });
       if (token !== c.token()) return;
       const title = data.title;
-      const e = next.ebook;
-      c.toast(c.t(action === "stop" ? "bk.stopped" : e.state === "requested" || next.request ? "bk.asked"
+      const e = next[format] || next.ebook;
+      c.toast(c.t(action === "stop" ? "bk.stopped" : e.state === "requested" || e.request || (format === "ebook" && next.request) ? "bk.asked"
         : e.state === "unreleased" ? "bk.kept" : "bk.added", { title }));
       drawBook(token, next);
       c.refreshBadge?.();
@@ -504,7 +583,7 @@ function followSheet(ref, data) {
         <fieldset class="bk-fieldset">
           <legend>${esc(c.t("bk.formats"))}</legend>
           <label class="bk-check"><input type="checkbox" name="ebook" ${!f || f.ebook ? "checked" : ""}><span>${c.ICON.book}${esc(c.t("bk.ebook"))}</span></label>
-          <label class="bk-check"${data.audiobooks ? "" : " hidden"}><input type="checkbox" name="audiobook" ${f?.audiobook ? "checked" : ""}><span>${c.ICON.book}${esc(c.t("bk.audiobook"))}</span></label>
+          <label class="bk-check"${data.audiobooks ? "" : " hidden"}><input type="checkbox" name="audiobook" ${f?.audiobook ? "checked" : ""}><span>${c.ICON.headphones}${esc(c.t("bk.audiobook"))}</span></label>
         </fieldset>
         <details class="bk-advanced">
           <summary>${esc(c.t("bk.lang"))} : ${esc(c.t(`lang.${data.lang}`))}</summary>

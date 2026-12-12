@@ -1,5 +1,5 @@
-"""Books (ebooks): the book and author pages, getting a book, following an author, the free books row and the
-scan of books already on disk.
+"""Books (ebooks and audiobooks): the book and author pages, getting a book, following an author, the free books
+and free audiobooks rows, listening in Audiobookshelf, and the scan of books already on disk.
 
 A book is a `series_monitor` row of kind 'book' (ref: the Open Library work 'OL...W', or 'gb:<id>' for a book only
 Google Books announces) with one volume, the work itself. Everything else is the shared machinery: the wanted search
@@ -10,7 +10,11 @@ Folders: '<Author>/<Title>/<Title>.epub', or '<Author>/<Series>/<NN> - <Title>/'
 (kinds.folder_name, folder_for). The title is the edition title of the shelf's language when one is known.
 
 Members who need approval get requests instead of downloads: the Get button asks for the book (a request without a
-release, approved through approve()), and an author they follow turns each new book into such a request."""
+release, approved through approve()), and an author they follow turns each new book into such a request.
+
+The audiobook of a work is a second row (kind 'audiobook', same ref and language) in the same work folder: the
+book page shows one tile per format, and Audiobookshelf shows both formats as one item. Everything audio appears
+only once Audiobookshelf is set up (audio_ready): without it nobody could listen to what Lire fetches."""
 import asyncio
 import json
 import logging
@@ -25,12 +29,15 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+import abs as audiobookshelf
 import direct
 import events
 import googlebooks as gb
 import gutendex
 import i18n
 import kinds
+import librivox
+import meta
 import monitor
 import openlibrary as ol
 import parse_book as pb
@@ -42,6 +49,7 @@ from parse import LANGS, tokens
 router = APIRouter()
 log = logging.getLogger("lire")
 KIND = "book"
+AUDIO = "audiobook"  # the same work, listened to: its own row, its tile next to the ebook's
 CHECK_EVERY = 24 * 3600  # an author followed is looked at once a day
 AUTHORS_MAX = 5  # authors looked at per pass
 SCAN_MAX = 10  # book folders matched to Open Library per pass
@@ -50,15 +58,24 @@ NO_EDITION_GAP = 7 * 86400  # a book without an edition in the shelf language is
 RECENT_YEARS = 5  # a new work of a followed author counts when first published this close to the follow date
 FREE_TTL = 7 * 86400
 BOOK_EXTS = tuple(f".{x}" for x in pb.EBOOK_FORMATS)
+AUDIO_EXTS = tuple(f".{x}" for x in pb.AUDIO_FORMATS)
+EXTS = {KIND: BOOK_EXTS, AUDIO: AUDIO_EXTS}
 SKIPPED_SUFFIXES = (".part", ".!qb", ".replaced", ".extra")
+AUDIBLE_TTL = 7 * 86400  # narrator and length of a work's audiobook (Audible, through Audiobookshelf)
+FREE_AUDIO_MAX = 2 * 2**30  # a whole free audiobook (LibriVox: 64 kbps MP3, rarely above 500 MB)
+FREE_AUDIO_TRACKS = 400
+MATCH_TRIES, MATCH_GAP = 12, 10.0  # after an import, the new item is looked for this many times, seconds apart
 COVER_SOURCES = {  # the only images the cover proxy fetches: built here from an id, never from a client URL
     "ol": ("https://covers.openlibrary.org/b/id/{id}-M.jpg", r"\d{1,12}"),
     "ola": ("https://covers.openlibrary.org/a/id/{id}-M.jpg", r"\d{1,12}"),
     "gb": ("https://books.google.com/books/content?id={id}&printsec=frontcover&img=1&zoom=1", r"[A-Za-z0-9_-]{6,20}"),
     "pg": ("https://www.gutenberg.org/cache/epub/{id}/pg{id}.cover.medium.jpg", r"\d{1,7}"),
+    "ia": ("https://archive.org/services/img/{id}", r"[A-Za-z0-9][A-Za-z0-9._-]{2,99}"),  # a LibriVox recording
 }
 _scan_tried: dict[str, float] = {}
 _free = {"task": None}
+_audio_jobs: dict[int, dict] = {}  # LibriVox downloads under way (or failed), by LibriVox id
+_tasks: set = set()  # background tasks kept alive until they end
 
 i18n.MESSAGES.update({
     "book_unknown": {"fr": "Livre introuvable sur Open Library.", "en": "Book not found on Open Library."},
@@ -70,7 +87,21 @@ i18n.MESSAGES.update({
     "free_owned": {"fr": "Ce livre est déjà dans la bibliothèque.", "en": "This book is already in the library."},
     "no_books_folder": {"fr": "Le dossier des livres n'est pas monté : ajoute-le dans Réglages > Médias.",
                         "en": "The books folder is not mounted: add it in Settings > Media."},
+    "no_abs": {"fr": "Les livres audio passent par Audiobookshelf : ajoute-le dans Réglages > Médias.",
+               "en": "Audiobooks go through Audiobookshelf: add it in Settings > Media."},
+    "free_audio_owned": {"fr": "Ce livre audio est déjà dans la bibliothèque.",
+                         "en": "This audiobook is already in the library."},
+    "free_audio_unknown": {"fr": "Livre audio introuvable sur LibriVox.", "en": "Audiobook not found on LibriVox."},
 })
+
+
+def audio_ready() -> bool:
+    """Audiobooks show only once Audiobookshelf is set up: it is where they are listened to."""
+    return AUDIO in kinds.shown()
+
+
+def medium_of(kind) -> str:
+    return pb.AUDIO if kind == AUDIO else pb.EBOOK
 
 
 def core():
@@ -96,7 +127,8 @@ def cover_path(url) -> str | None:
         return url
     for source, rx in (("ol", r"covers\.openlibrary\.org/b/id/(\d+)-"), ("ola", r"covers\.openlibrary\.org/a/id/(\d+)-"),
                        ("gb", r"books\.google\.com/books/(?:content|publisher/content)\?(?:[^#]*&)?id=([A-Za-z0-9_-]+)"),
-                       ("pg", r"gutenberg\.org/cache/epub/(\d+)/")):
+                       ("pg", r"gutenberg\.org/cache/epub/(\d+)/"),
+                       ("ia", r"archive\.org/(?:compress|services/img|details|download)/([A-Za-z0-9][A-Za-z0-9._-]{2,99})")):
         m = re.search(rx, url)
         if m:
             return f"/api/books/cover/{source}/{m.group(1)}"
@@ -105,7 +137,8 @@ def cover_path(url) -> str | None:
 
 @router.get("/api/books/cover/{source}/{cover_id}")
 async def book_cover(source: str, cover_id: str):
-    """A cover of Open Library, Google Books or Project Gutenberg, fetched once and kept as a thumbnail."""
+    """A cover of Open Library, Google Books, Project Gutenberg or archive.org (LibriVox), fetched once and kept as a
+    thumbnail."""
     m = core()
     if source not in COVER_SOURCES or not re.fullmatch(COVER_SOURCES[source][1], cover_id):
         raise HTTPException(404)
@@ -139,8 +172,8 @@ def title_in(card, lang) -> str:
 def stored_card(ref):
     """The card a row keeps (books only Google Books announces have no other source)."""
     with db() as con:
-        row = con.execute("SELECT card FROM series_monitor WHERE kind = ? AND ref = ? AND card IS NOT NULL "
-                          "ORDER BY id DESC", (KIND, ref)).fetchone()
+        row = con.execute("SELECT card FROM series_monitor WHERE kind IN (?, ?) AND ref = ? AND card IS NOT NULL "
+                          "ORDER BY id DESC", (KIND, AUDIO, ref)).fetchone()
     return json.loads(row[0]) if row else None
 
 
@@ -240,26 +273,29 @@ async def other_titles(card) -> list:
     return [w["title"] for w in works if w["ref"] != card["id"]]
 
 
-async def load_book(ref, query="", refresh=False, title=""):
-    """The loader of the book kind (kinds.py): one work and the indexer releases that name it."""
+async def load_book(ref, query="", refresh=False, title="", kind=KIND):
+    """The loader of the book and audiobook kinds (kinds.py): one work and the indexer releases that name it, read
+    as ebooks or as audiobooks. The audiobook entry reuses the card the ebook entry fetched."""
     m = core()
-    key = kinds.get(KIND).cache_key(ref)
+    k = kinds.get(kind)
+    key = k.cache_key(ref)
     hit = m.cache.get(key)
     if hit and not refresh and time.time() - hit["at"] < m.CACHE_TTL:
         return hit
     card = (hit or {}).get("card") if hit and not refresh else None
+    if not card and kind != KIND and not refresh:
+        card = (m.cache.get(kinds.get(KIND).cache_key(ref)) or {}).get("card")
     card = card or await card_for(ref)
     if not card:
         raise HTTPException(404, tr("book_unknown"))
     work = work_of(card, await other_titles(card))
-    k = kinds.get(KIND)
     raws, failed = await m.svc.prowlarr_many(search_terms(card), k.search)
-    releases = [pb.analyse(r, work, categories=k.categories, lang=None) for r in raws]
+    releases = [pb.analyse(r, work, categories=k.categories, lang=None, medium=medium_of(kind)) for r in raws]
     folders = {lang: folder_for(card, lang) for lang in LANGS}
     entry = {"at": time.time(), "card": card, "fr": [card["editions"]["fr"]] if card.get("editions", {}).get("fr") else [],
              "names": list(dict.fromkeys(t for t, _ in work.titles if t)), "queries": {query} if query else set(),
              "releases": releases, "by_key": {m.release_key(r.raw): r for r in releases},
-             "folder": folders[m.DEFAULT_LANG], "folders": folders, "kind": KIND, "tag": kinds.tag(KIND, ref),
+             "folder": folders[m.DEFAULT_LANG], "folders": folders, "kind": kind, "tag": kinds.tag(kind, ref),
              "anilist_id": None, "partial": failed > 0}
     m.cache[key] = entry
     return entry
@@ -267,36 +303,40 @@ async def load_book(ref, query="", refresh=False, title=""):
 
 # ---------- What is owned, wanted, on its way ----------
 
-def book_files(folder: Path) -> list[Path]:
+def book_files(folder: Path, kind=KIND) -> list[Path]:
+    """The ebook files (or, for the audiobook kind, the audio files) of a work folder, disc folders included."""
     if not folder.is_dir():
         return []
-    return [p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in BOOK_EXTS
-            and not p.name.lower().endswith(SKIPPED_SUFFIXES) and p.stat().st_size > 0]
+    exts = EXTS[kind]  # hidden folders hold downloads under way (free audiobooks): not owned yet
+    return sorted(p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in exts
+                  and not p.name.lower().endswith(SKIPPED_SUFFIXES) and p.stat().st_size > 0
+                  and not any(x.startswith(".") for x in p.relative_to(folder).parts))
 
 
-def disk_file(lang, folder) -> Path | None:
-    """The book file of a work folder on a shelf, the best format first; None when there is none."""
+def disk_file(lang, folder, kind=KIND) -> Path | None:
+    """The book file of a work folder on a shelf, the best format first; None when there is none. For an
+    audiobook: its first audio file of the best format."""
     if not folder:
         return None
-    root = core().shelf(KIND, lang)["local"]
-    files = book_files(root / folder)
+    root = core().shelf(kind, lang)["local"]
+    files = book_files(root / folder, kind)
     if not files:
         return None
-    best = pb.best_format([p.name for p in files], pb.EBOOK_ORDER)
+    best = pb.best_format([p.name for p in files], pb.AUDIO_ORDER if kind == AUDIO else pb.EBOOK_ORDER)
     return next((p for p in files if p.name == best), files[0])
 
 
-def row_of(ref, lang):
-    rows = monitor.series_rows("WHERE kind = ? AND ref = ? AND lang = ?", (KIND, ref, lang))
+def row_of(ref, lang, kind=KIND):
+    rows = monitor.series_rows("WHERE kind = ? AND ref = ? AND lang = ?", (kind, ref, lang))
     return rows[0] if rows else None
 
 
-def rows_by_ref(refs, lang) -> dict:
+def rows_by_ref(refs, lang, kind=KIND) -> dict:
     refs = [r for r in refs if r]
     if not refs:
         return {}
     marks = ",".join("?" * len(refs))
-    rows = monitor.series_rows(f"WHERE kind = ? AND lang = ? AND ref IN ({marks})", (KIND, lang, *refs))
+    rows = monitor.series_rows(f"WHERE kind = ? AND lang = ? AND ref IN ({marks})", (kind, lang, *refs))
     return {s["ref"]: s for s in rows}
 
 
@@ -305,20 +345,20 @@ def volume_of(s):
     return vols[0] if vols else None
 
 
-async def downloading_refs(lang) -> set:
-    """Refs of books whose download is under way on this shelf."""
+async def downloading_refs(lang, kind=KIND) -> set:
+    """Refs of books (or audiobooks) whose download is under way on this shelf."""
     out = set()
     for (tag, tlang), vols in (await monitor.downloading_map()).items():
         parsed = kinds.parse_tag(tag)
-        if parsed and parsed[0] == KIND and tlang == lang and vols:
+        if parsed and parsed[0] == kind and tlang == lang and vols:
             out.add(parsed[1])
     return out
 
 
-def pending_request(user, ref, lang):
+def pending_request(user, ref, lang, kind=KIND):
     with db() as con:
         row = con.execute("SELECT id FROM requests WHERE user_id = ? AND kind = ? AND ref = ? AND lang = ? "
-                          "AND status = 'pending'", (user["id"], KIND, ref, lang)).fetchone()
+                          "AND status = 'pending'", (user["id"], kind, ref, lang)).fetchone()
     return row[0] if row else None
 
 
@@ -368,29 +408,70 @@ def release_view(m, key, r, by_hash):
             "progress": round(t.get("progress", 0), 3) if t else None}
 
 
-async def book_view(entry, lang, user):
+async def format_view(entry, lang, user, by_hash, released=None):
+    """One format tile of the book page (ebook or audiobook): its state in one word, the file owned, the best
+    release, and the other releases of the shelf."""
     m = core()
-    card, ref = entry["card"], entry["card"]["id"]
-    s = row_of(ref, lang)
+    kind, ref = entry["kind"], entry["card"]["id"]
+    s = row_of(ref, lang, kind)
     folder = (s or {}).get("folder") or entry["folders"].get(lang) or entry["folder"]
-    found = disk_file(lang, folder)
+    found = disk_file(lang, folder, kind)
     v = volume_of(s)
     owned = bool(found) or bool(v and v["has_file"])
-    downloading = ref in await downloading_refs(lang)
-    prof = profiles.profile(s["profile_id"] if s else None, KIND)
+    downloading = ref in await downloading_refs(lang, kind)
+    prof = profiles.profile(s["profile_id"] if s else None, kind)
     ok = acceptable(entry, lang, prof)
     keys = {id(r): k for k, r in entry["by_key"].items()}
-    by_hash = {t["hash"].lower(): t for t in await m.svc.qbit.torrents()}
-    released = (v or {}).get("release_date") or card.get("published", {}).get(lang)
-    if released is None and not owned:
-        released = await published_date(card, lang)
-        if released:
-            card.setdefault("published", {})[lang] = released
-    asked = pending_request(user, ref, lang)
-    state = state_of(s, owned, downloading, asked, released, bool(ok))
+    asked = pending_request(user, ref, lang, kind)
+    released = (v or {}).get("release_date") or released
     in_shelf = m.in_lang(entry["releases"], lang)
     others = [release_view(m, keys[id(r)], r, by_hash) for r in in_shelf if not r.reject]
     others.sort(key=lambda x: (x["collection"], x["state"] != "available", -x["seeders"]))
+    tile = {"state": state_of(s, owned, downloading, asked, released, bool(ok)), "date": released,
+            "file": found.name if found else (v or {}).get("file"),
+            "best": release_view(m, keys[id(ok[0])], ok[0], by_hash) if ok else None,
+            "monitored": bool(s and s["monitored"]), "series_id": s["id"] if s else None, "request": asked}
+    return tile, others, in_shelf, folder
+
+
+async def audio_tile(entry, lang, user, by_hash, released):
+    """The audiobook tile: the ebook tile's fields, plus the narrator and length Audible gives, how many audio
+    files are owned, and the Audiobookshelf page to listen when the work is there."""
+    m = core()
+    tile, others, in_shelf, folder = await format_view(entry, lang, user, by_hash, released)
+    files = book_files(m.shelf(AUDIO, lang)["local"] / folder, AUDIO) if folder else []
+    listen = None
+    if tile["state"] == "owned":
+        try:
+            item = await audiobookshelf.item_of(m.shelf(AUDIO, lang), folder)
+        except httpx.HTTPError as exc:
+            log.info("audiobookshelf item of %s: %r", folder, exc)
+            item = None
+        listen = audiobookshelf.client.item_url(item["id"]) if item else None
+    heard = await audible_of(entry["card"], lang)
+    tile.update(files=len(files), listen=listen, narrator=(heard or {}).get("narrator") or None,
+                minutes=(heard or {}).get("minutes") or None,
+                releases=others[:20], found=len([r for r in in_shelf if r.reject != "wrong_category"]))
+    return tile
+
+
+async def book_view(entry, lang, user, audio=None):
+    """The book page: the work, one tile per format (the audiobook tile only once Audiobookshelf is set up)."""
+    m = core()
+    card, ref = entry["card"], entry["card"]["id"]
+    by_hash = {t["hash"].lower(): t for t in await m.svc.qbit.torrents()}
+    s = row_of(ref, lang)
+    v = volume_of(s)
+    released = (v or {}).get("release_date") or card.get("published", {}).get(lang)
+    if released is None and not disk_file(lang, (s or {}).get("folder") or entry["folders"].get(lang) or entry["folder"]):
+        released = await published_date(card, lang)
+        if released:
+            card.setdefault("published", {})[lang] = released
+    ebook, others, in_shelf, folder = await format_view(entry, lang, user, by_hash, released)
+    asked = ebook.pop("request")
+    audiobook = None
+    if audio is not None and audio_ready():
+        audiobook = await audio_tile(audio, lang, user, by_hash, None)
     rejected = Counter(r.reject for r in in_shelf if r.reject and r.reject != "wrong_category")
     languages = [{"code": lg, "edition": bool((card.get("editions") or {}).get(lg)),
                   "releases": len([r for r in m.in_lang(entry["releases"], lg) if not r.reject])} for lg in LANGS]
@@ -400,9 +481,7 @@ async def book_view(entry, lang, user):
         "card": card, "ref": ref, "lang": lang, "title": title, "original": card["title"] if title != card["title"] else None,
         "languages": [x for x in languages if x["edition"] or x["releases"] or x["code"] == lang],
         "no_edition": not (card.get("editions") or {}).get(lang) and not [r for r in in_shelf if not r.reject],
-        "ebook": {"state": state, "date": released, "file": found.name if found else (v or {}).get("file"),
-                  "best": release_view(m, keys[id(ok[0])], ok[0], by_hash) if ok else None,
-                  "monitored": bool(s and s["monitored"]), "series_id": s["id"] if s else None},
+        "ebook": ebook, "audiobook": audiobook,
         "can_get": not features.needs_approval(user), "request": asked,
         "releases": others[:40], "rejected": rejected.most_common(6),
         "found": len([r for r in in_shelf if r.reject != "wrong_category"]), "partial": entry.get("partial", False),
@@ -416,20 +495,23 @@ async def book_view(entry, lang, user):
 # ---------- Rows ----------
 
 def ensure_row(entry, lang, *, monitored, user_id=None, author_ref=None) -> dict:
-    """The book's row on a shelf, made or updated: one volume, its release date, the file on disk."""
-    card = entry["card"]
+    """The book's row on a shelf (or its audiobook's, by the entry's kind), made or updated: one volume, its
+    release date, the file on disk. Both rows of a work share its folder."""
+    card, kind = entry["card"], entry.get("kind") or KIND
     ref, title = card["id"], title_in(card, lang)
-    existing = row_of(ref, lang)
-    folder = (existing or {}).get("folder") or entry.get("folders", {}).get(lang) or folder_for(card, lang)
+    existing = row_of(ref, lang, kind)
+    twin = None if existing else row_of(ref, lang, AUDIO if kind == KIND else KIND)
+    folder = ((existing or {}).get("folder") or (twin or {}).get("folder") or entry.get("folders", {}).get(lang)
+              or folder_for(card, lang))
     if monitored:
-        sid, _ = monitor.monitor_series(KIND, ref, lang, title=title, cover=card.get("cover"), query=title,
+        sid, _ = monitor.monitor_series(kind, ref, lang, title=title, cover=card.get("cover"), query=title,
                                         user_id=user_id)
     elif existing:
         sid = existing["id"]
     else:
         with db() as con:
             sid = con.execute("INSERT INTO series_monitor (kind, ref, lang, title, cover, query, monitored, user_id, "
-                              "added_at) VALUES (?,?,?,?,?,?,0,?,?)", (KIND, ref, lang, title, card.get("cover"), title,
+                              "added_at) VALUES (?,?,?,?,?,?,0,?,?)", (kind, ref, lang, title, card.get("cover"), title,
                                                                        user_id, time.time())).lastrowid
     names = entry.get("names") or [title]
     with db() as con:
@@ -440,10 +522,10 @@ def ensure_row(entry, lang, *, monitored, user_id=None, author_ref=None) -> dict
         con.execute("INSERT OR IGNORE INTO series_volumes (series_id, number, monitored) VALUES (?, 1, 1)", (sid,))
         if monitored:
             con.execute("UPDATE series_volumes SET monitored = 1 WHERE series_id = ?", (sid,))
-        released = full_date((card.get("published") or {}).get(lang))
+        released = full_date((card.get("published") or {}).get(lang)) if kind == KIND else None
         if released:
             con.execute("UPDATE series_volumes SET release_date = ? WHERE series_id = ?", (released, sid))
-    found = disk_file(lang, folder)
+    found = disk_file(lang, folder, kind)
     if found:
         with db() as con:
             con.execute("UPDATE series_volumes SET has_file = 1, file = ?, fmt = ? WHERE series_id = ?",
@@ -452,19 +534,20 @@ def ensure_row(entry, lang, *, monitored, user_id=None, author_ref=None) -> dict
 
 
 async def refresh(s):
-    """monitor.refresh_series for books: the file on disk, the card, the publication date of the edition."""
-    card = s["card"]
+    """monitor.refresh_series for books and audiobooks: the file on disk, the card, the publication date of the
+    edition (ebooks only: an audiobook's date is not known)."""
+    card, kind = s["card"], s["kind"]
     if not card or time.time() - (s["refreshed_at"] or 0) > 7 * 86400 or not card.get("editions"):
         card = await card_for(s["ref"], s["lang"]) or card
     if not card:
         with db() as con:
             con.execute("UPDATE series_monitor SET refreshed_at = ? WHERE id = ?", (time.time(), s["id"]))
         return {"files": 0, "dates": 0}
-    date_value = full_date(await published_date(card, s["lang"]))
+    date_value = full_date(await published_date(card, s["lang"])) if kind == KIND else None
     if date_value:
         card.setdefault("published", {})[s["lang"]] = date_value
     folder = s["folder"] or folder_for(card, s["lang"])
-    found = disk_file(s["lang"], folder)
+    found = disk_file(s["lang"], folder, kind)
     with db() as con:
         con.execute("INSERT OR IGNORE INTO series_volumes (series_id, number, monitored) VALUES (?, 1, ?)",
                     (s["id"], int(s["monitored"])))
@@ -484,31 +567,33 @@ def due_later(s) -> bool:
     """True when a monitored book is left out of this search run: no edition in its language is known, and it was
     searched less than a week ago (the translation may never come; the indexers are not asked every day)."""
     card = s.get("card") or {}
-    if (card.get("editions") or {}).get(s["lang"]) or s["kind"] != KIND:
+    if (card.get("editions") or {}).get(s["lang"]) or s["kind"] not in (KIND, AUDIO):
         return False
     return time.time() - (s["searched_at"] or 0) < NO_EDITION_GAP
 
 
 def rss_releases(s, raws):
-    """monitor.rss_matches for books: the latest uploads read against the work's titles and authors."""
+    """monitor.rss_matches for books and audiobooks: the latest uploads read against the work's titles and
+    authors, as the row's medium."""
     card = s["card"] or {"title": s["title"], "authors": []}
     work = work_of(card)
-    return [pb.analyse(raw, work, categories=kinds.get(KIND).categories, lang=None) for raw in raws]
+    return [pb.analyse(raw, work, categories=kinds.get(s["kind"]).categories, lang=None, medium=medium_of(s["kind"]))
+            for raw in raws]
 
 
 # ---------- Getting a book ----------
 
 def request_book(entry, user, lang):
     """A member's request for a book, with no release chosen: the admin's approval makes Lire look for it."""
-    card = entry["card"]
+    card, kind = entry["card"], entry.get("kind") or KIND
     ref, title = card["id"], title_in(card, lang)
-    rid = pending_request(user, ref, lang)
+    rid = pending_request(user, ref, lang, kind)
     if rid:
         return rid
     with db() as con:
         rid = con.execute("INSERT INTO requests (user_id, kind, ref, query, lang, title, cover, keys, volumes, size, "
                           "created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                          (user["id"], KIND, ref, title, lang, title, card.get("cover"), "[]", "[1]", 0,
+                          (user["id"], kind, ref, title, lang, title, card.get("cover"), "[]", "[1]", 0,
                            time.time())).lastrowid
     events.tell("request_created", title, user["username"], "#/approbations", admins=True)
     return rid
@@ -525,7 +610,7 @@ async def get_book(entry, lang, user, key=None):
         else:
             request_book(entry, user, lang)
         return
-    if not m.mounted(KIND):
+    if not m.mounted(entry.get("kind") or KIND):
         raise HTTPException(409, tr("no_books_folder"))
     s = ensure_row(entry, lang, monitored=True, user_id=user["id"])
     if key:
@@ -543,8 +628,10 @@ async def get_book(entry, lang, user, key=None):
 
 
 async def approve(r, approver):
-    """An approved request without a release: the book becomes wanted for the member and is searched now."""
-    entry = await load_book(r["ref"], r["query"] or "", False, title=r["title"] or "")
+    """An approved request without a release: the book (or its audiobook) becomes wanted for the member and is
+    searched now."""
+    entry = await load_book(r["ref"], r["query"] or "", False, title=r["title"] or "",
+                            kind=AUDIO if r["kind"] == AUDIO else KIND)
     s = ensure_row(entry, r["lang"], monitored=True, user_id=r["user_id"])
     with db() as con:  # approved from now on: this search and the later ones grab for the member, who is told
         con.execute("UPDATE requests SET status = 'approved', decided_at = ?, decided_by = ? WHERE id = ?",
@@ -561,14 +648,24 @@ async def approve(r, approver):
 class BookAction(BaseModel):
     lang: str = Field(default="", max_length=8)
     key: str = Field(default="", max_length=40)
+    format: str = Field(default="ebook", pattern="^(ebook|audiobook)$")
 
 
-async def entry_or_down(ref, refresh=False, query=""):
+def kind_of(body) -> str:
+    """The kind a format tile acts on; the audiobook tile only once Audiobookshelf is set up."""
+    if body.format != "audiobook":
+        return KIND
+    if not audio_ready():
+        raise HTTPException(409, tr("no_abs"))
+    return AUDIO
+
+
+async def entry_or_down(ref, refresh=False, query="", kind=KIND):
     m = core()
     if not (ol.valid_work(ref) or re.fullmatch(r"gb:[A-Za-z0-9_-]{6,20}", ref)):
         raise HTTPException(404, tr("book_unknown"))
     try:
-        return await load_book(ref, query, refresh)
+        return await load_book(ref, query, refresh, kind=kind)
     except m.svc.ProwlarrDown:
         raise
     except httpx.HTTPError as exc:
@@ -706,7 +803,7 @@ async def author_page(ref: str, request: Request, lang: str = ""):
     import features
     return {"author": {**person, "photo": cover_path(person.get("photo"))}, "lang": lang, "works": items[:120],
             "follow": {"id": row[0], "ebook": bool(row[1]), "audiobook": bool(row[2]), "since": row[3]} if row else None,
-            "audiobooks": kinds.KINDS["audiobook"].enabled, "can_get": not features.needs_approval(request.state.user)}
+            "audiobooks": audio_ready(), "can_get": not features.needs_approval(request.state.user)}
 
 
 class AuthorFollow(BaseModel):
@@ -727,7 +824,7 @@ async def follow_author(ref: str, body: AuthorFollow, request: Request):
     if person is None and newest is None:
         raise HTTPException(503, tr("books_down"))
     known = [w["ref"] for w in newest or []]
-    audiobook = body.audiobook and kinds.KINDS["audiobook"].enabled
+    audiobook = body.audiobook and audio_ready()
     with db() as con:
         con.execute("INSERT INTO author_follows (ref, name, photo, lang, ebook, audiobook, since, user_id, created_at, "
                     "last_check, last_result) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(ref, lang) DO UPDATE SET "
@@ -745,33 +842,46 @@ async def unfollow_author(ref: str, request: Request, lang: str = ""):
     return {"follow": None}
 
 
+async def page_of(ref, lang, user, refresh=False):
+    """Both entries of a book page, searched together; the audiobook's failure only hides its tile."""
+    if not audio_ready():
+        return await book_view(await entry_or_down(ref, refresh), lang, user)
+    entry, audio = await asyncio.gather(entry_or_down(ref, refresh), entry_or_down(ref, refresh, kind=AUDIO),
+                                        return_exceptions=True)
+    if isinstance(entry, BaseException):
+        raise entry
+    if isinstance(audio, BaseException):
+        log.info("audiobook releases of %s: %r", ref, audio)
+        audio = None
+    return await book_view(entry, lang, user, audio)
+
+
 @router.get("/api/books/{ref}")
 async def book_page(ref: str, request: Request, lang: str = "", refresh: bool = False):
     m = core()
-    entry = await entry_or_down(ref, refresh)
-    return await book_view(entry, m.pick_lang(lang), request.state.user)
+    return await page_of(ref, m.pick_lang(lang), request.state.user, refresh)
 
 
 @router.post("/api/books/{ref}/get")
 async def get(ref: str, body: BookAction, request: Request):
     m = core()
-    lang = m.pick_lang(body.lang)
-    entry = await entry_or_down(ref)
+    lang, kind = m.pick_lang(body.lang), kind_of(body)
+    entry = await entry_or_down(ref, kind=kind)
     if body.key and body.key not in entry["by_key"]:
         raise HTTPException(409, tr("reload_page"))
     await get_book(entry, lang, request.state.user, body.key or None)
-    return await book_view(entry, lang, request.state.user)
+    return await page_of(ref, lang, request.state.user)
 
 
 @router.post("/api/books/{ref}/stop")
 async def stop(ref: str, body: BookAction, request: Request):
     m = core()
-    lang = m.pick_lang(body.lang)
+    lang, kind = m.pick_lang(body.lang), kind_of(body)
     if not monitor.can_edit(request.state.user):
         raise HTTPException(403, tr("follow_needs_trust"))
     with db() as con:
-        con.execute("UPDATE series_monitor SET monitored = 0 WHERE kind = ? AND ref = ? AND lang = ?", (KIND, ref, lang))
-    return await book_view(await entry_or_down(ref), lang, request.state.user)
+        con.execute("UPDATE series_monitor SET monitored = 0 WHERE kind = ? AND ref = ? AND lang = ?", (kind, ref, lang))
+    return await page_of(ref, lang, request.state.user)
 
 
 @router.get("/api/books/{ref}/series")
@@ -904,11 +1014,12 @@ async def announce(f, item, user):
             card.setdefault("published", {})[f["lang"]] = date_value
     title = title_in(card, f["lang"])
     link = kinds.get(KIND).page(card["id"])
-    if f["ebook"]:
+    wanted = ([KIND] if f["ebook"] else []) + ([AUDIO] if f["audiobook"] and audio_ready() else [])
+    for kind in wanted:
         if user and features.needs_approval(user):
-            request_book(entry, user, f["lang"])
+            request_book({**entry, "kind": kind}, user, f["lang"])
         else:
-            ensure_row(entry, f["lang"], monitored=True, user_id=f["user_id"], author_ref=f["ref"])
+            ensure_row({**entry, "kind": kind}, f["lang"], monitored=True, user_id=f["user_id"], author_ref=f["ref"])
     events.emit("book_announced", series=title, kind=KIND, ref=card["id"], lang=f["lang"], link=link,
                 users=[f["user_id"]], author=f["name"])
     return True
@@ -962,7 +1073,8 @@ def work_folders(root: Path) -> list[str]:
     for author in sorted(p for p in root.iterdir() if p.is_dir() and not p.name.startswith(".")):
         for title in sorted(p for p in author.iterdir() if p.is_dir() and not p.name.startswith(".")):
             numbered = [p for p in title.iterdir() if p.is_dir() and re.match(r"^\d{1,3} - ", p.name)]
-            if numbered and not any(p.is_file() and p.suffix.lower() in BOOK_EXTS for p in title.iterdir()):
+            if numbered and not any(p.is_file() and p.suffix.lower() in BOOK_EXTS + AUDIO_EXTS
+                                    for p in title.iterdir()):
                 out += [f"{author.name}/{title.name}/{p.name}" for p in sorted(numbered)]
             else:
                 out.append(f"{author.name}/{title.name}")
@@ -987,19 +1099,22 @@ async def match_folder(folder, lang) -> str | None:
 
 
 async def scan_library(limit=SCAN_MAX) -> int:
-    """Book folders on disk that no row knows become rows (unmonitored, owned), once Open Library names them. Returns
+    """Book folders on disk that no row knows become rows (unmonitored, owned), once Open Library names them: an
+    ebook row for the ebook files, an audiobook row for the audio files (once Audiobookshelf is set up). Returns
     how many are left for a later pass."""
     m = core()
     if not kinds.KINDS[KIND].enabled:
         return 0
     left, resolved = 0, 0
+    scanned = (KIND, AUDIO) if audio_ready() else (KIND,)
     for lang in LANGS:
         root = m.shelf(KIND, lang)["local"]
         with db() as con:
-            known = {r[0] for r in con.execute("SELECT folder FROM series_monitor WHERE kind = ? AND lang = ? AND "
-                                               "folder IS NOT NULL", (KIND, lang))}
+            known = {k: {r[0] for r in con.execute("SELECT folder FROM series_monitor WHERE kind = ? AND lang = ? AND "
+                                                   "folder IS NOT NULL", (k, lang))} for k in scanned}
         for folder in work_folders(Path(root)):
-            if folder in known or not book_files(Path(root) / folder):
+            here = [k for k in scanned if folder not in known[k] and book_files(Path(root) / folder, k)]
+            if not here:
                 continue
             if time.time() - _scan_tried.get(f"{lang}:{folder}", 0) < SCAN_RETRY:
                 continue
@@ -1013,13 +1128,11 @@ async def scan_library(limit=SCAN_MAX) -> int:
             except httpx.HTTPError:
                 left += 1
                 continue
-            if not ref or row_of(ref, lang):
-                continue
-            card = await card_for(ref, lang)
-            if not card:
-                continue
-            ensure_row({"card": card, "names": [card["title"], *card["editions"].values()], "folders": {lang: folder}},
-                       lang, monitored=False)
+            here = [k for k in here if ref and not row_of(ref, lang, k)]
+            card = await card_for(ref, lang) if here else None
+            for k in here if card else ():
+                ensure_row({"card": card, "names": [card["title"], *card["editions"].values()], "folders": {lang: folder},
+                            "kind": k}, lang, monitored=False)
     return left
 
 
@@ -1030,6 +1143,297 @@ async def discover(kind):
                            "v.series_id = s.id WHERE s.kind = ? AND v.has_file = 1 ORDER BY s.id DESC LIMIT 20",
                            (kind,)).fetchall()
     return {"books": True, "recent": [{"ref": r[0], "title": r[1], "cover": r[2], "lang": r[3]} for r in rows]}
+
+
+# ---------- Listening (Audiobookshelf) ----------
+
+def keep(coro):
+    """Run `coro` in the background, kept alive until it ends."""
+    task = asyncio.create_task(coro)
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+    return task
+
+
+def close_titles(a, b) -> bool:
+    """Two titles of one work: every word of the shorter one is in the longer one."""
+    x, y = set(tokens(a or "")), set(tokens(b or ""))
+    return bool(x and y) and (x <= y or y <= x)
+
+
+async def audible_of(card, lang) -> dict | None:
+    """Narrator, length in minutes and ASIN of the work's audiobook on Audible (through Audiobookshelf's search),
+    cached a week; None when Audible has none or Audiobookshelf is not set up."""
+    title, author = title_in(card, lang), (card.get("authors") or [""])[0]
+    if not audio_ready() or not title:
+        return None
+
+    async def produce():
+        try:
+            found = await audiobookshelf.client.search_audible(title, author, lang)
+        except httpx.HTTPError as exc:
+            raise meta.Unavailable(exc.__class__.__name__) from exc
+        same = [x for x in found if close_titles(x["title"], title)]
+        same.sort(key=lambda x: (x["abridged"], not x["narrator"]))
+        x = same[0] if same else None
+        return {"narrator": x["narrator"], "minutes": x["minutes"], "asin": x["asin"]} if x else {}
+    return await meta.remember(meta.cache_key("audible", "/work", {"ref": card["id"], "lang": lang}), AUDIBLE_TTL,
+                               produce) or None
+
+
+async def audio_imported(sh, folder):
+    """An audiobook landed in a work folder: Audiobookshelf scans the shelf, then its item is matched on Audible
+    (narrator, chapters, cover) once the scan has found it. Audiobookshelf down never stops the import."""
+    if not audiobookshelf.client.configured:
+        return
+    try:
+        lib = await audiobookshelf.scan_shelf(sh)
+    except httpx.HTTPError as exc:
+        log.warning("audiobookshelf scan of %s: %r", folder, exc)
+        return
+    if lib:
+        keep(match_later(sh, lib, folder))
+
+
+async def match_later(sh, lib, folder):
+    """Wait for the scan to list the new item, then match it by the ASIN Lire knows, else by title and author."""
+    with db() as con:
+        row = con.execute("SELECT card FROM series_monitor WHERE kind = ? AND lang = ? AND folder = ? ORDER BY id DESC",
+                          (AUDIO, sh["lang"], folder)).fetchone()
+    card = json.loads(row[0]) if row and row[0] else None
+    for _ in range(MATCH_TRIES):
+        await asyncio.sleep(MATCH_GAP)
+        try:
+            audiobookshelf.client.forget_items(lib)
+            item = await audiobookshelf.client.item_for(lib, folder)
+            if not item:
+                continue
+            title = title_in(card, sh["lang"]) if card else item["title"]
+            author = (card.get("authors") or [""])[0] if card else item["author"]
+            heard = await audible_of(card, sh["lang"]) if card else None
+            await audiobookshelf.client.match(item["id"], sh["lang"], title, author, (heard or {}).get("asin"))
+            log.info("audiobookshelf: %s matched", folder)
+            return item["id"]
+        except httpx.HTTPError as exc:
+            log.info("audiobookshelf match of %s: %r", folder, exc)
+            return None
+    log.info("audiobookshelf: %s not listed after the scan", folder)
+    return None
+
+
+async def listening_cards(user) -> list:
+    """The audiobooks this person is listening to, as Continue cards: the time left, the Audiobookshelf page."""
+    if not audio_ready():
+        return []
+    out = []
+    for p in await audiobookshelf.listening(user, 8):
+        if not audiobookshelf.safe_id(p["item"]):
+            continue
+        left = max(0, round(p["duration"] - p["time"])) if p["duration"] else None
+        out.append({"id": p["item"], "name": p["title"], "kind": AUDIO, "listen": True,
+                    "cover": f"/api/books/listen/cover/{p['item']}", "url": audiobookshelf.client.item_url(p["item"]),
+                    "seconds_left": left, "ratio": round(min(1.0, p["progress"] or 0), 3), "at": p["at"] / 1000})
+    return out
+
+
+def moment(value) -> float:
+    """Seconds since the epoch of a reader's date ('2026-11-02T20:14:03.12Z' or a number), 0 when unknown."""
+    if isinstance(value, (int, float)):
+        return float(value) / (1000 if value > 1e11 else 1)
+    try:
+        from datetime import datetime
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def mix_deck(reading, heard) -> list:
+    """Continue: what is being read and what is being listened to, most recent first (a card without a date keeps
+    its place after the dated ones)."""
+    if not heard:
+        return reading
+    cards = [*reading, *heard]
+    return sorted(cards, key=lambda x: -moment(x.get("at")))
+
+
+async def listen_link(series, rd) -> dict | None:
+    """The Audiobookshelf page of a book the reader lists, when its audiobook is there too (same work folder)."""
+    if not audio_ready():
+        return None
+    name = series.get("name") or ""
+    folder = str(series.get("folderPath") or series.get("url") or "").rstrip("/")
+    try:
+        for sh in audiobookshelf.audio_shelves():
+            lib = await audiobookshelf.client.library(audiobookshelf.lib_name(sh))
+            for it in await audiobookshelf.client.items(lib) if lib else []:
+                if (folder and folder.endswith("/" + it["folder"].strip("/"))) or close_titles(it["title"], name) \
+                        and set(tokens(it["title"])) == set(tokens(name)):
+                    return {"url": audiobookshelf.client.item_url(it["id"]), "minutes": round(it["seconds"] / 60) or None}
+    except httpx.HTTPError as exc:
+        log.info("audiobookshelf items: %r", exc)
+    return None
+
+
+@router.get("/api/books/listen/cover/{item_id}")
+async def listen_cover(item_id: str):
+    """The cover of an Audiobookshelf item (Continue cards), fetched with Lire's key and kept as a thumbnail."""
+    m = core()
+    if not audiobookshelf.safe_id(item_id) or not audiobookshelf.client.configured:
+        raise HTTPException(404)
+    path = m.COVER_DIR / "abs" / f"{item_id}.jpg"
+    if not path.is_file() or time.time() - path.stat().st_mtime > 7 * 86400:
+        try:
+            raw = await audiobookshelf.client.cover(item_id)
+            thumb = m.make_thumbnail(raw) if raw else None
+        except (httpx.HTTPError, OSError, ValueError) as exc:
+            log.info("audiobookshelf cover %s: %r", item_id, exc)
+            thumb = None
+        if not thumb:
+            raise HTTPException(404)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_name(path.name + ".part")
+        part.write_bytes(thumb)
+        part.replace(path)
+    return Response(path.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
+# ---------- Free audiobooks (LibriVox) ----------
+
+@router.get("/api/books/free/audio")
+async def free_audio(lang: str = ""):
+    """The free audiobooks row: LibriVox recordings in the shelf's language of the authors Project Gutenberg's
+    readers read most. Shown only once Audiobookshelf is set up; loads in the background like the free books."""
+    m = core()
+    lang = m.pick_lang(lang)
+    if not audio_ready():
+        return {"lang": lang, "books": [], "loading": False, "shown": False}
+    hit = meta.cached(meta.cache_key("lire", "/free-audio", {"lang": lang}), FREE_TTL)
+    if hit is not None:
+        return {"lang": lang, "books": [free_audio_view(b, lang) for b in hit[0] or []][:24], "loading": False,
+                "shown": True}
+    key = f"audio:{lang}"
+    task = _free.get(key)
+    if task is None or task.done():
+        _free[key] = asyncio.create_task(fetch_free_audio(lang))
+    return {"lang": lang, "books": [], "loading": True, "shown": True}
+
+
+async def fetch_free_audio(lang):
+    async def produce():
+        top = await gutendex.popular(lang)
+        if top is None:
+            raise meta.Unavailable("gutendex")
+        names = list(dict.fromkeys(a for b in top for a in b.get("authors") or [] if a))[:8]
+        out, seen = [], set()
+        for name in names:
+            found = await librivox.search(author=name, lang=lang, limit=20) or []
+            for x in found:
+                if x["id"] and x["id"] not in seen and x["sections"]:
+                    seen.add(x["id"])
+                    out.append(x)
+        return out[:32]
+    try:
+        await meta.remember(meta.cache_key("lire", "/free-audio", {"lang": lang}), FREE_TTL, produce)
+    except Exception as exc:  # noqa: BLE001  the row stays empty for a while
+        log.info("free audiobooks %s: %r", lang, exc)
+
+
+def free_audio_folder(b) -> str:
+    return kinds.folder_name(KIND, b["title"], b.get("authors") or ())
+
+
+def free_audio_view(b, lang):
+    folder = free_audio_folder(b)
+    job = _audio_jobs.get(b["id"]) or {}
+    owned = bool(book_files(core().shelf(AUDIO, lang)["local"] / folder, AUDIO))
+    return {"id": b["id"], "title": b["title"], "authors": b.get("authors") or [], "cover": cover_path(b.get("cover")),
+            "minutes": round(b["seconds"] / 60) if b.get("seconds") else None, "owned": owned,
+            "state": "owned" if owned else job.get("state")}
+
+
+class FreeAudioGet(BaseModel):
+    lang: str = Field(default="", max_length=8)
+
+
+@router.post("/api/books/free/audio/{lid}/get")
+async def get_free_audio(lid: int, body: FreeAudioGet, request: Request):
+    """Download a free audiobook into the library, one track at a time in the background: '<Author>/<Title>/
+    NN - <Section>.mp3', then Audiobookshelf scans it."""
+    m = core()
+    if not audio_ready():
+        raise HTTPException(409, tr("no_abs"))
+    if not m.mounted(AUDIO):
+        raise HTTPException(409, tr("no_books_folder"))
+    if (_audio_jobs.get(lid) or {}).get("state") == "downloading":
+        return {"ok": True, "state": "downloading"}
+    b = await librivox.by_id(lid)
+    if not b or not b["tracks"]:
+        raise HTTPException(404, tr("free_audio_unknown"))
+    lang = b["lang"] if b.get("lang") in LANGS else m.pick_lang(body.lang)
+    sh = m.shelf(AUDIO, lang)
+    folder = free_audio_folder(b)
+    if book_files(sh["local"] / folder, AUDIO):
+        raise HTTPException(409, tr("free_audio_owned"))
+    user = request.state.user
+    _audio_jobs[lid] = {"state": "downloading", "done": 0, "total": len(b["tracks"][:FREE_AUDIO_TRACKS])}
+    keep(download_free_audio(b, sh, folder, user))
+    return {"ok": True, "state": "downloading", "folder": folder}
+
+
+def track_name(t) -> str:
+    title = re.sub(r"^\s*\d{1,3}\s*[-.:)]\s*", "", t["title"] or "")
+    return f"{t['n']:02d} - {kinds.clean_name(title, 80) or 'Track'}.mp3"
+
+
+async def download_free_audio(b, sh, folder, user):
+    """The tracks go to a hidden folder inside the work folder, then move up once all are there: a half fetched
+    audiobook never shows in Audiobookshelf. On a failure only this download's own files are removed."""
+    work = sh["local"] / folder
+    staging = work / f".lire-librivox-{b['id']}"
+    job, total = _audio_jobs[b["id"]], 0
+    done = []
+    try:
+        for t in b["tracks"][:FREE_AUDIO_TRACKS]:
+            path = await direct.download(t["url"], staging / track_name(t), exts=(".mp3",),
+                                         max_bytes=direct.MAX_AUDIO_BYTES)
+            done.append(path)
+            total += path.stat().st_size
+            if total > FREE_AUDIO_MAX:
+                raise direct.Refused("too_big")
+            job["done"] = len(done)
+        for path in done:
+            target = work / path.name
+            if target.exists():
+                raise direct.Refused("exists")
+        for path in done:
+            path.replace(work / path.name)
+        staging.rmdir()
+    except (direct.Refused, httpx.HTTPError, OSError) as exc:
+        code = exc.code if isinstance(exc, direct.Refused) else exc.__class__.__name__
+        log.warning("free audiobook %s: %s", b["title"], code)
+        for path in done:
+            path.unlink(missing_ok=True)
+        for leftover in staging.glob("*.part") if staging.is_dir() else ():
+            leftover.unlink(missing_ok=True)
+        if staging.is_dir():
+            try:
+                staging.rmdir()
+            except OSError:
+                pass
+        if work.is_dir() and not any(work.iterdir()):
+            work.rmdir()
+            if not any(work.parent.iterdir()):
+                work.parent.rmdir()
+        job.update(state="failed", error=code)
+        events.emit("failed", series=b["title"], release=f"LibriVox #{b['id']}", kind=AUDIO, lang=sh["lang"],
+                    reason=tr("free_failed", err=code), users=[user["id"]])
+        return False
+    job.update(state="done")
+    log.info("free audiobook %s: %d track(s) in %s", b["title"], len(done), folder)
+    await audio_imported(sh, folder)
+    events.emit("imported", series=b["title"], release=f"LibriVox #{b['id']}", kind=AUDIO, lang=sh["lang"],
+                user_id=user["id"], users=[user["id"]], link="#/?type=livres", free=True)
+    return True
 
 
 ROUTERS = [router]

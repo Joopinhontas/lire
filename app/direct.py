@@ -1,5 +1,5 @@
 """Direct downloads: a file fetched over HTTP straight into a library folder, with no indexer and no download client
-(the free public domain books of Gutendex; magazine feeds may use it too).
+(the free public domain books of Gutendex, the tracks of LibriVox's free audiobooks; magazine feeds may use it too).
 
 The address comes from a third party, so every rule is checked on every hop:
 - http or https only, default ports or any port of a public host, no user:password in the address;
@@ -23,7 +23,10 @@ import httpx
 MAX_REDIRECTS = 5
 MAX_BYTES = 60 * 2**20  # a novel is a few MB; an illustrated one rarely 50
 TIMEOUT = 60.0
-MAGIC = {".epub": b"PK\x03\x04", ".cbz": b"PK\x03\x04", ".pdf": b"%PDF"}
+MAX_AUDIO_BYTES = 400 * 2**20  # one track of a free audiobook (LibriVox tracks are 64 kbps MP3, a few dozen MB)
+# What the first bytes of a file must be: one prefix, or any of several (an MP3 starts with its ID3 tag or a frame).
+MAGIC = {".epub": b"PK\x03\x04", ".cbz": b"PK\x03\x04", ".pdf": b"%PDF",
+         ".mp3": (b"ID3", b"\xff\xfb", b"\xff\xf3", b"\xff\xf2", b"\xff\xe3")}
 USER_AGENT = "Lire (+https://github.com/Joopinhontas/lire)"
 
 

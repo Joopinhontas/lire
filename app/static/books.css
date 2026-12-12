@@ -51,6 +51,12 @@
 .bk-free-hint { margin: calc(-1 * var(--s-3)) 0 var(--s-4); max-width: 66ch; }
 .bk-free-item { display: grid; gap: 10px; align-content: start; min-width: 0; }
 .bk-free-item .btn { justify-self: start; }
+.bk-free-busy { margin: 0; font-size: var(--fs-2); }
+.bk-free-busy svg { width: 16px; height: 16px; flex: none; }
+
+/* Continue: an audiobook card says so with an icon and a word, not with a colour */
+.resume-kind { display: inline-flex; align-items: center; gap: 6px; }
+.resume-kind svg { width: 16px; height: 16px; flex: none; color: var(--ink-2); }
 
 /* Author page */
 .bk-author-head { display: grid; grid-template-columns: auto 1fr; gap: var(--s-5); align-items: center; margin-top: var(--s-4); }
