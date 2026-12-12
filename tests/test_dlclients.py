@@ -462,7 +462,9 @@ def test_clients_api_add_edit_test_remove_and_secrets_stay_write_only(app_module
     assert (tr["url"], tr["roots"]["manga"], tr["roots"]["comics"], tr["categories"]["comics"], tr["secret_set"]) == (
         "http://tr:9091", "/downloads/manga", "", "bd", True)
     live = main.svc.qbit.first("transmission").cfg
-    assert live.roots == {"manga": "/downloads/manga", "comics": "/data/comics"} and live.secret == "tr-secret-pass"
+    assert live.roots == {"manga": "/downloads/manga", "comics": "/data/comics", "book": "/data/books",
+                          "audiobook": "/data/books", "magazine": "/data/magazines"}  # 2.6 kinds: Lire's folders
+    assert live.secret == "tr-secret-pass"
     assert main.redact.clean("tr-secret-pass") == "[redacted]"
     edited = client.put(f"/api/admin/download-clients/{tr['id']}", json={**body, "secret": "", "enabled": False},
                         headers=CSRF)

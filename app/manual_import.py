@@ -53,7 +53,7 @@ def root_id(sh) -> str:
 def shelf_of(root: str):
     m = core()
     kind, _, lang = (root or "").partition(":")
-    if kind not in m.KINDS or lang not in LANGS:
+    if kind not in kinds.homes() or lang not in LANGS:
         raise HTTPException(400, tr("path_refused"))
     return m.shelf(kind, lang)
 
@@ -240,7 +240,7 @@ async def resolve_target(t: Target, sh, cache) -> dict:
             out = {"kind": "manga", "lang": lang, "folder": clean_folder(folder), "title": title,
                    "series_id": rows[0]["id"] if rows else None, "ref": str(t.anilist_id), "card": card}
     else:
-        kind = t.kind if t.kind in m.KINDS else sh["kind"]
+        kind = t.kind if t.kind in kinds.enabled() else sh["kind"]
         lang = t.lang if t.lang in LANGS else sh["lang"]
         folder = clean_folder(t.folder)
         rows = monitor.series_rows("WHERE kind = ? AND lang = ? AND folder = ?", (kind, lang, folder))

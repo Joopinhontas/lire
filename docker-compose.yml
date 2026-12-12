@@ -27,6 +27,12 @@ services:
       # Other languages: sibling folders, one Kavita library per language (see README).
       - ${MANGA_DIR:-./library/manga}-lang:/library/manga-lang
       - ${COMICS_DIR:-./library/comics}-lang:/library/comics-lang
+      # Optional (2.6.0): books (ebooks and audiobooks) and magazines, mounted the same way in qBittorrent and the
+      # readers. Lire creates their libraries once the folder is here.
+      # - ${BOOKS_DIR:-./library/books}:/library/books
+      # - ${BOOKS_DIR:-./library/books}-lang:/library/books-lang
+      # - ${MAGAZINES_DIR:-./library/magazines}:/library/magazines
+      # - ${MAGAZINES_DIR:-./library/magazines}-lang:/library/magazines-lang
     ports:
       - "${LIRE_BIND:-127.0.0.1:8160}:8160"
     logging:

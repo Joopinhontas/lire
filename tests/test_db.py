@@ -1,5 +1,6 @@
 """The schema and its migration: a database written by 2.3.0 must open, keep everything and gain the new tables."""
 import sqlite3
+from pathlib import Path
 
 from conftest import fresh_app
 
@@ -56,7 +57,9 @@ def test_a_2_3_0_database_opens_keeps_everything_and_migrates_once(tmp_path, mon
     assert berserk["monitored"] and berserk["variant"] == "Perfect" and berserk["user_id"] == 2 and berserk["query"] == "berserk"
     assert [(v["number"], v["monitored"]) for v in monitor.volume_rows(berserk["id"])] == [(1, 0), (2, 0), (3, 0)]
     assert blacksad["kind"] == "comics" and blacksad["monitored"] and not monitor.volume_rows(blacksad["id"])
-    assert len(after["quality_profiles"]) == 1 and not after["notifications"] and after["connections"] == []
+    assert [(p[1], p[-1]) for p in after["quality_profiles"]] == [  # Standard, then the 2.6 kinds' own
+        ("Standard", None), ("Ebook", "book"), ("Audiobook", "audiobook"), ("Magazine", "magazine")]
+    assert not after["notifications"] and after["connections"] == []
 
     db.reset()  # a second start (or a restore of the same file): nothing changes
     with main.db() as con:
@@ -175,3 +178,68 @@ def test_a_new_installation_without_qbittorrent_starts_with_no_client(tmp_path, 
     with main.db() as con:
         assert not con.execute("SELECT COUNT(*) FROM download_clients").fetchone()[0]
     assert main.svc.qbit.enabled() == [] and not main.svc.qbit.accepts("torrent")
+
+
+V250 = (Path(__file__).parent / "fixtures" / "db-2.5.0.sql").read_text(encoding="utf-8")
+
+
+def test_a_2_5_0_database_gains_the_2_6_schema_keeps_every_row_and_migrates_once(tmp_path, monkeypatch):
+    """2.6.0 adds author follows, feed items, a book row's author, each person's Audiobookshelf account, a folder
+    and category per new kind on every download client, and one quality profile per new kind."""
+    old = sqlite3.connect(tmp_path / "lire.db")
+    old.executescript(V250)
+    before = dump(old)
+    old.close()
+    main = fresh_app(monkeypatch, tmp_path)
+    import db
+    with main.db() as con:
+        after = dump(con)
+        tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        indexes = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
+        series_cols = db.columns(con, "series_monitor")
+        client_cols = [r[1] for r in con.execute("PRAGMA table_info(download_clients)")]
+        user_cols = db.columns(con, "users")
+    assert {"author_follows", "feed_items"} <= tables and after["author_follows"] == after["feed_items"] == []
+    assert "author_ref" in series_cols and "series_monitor_author" in indexes and "abs_id" in user_cols
+    assert client_cols[-6:] == ["book_category", "book_root", "audiobook_category", "audiobook_root",
+                                "magazine_category", "magazine_root"]
+    marker = [r for r in after["settings"] if r[0] == "db.kind_profiles"]
+    assert [r[1] for r in marker] == ['["book", "audiobook", "magazine"]']  # which kinds got their profile
+    kept = {**after, "settings": [r for r in after["settings"] if r not in marker]}
+    for table in before:  # every row kept as it was, new columns only after the old ones, all empty
+        if table == "quality_profiles":
+            continue
+        assert [row[:len(old_row)] for row, old_row in zip(kept[table], before[table])] == before[table], table
+        assert len(kept[table]) == len(before[table]), table
+    assert [row[len(before["download_clients"][0]):] for row in after["download_clients"]] == [(None,) * 6] * 2
+    assert [row[:-1] for row in after["quality_profiles"][:2]] == before["quality_profiles"]  # Standard, Scans
+    assert [(p[0], p[1], p[-1]) for p in after["quality_profiles"]] == [
+        (1, "Standard", None), (2, "Scans", None), (3, "Ebook", "book"), (4, "Audiobook", "audiobook"),
+        (5, "Magazine", "magazine")]
+    db.reset()  # a second start: nothing changes, not even a timestamp
+    with main.db() as con:
+        assert dump(con) == after
+        assert db.add_kind_profiles(con) == []
+
+
+def test_kind_profiles_are_added_once_and_never_over_a_profile_of_the_same_name(tmp_path, monkeypatch):
+    main = fresh_app(monkeypatch, tmp_path)
+    import db
+    import profiles
+    with main.db() as con:  # an admin had made an "Ebook" profile of their own, and deletes the Magazine one
+        con.execute("UPDATE quality_profiles SET name = 'Old Ebook' WHERE kind = 'book'")
+        con.execute("DELETE FROM quality_profiles WHERE kind = 'magazine'")
+        con.execute("DELETE FROM settings WHERE key = 'db.kind_profiles'")
+        con.execute("INSERT INTO quality_profiles (name, formats, cutoff) VALUES ('Magazine', '[\"pdf\"]', 'pdf')")
+    db.reset()
+    with main.db() as con:
+        rows = con.execute("SELECT name, kind FROM quality_profiles ORDER BY id").fetchall()
+    # book and audiobook: re-added by name only if absent ("Ebook" is free again); Magazine: the admin's own kept
+    assert rows == [("Standard", None), ("Old Ebook", "book"), ("Audiobook", "audiobook"), ("Magazine", None),
+                    ("Ebook", "book")]
+    with main.db() as con:
+        con.execute("DELETE FROM quality_profiles WHERE name = 'Ebook'")
+    db.reset()
+    with main.db() as con:  # deleted after it was made: never brought back
+        assert not con.execute("SELECT 1 FROM quality_profiles WHERE name = 'Ebook'").fetchone()
+    assert [p["name"] for p in profiles.listed()] == ["Standard", "Magazine"]  # kinds not enabled: hidden

@@ -84,6 +84,8 @@ SECRET = os.environ["SESSION_SECRET"].encode()
 STATE_DIR = Path(os.environ.get("STATE_DIR", "/state"))
 LIBRARY_DIR = Path(os.environ.get("LIBRARY_MANGA_DIR", "/library/manga"))
 COMICS_DIR = Path(os.environ.get("LIBRARY_COMICS_DIR", "/library/comics"))
+BOOKS_DIR = Path(os.environ.get("LIBRARY_BOOKS_DIR", "/library/books"))  # ebooks and audiobooks (2.6.0)
+MAGAZINES_DIR = Path(os.environ.get("LIBRARY_MAGAZINES_DIR", "/library/magazines"))
 STATIC = Path(__file__).parent / "static"
 SESSION_DAYS = 60
 CACHE_TTL = 900
@@ -222,8 +224,24 @@ KINDS = {  # the shelf folders and library names of each kind of kinds.py (what 
     "comics": {"save": svc.COMICS_SAVE_ROOT, "kavita": svc.KAVITA_COMICS_ROOT, "local": COMICS_DIR,
                "category": kinds.KINDS["comics"].category, "library": svc.KAVITA_COMICS_LIBRARY,
                "komga": svc.KAVITA_COMICS_ROOT, "komga_library": svc.KAVITA_COMICS_LIBRARY},
+    "book": {"save": "/data/books", "kavita": "/books", "local": BOOKS_DIR, "category": kinds.KINDS["book"].category,
+             "library": "Books", "komga": "/books", "komga_library": "Books"},
+    "audiobook": {"save": "/data/books", "kavita": "/books", "local": BOOKS_DIR,  # the books folder, next to ebooks
+                  "category": kinds.KINDS["audiobook"].category, "library": "Books", "komga": "/books",
+                  "komga_library": "Books"},
+    "magazine": {"save": "/data/magazines", "kavita": "/magazines", "local": MAGAZINES_DIR,
+                 "category": kinds.KINDS["magazine"].category, "library": "Magazines", "komga": "/magazines",
+                 "komga_library": "Magazines"},
 }  # the komga keys follow the Kavita ones unless Settings give Komga its own folders and names (settings.apply)
-CATEGORY_KIND = {k["category"]: name for name, k in KINDS.items()}
+
+
+def category_kinds():
+    """Download-client category -> kind, for the enabled kinds only: a category of a kind still being built (or
+    another application's 'books') is not Lire's."""
+    return {KINDS[name]["category"]: name for name in kinds.enabled()}
+
+
+CATEGORY_KIND = category_kinds()
 LANG_LABEL = {"ja": "JP"}
 
 
@@ -246,7 +264,13 @@ def shelf(kind, lang=DEFAULT_LANG):
 
 
 def shelves():
-    return [shelf(kind, lang) for kind in KINDS for lang in LANGS]
+    """Every language shelf of the enabled kinds that own their folders (audiobooks live in the books shelves)."""
+    return [shelf(kind, lang) for kind in kinds.homes() for lang in LANGS]
+
+
+def mounted(kind) -> bool:
+    """True when the default-language folder of a kind is there (mounted into Lire's container)."""
+    return Path(KINDS[kinds.get(kind).home]["local"]).is_dir()
 
 
 def torrent_lang(t):
@@ -264,7 +288,14 @@ def torrent_shelf(t):
 
 async def ensure_library(sh):
     """The library of a language shelf in every reader, created on first use. Returns the index reader's (None when
-    it cannot see the folder); another reader failing only logs, it never blocks a download."""
+    it cannot see the folder); another reader failing only logs, it never blocks a download.
+
+    Manga and comics copy the default-language library the admin made (kinds.TEMPLATE). Books and magazines are
+    created from scratch as a Kavita Book or Comic library (a plain one in Komga), the default language included,
+    as soon as their folder is mounted. A kind without a Kavita or Komga library (audiobooks) has none here."""
+    k = kinds.get(sh["kind"])
+    if k.library == kinds.NO_LIBRARY:
+        return None
     result = None
     for rd in readers.configured() or [readers.index()]:
         primary = rd is readers.index()
@@ -275,10 +306,14 @@ async def ensure_library(sh):
                 raise
             log.warning("%s library %s: %s", rd.name, rd.lib_name(sh), exc)
             continue
-        if not lib and sh["lang"] != DEFAULT_LANG:
+        make = sh["lang"] != DEFAULT_LANG if k.library == kinds.TEMPLATE else mounted(sh["kind"])
+        if not lib and make:
             try:
                 sh["local"].mkdir(parents=True, exist_ok=True)
-                lib = await rd.create_library(rd.lib_name(sh), rd.lib_name(shelf(sh["kind"])), rd.root(sh))
+                if k.library == kinds.TEMPLATE:
+                    lib = await rd.create_library(rd.lib_name(sh), rd.lib_name(shelf(sh["kind"])), rd.root(sh))
+                else:
+                    lib = await rd.new_library(rd.lib_name(sh), rd.root(sh), k.library)
                 log.info("%s library %s created on %s", rd.name, rd.lib_name(sh), rd.root(sh))
             except (OSError, httpx.HTTPError) as exc:
                 log.warning("library %s: %s", rd.lib_name(sh), exc)
@@ -289,10 +324,13 @@ async def ensure_library(sh):
 
 
 def series_folder(t):
+    """The series folder a download saves into: its first folder under the shelf ('<Author>/<Title>', two of
+    them, for books)."""
+    sh = torrent_shelf(t)
     save = (t.get("save_path") or "").rstrip("/")
-    root = torrent_shelf(t)["save"].rstrip("/")
+    root = sh["save"].rstrip("/")
     if save.startswith(root + "/"):
-        return save[len(root) + 1:].split("/")[0]
+        return "/".join(save[len(root) + 1:].split("/")[:kinds.get(sh["kind"]).depth])
     return (t.get("content_path") or t.get("name") or "").rstrip("/").split("/")[-1]
 
 
@@ -893,7 +931,10 @@ async def load_comics_entry(ref, query, refresh, title=""):
 async def load_entry(kind, ref, query="", refresh=False, title=""):
     """The series entry of any kind, through the loader its kind names (looked up at call time, so a test can
     replace load_series)."""
-    return await globals()[kinds.get(kind).loader](ref, query, refresh, title)
+    loader = kinds.get(kind).loader
+    if not loader:  # a kind still being built has no series pages yet
+        raise HTTPException(404)
+    return await globals()[loader](ref, query, refresh, title)
 
 
 def folder_for(entry, lang):
@@ -1438,6 +1479,9 @@ async def continue_reading(request: Request):
 
 @app.get("/api/discover")
 async def discover(kind: str = kinds.DEFAULT):
+    kind = kinds.pick(kind)
+    if kinds.get(kind).source not in (kinds.QUERY, kinds.ANILIST):  # books, magazines: their own rows (2.6.0)
+        return {}
     if kinds.get(kind).source == kinds.QUERY:  # no catalogue: curated picks and the latest uploads
         picks = [{**p, "cover": f"/api/picks/cover/{p['cover']}"} for p in svc.COMICS_PICKS]
         try:

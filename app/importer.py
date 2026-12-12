@@ -149,7 +149,7 @@ async def finish_upgrades(sh, folder, hashes):
     for uid, sid, number, old_file, old_fmt in rows:
         s = monitor.one_series(sid)
         old = monitor.local_file(s["kind"], s["lang"], old_file)
-        new = volume_file(sh["local"] / folder, folder, number, old, old_fmt, profiles.profile(s["profile_id"]))
+        new = volume_file(sh["local"] / folder, folder, number, old, old_fmt, profiles.profile(s["profile_id"], s["kind"]))
         replaced = False
         if new and old and old.is_file():  # never touch the old file before the new one is really there
             try:

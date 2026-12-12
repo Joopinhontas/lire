@@ -21,6 +21,14 @@ def _id_langs(name):
 
 MANGA_CATEGORIES = _categories("MANGA_CATEGORIES", {7030})
 COMICS_CATEGORIES = _categories("COMICS_CATEGORIES", {7030})
+# Books, audiobooks and magazines (kinds.py): categories accepted, then categories searched. Their own parsers
+# read these sets; manga and comics analysis below never does.
+BOOK_CATEGORIES = _categories("BOOK_CATEGORIES", {7000, 7020})  # Books, Books/EBook
+BOOK_SEARCH = _categories("BOOK_SEARCH_CATEGORIES", {7000})
+AUDIOBOOK_CATEGORIES = _categories("AUDIOBOOK_CATEGORIES", {3030})  # Audio/Audiobook
+AUDIOBOOK_SEARCH = _categories("AUDIOBOOK_SEARCH_CATEGORIES", {3030})
+MAGAZINE_CATEGORIES = _categories("MAGAZINE_CATEGORIES", {7010})  # Books/Mags
+MAGAZINE_SEARCH = _categories("MAGAZINE_SEARCH_CATEGORIES", {7010})
 
 # Release languages Lire can fetch. Explicit tags in the title win; otherwise the indexer's language
 # (INDEXER_LANGS, Prowlarr indexer ids), then the category's (CATEGORY_LANGS), then RELEASE_LANG.
@@ -70,7 +78,8 @@ OFFICIAL = {
 }
 UNOFFICIAL = {"scantrad", "scantrads", "scan", "scans", "team", "webtoon", "fan", "fansub"}
 FORMATS = {"cbz": "cbz", "cbr": "cbr", "cb7": "cb7", "pdf": "pdf", "epub": "epub", "mobi": "mobi", "azw3": "azw3",
-           "azw": "azw3", "jpg": "jpg", "jpeg": "jpg"}
+           "azw": "azw3", "jpg": "jpg", "jpeg": "jpg", "m4b": "m4b", "mp3": "mp3", "flac": "flac", "opus": "opus"}
+AUDIO = {"m4b", "mp3", "flac", "opus"}  # audiobook formats: a manga or comics release never counts them
 READABLE = {"cbz", "cbr", "cb7", "pdf", "epub"}
 FORMAT_WEIGHT = {"cbz": 1.0, "cbr": 0.95, "cb7": 0.9, "pdf": 0.8, "epub": 0.8, None: 0.9}
 
@@ -248,7 +257,8 @@ STOP_TOKENS = {"t", "tome", "tomes", "tomo", "tomos", "band", "vol", "vols", "vo
 def _subtitle(toks, known):
     """Words after the volume marker that name something else, e.g. a BD album title after 'T01'."""
     return [t for t in toks if not (t in NOISE or t in ARTICLES or t in REMAINDER_FILLER or t in STOP_TOKENS
-                                    or t in VARIANTS or t in FORMATS or t in known or t.isdigit()
+                                    or t in VARIANTS or (t in FORMATS and FORMATS[t] not in AUDIO) or t in known
+                                    or t.isdigit()
                                     or re.fullmatch(r"(?:[tv]\d{1,3}|c\d{2,4}|a|au|to|hs)", t))]
 
 
@@ -355,7 +365,7 @@ def analyse(raw, aliases, categories=MANGA_CATEGORIES, lang=DEFAULT_LANG, loose=
                 r.variant = variant_name
         if IN_ONE_RE.search(fold(r.title)):
             r.variant = "Omnibus"
-    r.formats = {FORMATS[t] for t in toks if t in FORMATS}
+    r.formats = {FORMATS[t] for t in toks if t in FORMATS and FORMATS[t] not in AUDIO}
     readable = r.formats & READABLE
     if r.formats and not readable:
         r.reject = "unreadable_format"

@@ -8,6 +8,7 @@ add to its score.
 Everything here is pure logic plus a small CRUD router; monitor.py applies it when it searches."""
 import json
 
+import kinds
 from fastapi import APIRouter, HTTPException
 from i18n import tr
 from parse import fold
@@ -15,11 +16,22 @@ from pydantic import BaseModel, Field
 
 router = APIRouter()
 
-FORMATS = ("cbz", "cbr", "cb7", "pdf", "epub")
+FORMATS = ("cbz", "cbr", "cb7", "pdf", "epub", "azw3", "mobi", "m4b", "mp3", "flac", "opus")
 SOURCES = ("any", "digital", "scan", "digital_only")
 DEFAULT_PROFILE = {"name": "Standard", "formats": ["cbz", "cbr", "pdf", "epub"], "cutoff": "epub", "upgrades": False,
                    "source": "digital", "min_seeders": 1, "min_mb": 0.0, "max_mb": 0.0}
-PROFILE_COLS = ("id", "name", "formats", "cutoff", "upgrades", "source", "min_seeders", "min_mb", "max_mb")
+# The profile Lire creates for each kind that names one (kinds.Kind.profile), once, when no profile has its name
+# (db.migrate). Its `kind` column ties it to the kind: hidden while that kind is not enabled, and the profile of
+# that kind's series until one is chosen. Sizes are per volume (a whole work for books and audiobooks).
+KIND_PROFILES = {
+    "book": {"name": "Ebook", "formats": ["epub", "azw3", "pdf"], "cutoff": "epub", "upgrades": False,
+             "source": "any", "min_seeders": 1, "min_mb": 0.0, "max_mb": 0.0},
+    "audiobook": {"name": "Audiobook", "formats": ["m4b", "mp3"], "cutoff": "m4b", "upgrades": False,
+                  "source": "any", "min_seeders": 1, "min_mb": 20.0, "max_mb": 0.0},
+    "magazine": {"name": "Magazine", "formats": ["pdf", "cbz"], "cutoff": "pdf", "upgrades": False,
+                 "source": "any", "min_seeders": 1, "min_mb": 1.0, "max_mb": 0.0},
+}
+PROFILE_COLS = ("id", "name", "formats", "cutoff", "upgrades", "source", "min_seeders", "min_mb", "max_mb", "kind")
 RP_COLS = ("id", "name", "required", "ignored", "preferred", "enabled")
 
 
@@ -39,10 +51,26 @@ def profiles():
         return [_profile(r) for r in con.execute(f"SELECT {', '.join(PROFILE_COLS)} FROM quality_profiles ORDER BY id")]
 
 
-def profile(pid):
-    """The profile with this id, or the first one (every series has a profile, even an unset or deleted one)."""
+def listed():
+    """The profiles pages show and series can pick: those of a kind that is not enabled yet stay hidden."""
+    on = kinds.enabled()
+    return [p for p in profiles() if not p["kind"] or p["kind"] in on]
+
+
+def profile(pid, kind=None):
+    """The profile with this id, else the one Lire made for the series' kind, else the first listed one (every
+    series has a profile, even an unset or deleted one)."""
     every = profiles()
-    return next((p for p in every if p["id"] == pid), every[0])
+    return (next((p for p in every if p["id"] == pid), None)
+            or next((p for p in every if kind and p["kind"] == kind), None)
+            or next(iter(listed()), every[0]))
+
+
+def shown_formats():
+    """Formats the profile forms offer: those of the enabled kinds, in FORMATS order (manga and comics alone:
+    the five of 2.5)."""
+    wanted = {f for name in kinds.enabled() for f in kinds.get(name).formats}
+    return tuple(f for f in FORMATS if f in wanted)
 
 
 def release_profiles(enabled_only=False):
@@ -169,7 +197,7 @@ def _check(body: ProfileIn):
 
 @router.get("/api/profiles")
 async def list_profiles():
-    return {"profiles": profiles(), "release_profiles": release_profiles(), "formats": FORMATS, "sources": SOURCES}
+    return {"profiles": listed(), "release_profiles": release_profiles(), "formats": shown_formats(), "sources": SOURCES}
 
 
 @router.post("/api/admin/profiles")
@@ -198,7 +226,9 @@ async def edit_profile(pid: int, body: ProfileIn):
 @router.delete("/api/admin/profiles/{pid}")
 async def delete_profile(pid: int):
     with db() as con:
-        if con.execute("SELECT COUNT(*) FROM quality_profiles").fetchone()[0] <= 1:
+        rows = con.execute("SELECT id, kind FROM quality_profiles").fetchall()
+        shared = [i for i, kind in rows if not kind]  # profiles of no kind: what manga and comics fall back on
+        if (len(rows) <= 1 or shared == [pid]) and pid in {i for i, _ in rows}:
             raise HTTPException(409, tr("profile_last"))
         con.execute("DELETE FROM quality_profiles WHERE id = ?", (pid,))
         con.execute("UPDATE series_monitor SET profile_id = NULL WHERE profile_id = ?", (pid,))

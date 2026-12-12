@@ -19,6 +19,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
 import db as database
+import kinds
 import settings as conf
 from i18n import tr
 
@@ -183,9 +184,9 @@ async def health(fresh: bool = False):
         if d["free"] < DISK_WARN or d["free"] < 0.05 * d["total"]:
             out.append({"level": "error" if d["free"] < DISK_ERROR else "warning", "code": "disk_low",
                         "params": {"path": d["path"], "free": d["free"]}})
-    for kind in m.KINDS:
+    for kind in kinds.homes():  # books and magazines are optional: their folder is a setup hint, not an error
         sh = m.shelf(kind)
-        if not sh["local"].is_dir():
+        if kinds.get(kind).required and not sh["local"].is_dir():
             out.append({"level": "error", "code": "library_missing", "params": {"path": str(sh["local"])}})
     every = conf.get("general.backup_every_hours")
     newest = max((p.stat().st_mtime for p in backup_files()), default=0)

@@ -2,17 +2,19 @@
 
 `connect()` is what every module uses (through main.db()). The first connection of a process to a state folder
 brings the file up to date: missing tables and columns are added, nothing is ever dropped or rewritten, so running
-it twice changes nothing and a database from any earlier version (2.3.0 and 2.4.x included) opens as is. Four data steps run
-with it, each only once by construction: members from before single sign-on subjects may be claimed once, grabs and
-set-aside releases from before the history become its first events, series followed before 2.4.0 become monitored
-series, and the qBittorrent of the QBIT_* settings becomes the first download client."""
+it twice changes nothing and a database from any earlier version (2.3.0 to 2.5.x included) opens as is. Five data steps
+run with it, each only once by construction: members from before single sign-on subjects may be claimed once, grabs
+and set-aside releases from before the history become its first events, series followed before 2.4.0 become
+monitored series, the qBittorrent of the QBIT_* settings becomes the first download client, and each kind of 2.6.0
+(books, audiobooks, magazines) gets its quality profile."""
 import json
 import os
 import sqlite3
 import time
 from pathlib import Path
 
-from profiles import DEFAULT_PROFILE
+import kinds
+from profiles import DEFAULT_PROFILE, KIND_PROFILES
 
 _ready: set[str] = set()
 
@@ -79,6 +81,13 @@ CREATE TABLE IF NOT EXISTS import_rules (
 CREATE TABLE IF NOT EXISTS client_items (
     client_id INTEGER NOT NULL, remote_id TEXT NOT NULL, info_hash TEXT, category TEXT, tags TEXT, save_path TEXT,
     moved_to TEXT, added_at REAL, PRIMARY KEY (client_id, remote_id));
+CREATE TABLE IF NOT EXISTS author_follows (
+    id INTEGER PRIMARY KEY, ref TEXT NOT NULL, name TEXT, photo TEXT, lang TEXT NOT NULL,
+    ebook INTEGER NOT NULL DEFAULT 1, audiobook INTEGER NOT NULL DEFAULT 0, since TEXT NOT NULL,
+    user_id INTEGER, created_at REAL NOT NULL, last_check REAL NOT NULL DEFAULT 0, last_result TEXT,
+    UNIQUE(ref, lang));
+CREATE TABLE IF NOT EXISTS feed_items (
+    url TEXT PRIMARY KEY, series_id INTEGER, number INTEGER, status TEXT, size INTEGER, fetched_at REAL);
 """
 # Download clients (dlclients.py). Empty url / username / secret of a qBittorrent client mean the QBIT_* settings,
 # empty categories and folders mean Lire's own (Settings > Media management, Download clients).
@@ -107,7 +116,14 @@ COLUMNS = (("grabs", "user_id", "INTEGER"), ("users", "session_version", "INTEGE
            ("series_monitor", "loose", "INTEGER NOT NULL DEFAULT 0"),  # databases of 2.4.0 development builds
            ("users", "komga_key", "TEXT"), ("users", "reader", "TEXT"),  # 2.5.0: Komga, the reader each person picks
            ("users", "sso_email", "TEXT"),
-           ("users", "komga_twin", "TEXT"))  # the provider-email Komga account Lire made itself
+           ("users", "komga_twin", "TEXT"),  # the provider-email Komga account Lire made itself
+           # 2.6.0: books, audiobooks and magazines
+           ("series_monitor", "author_ref", "TEXT"),  # the followed author a book row came from
+           ("users", "abs_id", "TEXT"),  # the Audiobookshelf account Lire made for this person
+           ("quality_profiles", "kind", "TEXT"))  # the kind a profile Lire made belongs to (NULL: any)
+# Download clients have a category and a save folder per kind (dlclients.SHELVES); the first two come with the
+# table itself, the others are added here when the table is older than them.
+CLIENT_COLUMNS = tuple((f"{k}_{c}", "TEXT") for k in kinds.NAMES for c in ("category", "root"))
 
 
 def columns(con, table) -> set:
@@ -140,11 +156,35 @@ def adopt_qbittorrent(con) -> int:
     return 1
 
 
+def add_kind_profiles(con) -> list:
+    """The quality profile of each kind that names one (profiles.KIND_PROFILES), once per kind: inserted when no
+    profile has its name, then remembered in the settings, so one the admin deletes is not brought back."""
+    row = con.execute("SELECT value FROM settings WHERE key = 'db.kind_profiles'").fetchone()
+    before = json.loads(row[0]) if row else []
+    done, added = list(before), []
+    for kind, p in KIND_PROFILES.items():
+        if kind in done:
+            continue
+        if not con.execute("SELECT 1 FROM quality_profiles WHERE name = ?", (p["name"],)).fetchone():
+            con.execute("INSERT INTO quality_profiles (name, formats, cutoff, upgrades, source, min_seeders, min_mb, "
+                        "max_mb, kind) VALUES (?,?,?,?,?,?,?,?,?)",
+                        (p["name"], json.dumps(p["formats"]), p["cutoff"], int(p["upgrades"]), p["source"],
+                         p["min_seeders"], p["min_mb"], p["max_mb"], kind))
+            added.append(kind)
+        done.append(kind)
+    if done != before:
+        con.execute("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('db.kind_profiles', ?, ?)",
+                    (json.dumps(done), time.time()))
+    return added
+
+
 def migrate(con):
     con.executescript(TABLES)
     for table, column, kind in COLUMNS:
         if column not in columns(con, table):
             con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+    con.execute("CREATE INDEX IF NOT EXISTS series_monitor_author ON series_monitor (author_ref) "
+                "WHERE author_ref IS NOT NULL")
     if "sso_legacy" not in columns(con, "users"):  # members from before subject linking may be claimed once
         con.execute("ALTER TABLE users ADD COLUMN sso_legacy INTEGER NOT NULL DEFAULT 0")
         con.execute("UPDATE users SET sso_legacy = 1 WHERE role != 'admin'")
@@ -156,10 +196,14 @@ def migrate(con):
         con.execute("INSERT INTO quality_profiles (name, formats, cutoff, upgrades, source, min_seeders, min_mb, max_mb) "
                     "VALUES (?,?,?,?,?,?,?,?)", (p["name"], json.dumps(p["formats"]), p["cutoff"], int(p["upgrades"]),
                                                  p["source"], p["min_seeders"], p["min_mb"], p["max_mb"]))
+    add_kind_profiles(con)
     adopt_follows(con)
     if not con.execute("SELECT 1 FROM sqlite_master WHERE name = 'download_clients'").fetchone():
         con.executescript(CLIENTS)  # once: a client the admin removes later is not brought back
         adopt_qbittorrent(con)
+    for column, kind in CLIENT_COLUMNS:
+        if column not in columns(con, "download_clients"):
+            con.execute(f"ALTER TABLE download_clients ADD COLUMN {column} {kind}")
     con.commit()
 
 

@@ -197,6 +197,13 @@ class Komga:
         self.libraries.pop(name, None)
         return await self.library(name)
 
+    async def new_library(self, name, folder, kind_library):
+        """A library made from scratch for books or magazines. Komga has no library types: its defaults read EPUB,
+        PDF and archives alike, and each work folder becomes a series (kind_library is Kavita's concern only)."""
+        await self.request("POST", "/v1/libraries", json={"name": name, "root": folder})
+        self.libraries.pop(name, None)
+        return await self.library(name)
+
     async def scan_folder(self, folder):
         """Komga scans libraries, not folders: scan the one whose root holds this folder."""
         folder = folder.rstrip("/")

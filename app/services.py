@@ -25,6 +25,9 @@ KAVITA_COMICS_ROOT = os.environ.get("KAVITA_COMICS_ROOT", "/comics")
 KAVITA_MANGA_ROOT = os.environ.get("KAVITA_MANGA_ROOT", "/manga")
 KAVITA_LIBRARY = os.environ.get("KAVITA_LIBRARY", "Mangas")
 KAVITA_COMICS_LIBRARY = os.environ.get("KAVITA_COMICS_LIBRARY", "Comics & BD")
+# kinds.BOOK / kinds.COMIC -> (Kavita LibraryType, FileTypeGroup list): Book = 2, Comic = 1; Archive = 1, Epub = 2,
+# Pdf = 3 (Images = 4 is left out: Lire packs loose images)
+KAVITA_LIBRARY_TYPES = {"book": (2, [2, 3]), "comic": (1, [1, 2, 3])}
 PROWLARR_CATEGORIES = os.environ.get("PROWLARR_CATEGORIES", "7000")
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "").rstrip("/")
@@ -518,6 +521,23 @@ class Kavita:
         body.update(id=0, name=name, folders=[folder],
                     fileGroupTypes=base.get("libraryFileTypes") or [1, 2, 3, 4])
         await self.request("POST", "/Library/create", json=body)
+        return await self._opened(name)
+
+    async def new_library(self, name, folder, kind_library):
+        """A library made from scratch for books (Kavita type Book: EPUB and PDF) or magazines (type Comic: archives,
+        PDF and EPUB), open to every reader; returns its id. Nothing is copied from the manga library: its type and
+        file groups would read a book folder wrongly."""
+        kind_type, groups = KAVITA_LIBRARY_TYPES[kind_library]
+        body = {"id": 0, "name": name, "type": kind_type, "folders": [folder], "folderWatching": True,
+                "includeInDashboard": True, "includeInRecommended": True, "includeInSearch": True,
+                "manageCollections": True, "manageReadingLists": True, "allowScrobbling": False,
+                "allowMetadataMatching": False, "enableMetadata": True, "removePrefixForSortName": False,
+                "inheritWebLinksFromFirstChapter": False, "fileGroupTypes": groups, "excludePatterns": []}
+        await self.request("POST", "/Library/create", json=body)
+        return await self._opened(name)
+
+    async def _opened(self, name):
+        """The id of a library just created, once every reader account can open it."""
         self.libraries.pop(name, None)
         lib = await self.library(name)
         for user in (await self.request("GET", "/Users")).json():

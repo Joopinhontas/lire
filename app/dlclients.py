@@ -37,7 +37,13 @@ from i18n import tr
 log = logging.getLogger("lire")
 UA = {"User-Agent": "lire/1.0 (+https://github.com/Joopinhontas/lire)"}
 TORRENT, USENET = "torrent", "usenet"
-SHELVES = kinds.NAMES  # each has its own category and save folder columns in download_clients
+SHELVES = kinds.NAMES  # each has its own category and save folder columns in download_clients (db.CLIENT_COLUMNS)
+
+
+def default_roots() -> dict:
+    """Lire's reference save folder of each kind before Settings are read: /data/<dir> (audiobooks: the books
+    folder)."""
+    return {k.name: f"/data/{kinds.get(k.home).dir}" for k in kinds.KINDS.values()}
 INFINITE_ETA = 8640000  # qBittorrent's "unknown"
 DONE_UP = "stoppedUP"  # a usenet job that finished: nothing to seed
 USENET_FAILED = "failedDL"  # a usenet job the client gave up on (the watchdog replaces it at once)
@@ -78,7 +84,7 @@ class Config:
     enabled: bool = True
     priority: int = 1
     categories: dict = field(default_factory=lambda: {k.name: k.category for k in kinds.KINDS.values()})
-    roots: dict = field(default_factory=lambda: {"manga": "/data/manga", "comics": "/data/comics"})
+    roots: dict = field(default_factory=default_roots)
 
 
 # ---------- Small helpers ----------
@@ -970,7 +976,7 @@ class Downloads:
 
     def __init__(self, store: ItemStore | None = None):
         self.clients: list[Client] = []
-        self.roots = {"manga": "/data/manga", "comics": "/data/comics"}  # Lire's reference save folders
+        self.roots = default_roots()  # Lire's reference save folders
         self.categories = {k.name: k.category for k in kinds.KINDS.values()}  # Lire's category of each shelf
         self.store = store
         self.where: dict[str, tuple[Client, str]] = {}
@@ -1201,8 +1207,8 @@ class Downloads:
 # ---------- Settings > Download clients ----------
 
 router = APIRouter()
-COLS = ("id", "name", "kind", "enabled", "priority", "url", "username", "secret", "manga_category",
-        "comics_category", "manga_root", "comics_root")
+COLS = ("id", "name", "kind", "enabled", "priority", "url", "username", "secret",
+        *(f"{k}_{c}" for k in SHELVES for c in ("category", "root")))
 LEGACY = {"url": "download.qbit_url", "username": "download.qbit_user", "secret": "download.qbit_password"}
 
 
@@ -1222,7 +1228,7 @@ def defaults():
     QBIT_* settings too (so a 2.4 installation keeps working from its environment)."""
     import settings as conf
     saved = conf.stored()
-    return ({k: conf.get(f"media.{k}_save_root", saved) for k in SHELVES},
+    return ({k: conf.get(f"media.{kinds.get(k).home}_save_root", saved) for k in SHELVES},
             {k: conf.get(f"download.{k}_category", saved) for k in SHELVES},
             {field: conf.get(key, saved) for field, key in LEGACY.items()})
 
@@ -1281,6 +1287,12 @@ class ClientBody(BaseModel):
     comics_category: str = Field(default="", max_length=60)
     manga_root: str = Field(default="", max_length=300)
     comics_root: str = Field(default="", max_length=300)
+    book_category: str = Field(default="", max_length=60)  # 2.6.0 kinds: sent once those kinds are enabled
+    audiobook_category: str = Field(default="", max_length=60)
+    magazine_category: str = Field(default="", max_length=60)
+    book_root: str = Field(default="", max_length=300)
+    audiobook_root: str = Field(default="", max_length=300)
+    magazine_root: str = Field(default="", max_length=300)
 
 
 def checked(body: ClientBody) -> dict:

@@ -181,7 +181,7 @@ def wanted_gaps(sid, downloading=frozenset(), today=None):
     """The gap logic in one place: {"missing": [numbers], "cutoff": [numbers], "unreleased": [numbers]} for one
     series. Missing means monitored, released (or undated) and not owned nor on its way."""
     s = one_series(sid)
-    prof = profiles.profile(s["profile_id"])
+    prof = profiles.profile(s["profile_id"], s["kind"])
     today = today or rc.today()
     out = {"missing": [], "cutoff": [], "unreleased": []}
     for v in volume_rows(sid):
@@ -372,6 +372,8 @@ async def import_library(resolve_max=IMPORT_RESOLVE_MAX):
                 continue
             if kinds.get(sh["kind"]).source == kinds.QUERY:  # named by its folder: nothing to match
                 ref = m.svc.slug(k["name"]) or f"k{k['id']}"
+            elif kinds.get(sh["kind"]).source != kinds.ANILIST:  # books and magazines: matched by their own scan
+                continue
             elif resolved >= resolve_max:
                 left += 1
                 continue
@@ -412,7 +414,10 @@ async def metadata(s):
         folder = m.svc.folder_name(card, fr if s["lang"] == "fr" else [])
         return card, names, folder, title, card.get("status"), card.get("volumes")
     title = s["title"] or s["ref"]
-    folder = s["folder"] or m.svc.folder_name({"id": s["ref"], "english": title}, [])
+    if kinds.get(s["kind"]).folder == kinds.AUTHOR_TITLE:  # '<Author>/<Title>' (books)
+        folder = s["folder"] or kinds.folder_name(s["kind"], title, (s["card"] or {}).get("authors") or ())
+    else:
+        folder = s["folder"] or m.svc.folder_name({"id": s["ref"], "english": title}, [])
     return s["card"], s["names"], folder, title, s["status"], s["total"]
 
 
@@ -443,7 +448,7 @@ async def refresh_series(s):
     if k.source == kinds.ANILIST and status == "FINISHED" and not total:
         total, _ = await rc.mangaupdates_total((card or {}).get("romaji") or title, (card or {}).get("year"))
     dates = await rc.google_books(title, [alias_tokens(n) for n in names], s["lang"], s["variant"] or "Standard")
-    prof = profiles.profile(s["profile_id"])
+    prof = profiles.profile(s["profile_id"], s["kind"])
     have = {v["number"] for v in volume_rows(s["id"])}
     known = set(have) | set(files or {}) | set(dates)
     total = edition_total(s["lang"], status, total, max(known, default=0))
@@ -589,7 +594,7 @@ async def search_series(s, numbers=None, user=None, entry=None):
     volumes below the cutoff. Learns new volumes the indexers know about."""
     m = core()
     entry = entry or await entry_for(s)
-    prof, rps = profiles.profile(s["profile_id"]), profiles.release_profiles(True)
+    prof, rps = profiles.profile(s["profile_id"], s["kind"]), profiles.release_profiles(True)
     variant = s["variant"] or m.default_variant(m.in_lang(entry["releases"], s["lang"]))
     ok = acceptable(s, entry["releases"], prof, rps, variant)
     card = entry["card"]
@@ -736,7 +741,7 @@ async def rss_pass():
         busy = downloading.get((series_key(s), s["lang"]), set())
         missing = {v["number"] for v in vols if volume_state(v, True, busy, today) == "missing"}
         top = max((v["number"] for v in vols), default=0)
-        prof, rps = profiles.profile(s["profile_id"]), profiles.release_profiles(True)
+        prof, rps = profiles.profile(s["profile_id"], s["kind"]), profiles.release_profiles(True)
         hits = rss_matches(s, fresh, missing, top, prof, rps)
         if not hits:
             continue
@@ -780,7 +785,7 @@ def can_edit(user):
 
 
 def series_view(s, vols, downloading, today):
-    prof = profiles.profile(s["profile_id"])
+    prof = profiles.profile(s["profile_id"], s["kind"])
     c = counts(s, vols, downloading, prof, today)
     k = kinds.KINDS.get(s["kind"])
     link = (f"{k.page(s['ref'])}?q={quote(k.search_words(s['query'], s['title']))}&rlang={s['lang']}"
@@ -802,7 +807,7 @@ async def list_series():
     out = []
     for s in series_rows("ORDER BY title COLLATE NOCASE"):
         out.append(series_view(s, volume_rows(s["id"]), downloading.get((series_key(s), s["lang"]), set()), today))
-    return {"series": out, "profiles": [{"id": p["id"], "name": p["name"]} for p in profiles.profiles()]}
+    return {"series": out, "profiles": [{"id": p["id"], "name": p["name"]} for p in profiles.listed()]}
 
 
 @router.get("/api/servarr/series/{sid}")
@@ -811,12 +816,12 @@ async def series_detail(sid: int, request: Request):
     vols = volume_rows(sid)
     busy = (await downloading_map()).get((series_key(s), s["lang"]), set())
     today = rc.today()
-    prof = profiles.profile(s["profile_id"])
+    prof = profiles.profile(s["profile_id"], s["kind"])
     with db() as con:
         pending = {r[0] for r in con.execute("SELECT number FROM upgrades WHERE series_id = ? AND status = 'grabbed'",
                                              (sid,))}
     return {**series_view(s, vols, busy, today), "can_edit": can_edit(request.state.user),
-            "profiles": [{"id": p["id"], "name": p["name"]} for p in profiles.profiles()],
+            "profiles": [{"id": p["id"], "name": p["name"]} for p in profiles.listed()],
             "volumes": [{"number": v["number"], "state": volume_state(v, s["monitored"], busy, today),
                          "monitored": bool(v["monitored"]), "date": v["release_date"], "format": v["fmt"],
                          "file": (v["file"] or "").rsplit("/", 1)[-1] or None,
@@ -842,7 +847,7 @@ def apply_edit(ids, body: SeriesEdit):
         sets.append("variant = ?")
         params.append(body.variant.strip() or None)
     if body.profile_id is not None:
-        if body.profile_id not in {p["id"] for p in profiles.profiles()}:
+        if body.profile_id not in {p["id"] for p in profiles.listed()}:
             raise HTTPException(400, tr("bad_profile"))
         sets.append("profile_id = ?")
         params.append(body.profile_id)
@@ -930,7 +935,7 @@ async def wanted(kind: str = "missing"):
     today = rc.today()
     rows = []
     for s in series_rows("ORDER BY title COLLATE NOCASE"):
-        prof = profiles.profile(s["profile_id"])
+        prof = profiles.profile(s["profile_id"], s["kind"])
         busy = downloading.get((series_key(s), s["lang"]), set())
         for v in volume_rows(s["id"]):
             state = volume_state(v, s["monitored"], busy, today)

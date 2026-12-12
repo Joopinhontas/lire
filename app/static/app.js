@@ -286,7 +286,7 @@ async function route() {
     if (servarr.ROUTES.includes(parts[0])) return await servarr.render(token, parts, params); // hook
     const seriesKind = kinds.fromRoute(parts[0]); // a series page: "#/serie/<id>", "#/bd?q=..."
     if (seriesKind && (kinds.byQuery(seriesKind) || parts[1])) {
-      return await renderSeries(token, { kind: seriesKind, ref: kinds.byQuery(seriesKind) ? null : Number(parts[1]) }, params);
+      return await renderSeries(token, { kind: seriesKind, ref: kinds.byQuery(seriesKind) ? null : kinds.refFromRoute(seriesKind, parts[1]) }, params);
     }
     if (parts[0] === "telechargements") return await renderDownloads(token);
     if (parts[0] === "chercher") return await renderHome(token, params);
@@ -524,7 +524,7 @@ async function renderHome(token, params) {
       <section class="search-hero" aria-labelledby="home-title">
         <h1 class="page-title" id="home-title">${esc(t(words.title))}</h1>
         <nav class="seg" aria-label="${esc(t("home.kind"))}">
-          ${kinds.LIST.map((k) => `<a href="${homeHash(k.name, "")}"${k.name === kind ? ' aria-current="page"' : ""}>${esc(t(k.label))}</a>`).join("\n          ")}
+          ${kinds.TABS.map((k) => `<a href="${homeHash(k.name, "")}"${k.name === kind ? ' aria-current="page"' : ""}>${esc(t(k.label))}</a>`).join("\n          ")}
         </nav>
         <form class="search-box" role="search">
           ${ICON.search}
@@ -680,7 +680,7 @@ async function loadHomeExtra(token, container, kind = kinds.DEFAULT) {
         <div class="section-head"><h2 id="h-news">${esc(t("disc.news"))}</h2></div>
         <div class="list">${news.slice(0, 6).map((n) => newsRow(n, kind)).join("")}</div></section>`;
     }
-  } else {
+  } else if (kinds.isAniList(kind)) { // books and magazines bring their own rows (2.6.0)
     html += partialBanner(found.value);
     for (const [key, cards] of [["disc.trending", found.value.trending], ["disc.popular", found.value.popular]]) {
       if (!cards.length) continue;
@@ -1576,7 +1576,7 @@ async function loadContinue(token, box) {
 
 async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {}) {
   const tabs = `<nav class="seg" aria-label="${esc(t("home.kind"))}">
-    ${kinds.LIST.map((k) => `<a href="#/${k.type ? `?type=${k.type}` : ""}"${k.name === kind ? ' aria-current="page"' : ""}>${esc(t(k.label))}</a>`).join("\n    ")}</nav>`;
+    ${kinds.TABS.map((k) => `<a href="#/${k.type ? `?type=${k.type}` : ""}"${k.name === kind ? ' aria-current="page"' : ""}>${esc(t(k.label))}</a>`).join("\n    ")}</nav>`;
   setView(`<div class="page">
       <section class="section continue" id="lib-continue" aria-labelledby="h-continue" hidden></section>
       <div class="page-head"><div><h1 class="page-title">${esc(t("lib.title"))}</h1><p class="page-sub" id="lib-hint"></p></div></div>

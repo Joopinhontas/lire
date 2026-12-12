@@ -7,15 +7,21 @@ import * as kinds from "./kinds.js?v=20";
 const SECTIONS = [
   ["media", "gestion-medias", [["naming", ["media.rename", "media.pack_images"]],
     ["shelves", ["media.manga_save_root", "media.comics_save_root", "media.manga_kavita_root", "media.comics_kavita_root", "media.manga_library", "media.comics_library"]],
+    ["bookShelf", ["media.book_save_root", "media.book_kavita_root", "media.book_library"]],
+    ["magazineShelf", ["media.magazine_save_root", "media.magazine_kavita_root", "media.magazine_library"]],
     ["kavita", ["media.kavita_url", "media.kavita_key"], "kavita"],
     ["komga", ["media.komga_url", "media.komga_key", "media.komga_user", "media.komga_password", "media.manga_komga_root",
-      "media.comics_komga_root", "media.manga_komga_library", "media.comics_komga_library"], "komga"],
+      "media.comics_komga_root", "media.manga_komga_library", "media.comics_komga_library", "media.book_komga_root",
+      "media.book_komga_library", "media.magazine_komga_root", "media.magazine_komga_library"], "komga"],
     ["readers", ["media.default_reader"]]]],
   ["indexers", "indexeurs", [["prowlarr", ["indexers.prowlarr_url", "indexers.prowlarr_key"], "prowlarr"],
-    ["categories", ["indexers.search_categories", "indexers.manga_categories", "indexers.comics_categories"]],
+    ["categories", ["indexers.search_categories", "indexers.manga_categories", "indexers.comics_categories",
+      "indexers.book_categories", "indexers.book_search_categories", "indexers.audiobook_categories",
+      "indexers.audiobook_search_categories", "indexers.magazine_categories", "indexers.magazine_search_categories"]],
     ["search", ["indexers.search_hours", "indexers.search_max", "indexers.rss_minutes"]]]],
   ["download", "client", [["clients", []],
-    ["categories", ["download.manga_category", "download.comics_category", "download.top_priority"]],
+    ["categories", ["download.manga_category", "download.comics_category", "download.book_category",
+      "download.audiobook_category", "download.magazine_category", "download.top_priority"]],
     ["watchdog", ["download.stall_hours", "download.blocklist_days"]]]],
   ["lists", "listes", [["anilist", ["lists.anilist_sync_hours"]], ["books", ["lists.google_books_key"]]]],
   ["connect", "notifications", [["connections", []], ["events", ["connect.grabbed", "connect.failed", "connect.blocklisted", "connect.upgraded", "connect.request_created"]],
@@ -73,6 +79,12 @@ function shelvesHtml(shelves, readers = []) {
       <td>${s.exists ? badge(ICON.check, h.t("ops.set.present"), "done") : badge(ICON.alert, h.t("ops.set.missing"), "bad")}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
+/** One line when the folder of an optional kind (books, magazines) is not mounted: its library is made once it is. */
+function kindFolderHint(shelves, kind) {
+  const sh = shelves.find((s) => s.kind === kind && s.lang === "fr");
+  return sh && !sh.exists ? `<p class="hint">${badge(ICON.alert, h.t("ops.set.kindFolderMissing", { path: sh.local }), "idle")}</p>` : "";
+}
+
 async function apiKeyHtml() {
   const k = await h.api("/api/admin/apikey");
   return `<div class="ops-apikey" id="ops-apikey">
@@ -123,9 +135,13 @@ export async function render(token, parts) {
   const fieldsets = [];
   for (const [group, keys, service] of groups) {
     if (group === "clients") { html += '<div class="ops-clients" id="ops-clients"></div>'; continue; }
-    const list = typeof keys === "string" ? data.fields.filter((f) => f.key.startsWith(keys)) : keys.map((k) => byKey[k]);
+    // Fields of a kind still being built (books, magazines) are hidden, and a group left without fields with them.
+    const list = (typeof keys === "string" ? data.fields.filter((f) => f.key.startsWith(keys)) : keys.map((k) => byKey[k]))
+      .filter((f) => f && !kinds.hiddenKey(f.key));
+    if (keys.length && !list.length) continue;
     let extra = "";
     if (group === "shelves") extra = shelvesHtml(data.shelves, data.readers);
+    if (group === "bookShelf" || group === "magazineShelf") extra = kindFolderHint(data.shelves, group === "bookShelf" ? "book" : "magazine");
     if (group === "apikey") extra = await apiKeyHtml();
     if (group === "connections") extra = connections.adminHtml();
     const after = group === "naming" || group === "anilist" || group === "books"; // links and help below the fields
@@ -306,7 +322,7 @@ function testResult(res) {
 async function clients(holder, byKey) {
   const defaults = {
     categories: Object.fromEntries(SHELF_KEYS.map((k) => [k, byKey[`download.${k}_category`]?.value || ""])),
-    roots: Object.fromEntries(SHELF_KEYS.map((k) => [k, byKey[`media.${k}_save_root`]?.value || ""])),
+    roots: Object.fromEntries(SHELF_KEYS.map((k) => [k, byKey[`media.${kinds.KINDS[k].shares || k}_save_root`]?.value || ""])),
   };
   let data = await h.api("/api/admin/download-clients");
   const kindOf = (k) => data.kinds.find((x) => x.kind === k);

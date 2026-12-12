@@ -56,11 +56,28 @@ FIELDS = {
     "media.comics_komga_root": ("media", "KOMGA_COMICS_ROOT", "path", "", None),
     "media.manga_komga_library": ("media", "KOMGA_LIBRARY", "str", "", None),  # empty: the Kavita name
     "media.comics_komga_library": ("media", "KOMGA_COMICS_LIBRARY", "str", "", None),
+    # 2.6.0: books (ebooks and audiobooks share their folder) and magazines; shown once those kinds are enabled
+    "media.book_save_root": ("media", "BOOKS_SAVE_ROOT", "path", "/data/books", None),
+    "media.book_kavita_root": ("media", "KAVITA_BOOKS_ROOT", "path", "/books", None),
+    "media.book_library": ("media", "KAVITA_BOOKS_LIBRARY", "str", "Books", None),
+    "media.book_komga_root": ("media", "KOMGA_BOOKS_ROOT", "path", "", None),
+    "media.book_komga_library": ("media", "KOMGA_BOOKS_LIBRARY", "str", "", None),
+    "media.magazine_save_root": ("media", "MAGAZINES_SAVE_ROOT", "path", "/data/magazines", None),
+    "media.magazine_kavita_root": ("media", "KAVITA_MAGAZINES_ROOT", "path", "/magazines", None),
+    "media.magazine_library": ("media", "KAVITA_MAGAZINES_LIBRARY", "str", "Magazines", None),
+    "media.magazine_komga_root": ("media", "KOMGA_MAGAZINES_ROOT", "path", "", None),
+    "media.magazine_komga_library": ("media", "KOMGA_MAGAZINES_LIBRARY", "str", "", None),
     "indexers.prowlarr_url": ("indexers", "PROWLARR_URL", "url", "", None),
     "indexers.prowlarr_key": ("indexers", "PROWLARR_API_KEY", "secret", "", None),
     "indexers.search_categories": ("indexers", "PROWLARR_CATEGORIES", "csv", "7000", None),
     "indexers.manga_categories": ("indexers", "MANGA_CATEGORIES", "csv", "7030", None),
     "indexers.comics_categories": ("indexers", "COMICS_CATEGORIES", "csv", "7030", None),
+    "indexers.book_categories": ("indexers", "BOOK_CATEGORIES", "csv", "7000,7020", None),
+    "indexers.book_search_categories": ("indexers", "BOOK_SEARCH_CATEGORIES", "csv", "7000", None),
+    "indexers.audiobook_categories": ("indexers", "AUDIOBOOK_CATEGORIES", "csv", "3030", None),
+    "indexers.audiobook_search_categories": ("indexers", "AUDIOBOOK_SEARCH_CATEGORIES", "csv", "3030", None),
+    "indexers.magazine_categories": ("indexers", "MAGAZINE_CATEGORIES", "csv", "7010", None),
+    "indexers.magazine_search_categories": ("indexers", "MAGAZINE_SEARCH_CATEGORIES", "csv", "7010", None),
     "indexers.search_hours": ("indexers", "WANTED_SEARCH_HOURS", "float", 24.0, None),
     "indexers.search_max": ("indexers", "WANTED_SEARCH_MAX", "int", 3, None),
     "indexers.rss_minutes": ("indexers", "RSS_SYNC_MINUTES", "float", 30.0, None),
@@ -69,6 +86,9 @@ FIELDS = {
     "download.qbit_password": ("download", "QBIT_PASSWORD", "secret", "", None),
     "download.manga_category": ("download", None, "str", "manga", None),
     "download.comics_category": ("download", None, "str", "comics", None),
+    "download.book_category": ("download", None, "str", "books", None),
+    "download.audiobook_category": ("download", None, "str", "audiobooks", None),
+    "download.magazine_category": ("download", None, "str", "magazines", None),
     "download.top_priority": ("download", None, "bool", True, None),
     "download.extra_tags": ("download", None, "str", "", None),
     "download.stall_hours": ("download", "STALL_HOURS", "float", 6.0, None),
@@ -191,13 +211,14 @@ def apply():
     m = core()
     saved = stored()
     svc, values = m.svc, {k: get(k, saved) for k in FIELDS}
-    import parse
     svc.PROWLARR_URL, svc.PROWLARR_KEY = values["indexers.prowlarr_url"], values["indexers.prowlarr_key"]
     svc.PROWLARR_CATEGORIES = values["indexers.search_categories"]
-    for target, key in ((parse.MANGA_CATEGORIES, "indexers.manga_categories"),
-                        (parse.COMICS_CATEGORIES, "indexers.comics_categories")):
-        target.clear()  # in place: analyse() holds these very sets as default arguments
-        target.update(int(c) for c in values[key].split(","))
+    for k in kinds.KINDS.values():  # categories accepted, then searched (each kind holds parse's sets)
+        for target, key in ((k.categories, f"indexers.{k.name}_categories"),
+                            (k.search, f"indexers.{k.name}_search_categories")):
+            if target is not None and key in values:
+                target.clear()  # in place: analyse() holds these very sets as default arguments
+                target.update(int(c) for c in values[key].split(","))
     svc.QBIT_URL, svc.QBIT_USER, svc.QBIT_PASS = (values["download.qbit_url"], values["download.qbit_user"],
                                                   values["download.qbit_password"])
     svc.KAVITA_URL, svc.KAVITA_KEY = values["media.kavita_url"], values["media.kavita_key"]
@@ -215,16 +236,17 @@ def apply():
         komga._web.update(at=0.0, base=None)
     m.STALL_AFTER = values["download.stall_hours"] * 3600
     m.FAILED_TTL = values["download.blocklist_days"] * 86400
-    for kind in kinds.NAMES:
-        m.KINDS[kind].update(save=values[f"media.{kind}_save_root"], kavita=values[f"media.{kind}_kavita_root"],
-                             library=values[f"media.{kind}_library"], category=values[f"download.{kind}_category"],
-                             komga=values[f"media.{kind}_komga_root"] or values[f"media.{kind}_kavita_root"],
-                             komga_library=values[f"media.{kind}_komga_library"] or values[f"media.{kind}_library"])
+    for kind in kinds.NAMES:  # a kind sharing another's folders (audiobooks) takes that kind's fields
+        home = kinds.get(kind).home
+        m.KINDS[kind].update(save=values[f"media.{home}_save_root"], kavita=values[f"media.{home}_kavita_root"],
+                             library=values[f"media.{home}_library"], category=values[f"download.{kind}_category"],
+                             komga=values[f"media.{home}_komga_root"] or values[f"media.{home}_kavita_root"],
+                             komga_library=values[f"media.{home}_komga_library"] or values[f"media.{home}_library"])
     svc.MANGA_SAVE_ROOT, svc.COMICS_SAVE_ROOT = values["media.manga_save_root"], values["media.comics_save_root"]
     svc.KAVITA_MANGA_ROOT, svc.KAVITA_COMICS_ROOT = values["media.manga_kavita_root"], values["media.comics_kavita_root"]
     svc.KAVITA_LIBRARY, svc.KAVITA_COMICS_LIBRARY = values["media.manga_library"], values["media.comics_library"]
     m.CATEGORY_KIND.clear()
-    m.CATEGORY_KIND.update({k["category"]: name for name, k in m.KINDS.items()})
+    m.CATEGORY_KIND.update(m.category_kinds())
     logging.getLogger("lire").setLevel(values["general.log_level"])
     import dlclients
     dlclients.apply()  # Settings > Download clients (the first qBittorrent follows the fields above)
@@ -263,7 +285,7 @@ async def read_settings():
 
 
 class Values(BaseModel):
-    values: dict[str, object] = Field(max_length=80)
+    values: dict[str, object] = Field(max_length=120)
 
 
 @router.put("/api/admin/settings")

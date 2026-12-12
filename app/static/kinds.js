@@ -1,10 +1,15 @@
 // The kinds of book Lire handles, as the interface sees them (app/kinds.py is the server side). Pages ask this
 // registry instead of comparing kind names: a new kind is a new entry with its search tab, series route and labels.
-//   source: "anilist" (ref is an AniList id, type-ahead on AniList) or "query" (no catalogue: the series is its
-//           search words, curated picks and the latest uploads on the search page)
+//   source: "anilist" (ref is an AniList id, type-ahead on AniList), "query" (no catalogue: the series is its
+//           search words, curated picks and the latest uploads on the search page), "openlibrary" (ref is an
+//           Open Library work, "OL27482W") or "wikidata" (ref is a Wikidata item, "Q219293"): refs are strings
 //   type:   its value of ?type= on the search and library pages ("" for the default kind)
 //   route:  first part of its series page hash; api: its /api/<api> series endpoints
 //   tag:    download-client tag prefix, tagRef what follows it (Settings > Tags)
+//   enabled: false while the kind is being built (kinds.py has the same flag): no tab, route, shelf or setting
+//           shows it; its milestone flips both. tab: false for a kind that lives on another's pages (audiobooks
+//           are a format tile of the book page) and has no search or library tab of its own; shares: the kind
+//           whose folders it uses (Settings fields of that kind)
 
 export const KINDS = {
   manga: {
@@ -17,10 +22,32 @@ export const KINDS = {
     label: "home.comics", shelf: "feat.tidy.comics",
     home: { title: "home.bdTitle", label: "home.bdLabel", placeholder: "home.bdPlaceholder", hint: "home.bdHint" },
   },
+  book: {
+    name: "book", source: "openlibrary", type: "livres", route: "livre", api: "books", tag: "lire-b-", tagRef: "<OL…W>",
+    label: "home.books", shelf: "feat.tidy.book", enabled: false,
+    home: { title: "home.bookTitle", label: "home.bookLabel", placeholder: "home.bookPlaceholder", hint: "home.bookHint" },
+  },
+  audiobook: {
+    name: "audiobook", source: "openlibrary", type: "", route: "livre", api: "books", tag: "lire-a-", tagRef: "<OL…W>",
+    label: "home.audiobooks", shelf: "feat.tidy.audiobook", enabled: false, tab: false, shares: "book",
+    home: { title: "home.bookTitle", label: "home.bookLabel", placeholder: "home.bookPlaceholder", hint: "home.bookHint" },
+  },
+  magazine: {
+    name: "magazine", source: "wikidata", type: "magazines", route: "magazine", api: "magazines", tag: "lire-m-", tagRef: "<Q…>",
+    label: "home.magazines", shelf: "feat.tidy.magazine", enabled: false,
+    home: { title: "home.magTitle", label: "home.magLabel", placeholder: "home.magPlaceholder", hint: "home.magHint" },
+  },
 };
 export const DEFAULT = "manga";
-export const LIST = Object.values(KINDS);
-export const NAMES = Object.keys(KINDS);
+/** Every kind, enabled or not (settings fields of a disabled kind are hidden by their key). */
+export const ALL = Object.values(KINDS);
+/** The kinds in use: everything below only knows these. */
+export const LIST = ALL.filter((k) => k.enabled !== false);
+export const NAMES = LIST.map((k) => k.name);
+/** Kinds with a search tab and a library tab. */
+export const TABS = LIST.filter((k) => k.tab !== false);
+/** True for a settings key of a kind that is not enabled ("media.book_save_root" while books are off). */
+export const hiddenKey = (key) => ALL.some((k) => k.enabled === false && (key.split(".")[1] || "").startsWith(`${k.name}_`));
 
 /** The kind of this name, the default one when unknown or missing. */
 export const kindOf = (name) => (NAMES.includes(name) ? name : DEFAULT);
@@ -29,9 +56,11 @@ export const get = (name) => KINDS[kindOf(name)];
 export const byQuery = (name) => get(name).source === "query";
 export const isAniList = (name) => NAMES.includes(name) && KINDS[name].source === "anilist";
 /** The kind a ?type= value stands for. */
-export const fromType = (type) => LIST.find((k) => k.type && k.type === type)?.name || DEFAULT;
+export const fromType = (type) => TABS.find((k) => k.type && k.type === type)?.name || DEFAULT;
 /** The kind whose series page a hash route is, or null. */
 export const fromRoute = (route) => LIST.find((k) => k.route === route)?.name || null;
+/** The ref of a series page route part: a number for AniList kinds, the decoded text for the others. */
+export const refFromRoute = (name, part) => (isAniList(name) ? Number(part) : decodeURIComponent(part || ""));
 
 /** Route of a series page, before its "?...": "#/serie/<ref>", or "#/bd" (the words go in ?q=). */
 export const seriesRoute = (name, ref) => (byQuery(name) ? `#/${get(name).route}` : `#/${get(name).route}/${ref}`);

@@ -4,19 +4,50 @@ import dataclasses
 import re
 from pathlib import Path
 
+import pytest
+from fastapi import HTTPException
+
 import kinds
 import parse
 
 STATIC = Path(__file__).resolve().parents[1] / "app" / "static"
 
 
-def test_only_manga_and_comics_exist_and_manga_is_the_default():
-    assert kinds.NAMES == ("manga", "comics")
+def test_five_kinds_exist_only_manga_and_comics_are_enabled_and_manga_is_the_default():
+    assert kinds.NAMES == ("manga", "comics", "book", "audiobook", "magazine")
+    assert tuple(kinds.enabled()) == ("manga", "comics")
+    assert tuple(kinds.homes()) == ("manga", "comics")
     assert kinds.DEFAULT == "manga"
     assert kinds.get("nope").name == "manga" and kinds.get(None).name == "manga"
-    assert kinds.pick("comics") == "comics" and kinds.pick("book") == "manga"
+    assert kinds.get("book").name == "book"  # the registry knows a disabled kind...
+    assert kinds.pick("comics") == "comics" and kinds.pick("book") == "manga"  # ...requests never reach it
+    assert kinds.pick("magazine") == "manga" and kinds.pick("audiobook") == "manga"
     assert kinds.by_source(kinds.ANILIST) == ("manga",) and kinds.by_source(kinds.QUERY) == ("comics",)
-    assert re.fullmatch(kinds.PATTERN, "comics") and not re.fullmatch(kinds.PATTERN, "mangas")
+    for name in ("comics", "manga"):
+        assert re.fullmatch(kinds.PATTERN, name)
+    for name in ("mangas", "book", "audiobook", "magazine"):
+        assert not re.fullmatch(kinds.PATTERN, name), name
+
+
+def test_the_new_kinds_carry_their_shelves_profiles_and_libraries():
+    book, audio, mag = (kinds.KINDS[n] for n in ("book", "audiobook", "magazine"))
+    assert (book.source, audio.source, mag.source) == (kinds.OPENLIBRARY, kinds.OPENLIBRARY, kinds.WIKIDATA)
+    assert (book.category, audio.category, mag.category) == ("books", "audiobooks", "magazines")
+    assert (book.library, audio.library, mag.library) == (kinds.BOOK, kinds.NO_LIBRARY, kinds.COMIC)
+    assert (book.profile, audio.profile, mag.profile) == ("Ebook", "Audiobook", "Magazine")
+    assert audio.home == "book" and book.home == "book" and mag.home == "magazine"
+    assert (book.depth, audio.depth, mag.depth) == (2, 2, 1)
+    assert not any(k.required for k in (book, audio, mag)) and kinds.KINDS["manga"].required
+    assert "m4b" in audio.formats and "epub" in book.formats and "pdf" in mag.formats
+    assert kinds.KINDS["manga"].formats == kinds.MANGA_FORMATS == kinds.KINDS["comics"].formats
+
+
+def test_folder_names_of_books_are_author_then_title():
+    assert kinds.clean_name('Dune: Messiah / "2"?') == "Dune - Messiah 2"
+    assert kinds.folder_name("book", "Le Hobbit", ["J.R.R. Tolkien", "Other"]) == "J.R.R. Tolkien/Le Hobbit"
+    assert kinds.folder_name("audiobook", "Le Hobbit", []) == "Unknown/Le Hobbit"
+    assert kinds.folder_name("magazine", "Kernel: Pratique", ["X"]) == "Kernel - Pratique"
+    assert kinds.folder_name("comics", "Asterix", ["Goscinny"]) == "Asterix"
 
 
 def test_series_tags_round_trip_and_leave_the_other_tags_alone():
@@ -53,8 +84,14 @@ def test_kinds_hold_the_settings_category_sets_themselves():
     """Settings edit parse's category sets in place: the registry must see the edit."""
     assert kinds.KINDS["manga"].categories is parse.MANGA_CATEGORIES
     assert kinds.KINDS["comics"].categories is parse.COMICS_CATEGORIES
+    assert kinds.KINDS["book"].categories is parse.BOOK_CATEGORIES and kinds.KINDS["book"].search is parse.BOOK_SEARCH
+    assert kinds.KINDS["audiobook"].categories is parse.AUDIOBOOK_CATEGORIES
+    assert kinds.KINDS["magazine"].search is parse.MAGAZINE_SEARCH
+    assert parse.BOOK_CATEGORIES == {7000, 7020} and parse.BOOK_SEARCH == {7000}
+    assert parse.AUDIOBOOK_CATEGORIES == {3030} and parse.MAGAZINE_CATEGORIES == {7010}
     assert kinds.KINDS["comics"].albums and not kinds.KINDS["manga"].albums
-    assert {k.max_volume for k in kinds.KINDS.values()} == {400}
+    assert {n: k.max_volume for n, k in kinds.KINDS.items()} == {
+        "manga": 400, "comics": 400, "book": 1, "audiobook": 1, "magazine": 999999}
 
 
 def test_entry_ref_and_query():
@@ -96,12 +133,30 @@ def test_load_entry_goes_through_the_loader_of_the_kind(app_module, monkeypatch)
     asyncio.run(main.load_entry("comics", "asterix", "asterix gaulois", False, title="Asterix"))
     assert calls == [("series", 30002, "", True), ("comics", "asterix", "Asterix le Gaulois", False),
                      ("comics", "asterix", "asterix gaulois", False)]
+    with pytest.raises(HTTPException) as err:  # a kind without its loader yet (books until their milestone)
+        asyncio.run(main.load_entry("book", "OL27482W", "", False, title="The Hobbit"))
+    assert err.value.status_code == 404
 
 
 def test_the_interface_registry_mirrors_the_server_one():
-    """static/kinds.js names the same kinds, sources and tag prefixes as kinds.py, in the same order."""
+    """static/kinds.js names the same kinds, sources, tag prefixes and enabled flags as kinds.py, in order."""
     src = (STATIC / "kinds.js").read_text(encoding="utf-8")
     found = re.findall(r'name: "(\w+)", source: "(\w+)", type: "\w*", route: "\w+", api: "\w+", tag: "([\w-]+)"', src)
     assert found == [(k.name, k.source, k.tag) for k in kinds.KINDS.values()]
+    blocks = re.split(r'\n  (?=\w+: \{)', src.split("export const KINDS = {", 1)[1].split("\n};", 1)[0])
+    flags = {re.search(r'name: "(\w+)"', b).group(1): "enabled: false" not in b for b in blocks if 'name: "' in b}
+    assert flags == {k.name: k.enabled for k in kinds.KINDS.values()}
     assert f'export const DEFAULT = "{kinds.DEFAULT}";' in src
     assert '"/static/kinds.js?v=' in (STATIC / "sw.js").read_text(encoding="utf-8")
+
+
+def test_every_i18n_key_named_by_the_interface_registry_exists():
+    src = (STATIC / "kinds.js").read_text(encoding="utf-8")
+    keys = set(re.findall(r'(?:label|shelf|title|hint|placeholder|field|\w+Key): "([\w.]+)"', src))
+    assert {"home.books", "feat.tidy.magazine", "home.bookHint", "home.magTitle"} <= keys
+    strings = "".join((STATIC / f).read_text(encoding="utf-8") for f in ("i18n.js", "ops-i18n.js", "manual-import-i18n.js"))
+    for key in sorted(keys):
+        assert strings.count(f'"{key}":') == 2, key  # French and English
+    for k in kinds.KINDS.values():
+        for key in (f"mi.kind.{k.name}", f"ops.kind.{k.name}", f"ops.tag.{k.tag}x"):
+            assert strings.count(f'"{key}":') == 2, key
