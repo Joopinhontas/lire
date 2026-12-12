@@ -75,3 +75,33 @@ def test_restoring_an_older_backup_brings_it_up_to_date(tmp_path, monkeypatch):
     assert [s["title"] for s in monitor.series_rows("ORDER BY title")] == ["Berserk", "Blacksad"]  # tables are back
     with main.db() as con:
         assert con.execute("SELECT COUNT(*) FROM history").fetchone()[0] == 3
+
+
+def test_a_2_4_database_gets_its_qbittorrent_as_first_download_client_once(tmp_path, monkeypatch):
+    old = sqlite3.connect(tmp_path / "lire.db")  # a 2.4 database: settings saved, no download client table
+    old.executescript(V230 + "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at REAL);"
+                              "INSERT INTO settings (key, value) VALUES ('download.qbit_url', '\"http://qb:8080\"');")
+    old.close()
+    monkeypatch.delenv("QBIT_URL", raising=False)
+    main = fresh_app(monkeypatch, tmp_path, QBIT_URL="")  # saved in Settings only: still adopted
+    import db
+    import dlclients
+    with main.db() as con:
+        rows = con.execute("SELECT name, kind, enabled, priority, url, secret, manga_root FROM download_clients").fetchall()
+    assert rows == [("qBittorrent", "qbittorrent", 1, 1, None, None, None)]  # empty: follows the QBIT_* settings
+    [cfg] = dlclients.apply()
+    assert (cfg.url, cfg.username, cfg.secret, cfg.roots["manga"], cfg.categories["comics"]) == (
+        "http://qb:8080", "u", "p", "/data/manga", "comics")
+    with main.db() as con:
+        con.execute("UPDATE download_clients SET enabled = 0")
+        con.execute("DELETE FROM download_clients WHERE kind = 'qbittorrent'")
+    db.reset()  # removed by the admin: a restart does not bring it back
+    with main.db() as con:
+        assert not con.execute("SELECT COUNT(*) FROM download_clients").fetchone()[0]
+
+
+def test_a_new_installation_without_qbittorrent_starts_with_no_client(tmp_path, monkeypatch):
+    main = fresh_app(monkeypatch, tmp_path, QBIT_URL="")
+    with main.db() as con:
+        assert not con.execute("SELECT COUNT(*) FROM download_clients").fetchone()[0]
+    assert main.svc.qbit.enabled() == [] and not main.svc.qbit.accepts("torrent")

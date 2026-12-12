@@ -39,7 +39,7 @@ def variants_summary(releases):
         s = out.setdefault(r.variant, {"releases": 0, "volumes": set(), "seeded": set()})
         s["releases"] += 1
         s["volumes"] |= r.volumes
-        if r.seeders > 0:
+        if r.alive:
             s["seeded"] |= r.volumes
     return out
 
@@ -69,7 +69,7 @@ def build_plan(releases, variant, owned=frozenset(), known_volumes=None, status=
         if vols:
             pool.append((r, vols))
 
-    alive = [(r, v) for r, v in pool if r.seeders > 0]
+    alive = [(r, v) for r, v in pool if r.alive]
     reachable = set().union(*[v for _, v in alive]) if alive else set()
     everything = set().union(*[v for _, v in pool]) if pool else set()
     horizon = max([known_volumes or 0] + [v for v in everything if v > 0] or [0])

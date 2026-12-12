@@ -135,7 +135,7 @@ def test_a_target_taken_meanwhile_is_skipped_and_paths_never_leave_the_torrent(l
     assert {"from": "Loose/One Piece Tome 3.cbz", "to": "One Piece T03.cbz", "reason": "exists"} in report["folders"][0]["skipped"]
     assert (root / "One Piece T03.cbz").read_text() == "arrived meanwhile"
     with pytest.raises(ValueError):
-        asyncio.run(main.svc.Qbit.rename_file(main.svc.qbit, "h1", "a.cbz", "../a.cbz"))
+        asyncio.run(main.svc.Qbit().rename_file("h1", "a.cbz", "../a.cbz"))
 
 
 def test_a_folder_still_downloading_is_left_for_later(lib):

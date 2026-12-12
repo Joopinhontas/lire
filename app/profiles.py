@@ -1,12 +1,12 @@
 """Quality and release profiles, Sonarr style, for volumes instead of episodes.
 
 A quality profile ranks file formats (best first), names a cutoff format and says whether owned volumes below the
-cutoff are upgraded. It also carries the source preference (digital release or scan), the minimum seeders and the
-size limits per volume. Release profiles are global term filters: a release must contain one of the required terms
-(when there are any), must contain none of the ignored ones, and preferred terms add to its score.
+cutoff are upgraded. It also carries the source preference (digital release or scan), the minimum seeders (torrents
+only: usenet has none) and the size limits per volume. Release profiles are global term filters: a release must
+contain one of the required terms (when there are any), must contain none of the ignored ones, and preferred terms
+add to its score.
 Everything here is pure logic plus a small CRUD router; monitor.py applies it when it searches."""
 import json
-import math
 
 from fastapi import APIRouter, HTTPException
 from i18n import tr
@@ -99,7 +99,7 @@ def rejection(r, prof, rps):
         return "format"
     if prof["source"] == "digital_only" and not r.official:
         return "source"
-    if r.seeders < max(0, prof["min_seeders"]):
+    if r.protocol == "torrent" and r.seeders < max(0, prof["min_seeders"]):  # usenet has no seeders
         return "seeders"
     per_volume = r.size / max(1, len([v for v in r.volumes if v >= 1])) / 2**20
     if prof["max_mb"] and per_volume > prof["max_mb"]:
@@ -117,7 +117,7 @@ def rejection(r, prof, rps):
 def weight(r, prof, rps):
     """Score used to choose between releases (plan.build_plan `weight`): seeders, the profile's format order and
     source preference, plus preferred terms (each 10 points is 10 %)."""
-    seed = min(1.0, 0.35 + 0.2 * math.log2(1 + max(r.seeders, 0)))
+    seed = r.seed_score
     fmt = max(0.5, 1.0 - 0.06 * format_rank(r.fmt, prof))
     src = source_of(r)
     origin = {"digital": {"digital": 1.0, "unknown": 0.9, "scan": 0.72},

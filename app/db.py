@@ -2,11 +2,12 @@
 
 `connect()` is what every module uses (through main.db()). The first connection of a process to a state folder
 brings the file up to date: missing tables and columns are added, nothing is ever dropped or rewritten, so running
-it twice changes nothing and a database from any earlier version (2.3.0 included) opens as is. Three data steps run
+it twice changes nothing and a database from any earlier version (2.3.0 included) opens as is. Four data steps run
 with it, each only once by construction: members from before single sign-on subjects may be claimed once, grabs and
-set-aside releases from before the history become its first events, and series followed before 2.4.0 become
-monitored series."""
+set-aside releases from before the history become its first events, series followed before 2.4.0 become monitored
+series, and the qBittorrent of the QBIT_* settings becomes the first download client."""
 import json
+import os
 import sqlite3
 import time
 from pathlib import Path
@@ -68,6 +69,17 @@ CREATE TABLE IF NOT EXISTS release_profiles (
 CREATE TABLE IF NOT EXISTS release_dates (key TEXT PRIMARY KEY, data TEXT, fetched_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS ical_tokens (
     user_id INTEGER PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS client_items (
+    client_id INTEGER NOT NULL, remote_id TEXT NOT NULL, info_hash TEXT, category TEXT, tags TEXT, save_path TEXT,
+    moved_to TEXT, added_at REAL, PRIMARY KEY (client_id, remote_id));
+"""
+# Download clients (dlclients.py). Empty url / username / secret of a qBittorrent client mean the QBIT_* settings,
+# empty categories and folders mean Lire's own (Settings > Media management, Download clients).
+CLIENTS = """
+CREATE TABLE download_clients (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+    priority INTEGER NOT NULL DEFAULT 1, url TEXT, username TEXT, secret TEXT, manga_category TEXT,
+    comics_category TEXT, manga_root TEXT, comics_root TEXT, created_at REAL);
 """
 HISTORY = """
 CREATE TABLE history (
@@ -107,6 +119,17 @@ def adopt_follows(con) -> int:
     return len(rows)
 
 
+def adopt_qbittorrent(con) -> int:
+    """The qBittorrent of a 2.4 installation (QBIT_URL in the environment or saved in Settings) becomes the first
+    download client. Its fields stay empty so it keeps following those settings."""
+    saved = con.execute("SELECT 1 FROM settings WHERE key = 'download.qbit_url'").fetchone()
+    if not (os.environ.get("QBIT_URL") or saved):
+        return 0
+    con.execute("INSERT INTO download_clients (name, kind, enabled, priority, created_at) VALUES (?,?,1,1,?)",
+                ("qBittorrent", "qbittorrent", time.time()))
+    return 1
+
+
 def migrate(con):
     con.executescript(TABLES)
     for table, column, kind in COLUMNS:
@@ -124,6 +147,9 @@ def migrate(con):
                     "VALUES (?,?,?,?,?,?,?,?)", (p["name"], json.dumps(p["formats"]), p["cutoff"], int(p["upgrades"]),
                                                  p["source"], p["min_seeders"], p["min_mb"], p["max_mb"]))
     adopt_follows(con)
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE name = 'download_clients'").fetchone():
+        con.executescript(CLIENTS)  # once: a client the admin removes later is not brought back
+        adopt_qbittorrent(con)
     con.commit()
 
 
