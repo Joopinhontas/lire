@@ -43,11 +43,13 @@ def api(app_module, monkeypatch):  # noqa: F811
 
 def test_qbittorrent_down_is_a_502_with_its_code(api):
     main, client, monkeypatch = api
-    monkeypatch.setattr(main.svc.qbit, "client",
+    main.svc.qbit.ensure()  # the qBittorrent of QBIT_URL became the first download client
+    monkeypatch.setattr(main.svc.qbit.first("qbittorrent"), "client",
                         httpx.AsyncClient(base_url="http://qbit.test/api/v2", transport=httpx.MockTransport(refuse)))
     r = client.get("/api/downloads")
     assert r.status_code == 502
-    assert r.json() == {"detail": "qBittorrent is not answering (ConnectError).", "error": "qbittorrent_down"}
+    assert r.json() == {"detail": "The download client is not answering (qBittorrent, ConnectError).",
+                        "error": "qbittorrent_down"}
     assert r.headers["x-content-type-options"] == "nosniff"
 
 

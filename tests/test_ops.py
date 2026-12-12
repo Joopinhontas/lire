@@ -71,7 +71,7 @@ def test_grab_writes_history_and_extra_tags(ops, monkeypatch):
 
     added = []
 
-    async def fake_add(kind, payload, save, tags, category="manga"):
+    async def fake_add(kind, payload, save, tags, category="manga", **_release):
         added.append(tags)
 
     async def noop(*a, **k):
@@ -107,7 +107,7 @@ def test_settings_store_sources_and_secret_masking(ops):
                                                              "indexers.manga_categories": "7030, 7020"}}, headers=CSRF)
     assert res.status_code == 200 and "s3cret-new-pass" not in res.text
     assert main.svc.QBIT_PASS == "s3cret-new-pass" and main.svc.QBIT_URL == "http://qb:8080"
-    assert str(main.svc.qbit.client.base_url) == "http://qb:8080/api/v2/"
+    assert str(main.svc.qbit.first("qbittorrent").client.base_url) == "http://qb:8080/api/v2/"  # the first client follows
     import parse
     assert parse.MANGA_CATEGORIES == {7030, 7020}
     assert "s3cret-new-pass" not in client.get("/api/admin/settings").text

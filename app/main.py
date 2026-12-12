@@ -27,6 +27,7 @@ import activity
 import anilist
 import connect
 import db as database
+import dlclients
 import events
 import features
 import i18n
@@ -69,6 +70,7 @@ class RedactSecrets(logging.Filter):
         return True
 
 
+svc.qbit.loader = dlclients.apply  # the download clients saved in Settings, read on first use
 redact = RedactSecrets([svc.KAVITA_KEY, svc.PROWLARR_KEY, svc.QBIT_PASS, os.environ.get("OIDC_CLIENT_SECRET", ""),
                         os.environ.get("POCKET_ID_API_KEY", ""), komga.KOMGA_KEY, komga.KOMGA_PASSWORD])
 for handler in logging.getLogger().handlers:
@@ -294,6 +296,7 @@ def series_folder(t):
 
 
 async def watchdog_pass():
+    await svc.qbit.settle(tidy.to_local)  # finished usenet jobs into their series folder (no seeding to keep)
     torrents = [t for t in await svc.qbit.torrents() if t.get("category") in CATEGORY_KIND]
     await skip_twin_documents(torrents)
     await watchdog(torrents)
@@ -432,6 +435,9 @@ async def on_service_down(_request, exc: ServiceDown):
 @app.exception_handler(httpx.HTTPError)
 async def on_upstream_error(request: Request, exc: httpx.HTTPError):
     """Safety net: an upstream failure no endpoint handled is a 502 naming the service, never a bare 500."""
+    if isinstance(exc, (svc.Unsupported, svc.NoClient)):  # a client that cannot, or none for this protocol
+        text = tr("client_cannot", client=exc.client) if isinstance(exc, svc.Unsupported) else tr("no_client")
+        return JSONResponse({"detail": text, "error": "client_cannot"}, status_code=409)
     if isinstance(exc, svc.QbitDown):
         code, err = "qbittorrent_down", str(exc)
     elif isinstance(exc, svc.ProwlarrDown):
@@ -877,7 +883,7 @@ def availability(releases, current):
     out = []
     for lang in LANGS:
         usable = [r for r in in_lang(releases, lang) if not r.reject]
-        seeded = {v for r in usable if r.seeders > 0 for v in r.volumes if v >= 1}
+        seeded = {v for r in usable if r.alive for v in r.volumes if v >= 1}
         if seeded or lang == current:
             out.append({"code": lang, "volumes": len(seeded), "releases": len(usable)})
     return sorted(out, key=lambda a: (-a["volumes"], LANGS.index(a["code"])))
@@ -1013,14 +1019,14 @@ class Grab(BaseModel):
 
 
 async def add_release(entry, r, user_id, lang=DEFAULT_LANG, override=False):
-    """Hand one release to qBittorrent, remember the grab and record the event."""
+    """Hand one release to its download client, remember the grab and record the event."""
     target = shelf(entry["kind"], lang)
     folder = folder_for(entry, lang)
     save = f"{target['save']}/{folder}"
     kind, payload = await svc.fetch_torrent(r.raw["downloadUrl"])
     extra = conf.get("download.extra_tags").strip(" ,")
     await svc.qbit.add(kind, payload, save, f"lire,{entry['tag']},lire-lang-{lang}{',' + extra if extra else ''}",
-                       category=target["category"])
+                       category=target["category"], info_hash=r.info_hash, release=r.title)
     if r.info_hash and conf.get("download.top_priority"):
         try:
             await svc.qbit.top_priority([r.info_hash])
@@ -1090,7 +1096,8 @@ async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG, override=False):
             added.append(r.title)
         except Exception as exc:
             log.warning("grab %s: %s", r.title, exc)
-            errors.append({"key": key, "title": r.title, "error": tr("indexer_refused")})
+            errors.append({"key": key, "title": r.title,
+                           "error": tr("no_client") if isinstance(exc, svc.NoClient) else tr("indexer_refused")})
     series_hashes = {r.info_hash for r in in_lang(entry["releases"], lang) if r.info_hash and not r.reject}
     stray = [t["hash"] for t in torrents if t["hash"].lower() in series_hashes
              and t.get("category") == target["category"] and (t.get("save_path") or "").rstrip("/") != save]
@@ -1106,7 +1113,8 @@ async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG, override=False):
 
 # A download counts as stalled after this long without a single byte. Rare series often wait hours for a seed.
 STALL_AFTER = float(os.environ.get("STALL_HOURS", "6")) * 3600
-DEAD_AFTER = {"metaDL": float(os.environ.get("STALL_METADATA_HOURS", "1")) * 3600}
+DEAD_AFTER = {"metaDL": float(os.environ.get("STALL_METADATA_HOURS", "1")) * 3600,
+              dlclients.USENET_FAILED: 0}  # a usenet client gave up on the job: replaced at once
 FAILED_TTL = float(os.environ.get("BLACKLIST_DAYS", "14")) * 86400
 STALLED_TAG = "lire-stalled"
 watch: dict[str, dict] = {}
@@ -1253,6 +1261,7 @@ STATE_CODES = {
     "downloading": "downloading", "forcedDL": "downloading", "metaDL": "searching", "stalledDL": "waiting",
     "queuedDL": "queued", "checkingDL": "checking", "checkingUP": "checking", "pausedDL": "paused",
     "stoppedDL": "paused", "moving": "moving", "error": "error", "missingFiles": "missing",
+    dlclients.USENET_FAILED: "error",
 }
 _shelved: dict[tuple, tuple[float, set]] = {}
 
@@ -1826,7 +1835,7 @@ async def healthz():
 
 
 for router in (features.router, notify.router, tidy.router, wrapped.router, anilist.router, *monitor.ROUTERS,
-               activity.router, conf.router, system.router, connect.router,
+               activity.router, conf.router, dlclients.router, system.router, connect.router,
                manual_import.router):  # before the SPA catch-all below
     app.include_router(router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")

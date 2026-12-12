@@ -5,7 +5,7 @@ overrides both until it is reset; the page always shows where the current value 
 API keys of other services) are write-only: the browser only ever learns whether one is set.
 
 Other modules read values with `get(key)`. Fields with a target are pushed into the running modules by `apply()`
-(at start and after every save), so a new Prowlarr address or qBittorrent password works without a restart."""
+(at start and after every save), so a new Prowlarr address or download client password works without a restart."""
 import json
 import logging
 import os
@@ -199,10 +199,6 @@ def apply():
         target.update(int(c) for c in values[key].split(","))
     svc.QBIT_URL, svc.QBIT_USER, svc.QBIT_PASS = (values["download.qbit_url"], values["download.qbit_user"],
                                                   values["download.qbit_password"])
-    if str(svc.qbit.client.base_url).rstrip("/") != f"{svc.QBIT_URL}/api/v2":
-        svc.qbit.client.base_url = f"{svc.QBIT_URL}/api/v2"
-        svc.qbit.client.headers["Referer"] = svc.QBIT_URL
-        svc.qbit.client.cookies.clear()
     svc.KAVITA_URL, svc.KAVITA_KEY = values["media.kavita_url"], values["media.kavita_key"]
     if str(svc.kavita.client.base_url).rstrip("/") != f"{svc.KAVITA_URL}/api":
         svc.kavita.client.base_url = f"{svc.KAVITA_URL}/api"
@@ -229,7 +225,9 @@ def apply():
     m.CATEGORY_KIND.clear()
     m.CATEGORY_KIND.update({k["category"]: name for name, k in m.KINDS.items()})
     logging.getLogger("lire").setLevel(values["general.log_level"])
-    secrets = [values[k] for k, f in FIELDS.items() if f[2] == "secret"]
+    import dlclients
+    dlclients.apply()  # Settings > Download clients (the first qBittorrent follows the fields above)
+    secrets = [values[k] for k, f in FIELDS.items() if f[2] == "secret"] + dlclients.secrets()
     secrets += [os.environ.get("OIDC_CLIENT_SECRET", ""), os.environ.get("POCKET_ID_API_KEY", "")]
     import connect
     secrets += connect.secret_values()  # bot tokens and webhook addresses of the connections

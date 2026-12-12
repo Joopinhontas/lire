@@ -1,3 +1,4 @@
+import hashlib
 import math
 import os
 import re
@@ -135,10 +136,23 @@ class Release:
     reject: str | None = None  # machine code, translated by the UI
     langs: set = field(default_factory=set)
     loose: bool = False  # matched only a short form of the title (colon prefix or the reader's search words)
+    protocol: str = "torrent"  # or "usenet" (newznab indexers): no seeders there, the release is always there
+
+    @property
+    def alive(self):
+        """Can be downloaded now: a seeded torrent, or any usenet release."""
+        return self.protocol == "usenet" or self.seeders > 0
+
+    @property
+    def seed_score(self):
+        """0.35 (no seeder) to 1.0 (15 and more); a usenet release counts as well seeded."""
+        if self.protocol == "usenet":
+            return 0.95
+        return min(1.0, 0.35 + 0.2 * math.log2(1 + max(self.seeders, 0)))
 
     @property
     def quality(self):
-        seed = min(1.0, 0.35 + 0.2 * math.log2(1 + max(self.seeders, 0)))
+        seed = self.seed_score
         fmt = FORMAT_WEIGHT.get(self.fmt, 0.9)
         origin = 1.0 if self.official else (0.72 if self.unofficial else 0.9)
         return seed * fmt * origin * (0.85 if self.loose else 1.0)
@@ -308,12 +322,20 @@ def release_langs(title, toks, indexer_id, categories):
     return {DEFAULT_LANG}
 
 
+def usenet_hash(raw) -> str:
+    """Lire's id of a usenet release (they have no info hash): 40 hex characters like a torrent's, so the queue,
+    the grab history and the blocklist treat both alike."""
+    return hashlib.sha1(f"usenet:{raw.get('guid') or raw.get('downloadUrl') or raw.get('title')}".encode()).hexdigest()
+
+
 def analyse(raw, aliases, categories=MANGA_CATEGORIES, lang=DEFAULT_LANG, loose=frozenset(), authors=frozenset(),
             complete=None):
     """`complete`: volume count of a finished series, so a bare "intégrale" release means all of them."""
+    usenet = raw.get("protocol") == "usenet"
     r = Release(
         title=raw["title"], seeders=int(raw.get("seeders") or 0), size=int(raw.get("size") or 0),
-        info_hash=(raw.get("infoHash") or "").lower() or None, indexer_id=raw.get("indexerId"),
+        info_hash=usenet_hash(raw) if usenet else (raw.get("infoHash") or "").lower() or None,
+        indexer_id=raw.get("indexerId"), protocol="usenet" if usenet else "torrent",
         categories={c["id"] if isinstance(c, dict) else c for c in raw.get("categories", [])}, raw=raw,
     )
     toks = set(tokens(r.title))

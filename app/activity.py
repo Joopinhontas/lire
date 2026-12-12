@@ -164,7 +164,7 @@ def queue_state(t, tags):
 
 @router.get("/api/admin/queue")
 async def queue(all: bool = False):
-    """Lire's torrents in qBittorrent, with what they bring. Finished and imported ones only with all=true."""
+    """Lire's downloads in every client, with what they bring. Finished and imported ones only with all=true."""
     m = core()
     torrents = [t for t in await m.svc.qbit.torrents(sort="added_on", reverse="true")
                 if t.get("category") in m.CATEGORY_KIND]
@@ -172,6 +172,7 @@ async def queue(all: bool = False):
         grabs = {h: (s, v, a, u) for h, s, v, a, u in con.execute(
             "SELECT info_hash, series, volumes, anilist_id, user_id FROM grabs WHERE info_hash IS NOT NULL ORDER BY id")}
         names = dict(con.execute("SELECT id, username FROM users"))
+    can = {c.cfg.id: c.can for c in m.svc.qbit.clients}  # what each client can do: the page hides the rest
     items = []
     for t in torrents:
         tags = m.torrent_tags(t)
@@ -190,7 +191,8 @@ async def queue(all: bool = False):
             "eta": eta if 0 < eta < 8640000 and t.get("progress", 0) < 1 else None,
             "seeds": t.get("num_seeds", 0), "seeds_total": t.get("num_complete", 0), "peers": t.get("num_leechs", 0),
             "priority": t.get("priority", 0), "added": t.get("added_on", 0), "ratio": round(t.get("ratio", 0), 2),
-            "user": names.get(uid)})
+            "user": names.get(uid), "client": t.get("client_name"), "protocol": t.get("protocol", "torrent"),
+            "can": sorted(can.get(t.get("client"), ()))})
     order = {"error": 0, "missing": 0, "set_aside": 1, "downloading": 2, "importing": 3, "checking": 3, "moving": 3,
              "searching": 4, "waiting": 4, "queued": 5, "paused": 6, "done": 7}
     items.sort(key=lambda i: (order.get(i["state"], 4), i["priority"] or 10**6, -i["added"]))
@@ -212,7 +214,8 @@ async def lire_torrent(h):
 
 @router.post("/api/admin/queue/{info_hash}/remove")
 async def remove_from_queue(info_hash: str, body: Removal, request: Request):
-    """Take a download out of qBittorrent. Its files stay unless delete_files; blocklist keeps the release away."""
+    """Take a download out of its client. Its files stay unless delete_files (and the client can delete them);
+    blocklist keeps the release away."""
     m, h, user = core(), check_hash(info_hash), request.state.user
     t = await lire_torrent(h)
     await m.svc.qbit.delete([t["hash"]], files=body.delete_files)
@@ -261,6 +264,8 @@ async def queue_action(info_hash: str, body: QueueAction):
             await m.svc.qbit.stop([t["hash"]])
         else:
             await m.svc.qbit.queue_move([t["hash"]], body.action)
+    except m.svc.Unsupported as exc:
+        raise HTTPException(409, tr("client_cannot", client=exc.client)) from exc
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == 409:  # qBittorrent answers 409 when torrent queueing is off
             raise HTTPException(409, tr("queueing_off")) from exc
@@ -276,7 +281,7 @@ def release_reasons(r, lang, dead, by_hash, ctx):
         reasons.append("wrong_language")
     if r.info_hash and r.info_hash in dead:
         reasons.append("blocklisted")
-    if r.seeders <= 0:
+    if not r.alive:
         reasons.append("no_seeders")
     if r.info_hash and r.info_hash in by_hash:
         reasons.append("in_client")
@@ -323,7 +328,8 @@ async def releases(request: Request, kind: str = "manga", ref: str = "", q: str 
                      "label": m.fmt_volumes(r.volumes), "size": r.size, "seeders": r.seeders,
                      "leechers": int(raw.get("leechers") or 0), "published": raw.get("publishDate"),
                      "format": r.fmt, "edition": r.variant, "official": r.official, "unofficial": r.unofficial,
-                     "langs": sorted(r.langs), "reasons": release_reasons(r, lang, dead, by_hash, ctx)})
+                     "langs": sorted(r.langs), "protocol": r.protocol,
+                     "reasons": release_reasons(r, lang, dead, by_hash, ctx)})
     rows.sort(key=lambda x: (bool(x["reasons"]), x["reasons"][:1] == ["wrong_category"], -x["seeders"]))
     user = request.state.user
     import features

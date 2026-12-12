@@ -9,13 +9,14 @@ import httpx
 from pathlib import Path
 from urllib.parse import urlencode
 
+from dlclients import USENET, ClientDown, Config, Downloads, ItemStore, NoClient, QBittorrent, Unsupported  # noqa: F401
 from parse import alias_tokens, fold, parse_volumes, tokens
 
 PROWLARR_URL = os.environ["PROWLARR_URL"].rstrip("/")
 PROWLARR_KEY = os.environ["PROWLARR_API_KEY"]
-QBIT_URL = os.environ["QBIT_URL"].rstrip("/")
-QBIT_USER = os.environ["QBIT_USER"]
-QBIT_PASS = os.environ["QBIT_PASSWORD"]
+QBIT_URL = os.environ.get("QBIT_URL", "").rstrip("/")  # the first download client, when there is one
+QBIT_USER = os.environ.get("QBIT_USER", "")
+QBIT_PASS = os.environ.get("QBIT_PASSWORD", "")
 KAVITA_URL = os.environ.get("KAVITA_URL", "").rstrip("/")  # optional since 2.5.0: Komga can be the only reader
 KAVITA_KEY = os.environ.get("KAVITA_API_KEY", "")
 MANGA_SAVE_ROOT = os.environ.get("MANGA_SAVE_ROOT", "/data/manga")
@@ -271,15 +272,18 @@ async def prowlarr_search(term):
                        timeout=90)
     r.raise_for_status()
     data = r.json()
-    return data if isinstance(data, list) else []
+    if not isinstance(data, list):
+        return []
+    if not qbit.accepts(USENET):  # newznab results only count once a usenet client can take them
+        data = [x for x in data if x.get("protocol") != USENET]
+    return data
 
 
 class ProwlarrDown(httpx.HTTPError):
     """Every search of a batch failed: Prowlarr is unreachable or refuses the requests."""
 
 
-class QbitDown(httpx.HTTPError):
-    """qBittorrent is unreachable, refuses the login or answers a server error."""
+QbitDown = ClientDown  # historical name: a download client is unreachable, refuses the login or a request fails
 
 
 async def prowlarr_many(terms):
@@ -303,7 +307,7 @@ async def prowlarr_many(terms):
 
 
 async def fetch_torrent(download_url):
-    """Return ('magnet', uri) or ('file', bytes) for a Prowlarr download link."""
+    """Return ('magnet', uri), ('file', bytes) or ('nzb', bytes) for a Prowlarr download link."""
     url = download_url
     for _ in range(5):
         r = await http.get(url, timeout=60)
@@ -316,6 +320,8 @@ async def fetch_torrent(download_url):
         r.raise_for_status()
         if r.content[:1] == b"d":
             return "file", r.content
+        if b"<nzb" in r.content[:2048]:
+            return "nzb", r.content
         text = r.text.strip()
         if text.startswith("magnet:"):
             return "magnet", text
@@ -323,104 +329,17 @@ async def fetch_torrent(download_url):
     raise RuntimeError("too many redirects")
 
 
-class Qbit:
-    def __init__(self):
-        self.client = httpx.AsyncClient(base_url=f"{QBIT_URL}/api/v2", timeout=30, headers={"Referer": QBIT_URL, **UA})
-        self.lock = asyncio.Lock()
-
-    async def login(self):
-        r = await self.client.post("/auth/login", data={"username": QBIT_USER, "password": QBIT_PASS})
-        r.raise_for_status()
-
-    async def call(self, method, path, **kw):
-        try:
-            r = await self.client.request(method, path, **kw)
-            if r.status_code == 403:
-                async with self.lock:
-                    await self.login()
-                r = await self.client.request(method, path, **kw)
-        except httpx.HTTPError as exc:
-            raise QbitDown(exc.__class__.__name__) from exc
-        if r.status_code == 403 or r.status_code >= 500:
-            raise QbitDown(f"HTTP {r.status_code}")
-        r.raise_for_status()
-        return r
-
-    async def torrents(self, **params):
-        return (await self.call("GET", "/torrents/info", params=params)).json()
-
-    async def add(self, kind, payload, save_path, tags, category="manga"):
-        data = {"savepath": save_path, "category": category, "tags": tags, "autoTMM": "false",
-                "contentLayout": "Subfolder"}
-        if kind == "magnet":
-            data["urls"] = payload
-            await self.call("POST", "/torrents/add", data=data)
-        else:
-            await self.call("POST", "/torrents/add", data=data,
-                            files={"torrents": ("release.torrent", payload, "application/x-bittorrent")})
-
-    async def move(self, hashes, location):
-        joined = "|".join(hashes)
-        await self.call("POST", "/torrents/setAutoManagement", data={"hashes": joined, "enable": "false"})
-        await self.call("POST", "/torrents/setLocation", data={"hashes": joined, "location": location})
-
-    async def rename_file(self, info_hash, old, new):
-        """Move one file of a torrent (paths relative to its save path); it keeps seeding from the new place.
-        qBittorrent accepts '..' and would leave the save path: refused here."""
-        if new.startswith("/") or ".." in new.split("/"):
-            raise ValueError(f"path outside the torrent: {new}")
-        await self.call("POST", "/torrents/renameFile", data={"hash": info_hash, "oldPath": old, "newPath": new})
-
-    async def add_tags(self, hashes, tags):
-        await self.call("POST", "/torrents/addTags", data={"hashes": "|".join(hashes), "tags": tags})
-
-    async def files(self, info_hash):
-        """Files of one torrent with their index; empty while a magnet has no metadata yet."""
-        return (await self.call("GET", "/torrents/files", params={"hash": info_hash})).json()
-
-    async def skip_files(self, info_hash, indexes):
-        await self.call("POST", "/torrents/filePrio",
-                        data={"hash": info_hash, "id": "|".join(map(str, indexes)), "priority": "0"})
-
-    async def top_priority(self, hashes):
-        await self.call("POST", "/torrents/topPrio", data={"hashes": "|".join(hashes)})
-
-    async def stop(self, hashes):
-        """Pause torrents, their data stays ('stop' since qBittorrent 5, 'pause' before)."""
-        data = {"hashes": "|".join(hashes)}
-        try:
-            await self.call("POST", "/torrents/stop", data=data)
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code != 404:
-                raise
-            await self.call("POST", "/torrents/pause", data=data)
-
-    async def start(self, hashes):
-        """Resume torrents ('start' since qBittorrent 5, 'resume' before)."""
-        data = {"hashes": "|".join(hashes)}
-        try:
-            await self.call("POST", "/torrents/start", data=data)
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code != 404:
-                raise
-            await self.call("POST", "/torrents/resume", data=data)
-
-    async def recheck(self, hashes):
-        await self.call("POST", "/torrents/recheck", data={"hashes": "|".join(hashes)})
-
-    async def queue_move(self, hashes, where):
-        """Move in qBittorrent's queue: top, bottom, up or down (HTTP 409 when queueing is off)."""
-        path = {"top": "topPrio", "bottom": "bottomPrio", "up": "increasePrio", "down": "decreasePrio"}[where]
-        await self.call("POST", f"/torrents/{path}", data={"hashes": "|".join(hashes)})
-
-    async def delete(self, hashes, files=True):
-        """Remove torrents, with their files unless files=False. Only on an admin's explicit request, never for
-        automatic clean-up."""
-        await self.call("POST", "/torrents/delete", data={"hashes": "|".join(hashes),
-                                                           "deleteFiles": "true" if files else "false"})
+def Qbit(cfg=None):  # noqa: N802  historical name: one qBittorrent, from the QBIT_* settings by default
+    return QBittorrent(cfg or Config(0, "qBittorrent", "qbittorrent", QBIT_URL, QBIT_USER, QBIT_PASS))
 
 
-qbit = Qbit()
+def _db():
+    import main
+    return main.db()
+
+
+# Every download client as one (dlclients.Downloads); `qbit` is its historical name, kept so callers read as before.
+qbit = downloads = Downloads(ItemStore(_db))
 
 
 READER_SEGMENT = {3: "book", 4: "pdf"}

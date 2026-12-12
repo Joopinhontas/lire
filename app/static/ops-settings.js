@@ -13,7 +13,7 @@ const SECTIONS = [
   ["indexers", "indexeurs", [["prowlarr", ["indexers.prowlarr_url", "indexers.prowlarr_key"], "prowlarr"],
     ["categories", ["indexers.search_categories", "indexers.manga_categories", "indexers.comics_categories"]],
     ["search", ["indexers.search_hours", "indexers.search_max", "indexers.rss_minutes"]]]],
-  ["download", "client", [["qbit", ["download.qbit_url", "download.qbit_user", "download.qbit_password"], "qbittorrent"],
+  ["download", "client", [["clients", []],
     ["categories", ["download.manga_category", "download.comics_category", "download.top_priority"]],
     ["watchdog", ["download.stall_hours", "download.blocklist_days"]]]],
   ["lists", "listes", [["anilist", ["lists.anilist_sync_hours"]], ["books", ["lists.google_books_key"]]]],
@@ -24,8 +24,7 @@ const SECTIONS = [
   ["ui", "interface", [["display", ["ui.language", "ui.date_format", "ui.first_day"]]]],
 ];
 const TEST_KEYS = { kavita: ["media.kavita_url", null, "media.kavita_key"], komga: ["media.komga_url", "media.komga_user", "media.komga_key"],
-  prowlarr: ["indexers.prowlarr_url", null, "indexers.prowlarr_key"],
-  qbittorrent: ["download.qbit_url", "download.qbit_user", "download.qbit_password"] };
+  prowlarr: ["indexers.prowlarr_url", null, "indexers.prowlarr_key"] };
 const LIRE_TAGS =["lire", "lire-<id>", "lire-c-<bd>", "lire-lang-<xx>", "lire-scanned", "lire-stalled"];
 
 const label = (key) => h.t(`ops.set.${key}`);
@@ -122,6 +121,7 @@ export async function render(token, parts) {
   let html = `<p class="page-sub ops-sec-hint">${h.esc(h.t(`ops.sec.${section}.hint`))}</p>`;
   const fieldsets = [];
   for (const [group, keys, service] of groups) {
+    if (group === "clients") { html += '<div class="ops-clients" id="ops-clients"></div>'; continue; }
     const list = typeof keys === "string" ? data.fields.filter((f) => f.key.startsWith(keys)) : keys.map((k) => byKey[k]);
     let extra = "";
     if (group === "shelves") extra = shelvesHtml(data.shelves, data.readers);
@@ -140,6 +140,9 @@ export async function render(token, parts) {
     ${hasFields ? `<div class="ops-save"><button class="btn btn-primary" type="submit">${ICON.check}<span>${h.esc(h.t("ops.save"))}</span></button><span class="hint" id="ops-dirty" aria-live="polite"></span></div>` : ""}</form>`;
   box.innerHTML = html;
   const form = box.querySelector("#ops-form");
+  const clientsBox = box.querySelector("#ops-clients");
+  if (clientsBox) await clients(clientsBox, byKey);
+  if (token !== h.token()) return;
   if (section === "connect") connections.mountAdmin(form).catch((err) => { if (!(err instanceof h.AuthError)) h.toast(h.errText(err), true); });
 
   const changed = () => {
@@ -219,5 +222,162 @@ async function apiKey(btn, box) {
   field.select();
   out.querySelector("#ops-key-copy").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(res.key); h.toast(h.t("ops.key.copied")); } catch { field.select(); }
+  });
+}
+
+/* ---------- Download clients: any number, each with its own form; passwords and keys are write-only ---------- */
+
+const SHELF_KEYS = ["manga", "comics"];
+const URL_EXAMPLE = { qbittorrent: "http://qbittorrent:8080", transmission: "http://transmission:9091", deluge: "http://deluge:8112",
+  rtorrent: "http://rutorrent:8080/RPC2", sabnzbd: "http://sabnzbd:8080", nzbget: "http://nzbget:6789" };
+const CAPS = ["pause", "recheck", "queue", "move", "rename", "skip_files", "delete_files"];
+
+/** What a kind of client can and cannot do: an icon and a word per line, never colour alone. */
+function capsHtml(kind) {
+  const line = (icon, tone, text) => `<li>${badge(icon, text, tone)}</li>`;
+  return `<ul class="ops-caps" aria-label="${h.esc(h.t("ops.cl.caps", { client: kind.label }))}">${CAPS.map((a) => {
+    if (a === "rename") {
+      const ok = kind.rename === "full" || kind.rename === "disk";
+      return line(ok ? ICON.check : kind.rename === "none" ? ICON.x : ICON.alert, ok ? "done" : "bad", h.t(`ops.cl.rename.${kind.rename}`));
+    }
+    const ok = kind.can.includes(a);
+    return line(ok ? ICON.check : ICON.x, ok ? "done" : "bad", h.t(`ops.cl.${ok ? "can" : "cannot"}.${a}`));
+  }).join("")}</ul>`;
+}
+
+function clientRow(c, kind) {
+  const state = c.enabled ? badge(ICON.check, h.t("ops.cl.on"), "done") : badge(ICON.pause, h.t("ops.cl.off"), "idle");
+  const url = c.url || c.inherited.url;
+  return `<div class="row ops-client" data-tone="${c.enabled ? "done" : "idle"}" data-client-id="${c.id}">
+    <span class="row-lead" aria-hidden="true">${c.enabled ? ICON.check : ICON.pause}</span>
+    <div class="row-main"><div class="row-title">${h.esc(c.name)}<span class="tag">${h.esc(`${kind.label} · ${h.t(`ops.cl.proto.${c.protocol}`)}`)}</span></div>
+      <div class="row-meta">${state}<span class="tnum">${h.esc(h.t("ops.cl.priorityN", { n: c.priority }))}</span>${url ? `<code>${h.esc(url)}</code>` : badge(ICON.alert, h.t("ops.test.no_url"), "bad")}</div>
+      <div class="ops-row-btns">
+        <button class="btn btn-secondary btn-small" type="button" data-cl="test">${ICON.play2}<span>${h.esc(h.t("ops.test"))}</span></button>
+        <button class="btn btn-secondary btn-small" type="button" data-cl="edit" aria-label="${h.esc(h.t("ops.cl.editFor", { name: c.name }))}">${ICON.edit}<span>${h.esc(h.t("ops.cl.edit"))}</span></button>
+        <button class="btn btn-quiet btn-small" type="button" data-cl="remove" aria-label="${h.esc(h.t("ops.cl.removeFor", { name: c.name }))}">${ICON.trash}<span>${h.esc(h.t("ops.cl.remove"))}</span></button>
+        <span class="ops-test" role="status"></span></div></div></div>`;
+}
+
+function clientField(name, labelKey, value, { type = "text", placeholder = "", hint = "", attrs = "" } = {}) {
+  const id = `cl-${name}`;
+  return `<div class="field ops-field"><label for="${id}">${h.esc(h.t(labelKey))}</label>
+    <input class="input" type="${type}" id="${id}" name="${name}" value="${h.esc(value ?? "")}" placeholder="${h.esc(placeholder)}" autocomplete="off" spellcheck="false"${hint ? ` aria-describedby="${id}-help"` : ""}${attrs}>
+    ${hint ? `<p class="hint" id="${id}-help">${h.esc(hint)}</p>` : ""}</div>`;
+}
+
+function clientForm(c, kind, defaults) {
+  const inh = c ? c.inherited : { url: "", username: "", categories: defaults.categories, roots: defaults.roots };
+  const secretSet = Boolean(c && c.secret_set);
+  const secretLabel = kind.secret === "api_key" ? "ops.cl.apiKey" : "ops.cl.password";
+  const usenet = kind.protocol === "usenet";
+  return `<form class="ops-group ops-client-form" id="ops-client-form" novalidate data-kind="${h.esc(kind.kind)}"${c ? ` data-id="${c.id}"` : ""}>
+    <h2 class="ops-cl-title">${h.esc(c ? h.t("ops.cl.editTitle", { name: c.name }) : h.t("ops.cl.addTitle", { client: kind.label }))}</h2>
+    ${clientField("name", "ops.cl.name", c ? c.name : kind.label, { attrs: ' required maxlength="40"' })}
+    <div class="field ops-field"><label class="ops-switch" for="cl-enabled"><input type="checkbox" role="switch" id="cl-enabled" name="enabled"${!c || c.enabled ? " checked" : ""}><span>${h.esc(h.t("ops.cl.enabled"))}</span></label></div>
+    ${clientField("priority", "ops.cl.priority", c ? c.priority : 1, { type: "number", hint: h.t("ops.cl.priority.help"), attrs: ' min="1" max="50" step="1" inputmode="numeric"' })}
+    ${clientField("url", "ops.cl.url", c ? c.url : "", { type: "url", placeholder: inh.url || URL_EXAMPLE[kind.kind], hint: inh.url ? h.t("ops.cl.inherited", { value: inh.url }) : "", attrs: inh.url ? "" : " required" })}
+    ${kind.user ? clientField("username", "ops.cl.username", c ? c.username : "", { placeholder: inh.username || "" }) : ""}
+    <div class="field ops-field"><label for="cl-secret">${h.esc(h.t(secretLabel))}</label><div class="ops-secret">
+      <input class="input" type="password" id="cl-secret" name="secret" autocomplete="new-password" placeholder="${h.esc(h.t(secretSet ? "ops.secret.keep" : "ops.secret.empty"))}">
+      ${badge(secretSet ? ICON.check : ICON.x, h.t(secretSet ? "ops.secret.set" : "ops.secret.notSet"), secretSet ? "done" : "bad")}</div></div>
+    <fieldset class="ops-cl-shelves"><legend>${h.esc(h.t("ops.cl.shelves"))}</legend>
+      <p class="hint">${h.esc(h.t("ops.cl.shelves.help", { client: kind.label }))}</p>
+      ${SHELF_KEYS.map((k) => `<div class="ops-cl-shelf">
+        ${clientField(`${k}_category`, `ops.cl.category.${k}`, c ? c.categories[k] : "", { placeholder: inh.categories[k] })}
+        ${clientField(`${k}_root`, `ops.cl.root.${k}`, c ? c.roots[k] : "", { placeholder: inh.roots[k] })}</div>`).join("")}
+      ${usenet ? `<p class="hint">${h.esc(h.t("ops.cl.usenetFolder", { client: kind.label, root: (c && c.roots.manga) || inh.roots.manga }))}</p>` : ""}
+    </fieldset>
+    <div><p class="ops-cl-sub">${h.esc(h.t("ops.cl.caps", { client: kind.label }))}</p>${capsHtml(kind)}</div>
+    <div class="ops-row-btns">
+      <button class="btn btn-primary" type="submit">${ICON.check}<span>${h.esc(h.t(c ? "ops.cl.save" : "ops.cl.add"))}</span></button>
+      <button class="btn btn-secondary" type="button" data-cl="test-form">${ICON.play2}<span>${h.esc(h.t("ops.test"))}</span></button>
+      <button class="btn btn-quiet" type="button" data-cl="cancel">${ICON.x}<span>${h.esc(h.t("common.cancel"))}</span></button>
+      <span class="ops-test" id="ops-cl-test" role="status"></span></div></form>`;
+}
+
+function testResult(res) {
+  return res.ok ? badge(ICON.check, h.t("ops.test.ok", { version: res.version || "" }).trim(), "done")
+    : badge(ICON.alert, h.t(`ops.test.${res.detail}`, { err: res.error || "" }), "bad");
+}
+
+/** The Download clients block of Settings > Download, kept apart from the settings form (its own API). */
+async function clients(holder, byKey) {
+  const defaults = {
+    categories: Object.fromEntries(SHELF_KEYS.map((k) => [k, byKey[`download.${k}_category`]?.value || ""])),
+    roots: Object.fromEntries(SHELF_KEYS.map((k) => [k, byKey[`media.${k}_save_root`]?.value || ""])),
+  };
+  let data = await h.api("/api/admin/download-clients");
+  const kindOf = (k) => data.kinds.find((x) => x.kind === k);
+
+  function list() {
+    const options = ["torrent", "usenet"].map((p) => `<optgroup label="${h.esc(h.t(`ops.cl.proto.${p}`))}">${data.kinds.filter((k) => k.protocol === p)
+      .map((k) => `<option value="${h.esc(k.kind)}">${h.esc(k.label)}</option>`).join("")}</optgroup>`).join("");
+    const none = !data.clients.some((c) => c.enabled);
+    holder.innerHTML = `<section class="ops-group" aria-labelledby="ops-cl-head"><h2 class="ops-cl-title" id="ops-cl-head">${h.esc(h.t("ops.grp.clients"))}</h2>
+      <p class="hint">${h.esc(h.t("ops.cl.help"))}</p>
+      ${none ? `<p>${badge(ICON.alert, h.t("ops.cl.none"), "bad")}</p>` : ""}
+      ${data.clients.length ? `<div class="list">${data.clients.map((c) => clientRow(c, kindOf(c.kind))).join("")}</div>` : ""}
+      <div class="ops-row-btns ops-cl-add"><label for="ops-cl-kind">${h.esc(h.t("ops.cl.kind"))}</label>
+        <select class="input" id="ops-cl-kind">${options}</select>
+        <button class="btn btn-secondary btn-small" type="button" data-cl="add">${ICON.get}<span>${h.esc(h.t("ops.cl.add"))}</span></button></div></section>`;
+  }
+
+  function edit(c, kind) {
+    holder.innerHTML = clientForm(c, kind, defaults);
+    holder.querySelector("#cl-name").focus();
+  }
+
+  function formBody(form) {
+    const body = { kind: form.dataset.kind, enabled: form.elements.enabled.checked };
+    for (const el of form.elements) {
+      if (!el.name || el.name === "enabled") continue;
+      body[el.name] = el.name === "priority" ? Number(el.value) || 1 : el.value.trim();
+    }
+    if (form.dataset.id) body.id = Number(form.dataset.id);
+    return body;
+  }
+
+  list();
+  holder.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.target;
+    if (!form.reportValidity()) return;
+    const body = formBody(form);
+    const id = body.id;
+    delete body.id;
+    const btn = form.querySelector('[type="submit"]');
+    const res = await busy(btn, () => h.api(id ? `/api/admin/download-clients/${id}` : "/api/admin/download-clients", { method: id ? "PUT" : "POST", body }));
+    if (!res) return;
+    data = res;
+    h.toast(h.t("ops.cl.saved", { name: body.name }));
+    list();
+  });
+  holder.addEventListener("click", async (event) => {
+    const btn = event.target.closest("[data-cl]");
+    if (!btn) return;
+    const row = btn.closest("[data-client-id]");
+    const c = row && data.clients.find((x) => x.id === Number(row.dataset.clientId));
+    const act = btn.dataset.cl;
+    if (act === "add") edit(null, kindOf(holder.querySelector("#ops-cl-kind").value));
+    else if (act === "cancel") list();
+    else if (act === "edit") edit(c, kindOf(c.kind));
+    else if (act === "test" || act === "test-form") {
+      const form = btn.closest("form");
+      const out = (form || row).querySelector(".ops-test");
+      const body = form ? formBody(form) : { id: c.id, kind: c.kind, name: c.name };
+      out.innerHTML = "";
+      const res = await busy(btn, () => h.api("/api/admin/download-clients/test", { method: "POST", body }));
+      if (res) out.innerHTML = testResult(res);
+    } else if (act === "remove") {
+      const ok = await h.confirmDialog({ title: h.t("ops.cl.removeTitle", { name: c.name }), body: h.t("ops.cl.removeBody"), confirm: h.t("ops.cl.remove"), danger: true });
+      if (!ok) return;
+      const res = await busy(btn, () => h.api(`/api/admin/download-clients/${c.id}`, { method: "DELETE" }));
+      if (res) {
+        data = res;
+        h.toast(h.t("ops.cl.removed", { name: c.name }));
+        list();
+      }
+    }
   });
 }

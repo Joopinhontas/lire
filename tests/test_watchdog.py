@@ -36,7 +36,7 @@ def qbit(app_module, monkeypatch):
     async def fake_fetch(url):
         return "magnet", "magnet:?xt=urn:btih:x"
 
-    async def fake_add(kind, payload, save, tags, category="manga"):
+    async def fake_add(kind, payload, save, tags, category="manga", **_release):
         calls["added"].append(save)
 
     async def noop(*a, **k):

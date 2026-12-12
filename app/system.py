@@ -101,9 +101,8 @@ async def probe(name: str) -> dict:
             r.raise_for_status()
             issues = [{"type": i.get("type"), "message": i.get("message")} for i in r.json() if isinstance(i, dict)]
             return {"state": "ok", "issues": issues[:10]}
-        if name == "qbittorrent":
-            r = await svc.qbit.call("GET", "/app/version", timeout=8)
-            return {"state": "ok", "version": r.text.strip()[:40]}
+        if name == "downloads":
+            return await probe_clients(svc.qbit.enabled())
         if name in ("kavita", "komga"):
             import readers
             rd = readers.get(name)
@@ -113,10 +112,21 @@ async def probe(name: str) -> dict:
     return {"state": "down"}
 
 
+async def probe_clients(clients) -> dict:
+    """Every enabled download client: ok when all answer; otherwise down, naming those that do not."""
+    if not clients:
+        return {"state": "down", "error": "no client"}
+    found = await asyncio.gather(*(c.version() for c in clients), return_exceptions=True)
+    down = [f"{c.cfg.name}: {v.__class__.__name__}" for c, v in zip(clients, found) if isinstance(v, Exception)]
+    if down:
+        return {"state": "down", "error": ", ".join(down)}
+    return {"state": "ok", "version": ", ".join(f"{c.cfg.name} {v}" for c, v in zip(clients, found))[:120]}
+
+
 async def services(fresh=False):
     if fresh or not _probes["data"] or time.time() - _probes["at"] > 30:
         import readers
-        names = ("prowlarr", "qbittorrent", *(readers.names() or ["kavita"]))
+        names = ("prowlarr", "downloads", *(readers.names() or ["kavita"]))
         results = await asyncio.gather(*(probe(n) for n in names))
         _probes.update(at=time.time(), data=dict(zip(names, results)))
     return _probes["data"]
