@@ -104,13 +104,10 @@ async def probe(name: str) -> dict:
         if name == "qbittorrent":
             r = await svc.qbit.call("GET", "/app/version", timeout=8)
             return {"state": "ok", "version": r.text.strip()[:40]}
-        if name == "kavita":
-            r = await svc.kavita.client.post("/Plugin/authenticate", params={"apiKey": svc.KAVITA_KEY,
-                                                                             "pluginName": "lire"}, timeout=8)
-            if r.status_code in (400, 401):
-                return {"state": "key_refused"}
-            r.raise_for_status()
-            return {"state": "ok"}
+        if name in ("kavita", "komga"):
+            import readers
+            rd = readers.get(name)
+            return await rd.probe() if rd.configured else {"state": "off"}
     except (httpx.HTTPError, ValueError) as exc:
         return {"state": "down", "error": exc.__class__.__name__}
     return {"state": "down"}
@@ -118,7 +115,8 @@ async def probe(name: str) -> dict:
 
 async def services(fresh=False):
     if fresh or not _probes["data"] or time.time() - _probes["at"] > 30:
-        names = ("prowlarr", "qbittorrent", "kavita")
+        import readers
+        names = ("prowlarr", "qbittorrent", *(readers.names() or ["kavita"]))
         results = await asyncio.gather(*(probe(n) for n in names))
         _probes.update(at=time.time(), data=dict(zip(names, results)))
     return _probes["data"]
@@ -328,7 +326,7 @@ API_ROUTES = [
     ("GET", "/api/search", "Search manga series on AniList by title (q, two letters at least)."),
     ("GET", "/api/series/{anilist_id}", "One manga series: releases found, download plan, shelf of volumes."),
     ("GET", "/api/comics", "One comics series by name (q): releases found and download plan."),
-    ("GET", "/api/library", "Series in the Kavita libraries of one kind (kind=manga or comics)."),
+    ("GET", "/api/library", "Series in the reader's libraries (Kavita or Komga) of one kind (kind=manga or comics)."),
     ("GET", "/api/downloads", "Downloads grouped by series, with progress and status."),
     ("GET", "/api/servarr/series", "Monitored series, with owned, missing and total volume counts."),
     ("GET", "/api/servarr/series/{sid}", "One monitored series and its volumes."),

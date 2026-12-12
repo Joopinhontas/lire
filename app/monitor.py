@@ -300,8 +300,21 @@ async def library_entry(k):
     return None
 
 
+def index_reader():
+    """The reader whose listing tells what Lire owns. When it changes (Kavita removed, Komga left alone), the
+    series ids kept from the previous one mean nothing: they are dropped and found again by folder."""
+    import readers
+    rd = readers.index()
+    if conf.get_raw("monitor.index_reader", "kavita") != rd.name:
+        with db() as con:
+            con.execute("UPDATE series_monitor SET kavita_id = NULL")
+        conf.put_raw("monitor.index_reader", rd.name)
+    return rd
+
+
 def kavita_cover(s):
-    return f"/api/cover/{s['id']}?v={quote(s.get('coverImage') or 'none')}"
+    import readers
+    return readers.cover_url(s)
 
 
 def forget_lost_series(sh, kavita_ids, linked):
@@ -324,18 +337,19 @@ def forget_lost_series(sh, kavita_ids, linked):
 
 
 async def import_library(resolve_max=IMPORT_RESOLVE_MAX):
-    """Every series of the Kavita libraries Lire manages becomes a (unmonitored) series here. Manga are matched to
-    AniList a few per pass; those without a match stay listed but are never searched. Returns how many are left."""
-    m = core()
+    """Every series of the libraries Lire manages becomes a (unmonitored) series here. Manga are matched to
+    AniList a few per pass; those without a match stay listed but are never searched. Returns how many are left.
+    The listing is the index reader's (Kavita, else Komga); `kavita_id` holds that reader's series id."""
+    m, rd = core(), index_reader()
     with db() as con:
         linked = {r[0] for r in con.execute("SELECT kavita_id FROM series_monitor WHERE kavita_id IS NOT NULL")}
     resolved, left = 0, 0
     for sh in m.shelves():
-        lib = await m.svc.kavita.library(sh["library"])
+        lib = await rd.library(rd.lib_name(sh))
         if not lib:
             continue
-        root = sh["kavita"].rstrip("/") + "/"
-        listed = await m.svc.kavita.recent_series(limit=1000, library_id=lib)
+        root = rd.root(sh).rstrip("/") + "/"
+        listed = await rd.recent_series(limit=1000, library_id=lib)
         if len(listed) < 1000:  # shortcut: a library past 1000 series is never pruned, page the listing then
             forget_lost_series(sh, {k["id"] for k in listed}, linked)
         for k in listed:
@@ -411,13 +425,13 @@ async def refresh_series(s):
     m = core()
     sh = m.shelf(s["kind"], s["lang"])
     card, names, folder, title, status, total = await metadata(s)
-    kavita_id, files, loose = s["kavita_id"], None, s["loose"]
-    lib = await m.svc.kavita.library(sh["library"])
+    kavita_id, files, loose, rd = s["kavita_id"], None, s["loose"], index_reader()
+    lib = await rd.library(rd.lib_name(sh))
     if lib and not kavita_id:
-        _, found = await m.svc.kavita.owned_volumes(names, sh["library"])
+        _, found = await rd.owned_volumes(names, rd.lib_name(sh))
         kavita_id = next(iter(found), None)
     if kavita_id:
-        files, loose = m.svc.volume_files(await m.svc.kavita.volumes(kavita_id), s["kind"] == "comics")
+        files, loose = m.svc.volume_files(await rd.volumes(kavita_id), s["kind"] == "comics")
     if s["kind"] == "manga" and status == "FINISHED" and not total:
         total, _ = await rc.mangaupdates_total((card or {}).get("romaji") or title, (card or {}).get("year"))
     dates = await rc.google_books(title, [alias_tokens(n) for n in names], s["lang"], s["variant"] or "Standard")
@@ -734,9 +748,9 @@ async def rss_pass():
 
 
 def local_file(kind, lang, kavita_path):
-    """Path of a Kavita file inside Lire's own mounts, or None."""
+    """Path of a file as the index reader sees it (Kavita, else Komga) inside Lire's own mounts, or None."""
     sh = core().shelf(kind, lang)
-    root = sh["kavita"].rstrip("/")
+    root = index_reader().root(sh).rstrip("/")
     if not kavita_path or not kavita_path.startswith(root + "/"):
         return None
     return Path(str(sh["local"]) + kavita_path[len(root):])

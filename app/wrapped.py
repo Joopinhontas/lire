@@ -1,4 +1,4 @@
-"""A reader's year in review, from their own Kavita progress: pages, volumes and series, genres, the busiest month,
+"""A reader's year in review, from their own progress in Kavita or Komga: pages, volumes and series, genres, the busiest month,
 the first and last read. Computed on demand for the current or the previous year and kept a few hours."""
 import asyncio
 import time
@@ -14,7 +14,7 @@ router = APIRouter()
 WRAPPED_TTL = 3 * 3600
 LOOSE = -100000  # Kavita's volume number for chapters that belong to no volume
 SPECIAL = 100000  # and for specials
-_cache: dict[tuple[int, int], tuple[float, dict]] = {}
+_cache: dict[tuple[int, int, str], tuple[float, dict]] = {}
 
 
 def years(now=None):
@@ -98,14 +98,14 @@ def wrap(year, items):
             "first": moment(events[0]), "last": moment(events[-1])}
 
 
-async def genres_of(series, key):
-    """Kavita genres of each series; none when Kavita has none or refuses (the genres card is skipped then)."""
-    m, gate = features.core(), asyncio.Semaphore(6)
+async def genres_of(series, key, rd):
+    """Genres of each series in the reader; none when it has none or refuses (the genres card is skipped then)."""
+    gate = asyncio.Semaphore(6)
 
     async def one(s):
         async with gate:
             try:
-                meta = await m.svc.kavita.metadata(s["id"], key)
+                meta = await rd.metadata(s["id"], key)
             except httpx.HTTPError:
                 return []
             return [g["title"] for g in meta.get("genres") or [] if g.get("title")]
@@ -119,9 +119,10 @@ async def wrapped(request: Request, year: int = 0):
     year = year or span["default"]
     if year not in span["allowed"]:
         raise HTTPException(400, tr("wrapped_year"))
-    if not user["kavita_key"]:
-        return {"available": False, "reason": "no_kavita", "years": span}
-    hit = _cache.get((user["id"], year))
+    rd = features.reader_of(user)
+    if not user["reader_key"]:
+        return {"available": False, "reason": f"no_{rd.name}", "years": span}
+    hit = _cache.get((user["id"], year, rd.name))
     if hit and time.time() - hit[0] < WRAPPED_TTL:
         return {"available": True, "years": span, **hit[1]}
     try:
@@ -129,9 +130,9 @@ async def wrapped(request: Request, year: int = 0):
         touched = [(s, st["volumes"]) for s, _, _, st in data["touched"]
                    if any(stamp_in(c.get("lastReadingProgressUtc") or "", year)
                           for v in st["volumes"] for c in v.get("chapters") or [])]
-        genres = await genres_of([s for s, _ in touched], user["kavita_key"])
+        genres = await genres_of([s for s, _ in touched], user["reader_key"], rd)
     except httpx.HTTPError:
-        return {"available": False, "reason": "kavita_down", "years": span}
+        return {"available": False, "reason": f"{rd.name}_down", "years": span}
     result = wrap(year, [(s, vols, g) for (s, vols), g in zip(touched, genres)])
-    _cache[(user["id"], year)] = (time.time(), result)
+    _cache[(user["id"], year, rd.name)] = (time.time(), result)
     return {"available": True, "years": span, **result}

@@ -30,8 +30,10 @@ import events
 import features
 import i18n
 import importer
+import komga
 import monitor
 import notify
+import readers
 import services as svc
 import tidy
 import wrapped
@@ -66,7 +68,7 @@ class RedactSecrets(logging.Filter):
 
 
 redact = RedactSecrets([svc.KAVITA_KEY, svc.PROWLARR_KEY, svc.QBIT_PASS, os.environ.get("OIDC_CLIENT_SECRET", ""),
-                        os.environ.get("POCKET_ID_API_KEY", "")])
+                        os.environ.get("POCKET_ID_API_KEY", ""), komga.KOMGA_KEY, komga.KOMGA_PASSWORD])
 for handler in logging.getLogger().handlers:
     handler.addFilter(redact)
 system.install_ring()  # Events and Logs pages (secrets cleaned there too)
@@ -129,14 +131,24 @@ def bootstrap_admin():
 
 
 def get_user_by_id(uid: int):
+    """The account, with its key in each reader and the reader it reads in (`reader`, `reader_key`)."""
     with db() as con:
-        row = con.execute("SELECT id, username, role, session_version, kavita_key, oidc_sub FROM users WHERE id = ?",
-                          (uid,)).fetchone()
+        row = con.execute("SELECT id, username, role, session_version, kavita_key, oidc_sub, komga_key, reader, "
+                          "sso_email FROM users WHERE id = ?", (uid,)).fetchone()
     if not row:
         return None
-    kavita_key = row[4] or (svc.KAVITA_KEY if row[2] == "admin" else None)
+    admin = row[2] == "admin"
+    kavita_key = row[4] or (svc.KAVITA_KEY if admin else None)
+    komga_key = row[6] or (komga.ADMIN if admin and komga.komga.configured else None)
+    reader = readers.resolve(row[7])
     return {"id": row[0], "username": row[1], "role": row[2], "version": row[3], "kavita_key": kavita_key,
-            "sso": bool(row[5])}
+            "komga_key": komga_key, "sso": bool(row[5]), "reader": reader, "reader_choice": row[7],
+            "reader_key": komga_key if reader == "komga" else kavita_key, "sso_email": row[8]}
+
+
+def reader_down(rd, exc=None):
+    """ServiceDown naming the reader that failed (kavita_down, komga_down)."""
+    return ServiceDown(f"{rd.name}_down", exc)
 
 
 def sign(payload: str) -> str:
@@ -200,10 +212,12 @@ def throttled(bucket: dict, key: str, limit: int, window: float) -> bool:
 
 KINDS = {
     "manga": {"save": svc.MANGA_SAVE_ROOT, "kavita": svc.KAVITA_MANGA_ROOT, "local": LIBRARY_DIR,
-              "category": "manga", "library": svc.KAVITA_LIBRARY},
+              "category": "manga", "library": svc.KAVITA_LIBRARY,
+              "komga": svc.KAVITA_MANGA_ROOT, "komga_library": svc.KAVITA_LIBRARY},
     "comics": {"save": svc.COMICS_SAVE_ROOT, "kavita": svc.KAVITA_COMICS_ROOT, "local": COMICS_DIR,
-               "category": "comics", "library": svc.KAVITA_COMICS_LIBRARY},
-}
+               "category": "comics", "library": svc.KAVITA_COMICS_LIBRARY,
+               "komga": svc.KAVITA_COMICS_ROOT, "komga_library": svc.KAVITA_COMICS_LIBRARY},
+}  # the komga keys follow the Kavita ones unless Settings give Komga its own folders and names (settings.apply)
 CATEGORY_KIND = {k["category"]: name for name, k in KINDS.items()}
 LANG_LABEL = {"ja": "JP"}
 
@@ -214,14 +228,16 @@ def pick_lang(lang):
 
 def shelf(kind, lang=DEFAULT_LANG):
     """Where one kind of book in one language lives. Other languages get sibling '<root>-lang/<code>' folders and
-    their own Kavita library, since Kavita merges same-named series inside a library."""
+    their own library in each reader, since Kavita merges same-named series inside a library ('kavita'/'library'
+    are the folder and library name in Kavita, 'komga'/'komga_library' in Komga)."""
     base = KINDS.get(kind, KINDS["manga"])
     if lang == DEFAULT_LANG:
         return {**base, "kind": kind, "lang": lang}
     label = LANG_LABEL.get(lang, lang.upper())
     return {"kind": kind, "lang": lang, "category": base["category"],
             "save": f"{base['save'].rstrip('/')}-lang/{lang}", "kavita": f"{base['kavita'].rstrip('/')}-lang/{lang}",
-            "local": Path(f"{base['local']}-lang") / lang, "library": f"{base['library']} {label}"}
+            "local": Path(f"{base['local']}-lang") / lang, "library": f"{base['library']} {label}",
+            "komga": f"{base['komga'].rstrip('/')}-lang/{lang}", "komga_library": f"{base['komga_library']} {label}"}
 
 
 def shelves():
@@ -242,18 +258,29 @@ def torrent_shelf(t):
 
 
 async def ensure_library(sh):
-    """Kavita library for a language shelf, created on first use; None when Kavita cannot see its folder."""
-    lib = await svc.kavita.library(sh["library"])
-    if lib or sh["lang"] == DEFAULT_LANG:
-        return lib
-    try:
-        sh["local"].mkdir(parents=True, exist_ok=True)
-        lib = await svc.kavita.create_library(sh["library"], KINDS[sh["kind"]]["library"], sh["kavita"])
-        log.info("kavita library %s created on %s", sh["library"], sh["kavita"])
-        return lib
-    except (OSError, httpx.HTTPError) as exc:
-        log.warning("library %s: %s", sh["library"], exc)
-        return None
+    """The library of a language shelf in every reader, created on first use. Returns the index reader's (None when
+    it cannot see the folder); another reader failing only logs, it never blocks a download."""
+    result = None
+    for rd in readers.configured() or [readers.index()]:
+        primary = rd is readers.index()
+        try:
+            lib = await rd.library(rd.lib_name(sh))
+        except httpx.HTTPError as exc:
+            if primary:
+                raise
+            log.warning("%s library %s: %s", rd.name, rd.lib_name(sh), exc)
+            continue
+        if not lib and sh["lang"] != DEFAULT_LANG:
+            try:
+                sh["local"].mkdir(parents=True, exist_ok=True)
+                lib = await rd.create_library(rd.lib_name(sh), rd.lib_name(shelf(sh["kind"])), rd.root(sh))
+                log.info("%s library %s created on %s", rd.name, rd.lib_name(sh), rd.root(sh))
+            except (OSError, httpx.HTTPError) as exc:
+                log.warning("library %s: %s", rd.lib_name(sh), exc)
+                lib = None
+        if primary:
+            result = lib
+    return result
 
 
 def series_folder(t):
@@ -421,10 +448,44 @@ class Login(BaseModel):
 @app.get("/api/session")
 async def session(request: Request):
     user = session_user(session_cookie(request))
-    return {"auth": bool(user), "user": {"username": user["username"], "role": user["role"]} if user else None,
-            "unread": notify.unread(user["id"]) if user else 0,
-            "oidc": {"name": OIDC_NAME, "accounts": svc.pocket.enabled} if OIDC_ISSUER else None,
-            "kavita_linked": bool(user and user["kavita_key"]), "sso_linked": bool(user and user["sso"])}
+    out = {"auth": bool(user), "user": {"username": user["username"], "role": user["role"]} if user else None,
+           "unread": notify.unread(user["id"]) if user else 0,
+           "oidc": {"name": OIDC_NAME, "accounts": svc.pocket.enabled} if OIDC_ISSUER else None,
+           "kavita_linked": bool(user and user["kavita_key"]), "sso_linked": bool(user and user["sso"])}
+    if user:
+        out["reader"] = await reader_view(user)
+    return out
+
+
+async def reader_view(user):
+    """The reader this person reads in, the ones they can switch to, and how the page reaches it."""
+    rd = readers.for_user(user)
+    try:
+        web = await rd.web_base()
+        sso = await rd.sso_url() if OIDC_ISSUER and rd.name == "komga" else None
+    except (httpx.HTTPError, ValueError):
+        web, sso = "", None
+    return {"name": rd.name, "label": rd.label, "choice": user["reader_choice"], "linked": bool(user["reader_key"]),
+            "available": [{"name": r.name, "label": r.label} for r in readers.configured()],
+            "web": web, "same_app": web.startswith("/"), "sso": sso,
+            "komga_linked": bool(user["komga_key"])}
+
+
+class ReaderChoice(BaseModel):
+    reader: str | None = Field(default=None, max_length=16)
+
+
+@app.put("/api/me/reader")
+async def choose_reader(body: ReaderChoice, request: Request):
+    """Read in Kavita or Komga (account menu); null goes back to the default of Settings."""
+    choice = body.reader or None
+    if choice is not None and choice not in readers.names():
+        raise HTTPException(400, tr("no_such_reader"))
+    user = request.state.user
+    with db() as con:
+        con.execute("UPDATE users SET reader = ? WHERE id = ?", (choice, user["id"]))
+    log.info("%s now reads in %s", user["username"], choice or "the default reader")
+    return {"reader": await reader_view(get_user_by_id(user["id"]))}
 
 
 @app.post("/api/login")
@@ -444,27 +505,40 @@ async def login(body: Login, request: Request, response: Response):
         raise HTTPException(401, tr("bad_login"))
     attempts.pop(ip, None)
     user_failures.pop(username, None)
-    asyncio.create_task(link_kavita(row[0], username, body.password.strip()))
+    asyncio.create_task(link_readers(row[0], username, body.password.strip()))
     secure = is_https(request)
     response.set_cookie(COOKIE_SECURE if secure else COOKIE_PLAIN, make_session(row[0], row[2]),
                         max_age=SESSION_DAYS * 86400, httponly=True, secure=secure, samesite="lax", path="/")
     return {"ok": True}
 
 
-async def link_kavita(uid: int, username: str, password: str):
-    """Lire and Kavita share credentials for accounts made here: grab the Kavita key the first time it is missing."""
+KEY_COLUMNS = {"kavita": "kavita_key", "komga": "komga_key"}
+
+
+def store_key(uid: int, reader: str, key: str):
     with db() as con:
-        row = con.execute("SELECT kavita_key, role FROM users WHERE id = ?", (uid,)).fetchone()
-    if not row or row[0] or row[1] == "admin":
+        con.execute(f"UPDATE users SET {KEY_COLUMNS[reader]} = ? WHERE id = ?", (key, uid))
+
+
+async def link_readers(uid: int, username: str, password: str):
+    """Lire and its readers share credentials for accounts made here: get each reader's key the first time it is
+    missing (Kavita and Komga both hand one out against the twin account's password)."""
+    with db() as con:
+        row = con.execute("SELECT kavita_key, komga_key, role FROM users WHERE id = ?", (uid,)).fetchone()
+    if not row or row[2] == "admin":
         return
-    try:
-        key = await svc.kavita.login_key(username, password)
-    except httpx.HTTPError:
-        return
-    if key:
-        with db() as con:
-            con.execute("UPDATE users SET kavita_key = ? WHERE id = ?", (key, uid))
-        log.info("kavita key linked for %s", username)
+    have = {"kavita": row[0], "komga": row[1]}
+    for rd in readers.configured():
+        if have[rd.name]:
+            continue
+        try:
+            key = await rd.login_key(username, password)
+        except httpx.HTTPError:
+            continue
+        if key:
+            store_key(uid, rd.name, key)
+            log.info("%s key linked for %s", rd.name, username)
+
 
 
 # ---------- Single sign-on (OpenID Connect, authorization code + PKCE) ----------
@@ -619,26 +693,61 @@ async def oidc_callback(request: Request, code: str = "", state: str = "", error
     if not row:
         return login_error("sso_user")
     log.info("single sign-on for %s", row[2])
-    response = RedirectResponse(await after_sign_in(), status_code=303)
+    email = (claims.get("email") or "").strip().lower() if claims.get("email_verified") is not False else ""
+    with db() as con:
+        con.execute("UPDATE users SET sso_email = ? WHERE id = ?", (email or None, row[0]))
+    await komga_twin(row[0], row[2], email)
+    first, then = await after_sign_in()
+    response = RedirectResponse(first, status_code=303)
     secure = is_https(request)
     response.set_cookie(COOKIE_SECURE if secure else COOKIE_PLAIN, make_session(row[0], row[1]),
                         max_age=SESSION_DAYS * 86400, httponly=True, secure=secure, samesite="lax", path="/")
+    if then:  # Komga always lands on its home page: the overlay script sends the browser on from there
+        response.set_cookie(NEXT_COOKIE, quote(then, safe=""), max_age=300, secure=secure, samesite="lax", path="/")
     response.delete_cookie(OIDC_COOKIE, path="/api/auth/oidc/")
     return response
 
 
-async def after_sign_in() -> str:
-    """Where to land after single sign-on. When Kavita shares Lire's domain and uses the same provider, go through
-    Kavita's own sign-in first (silent, the provider session is fresh) so the reader opens straight away later."""
+NEXT_COOKIE = "lire_next"  # read by kavita-overlay.js on Komga's page; never secret, only a path on this host
+
+
+async def komga_twin(uid: int, username: str, email: str):
+    """A person who signs in through the provider and has no Komga key yet gets a Komga account under their
+    provider email (so Komga's own sign-in finds it), with a key Lire keeps. An existing Komga account is left
+    alone: its key comes from the reader's Komga session instead (POST /api/me/komga-key)."""
+    user = get_user_by_id(uid)
+    if not komga.komga.configured or not user or user["komga_key"] or user["role"] == "admin":
+        return
+    address = email or svc.kavita_email(username)
     try:
-        web = await svc.kavita_web_base()
-        if web.startswith("/"):
-            r = await svc.kavita.client.get("/settings/oidc", timeout=5)
-            if r.status_code == 200 and r.json().get("enabled"):
-                return f"{web}/oidc/login?{urlencode({'returnUrl': '/?signed=1'})}"
-    except (httpx.HTTPError, ValueError):
-        pass
-    return "/"
+        if await komga.komga.find_user(address) is None:
+            key = await komga.komga.create_user(username, secrets.token_urlsafe(24), email=address)
+            if key:
+                store_key(uid, "komga", key)
+                log.info("komga account created for %s on single sign-on", username)
+    except httpx.HTTPError as exc:
+        log.warning("komga account for %s: %s", username, exc)
+
+
+async def after_sign_in() -> tuple[str, str | None]:
+    """(where to go now, where to go after Komga) after single sign-on. Each reader that shares Lire's domain and
+    the same provider is signed in on the way (silently: the provider session is fresh), so the reader opens
+    straight away later. Komga comes first: it always lands on its home page, from where the overlay script
+    sends the browser on (NEXT_COOKIE); Kavita's own returnUrl brings it back to Lire."""
+    nxt = "/"
+    if svc.kavita.configured:
+        try:
+            nxt = await svc.kavita.sso_url() or "/"
+        except (httpx.HTTPError, ValueError):
+            pass
+    if komga.komga.configured:
+        try:
+            url = await komga.komga.sso_url()
+            if url:
+                return url, "/?signed=1" if nxt == "/" else nxt
+        except (httpx.HTTPError, ValueError):
+            pass
+    return nxt, None
 
 
 class KavitaKey(BaseModel):
@@ -650,16 +759,31 @@ async def link_kavita_key(body: KavitaKey, request: Request):
     """Store the reader's own Kavita key (read by the page from the Kavita session it shares the domain with)."""
     user = request.state.user
     try:
-        r = await svc.kavita.client.post("/Plugin/authenticate", params={"apiKey": body.key, "pluginName": "lire"})
-        r.raise_for_status()
-        owner = (r.json().get("username") or "").lower()
+        owner = await svc.kavita.key_owner(body.key)
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(400) from exc
     if owner != user["username"].lower():
         raise HTTPException(403)
-    with db() as con:
-        con.execute("UPDATE users SET kavita_key = ? WHERE id = ?", (body.key, user["id"]))
+    store_key(user["id"], "kavita", body.key)
     log.info("kavita key linked for %s from the shared kavita session", user["username"])
+    return {"ok": True}
+
+
+@app.post("/api/me/komga-key")
+async def link_komga_key(body: KavitaKey, request: Request):
+    """Store the reader's own Komga key, made by the page from the Komga session it shares the domain with. The key
+    must belong to this person's Komga account: their twin address, or the email their provider vouched for."""
+    user = request.state.user
+    if not komga.komga.configured:
+        raise HTTPException(404)
+    try:
+        owner = await komga.komga.key_owner(body.key)
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(400) from exc
+    if owner not in {svc.kavita_email(user["username"]), (user["sso_email"] or "").lower()} - {""}:
+        raise HTTPException(403)
+    store_key(user["id"], "komga", body.key)
+    log.info("komga key linked for %s from the shared komga session", user["username"])
     return {"ok": True}
 
 
@@ -758,14 +882,15 @@ def availability(releases, current):
 
 
 async def ownership(entry, lang=DEFAULT_LANG):
-    sh = shelf(entry["kind"], lang)
+    """(owned, downloading, torrents by hash, {series id: name} in the index reader) of one series and language."""
+    sh, rd = shelf(entry["kind"], lang), readers.index()
     try:
-        if await svc.kavita.library(sh["library"]):
-            owned, kseries = await svc.kavita.owned_volumes(entry["names"], sh["library"], entry["kind"] == "comics")
+        if await rd.library(rd.lib_name(sh)):
+            owned, kseries = await rd.owned_volumes(entry["names"], rd.lib_name(sh), entry["kind"] == "comics")
         else:
             owned, kseries = set(), {}
     except httpx.HTTPError as exc:
-        log.warning("kavita: %s", exc)
+        log.warning("%s: %s", rd.name, exc)
         owned, kseries = set(), {}
     by_hash = {t["hash"].lower(): t for t in await svc.qbit.torrents()}
     downloading = set()
@@ -791,18 +916,19 @@ def release_view(key, r, vols, by_hash):
 
 
 @app.get("/api/series/{anilist_id}")
-async def series(anilist_id: int, q: str = "", variant: str = "", refresh: bool = False, rlang: str = ""):
+async def series(anilist_id: int, request: Request, q: str = "", variant: str = "", refresh: bool = False,
+                 rlang: str = ""):
     try:
         entry = await load_series(anilist_id, q.strip()[:120], refresh)
     except svc.ProwlarrDown:
         raise
     except httpx.HTTPError as exc:
         raise ServiceDown("search_down", exc) from exc
-    return await series_view(entry, variant, rlang)
+    return await series_view(entry, variant, rlang, request.state.user)
 
 
 @app.get("/api/comics")
-async def comics(q: str, variant: str = "", refresh: bool = False, rlang: str = ""):
+async def comics(q: str, request: Request, variant: str = "", refresh: bool = False, rlang: str = ""):
     q = q.strip()[:120]
     if len(q) < 2:
         raise HTTPException(400, tr("two_letters"))
@@ -812,10 +938,25 @@ async def comics(q: str, variant: str = "", refresh: bool = False, rlang: str = 
         raise
     except httpx.HTTPError as exc:
         raise ServiceDown("search_down", exc) from exc
-    return await series_view(entry, variant, rlang)
+    return await series_view(entry, variant, rlang, request.state.user)
 
 
-async def series_view(entry, variant, lang=""):
+async def reader_links(entry, lang, kseries, user):
+    """[(id, name)] and the library id of this series in the reader this person reads in: the index reader's
+    matches as they are, another reader is asked by the same names (its ids differ)."""
+    rd, sh = readers.for_user(user), shelf(entry["kind"], lang)
+    links = kseries
+    if kseries and rd is not readers.index():
+        try:
+            _, links = await rd.owned_volumes(entry["names"], rd.lib_name(sh), entry["kind"] == "comics")
+        except httpx.HTTPError as exc:
+            log.warning("%s: %s", rd.name, exc)
+            links = {}
+    lib = await rd.library(rd.lib_name(sh)) if links else None
+    return rd, links, lib
+
+
+async def series_view(entry, variant, lang="", user=None):
     lang = pick_lang(lang)
     owned, downloading, by_hash, kseries = await ownership(entry, lang)
     releases, card = in_lang(entry["releases"], lang), entry["card"]
@@ -835,8 +976,8 @@ async def series_view(entry, variant, lang=""):
     others.sort(key=lambda v: (v["state"] != "available", -v["seeders"], v["volumes"][:1]))
     summary = variants_summary(releases)
     rejected = Counter(r.reject for r in releases if r.reject and r.reject != "wrong_category")
-    lib = await svc.kavita.library(shelf(entry["kind"], lang)["library"]) if kseries else None
-    web = await svc.kavita_web_base()
+    rd, links, lib = await reader_links(entry, lang, kseries, user)
+    web = await rd.web_base()
     native = entry.get("synopsis_fr")
     synopsis, synopsis_lang, translating = localized_synopsis(
         {"synopsis": native or card["description"], "synopsis_lang": "fr" if native else "en",
@@ -857,9 +998,9 @@ async def series_view(entry, variant, lang=""):
         "rejected": rejected.most_common(6),
         "found": len([r for r in releases if r.reject != "wrong_category"]),
         "partial": entry.get("partial", False),  # some searches failed: the list may be incomplete
-        "kavita": [{"id": sid, "name": name, "url": f"{web}/library/{lib}/series/{sid}"}
-                   for sid, name in kseries.items()],
-        "kavita_same_app": web.startswith("/"), "kind": entry["kind"],
+        "kavita": [{"id": sid, "name": name, "url": f"{web}{rd.series_path(lib, sid)}"}
+                   for sid, name in links.items()],  # links into the person's reader (named "kavita" before 2.5)
+        "kavita_same_app": web.startswith("/"), "reader": {"name": rd.name, "label": rd.label}, "kind": entry["kind"],
         "slug": entry["card"]["id"] if entry["kind"] == "comics" else None,
     }
 
@@ -922,12 +1063,13 @@ async def grab_comics(slug: str, body: Grab, request: Request):
 
 async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG, override=False):
     target = shelf(entry["kind"], lang)
+    rd = readers.index()
     try:
         library = await ensure_library(target)
     except httpx.HTTPError as exc:
-        raise ServiceDown("kavita_down", exc) from exc
+        raise reader_down(rd, exc) from exc
     if library is None:
-        raise HTTPException(409, tr("no_library", library=target["library"], folder=target["kavita"]))
+        raise HTTPException(409, tr("no_library", reader=rd.label, library=rd.lib_name(target), folder=rd.root(target)))
     folder = folder_for(entry, lang)
     save = f"{target['save']}/{folder}"
     torrents = await svc.qbit.torrents()
@@ -1114,17 +1256,17 @@ _shelved: dict[tuple, tuple[float, set]] = {}
 
 
 async def shelved_folders(kind, lang=DEFAULT_LANG):
-    """Top-level folders Kavita has already indexed on one shelf, refreshed every 20 seconds."""
+    """Top-level folders the index reader has already indexed on one shelf, refreshed every 20 seconds."""
     hit = _shelved.get((kind, lang))
     if hit and time.time() - hit[0] < 20:
         return hit[1]
-    sh = shelf(kind, lang)
-    root = sh["kavita"].rstrip("/") + "/"
+    sh, rd = shelf(kind, lang), readers.index()
+    root = rd.root(sh).rstrip("/") + "/"
     folders = set()
     try:
-        lib = await svc.kavita.library(sh["library"])
+        lib = await rd.library(rd.lib_name(sh))
         if lib:
-            for s in await svc.kavita.recent_series(limit=1000, library_id=lib):
+            for s in await rd.recent_series(limit=1000, library_id=lib):
                 folders.add((s.get("folderPath") or "").removeprefix(root).split("/")[0])
     except httpx.HTTPError:
         return hit[1] if hit else None
@@ -1169,13 +1311,13 @@ async def downloads():
 
 
 
-async def reading_states(series_list, lib, api_key):
-    gate = asyncio.Semaphore(6)
+async def reading_states(series_list, lib, api_key, rd=None):
+    rd, gate = rd or svc.kavita, asyncio.Semaphore(6)
 
     async def one(s):
         async with gate:
             try:
-                return await svc.kavita.reading_state(s, lib, api_key)
+                return await rd.reading_state(s, lib, api_key)
             except (httpx.HTTPError, KeyError):
                 return None
 
@@ -1193,53 +1335,55 @@ def progress_view(s, state, web):
 
 @app.get("/api/library")
 async def library(request: Request, kind: str = "manga"):
-    """Every series of one kind, all languages together; each card knows its library and language."""
-    user, key = request.state.user, request.state.user["kavita_key"]
+    """Every series of one kind, all languages together, as the reader this person reads in lists them; each card
+    knows its library and language."""
+    user, key = request.state.user, request.state.user["reader_key"]
+    rd = readers.for_user(user)
     kind = kind if kind in KINDS else "manga"
-    web = await svc.kavita_web_base()
     items = []
     try:
+        web = await rd.web_base()
         for lang in LANGS:
             sh = shelf(kind, lang)
-            lib = await svc.kavita.library(sh["library"])
+            lib = await rd.library(rd.lib_name(sh))
             if not lib:
                 continue
-            series_list = await svc.kavita.recent_series(limit=200, library_id=lib, api_key=key)
-            states = await reading_states(series_list, lib, key) if key else [None] * len(series_list)
+            series_list = await rd.recent_series(limit=200, library_id=lib, api_key=key)
+            states = await reading_states(series_list, lib, key, rd) if key else [None] * len(series_list)
             items += [(s, state, lib, lang) for s, state in zip(series_list, states)]
     except httpx.HTTPError as exc:
-        raise ServiceDown("kavita_down", exc) from exc
+        raise reader_down(rd, exc) from exc
     items.sort(key=lambda it: it[0].get("lastChapterAdded") or "", reverse=True)
     return {"can_delete": user["role"] == "admin", "same_app": web.startswith("/"), "kind": kind,
-            "has_kavita": bool(key),
+            "has_kavita": bool(key), "reader": {"name": rd.name, "label": rd.label},
             "series": [{"id": s["id"], "name": s["name"], "pages": s.get("pages", 0), "lib": lib,
                         "lang": None if lang == DEFAULT_LANG else lang,
                         "read": s.get("pagesRead", 0) if key else 0, "added": s.get("lastChapterAdded"),
-                        "cover": f"/api/cover/{s['id']}?v={quote(s.get('coverImage') or 'none')}",
-                        "url": f"{web}/library/{lib}/series/{s['id']}",
+                        "cover": readers.cover_url(s), "url": f"{web}{rd.series_path(lib, s['id'])}",
                         "progress": progress_view(s if key else {**s, "pagesRead": 0}, state, web)}
                        for s, state, lib, lang in items]}
 
 
 @app.get("/api/continue")
 async def continue_reading(request: Request):
-    """Kavita's On Deck for this reader, each card opening the reader at the right page."""
-    key = request.state.user["kavita_key"]
+    """The reader's own "On deck" for this person, each card opening the reader at the right page."""
+    user = request.state.user
+    key, rd = user["reader_key"], readers.for_user(user)
     if not key:
         return {"series": []}
     try:
-        deck = await svc.kavita.on_deck(key)
+        deck = await rd.on_deck(key)
         libs = {}
         for sh in shelves():
-            lib = await svc.kavita.library(sh["library"])
+            lib = await rd.library(rd.lib_name(sh))
             if lib:
                 libs[lib] = sh
         deck = [s for s in deck if s.get("libraryId") in libs]
-        states = await asyncio.gather(*(svc.kavita.reading_state(s, s["libraryId"], key) for s in deck),
+        states = await asyncio.gather(*(rd.reading_state(s, s["libraryId"], key) for s in deck),
                                       return_exceptions=True)
+        web = await rd.web_base()
     except httpx.HTTPError as exc:
-        raise ServiceDown("kavita_down", exc) from exc
-    web = await svc.kavita_web_base()
+        raise reader_down(rd, exc) from exc
     out = []
     for s, state in zip(deck, states):
         if isinstance(state, Exception):
@@ -1247,8 +1391,7 @@ async def continue_reading(request: Request):
         sh = libs[s["libraryId"]]
         out.append({"id": s["id"], "name": s["name"], "kind": sh["kind"], "lib": s["libraryId"],
                     "lang": None if sh["lang"] == DEFAULT_LANG else sh["lang"],
-                    "pages": s.get("pages", 0), "read": s.get("pagesRead", 0),
-                    "cover": f"/api/cover/{s['id']}?v={quote(s.get('coverImage') or 'none')}",
+                    "pages": s.get("pages", 0), "read": s.get("pagesRead", 0), "cover": readers.cover_url(s),
                     "progress": progress_view(s, state, web)})
     return {"series": out}
 
@@ -1270,7 +1413,7 @@ async def discover(kind: str = "manga"):
     return {"trending": trending, "popular": popular}
 
 
-details_cache: dict[int, tuple[float, dict]] = {}
+details_cache: dict[str, tuple[float, dict]] = {}
 
 
 async def anilist_id_for(series):
@@ -1284,7 +1427,8 @@ async def anilist_id_for(series):
 
 
 async def series_details(series):
-    hit = details_cache.get(series["id"])
+    cache_key = f"{series.get('reader') or 'kavita'}:{series['id']}"
+    hit = details_cache.get(cache_key)
     if hit and time.time() - hit[0] < 86400:
         return hit[1]
     info = {"title": series["name"], "synopsis": "", "synopsis_lang": "fr", "authors": [], "year": None,
@@ -1302,7 +1446,7 @@ async def series_details(series):
     except httpx.HTTPError as exc:
         log.warning("details %s: %s", series["name"], exc)
         return info
-    details_cache[series["id"]] = (time.time(), info)
+    details_cache[cache_key] = (time.time(), info)
     return info
 
 
@@ -1345,27 +1489,36 @@ def localized_synopsis(info, lang):
     return info["synopsis"], info["synopsis_lang"], False
 
 
-@app.get("/api/library/{series_id}/details")
-async def library_details(series_id: int, request: Request, kind: str = "manga"):
+def user_reader(request: Request, series_id: str):
+    """(reader, key) for a series id of the reader this person reads in; 404 for an id it cannot have made."""
     user = request.state.user
+    rd = readers.for_user(user)
+    if not rd.valid_id(series_id):
+        raise HTTPException(404)
+    return rd, user["reader_key"]
+
+
+@app.get("/api/library/{series_id}/details")
+async def library_details(series_id: str, request: Request, kind: str = "manga"):
+    rd, key = user_reader(request, series_id)
     try:
-        series = await svc.kavita.series(series_id, user["kavita_key"])
-        if not user["kavita_key"]:
+        series = await rd.series(series_id, key)
+        if not key:
             series = {**series, "pagesRead": 0}
-        lib = series.get("libraryId") or await svc.kavita.library(shelf(kind)["library"])
-        state = (await reading_states([series], lib, user["kavita_key"]))[0] if user["kavita_key"] else None
+        lib = series.get("libraryId") or await rd.library(rd.lib_name(shelf(kind)))
+        state = (await reading_states([series], lib, key, rd))[0] if key else None
+        web = await rd.web_base()
     except httpx.HTTPError as exc:
-        raise ServiceDown("kavita_down", exc) from exc
-    web = await svc.kavita_web_base()
+        raise reader_down(rd, exc) from exc
     info = await series_details(series) if kind == "manga" else {
         "title": series["name"], "synopsis": "", "synopsis_lang": "fr", "authors": [], "year": None,
         "status": None, "volumes": None, "anilist_id": None}
     synopsis, synopsis_lang, pending = localized_synopsis(info, i18n.lang.get())
     info = {**info, "synopsis": synopsis, "synopsis_lang": synopsis_lang, "translating": pending}
     info.pop("synopsis_en", None)
-    return {**info, "id": series_id, "name": series["name"], "pages": series.get("pages", 0),
-            "cover": f"/api/cover/{series_id}?v={quote(series.get('coverImage') or 'none')}",
-            "url": f"{web}/library/{lib}/series/{series_id}", "progress": progress_view(series, state, web)}
+    return {**info, "id": series["id"], "name": series["name"], "pages": series.get("pages", 0),
+            "cover": readers.cover_url(series), "url": f"{web}{rd.series_path(lib, series['id'])}",
+            "reader": {"name": rd.name, "label": rd.label}, "progress": progress_view(series, state, web)}
 
 
 def _within(path: str, base: str) -> bool:
@@ -1374,20 +1527,23 @@ def _within(path: str, base: str) -> bool:
 
 
 @app.delete("/api/admin/library/{series_id}")
-async def delete_series(series_id: int, request: Request, kind: str = "manga", lang: str = ""):
+async def delete_series(series_id: str, request: Request, kind: str = "manga", lang: str = ""):
+    """Delete a series from the disk (its torrents too); the id is the one the admin's reader showed."""
     paths = shelf(kind if kind in KINDS else "manga", pick_lang(lang))
+    rd, _ = user_reader(request, series_id)
     try:
-        target = await svc.kavita.series(series_id)
-        lib_id = await svc.kavita.library(paths["library"])
-        others = await svc.kavita.recent_series(limit=500, library_id=lib_id)
+        target = await rd.series(series_id)
+        lib_id = await rd.library(rd.lib_name(paths))
+        others = await rd.recent_series(limit=500, library_id=lib_id)
     except httpx.HTTPError as exc:
-        raise ServiceDown("kavita_down", exc) from exc
-    root = paths["kavita"].rstrip("/")
+        raise reader_down(rd, exc) from exc
+    root = rd.root(paths).rstrip("/")
     folder = (target.get("folderPath") or "").rstrip("/")
     rel = folder[len(root) + 1:] if folder.startswith(root + "/") else ""
     if not rel or any(part in ("", ".", "..") for part in rel.split("/")):
         raise HTTPException(400, tr("not_in_library"))
-    neighbours = [s["name"] for s in others if s["id"] != series_id and _within(s.get("folderPath") or "", folder)]
+    neighbours = [s["name"] for s in others if str(s["id"]) != str(series_id)
+                  and _within(s.get("folderPath") or "", folder)]
     if neighbours:
         raise HTTPException(409, tr("shared_folder", folder=rel, names=", ".join(neighbours[:3])))
 
@@ -1407,7 +1563,11 @@ async def delete_series(series_id: int, request: Request, kind: str = "manga", l
         await asyncio.sleep(0.5)
     if local.exists():
         shutil.rmtree(local)
-    await svc.kavita.scan_library(paths["library"])
+    for each in readers.configured():
+        try:
+            await each.scan_library(each.lib_name(paths))
+        except httpx.HTTPError as exc:
+            log.warning("%s scan after delete: %s", each.name, exc)
     cache.clear()
     freed = sum(t.get("size", 0) for t in torrents)
     log.info("series %s (%s) deleted by %s, %d torrents", target.get("name"), rel,
@@ -1434,7 +1594,7 @@ async def sso_link(username: str):
     """Sign-in account at the identity provider and a one-time enrolment link (None when not configured)."""
     if not svc.pocket.enabled:
         return None, None
-    try:
+    try:  # the same placeholder email is the twin account's in Kavita and in Komga: one identity, three accounts
         user = await svc.pocket.ensure_user(username, svc.kavita_email(username))
         with db() as con:  # Pocket ID uses the user id as `sub`: an admin-made account is linked from the start
             con.execute("UPDATE OR IGNORE users SET oidc_sub = ?, sso_legacy = 0 WHERE username = ? "
@@ -1454,18 +1614,22 @@ async def create_user(body: NewUser):
         if con.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
             raise HTTPException(409, tr("user_exists", name=username))
     password = new_password()
-    kavita_note, kavita_key = None, None
-    try:
-        kavita_key = await svc.kavita.create_user(username, password)
-    except httpx.HTTPStatusError as exc:
-        kavita_note = tr("kavita_user_failed")
-        log.warning("kavita user %s: %s %s", username, exc.response.status_code, exc.response.text[:200])
+    keys, notes = {}, []
+    for rd in readers.configured():  # a twin account in every reader, with the same password
+        try:
+            keys[rd.name] = await rd.create_user(username, password)
+        except httpx.HTTPStatusError as exc:
+            notes.append(tr("reader_user_failed", reader=rd.label))
+            log.warning("%s user %s: %s %s", rd.name, username, exc.response.status_code, exc.response.text[:200])
+        except httpx.HTTPError as exc:
+            notes.append(tr("reader_user_failed", reader=rd.label))
+            log.warning("%s user %s: %r", rd.name, username, exc)
     with db() as con:
-        con.execute("INSERT INTO users (username, pw_hash, role, created_at, kavita_key) VALUES (?,?,?,?,?)",
-                    (username, hash_password(password), "member", time.time(), kavita_key))
+        con.execute("INSERT INTO users (username, pw_hash, role, created_at, kavita_key, komga_key) VALUES (?,?,?,?,?,?)",
+                    (username, hash_password(password), "member", time.time(), keys.get("kavita"), keys.get("komga")))
     link, sso_note = await sso_link(username)
-    return {"username": username, "password": password, "kavita_note": kavita_note, "sso_link": link,
-            "sso_note": sso_note}
+    return {"username": username, "password": password, "kavita_note": " ".join(notes) or None, "sso_link": link,
+            "sso_note": sso_note, "readers": [r.label for r in readers.configured()]}
 
 
 @app.post("/api/admin/users/{uid}/sso-link")
@@ -1487,19 +1651,20 @@ async def reset_user_password(uid: int):
     if not user:
         raise HTTPException(404, tr("no_such_user"))
     password = new_password()
-    kavita_note, kavita_key = None, None
-    try:
-        await svc.kavita.set_password(user["username"], password)
-        kavita_key = await svc.kavita.login_key(user["username"], password)
-    except httpx.HTTPStatusError:
-        kavita_note = tr("kavita_password_kept")
-    if kavita_key:
-        with db() as con:
-            con.execute("UPDATE users SET kavita_key = ? WHERE id = ?", (kavita_key, uid))
+    notes = []
+    for rd in readers.configured():  # the twin accounts follow, so the same password keeps opening every reader
+        try:
+            await rd.set_password(user["username"], password)
+            key = await rd.login_key(user["username"], password)
+        except httpx.HTTPError:
+            notes.append(tr("reader_password_kept", reader=rd.label))
+            continue
+        if key:
+            store_key(uid, rd.name, key)
     with db() as con:
         con.execute("UPDATE users SET pw_hash = ?, session_version = session_version + 1 WHERE id = ?",
                     (hash_password(password), uid))
-    return {"username": user["username"], "password": password, "kavita_note": kavita_note}
+    return {"username": user["username"], "password": password, "kavita_note": " ".join(notes) or None}
 
 
 @app.delete("/api/admin/users/{uid}")
@@ -1509,10 +1674,14 @@ async def delete_user(uid: int, request: Request):
         raise HTTPException(404, tr("no_such_user"))
     if user["id"] == request.state.user["id"] or user["role"] == "admin":
         raise HTTPException(400, tr("keep_admin"))
-    try:
-        await svc.kavita.delete_user(user["username"])
-    except httpx.HTTPStatusError:
-        pass
+    for rd in readers.configured():
+        try:
+            if rd.name == "komga":
+                await rd.delete_user(user["username"], user["sso_email"])
+            else:
+                await rd.delete_user(user["username"])
+        except httpx.HTTPError as exc:
+            log.warning("%s account removal %s: %r", rd.name, user["username"], exc)
     if svc.pocket.enabled:
         try:
             await svc.pocket.remove(user["username"])
@@ -1563,29 +1732,29 @@ def volume_view(v, has_key):
 
 
 @app.get("/api/library/{series_id}/volumes")
-async def library_volumes(series_id: int, request: Request):
-    key = request.state.user["kavita_key"]
+async def library_volumes(series_id: str, request: Request):
+    rd, key = user_reader(request, series_id)
     try:
-        vols = await svc.kavita.volumes(series_id, key)
+        vols = await rd.volumes(series_id, key)
     except httpx.HTTPError as exc:
-        raise ServiceDown("kavita_down", exc) from exc
+        raise reader_down(rd, exc) from exc
     out = [volume_view(v, bool(key)) for v in vols if v.get("chapters")]
     out.sort(key=lambda v: (v["number"] is None, v["number"] or 0, v["name"] or ""))
     return {"volumes": out}
 
 
 class OpenAt(BaseModel):
-    volumeId: int
+    volumeId: int | str = Field(union_mode="left_to_right")
     page: int = Field(default=1, ge=1, le=100000)
 
 
 @app.post("/api/library/{series_id}/open")
-async def open_at(series_id: int, body: OpenAt, request: Request):
+async def open_at(series_id: str, body: OpenAt, request: Request):
     """Reader URL for a volume at a given page; the reader's saved position is moved there first."""
-    key = request.state.user["kavita_key"]
+    rd, key = user_reader(request, series_id)
     try:
-        series = await svc.kavita.series(series_id, key)
-        volume = next((v for v in await svc.kavita.volumes(series_id, key) if v["id"] == body.volumeId), None)
+        series = await rd.series(series_id, key)
+        volume = next((v for v in await rd.volumes(series_id, key) if str(v["id"]) == str(body.volumeId)), None)
         if volume is None or not volume.get("chapters"):
             raise HTTPException(404)
         page, chapter = body.page - 1, None
@@ -1595,43 +1764,48 @@ async def open_at(series_id: int, body: OpenAt, request: Request):
             page -= chapter.get("pages") or 0
         page = max(0, min(page, (chapter.get("pages") or 1) - 1))
         if key:
-            await svc.kavita.save_progress(key, series_id, series["libraryId"], volume["id"], chapter["id"], page)
+            await rd.save_progress(key, series_id, series["libraryId"], volume["id"], chapter["id"], page)
+        web = await rd.web_base()
+        path = await rd.open_path(series, volume, chapter, page)
     except httpx.HTTPError as exc:
-        raise ServiceDown("kavita_down", exc) from exc
-    web = await svc.kavita_web_base()
-    segment = svc.READER_SEGMENT.get(series.get("format"), "manga")
-    return {"url": f"{web}/library/{series['libraryId']}/series/{series_id}/{segment}/{chapter['id']}"}
+        raise reader_down(rd, exc) from exc
+    return {"url": f"{web}{path}"}
 
 
 @app.delete("/api/library/{series_id}/progress")
-async def reset_progress(series_id: int, request: Request):
+async def reset_progress(series_id: str, request: Request):
     """Mark a series unread for this reader only: it leaves Continue reading, the files stay."""
-    key = request.state.user["kavita_key"]
+    rd, key = user_reader(request, series_id)
     if not key:
-        raise HTTPException(409, tr("no_kavita_account"))
+        raise HTTPException(409, tr("no_reader_account", reader=rd.label))
     try:
-        await svc.kavita.request("POST", "/Reader/mark-unread", key, json={"seriesId": series_id})
+        await rd.mark_unread(series_id, key)
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code < 500:
             raise HTTPException(404) from exc
-        raise ServiceDown("kavita_down", exc) from exc
+        raise reader_down(rd, exc) from exc
     except httpx.HTTPError as exc:
-        raise ServiceDown("kavita_down", exc) from exc
+        raise reader_down(rd, exc) from exc
     return {"ok": True}
 
 
 @app.get("/api/cover/{series_id}")
-async def cover(series_id: int, v: str = ""):
+async def cover(series_id: str, v: str = "", r: str = ""):
+    """Cover of a series as a small WebP, cached on disk per version (`r=komga` for a Komga series)."""
+    rd = readers.cover_reader(r)
+    if not rd.valid_id(series_id):
+        raise HTTPException(404)
     version = hashlib.sha1(v.encode()).hexdigest()[:12]
-    path = COVER_DIR / f"{series_id}-{version}.webp"
+    prefix = readers.cover_file_prefix(rd)
+    path = COVER_DIR / f"{prefix}{series_id}-{version}.webp"
     if not path.exists():
         try:
-            content, _ = await svc.kavita.cover(series_id)
+            content, _ = await rd.cover(series_id)
             thumbnail = await asyncio.to_thread(make_thumbnail, content)
         except (httpx.HTTPError, OSError):
             raise HTTPException(404)
         COVER_DIR.mkdir(parents=True, exist_ok=True)
-        for old in COVER_DIR.glob(f"{series_id}-*.webp"):
+        for old in COVER_DIR.glob(f"{prefix}{series_id}-*.webp"):
             old.unlink(missing_ok=True)
         tmp = path.with_suffix(".tmp")
         tmp.write_bytes(thumbnail)

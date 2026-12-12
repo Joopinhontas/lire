@@ -104,8 +104,8 @@ def fold_name(s):
 
 
 async def library_names(user):
-    """Folded names of every series in the reader's Kavita libraries; empty when Kavita is out of reach."""
-    if not user["kavita_key"]:
+    """Folded names of every series in the libraries of this person's reader; empty when it is out of reach."""
+    if not user["reader_key"]:
         return set()
     import features
     try:

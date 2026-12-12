@@ -2,7 +2,7 @@
 
 `connect()` is what every module uses (through main.db()). The first connection of a process to a state folder
 brings the file up to date: missing tables and columns are added, nothing is ever dropped or rewritten, so running
-it twice changes nothing and a database from any earlier version (2.3.0 included) opens as is. Three data steps run
+it twice changes nothing and a database from any earlier version (2.3.0 and 2.4.x included) opens as is. Three data steps run
 with it, each only once by construction: members from before single sign-on subjects may be claimed once, grabs and
 set-aside releases from before the history become its first events, and series followed before 2.4.0 become
 monitored series."""
@@ -85,7 +85,9 @@ INSERT INTO history (at, event, series, release, info_hash, details)
 COLUMNS = (("grabs", "user_id", "INTEGER"), ("users", "session_version", "INTEGER NOT NULL DEFAULT 1"),
            ("users", "kavita_key", "TEXT"), ("users", "oidc_sub", "TEXT"),
            ("users", "trusted", "INTEGER NOT NULL DEFAULT 0"),
-           ("series_monitor", "loose", "INTEGER NOT NULL DEFAULT 0"))  # databases of 2.4.0 development builds
+           ("series_monitor", "loose", "INTEGER NOT NULL DEFAULT 0"),  # databases of 2.4.0 development builds
+           ("users", "komga_key", "TEXT"), ("users", "reader", "TEXT"),  # 2.5.0: Komga, the reader each person picks
+           ("users", "sso_email", "TEXT"))
 
 
 def columns(con, table) -> set:

@@ -7,6 +7,7 @@ import time
 
 import httpx
 from pathlib import Path
+from urllib.parse import urlencode
 
 from parse import alias_tokens, fold, parse_volumes, tokens
 
@@ -15,8 +16,8 @@ PROWLARR_KEY = os.environ["PROWLARR_API_KEY"]
 QBIT_URL = os.environ["QBIT_URL"].rstrip("/")
 QBIT_USER = os.environ["QBIT_USER"]
 QBIT_PASS = os.environ["QBIT_PASSWORD"]
-KAVITA_URL = os.environ["KAVITA_URL"].rstrip("/")
-KAVITA_KEY = os.environ["KAVITA_API_KEY"]
+KAVITA_URL = os.environ.get("KAVITA_URL", "").rstrip("/")  # optional since 2.5.0: Komga can be the only reader
+KAVITA_KEY = os.environ.get("KAVITA_API_KEY", "")
 MANGA_SAVE_ROOT = os.environ.get("MANGA_SAVE_ROOT", "/data/manga")
 COMICS_SAVE_ROOT = os.environ.get("COMICS_SAVE_ROOT", "/data/comics")
 KAVITA_COMICS_ROOT = os.environ.get("KAVITA_COMICS_ROOT", "/comics")
@@ -491,11 +492,26 @@ def resume_point(volumes):
 
 
 class Kavita:
+    name, label = "kavita", "Kavita"
+
     def __init__(self):
         self.client = httpx.AsyncClient(base_url=f"{KAVITA_URL}/api", timeout=30, headers=UA)
         self.tokens: dict[str, tuple[str, float]] = {}
         self.libraries: dict[str, int] = {}
         self.legacy = False  # True once a Kavita too old for the x-api-key header has been detected
+
+    @property
+    def configured(self):
+        return bool(KAVITA_URL and KAVITA_KEY)
+
+    def valid_id(self, value):
+        return str(value).isdigit() and len(str(value)) < 12
+
+    def lib_name(self, sh):
+        return sh["library"]
+
+    def root(self, sh):
+        return sh["kavita"]
 
     async def token_for(self, api_key=None):
         """Session token for Kavita versions without header keys (their only sign-in takes the key in the URL)."""
@@ -627,8 +643,8 @@ class Kavita:
 
     async def save_progress(self, api_key, series_id, library_id, volume_id, chapter_id, page):
         await self.request("POST", "/Reader/progress", api_key, json={
-            "volumeId": volume_id, "chapterId": chapter_id, "pageNum": page, "seriesId": series_id,
-            "libraryId": library_id})
+            "volumeId": int(volume_id), "chapterId": int(chapter_id), "pageNum": page, "seriesId": int(series_id),
+            "libraryId": int(library_id)})  # ids arrive as text from URLs since Komga ids are not numbers
 
     async def on_deck(self, api_key, limit=12):
         """Series this reader is in the middle of, most recently read first (Kavita's On Deck)."""
@@ -671,6 +687,44 @@ class Kavita:
         params = {"seriesId": series_id, **({"apiKey": KAVITA_KEY} if self.legacy else {})}
         r = await self.request("GET", "/image/series-cover", params=params)
         return r.content, r.headers.get("content-type", "image/png")
+
+    # ---------- What the reader interface adds (readers.py): same calls on Kavita and Komga ----------
+
+    def series_path(self, library_id, series_id):
+        return f"/library/{library_id}/series/{series_id}"
+
+    async def open_path(self, series, volume, chapter, page):
+        """Reader path for a chapter; Kavita opens it at the position just saved (save_progress)."""
+        segment = READER_SEGMENT.get(series.get("format"), "manga")
+        return f"/library/{series['libraryId']}/series/{series['id']}/{segment}/{chapter['id']}"
+
+    async def mark_unread(self, series_id, api_key):
+        await self.request("POST", "/Reader/mark-unread", api_key, json={"seriesId": int(series_id)})
+
+    async def key_owner(self, key):
+        r = await self.client.post("/Plugin/authenticate", params={"apiKey": key, "pluginName": "lire"})
+        r.raise_for_status()
+        return (r.json().get("username") or "").lower()
+
+    async def probe(self):
+        r = await self.client.post("/Plugin/authenticate", params={"apiKey": KAVITA_KEY, "pluginName": "lire"}, timeout=8)
+        if r.status_code in (400, 401):
+            return {"state": "key_refused"}
+        r.raise_for_status()
+        return {"state": "ok"}
+
+    async def web_base(self):
+        return await kavita_web_base()
+
+    async def sso_url(self, return_url="/?signed=1"):
+        """Path that signs the browser in to Kavita through the shared provider, or None."""
+        web = await self.web_base()
+        if not web.startswith("/"):
+            return None
+        r = await self.client.get("/settings/oidc", timeout=5)
+        if r.status_code == 200 and r.json().get("enabled"):
+            return f"{web}/oidc/login?{urlencode({'returnUrl': return_url})}"
+        return None
 
 
 kavita = Kavita()

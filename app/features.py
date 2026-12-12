@@ -5,7 +5,7 @@ import asyncio
 import json
 import re
 import time
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
@@ -21,7 +21,7 @@ OVERVIEW_TTL = 120
 STUCK_STATES = {"stalledDL", "metaDL", "error", "missingFiles"}
 STUCK_AFTER = 600
 HASH_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
-_overview: dict[int, tuple[float, dict]] = {}
+_overview: dict[tuple, tuple[float, dict]] = {}
 
 
 def core():
@@ -70,42 +70,50 @@ def series_state(s, volumes):
 
 
 async def overview(user):
-    """Every series this reader touched, across all of Lire's libraries, with volume detail. Cached briefly."""
-    hit = _overview.get(user["id"])
+    """Every series this person touched, across all of Lire's libraries, with volume detail, in the reader they
+    read in. Cached briefly."""
+    m, key, rd = core(), user["reader_key"], reader_of(user)
+    hit = _overview.get((user["id"], rd.name))
     if hit and time.time() - hit[0] < OVERVIEW_TTL:
         return hit[1]
-    m, key = core(), user["kavita_key"]
     series = []
     for sh in m.shelves():
-        lib = await m.svc.kavita.library(sh["library"])
+        lib = await rd.library(rd.lib_name(sh))
         if lib:
-            series += [(s, sh, lib) for s in await m.svc.kavita.recent_series(limit=1000, library_id=lib, api_key=key)]
+            series += [(s, sh, lib) for s in await rd.recent_series(limit=1000, library_id=lib, api_key=key)]
     gate = asyncio.Semaphore(6)
 
     async def volumes(s):
         async with gate:
-            return await m.svc.kavita.volumes(s["id"], key)
+            return await rd.volumes(s["id"], key)
 
     touched = [it for it in series if it[0].get("pagesRead")]
     detail = await asyncio.gather(*(volumes(s) for s, _, _ in touched))
     data = {"series": series, "touched": [(s, sh, lib, series_state(s, vols)) for (s, sh, lib), vols in zip(touched, detail)]}
-    _overview[user["id"]] = (time.time(), data)
+    _overview[(user["id"], rd.name)] = (time.time(), data)
     return data
 
 
+def reader_of(user):
+    import readers
+    return readers.for_user(user)
+
+
 def cover_url(s):
-    return f"/api/cover/{s['id']}?v={quote(s.get('coverImage') or 'none')}"
+    import readers
+    return readers.cover_url(s)
 
 
 @router.get("/api/stats")
 async def stats(request: Request):
     user = request.state.user
-    if not user["kavita_key"]:
-        return {"available": False, "reason": "no_kavita"}
+    rd = reader_of(user)
+    if not user["reader_key"]:
+        return {"available": False, "reason": f"no_{rd.name}"}
     try:
         data = await overview(user)
     except httpx.HTTPError:
-        return {"available": False, "reason": "kavita_down"}
+        return {"available": False, "reason": f"{rd.name}_down"}
     month = time.strftime("%Y-%m", time.gmtime())
     reading = []
     for s, _, _, st in data["touched"]:
@@ -124,15 +132,15 @@ async def stats(request: Request):
 
 @router.get("/api/resume")
 async def resume(request: Request):
-    """Series whose current volume is finished: the next volume when Kavita has it, and the gaps to fill."""
+    """Series whose current volume is finished: the next volume when the reader has it, and the gaps to fill."""
     user = request.state.user
-    if not user["kavita_key"]:
+    if not user["reader_key"]:
         return {"series": []}
     m = core()
     try:
         data = await overview(user)
     except httpx.HTTPError as exc:
-        raise m.ServiceDown("kavita_down", exc) from exc
+        raise m.reader_down(reader_of(user), exc) from exc
     finished = [(s, sh, lib, st) for s, sh, lib, st in data["touched"] if st["current"] and st["current"]["done"]]
     finished.sort(key=lambda it: it[3]["last"], reverse=True)
     out = []
