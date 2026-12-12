@@ -1,0 +1,44 @@
+{
+ "numFound": 49,
+ "docs": [
+  {
+   "key": "OL2623360A",
+   "name": "Christopher Tolkien",
+   "alternate_names": [
+    "Christopher John Reuel Tolkien",
+    "Christopher Reuel Tolkien"
+   ],
+   "birth_date": "21 November 1924",
+   "death_date": "16 January 2020",
+   "top_work": "The Silmarillion",
+   "work_count": 43
+  },
+  {
+   "key": "OL14431239A",
+   "name": "F. Tolkien",
+   "top_work": "Thug Life",
+   "work_count": 21
+  },
+  {
+   "key": "OL26320A",
+   "name": "J.R.R. Tolkien",
+   "alternate_names": [
+    "Dzhon R. R. Tolkin",
+    "J. R. R. Tolkien",
+    "J. R. R. Tolkiën",
+    "J. R.R. Tolkien",
+    "John R. R. Tolkien",
+    "John Ronald Reuel Tolkien",
+    "Tolkien",
+    "Yue Han Luo Na De Rui Er Tuo Er Jin",
+    "J.R.R Tolkien",
+    "J.R.R. TOLKIEN",
+    "Tolkien, J. R. R. (John Ronald Reuel)"
+   ],
+   "birth_date": "3 January 1892",
+   "death_date": "2 September 1973",
+   "top_work": "The Hobbit",
+   "work_count": 346
+  }
+ ]
+}

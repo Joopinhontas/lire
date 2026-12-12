@@ -1,0 +1,222 @@
+{
+ "links": {
+  "self": "/authors/OL26320A/works.json?limit=5",
+  "author": "/authors/OL26320A",
+  "next": "/authors/OL26320A/works.json?limit=5&offset=5"
+ },
+ "size": 367,
+ "entries": [
+  {
+   "key": "/works/OL27448W",
+   "title": "The Lord of the Rings",
+   "covers": [
+    14625765,
+    11658206,
+    13120659,
+    12524639,
+    12524640,
+    13217523,
+    13601172,
+    13344549,
+    10515650
+   ],
+   "first_publish_date": "September 3, 2001",
+   "created": {
+    "type": "/type/datetime",
+    "value": "2009-10-13T02:46:28.838662"
+   },
+   "authors": [
+    {
+     "author": {
+      "key": "/authors/OL26320A"
+     },
+     "type": {
+      "key": "/type/author_role"
+     }
+    }
+   ]
+  },
+  {
+   "key": "/works/OL46288820W",
+   "title": "Loru Sorbusten herrasta",
+   "created": {
+    "type": "/type/datetime",
+    "value": "2026-11-13T11:52:18.183230"
+   },
+   "authors": [
+    {
+     "type": {
+      "key": "/type/author_role"
+     },
+     "author": {
+      "key": "/authors/OL232748A"
+     }
+    },
+    {
+     "type": {
+      "key": "/type/author_role"
+     },
+     "author": {
+      "key": "/authors/OL2725410A"
+     }
+    },
+    {
+     "type": {
+      "key": "/type/author_role"
+     },
+     "author": {
+      "key": "/authors/OL16663191A"
+     }
+    },
+    {
+     "type": {
+      "key": "/type/author_role"
+     },
+     "author": {
+      "key": "/authors/OL26320A"
+     }
+    }
+   ]
+  },
+  {
+   "key": "/works/OL46241531W",
+   "title": "Lohikäärmevuori, eli, erään hoppelin matka sinne ja takaisin",
+   "created": {
+    "type": "/type/datetime",
+    "value": "2026-11-12T05:33:55.577016"
+   },
+   "authors": [
+    {
+     "type": {
+      "key": "/type/author_role"
+     },
+     "author": {
+      "key": "/authors/OL26320A"
+     },
+     "role": "kirjoittaja."
+    },
+    {
+     "type": {
+      "key": "/type/author_role"
+     },
+     "author": {
+      "key": "/authors/OL279921A"
+     },
+     "role": "kuvittaja."
+    },
+    {
+     "type": {
+      "key": "/type/author_role"
+     },
+     "author": {
+      "key": "/authors/OL16682549A"
+     },
+     "role": "kääntäjä."
+    },
+    {
+     "type": {
+      "key": "/type/author_role"
+     },
+     "author": {
+      "key": "/authors/OL16652499A"
+     }
+    }
+   ]
+  },
+  {
+   "key": "/works/OL46232533W",
+   "title": "Keskeneräisten tarujen kirja",
+   "created": {
+    "type": "/type/datetime",
+    "value": "2026-11-11T22:31:43.539728"
+   },
+   "authors": [
+    {
+     "type": {
+      "key": "/type/author_role"
+     },
+     "author": {
+      "key": "/authors/OL26320A"
+     }
+    },
+    {
+     "type": {
+      "key": "/type/author_role"
+     },
+     "author": {
+      "key": "/authors/OL16679016A"
+     }
+    },
+    {
+     "type": {
+      "key": "/type/author_role"
+     },
+     "author": {
+      "key": "/authors/OL9882399A"
+     }
+    },
+    {
+     "type": {
+      "key": "/type/author_role"
+     },
+     "author": {
+      "key": "/authors/OL16661860A"
+     }
+    },
+    {
+     "type": {
+      "key": "/type/author_role"
+     },
+     "author": {
+      "key": "/authors/OL16651976A"
+     }
+    }
+   ]
+  },
+  {
+   "key": "/works/OL46232348W",
+   "title": "Hobitti eli sinne ja takaisin",
+   "created": {
+    "type": "/type/datetime",
+    "value": "2026-11-11T22:23:00.205765"
+   },
+   "authors": [
+    {
+     "type": {
+      "key": "/type/author_role"
+     },
+     "author": {
+      "key": "/authors/OL26320A"
+     },
+     "role": "kirjoittaja."
+    },
+    {
+     "type": {
+      "key": "/type/author_role"
+     },
+     "author": {
+      "key": "/authors/OL9882399A"
+     },
+     "role": "kääntäjä."
+    },
+    {
+     "type": {
+      "key": "/type/author_role"
+     },
+     "author": {
+      "key": "/authors/OL16661860A"
+     },
+     "role": "kääntäjä."
+    },
+    {
+     "type": {
+      "key": "/type/author_role"
+     },
+     "author": {
+      "key": "/authors/OL16651976A"
+     }
+    }
+   ]
+  }
+ ]
+}

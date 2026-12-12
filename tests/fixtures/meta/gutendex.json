@@ -1,0 +1,113 @@
+{
+ "count": 2,
+ "next": null,
+ "previous": null,
+ "results": [
+  {
+   "id": 1184,
+   "title": "The Count of Monte Cristo",
+   "authors": [
+    {
+     "name": "Dumas, Alexandre",
+     "birth_year": 1802,
+     "death_year": 1870
+    },
+    {
+     "name": "Maquet, Auguste",
+     "birth_year": 1813,
+     "death_year": 1888
+    }
+   ],
+   "summaries": [
+    "\"The Count of Monte Cristo\" by Alexandre Dumas and Auguste Maquet is an adventure novel serialized from 1844 to 1846. When sailor Edmond Dantès is falsely accused and imprisoned on his wedding day, he spends fourteen years in solitary confinement. After a daring escape and the discovery of a vast hi"
+   ],
+   "editors": [],
+   "translators": [],
+   "subjects": [
+    "Adventure stories",
+    "Dantès, Edmond (Fictitious character) -- Fiction",
+    "France -- History -- 19th century -- Fiction",
+    "Historical fiction",
+    "Pirates -- Fiction",
+    "Prisoners -- Fiction",
+    "Revenge -- Fiction"
+   ],
+   "bookshelves": [
+    "Adventure",
+    "Category: Adventure",
+    "Category: Classics of Literature",
+    "Category: French Literature",
+    "Category: Novels",
+    "Movie Books"
+   ],
+   "languages": [
+    "en"
+   ],
+   "copyright": false,
+   "media_type": "Text",
+   "formats": {
+    "text/html": "https://www.gutenberg.org/ebooks/1184.html.images",
+    "application/epub+zip": "https://www.gutenberg.org/ebooks/1184.epub3.images",
+    "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/1184.kf8.images",
+    "application/rdf+xml": "https://www.gutenberg.org/ebooks/1184.rdf",
+    "image/jpeg": "https://www.gutenberg.org/cache/epub/1184/pg1184.cover.medium.jpg",
+    "application/octet-stream": "https://www.gutenberg.org/cache/epub/1184/pg1184-h.zip",
+    "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/1184.txt.utf-8"
+   },
+   "download_count": 53145
+  },
+  {
+   "id": 17989,
+   "title": "Le comte de Monte-Cristo, Tome I",
+   "authors": [
+    {
+     "name": "Dumas, Alexandre",
+     "birth_year": 1802,
+     "death_year": 1870
+    },
+    {
+     "name": "Maquet, Auguste",
+     "birth_year": 1813,
+     "death_year": 1888
+    }
+   ],
+   "summaries": [
+    "\"Le comte de Monte-Cristo, Tome I\" by Alexandre Dumas and Auguste Maquet is a novel published beginning in 1844. Young sailor Edmond Dantès is betrayed by jealous rivals on the eve of his wedding and imprisoned without trial in the Château d'If. After fourteen years of captivity, he escapes with kno"
+   ],
+   "editors": [],
+   "translators": [],
+   "subjects": [
+    "Adventure stories",
+    "Dantès, Edmond (Fictitious character) -- Fiction",
+    "France -- History -- 19th century -- Fiction",
+    "Historical fiction",
+    "Pirates -- Fiction",
+    "Prisoners -- Fiction",
+    "Revenge -- Fiction"
+   ],
+   "bookshelves": [
+    "Category: Adventure",
+    "Category: Classics of Literature",
+    "Category: French Literature",
+    "Category: Historical Novels",
+    "Category: Novels",
+    "FR Littérature"
+   ],
+   "languages": [
+    "fr"
+   ],
+   "copyright": false,
+   "media_type": "Text",
+   "formats": {
+    "text/html": "https://www.gutenberg.org/ebooks/17989.html.images",
+    "application/epub+zip": "https://www.gutenberg.org/ebooks/17989.epub3.images",
+    "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/17989.kf8.images",
+    "application/rdf+xml": "https://www.gutenberg.org/ebooks/17989.rdf",
+    "image/jpeg": "https://www.gutenberg.org/cache/epub/17989/pg17989.cover.medium.jpg",
+    "application/octet-stream": "https://www.gutenberg.org/cache/epub/17989/pg17989-h.zip",
+    "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/17989.txt.utf-8"
+   },
+   "download_count": 6667
+  }
+ ]
+}

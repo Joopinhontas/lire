@@ -1,0 +1,33 @@
+{
+ "entities": {
+  "Q768414": {
+   "type": "item",
+   "id": "Q768414",
+   "labels": {
+    "en": {
+     "language": "en",
+     "value": "Eric Corley"
+    },
+    "fr": {
+     "language": "fr",
+     "value": "Eric Corley"
+    }
+   }
+  },
+  "Q1860": {
+   "type": "item",
+   "id": "Q1860",
+   "labels": {
+    "en": {
+     "language": "en",
+     "value": "English"
+    },
+    "fr": {
+     "language": "fr",
+     "value": "anglais"
+    }
+   }
+  }
+ },
+ "success": 1
+}

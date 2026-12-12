@@ -1,0 +1,467 @@
+{
+ "links": {
+  "self": "/works/OL27482W/editions.json?limit=50",
+  "work": "/works/OL27482W",
+  "next": "/works/OL27482W/editions.json?limit=50&offset=50"
+ },
+ "size": 483,
+ "entries": [
+  {
+   "key": "/books/OL61641547M",
+   "title": "The Hobbit",
+   "subtitle": "The Enchanting Prelude to The Lord of the Rings",
+   "isbn_13": [
+    "9780345339683"
+   ],
+   "publish_date": "1937",
+   "publishers": [
+    "The Random House Publishing Group"
+   ],
+   "covers": [
+    15214278
+   ],
+   "physical_format": "Paperback",
+   "number_of_pages": 306
+  },
+  {
+   "key": "/books/OL61640017M",
+   "title": "The Hobbit",
+   "isbn_13": [
+    "9780345339683"
+   ],
+   "publish_date": "1937",
+   "publishers": [
+    "Del Rey Books"
+   ]
+  },
+  {
+   "key": "/books/OL5526619M",
+   "title": "The hobbit, or, There and back again",
+   "languages": [
+    {
+     "key": "/languages/eng"
+    }
+   ],
+   "publish_date": "1966",
+   "publishers": [
+    "Ballantine Books"
+   ],
+   "number_of_pages": 287
+  },
+  {
+   "key": "/books/OL51388456M",
+   "title": "Hobbit Deluxe Illustrated Edition",
+   "languages": [
+    {
+     "key": "/languages/eng"
+    }
+   ],
+   "isbn_13": [
+    "9780063417069"
+   ],
+   "publish_date": "2024",
+   "publishers": [
+    "HarperCollins Publishers"
+   ]
+  },
+  {
+   "key": "/books/OL50965438M",
+   "title": "Hobbit Collector's Edition",
+   "languages": [
+    {
+     "key": "/languages/eng"
+    }
+   ],
+   "isbn_13": [
+    "9780063396203"
+   ],
+   "publish_date": "2024",
+   "publishers": [
+    "HarperCollins Publishers"
+   ]
+  },
+  {
+   "key": "/books/OL50718853M",
+   "title": "Hobbit",
+   "subtitle": "a Graphic Novel",
+   "languages": [
+    {
+     "key": "/languages/eng"
+    }
+   ],
+   "isbn_13": [
+    "9780063388468"
+   ],
+   "publish_date": "2024",
+   "publishers": [
+    "HarperCollins Publishers"
+   ]
+  },
+  {
+   "key": "/books/OL50730520M",
+   "title": "Hobbit",
+   "subtitle": "a Graphic Novel",
+   "languages": [
+    {
+     "key": "/languages/eng"
+    }
+   ],
+   "isbn_13": [
+    "9780063388475"
+   ],
+   "publish_date": "2024",
+   "publishers": [
+    "HarperCollins Publishers"
+   ]
+  },
+  {
+   "key": "/books/OL50226013M",
+   "title": "Harpercollins The Hobbit (Film Tie-In Edition)",
+   "isbn_13": [
+    "9780008118044"
+   ],
+   "isbn_10": [
+    "0008118043"
+   ],
+   "publish_date": "2014-11-25",
+   "publishers": [
+    "HarperCollins"
+   ]
+  },
+  {
+   "key": "/books/OL49805819M",
+   "title": "The Hobbit (Ballantine Books, U7039)",
+   "publish_date": "1968-01-01",
+   "publishers": [
+    "Ballantine Books"
+   ]
+  },
+  {
+   "key": "/books/OL48826368M",
+   "title": "Hobbit Illustrated by the Author",
+   "languages": [
+    {
+     "key": "/languages/eng"
+    }
+   ],
+   "isbn_13": [
+    "9780063347540"
+   ],
+   "publish_date": "2023",
+   "publishers": [
+    "HarperCollins Publishers"
+   ]
+  },
+  {
+   "key": "/books/OL48608134M",
+   "title": "Hobbit",
+   "languages": [
+    {
+     "key": "/languages/eng"
+    }
+   ],
+   "isbn_13": [
+    "9780007172733"
+   ],
+   "publish_date": "2003",
+   "publishers": [
+    "Zondervan"
+   ]
+  },
+  {
+   "key": "/books/OL47527256M",
+   "title": "Le Hobbitt - LIvre audio 2 CD MP3",
+   "languages": [
+    {
+     "key": "/languages/fre"
+    }
+   ],
+   "isbn_13": [
+    "9782356414915"
+   ],
+   "isbn_10": [
+    "2356414916"
+   ],
+   "publish_date": "Dec 06, 2012",
+   "publishers": [
+    "French and European Publications Inc",
+    "AUDIOLIB"
+   ],
+   "covers": [
+    14143350
+   ],
+   "physical_format": "audio cd",
+   "number_of_pages": 614
+  },
+  {
+   "key": "/books/OL37398256M",
+   "title": "Hobbit (1 Year)",
+   "languages": [
+    {
+     "key": "/languages/eng"
+    }
+   ],
+   "isbn_13": [
+    "9780544120020"
+   ],
+   "publish_date": "1938",
+   "publishers": [
+    "Houghton Mifflin Harcourt Publishing Company"
+   ]
+  },
+  {
+   "key": "/books/OL36199536M",
+   "title": "Hobbit (Part 1 and 2) Slipcase",
+   "languages": [
+    {
+     "key": "/languages/eng"
+    }
+   ],
+   "isbn_13": [
+    "9780007488513"
+   ],
+   "publish_date": "2012",
+   "publishers": [
+    "HarperCollins Publishers Limited"
+   ]
+  },
+  {
+   "key": "/books/OL36679073M",
+   "title": "An Hobad, nó Anonn Agus ar Ais Arís",
+   "subtitle": "The Hobbit in Irish",
+   "isbn_13": [
+    "9781782010333"
+   ],
+   "isbn_10": [
+    "1782010335"
+   ],
+   "publish_date": "Mar 25, 2013",
+   "publishers": [
+    "Evertype"
+   ],
+   "covers": [
+    12565139
+   ],
+   "physical_format": "paperback",
+   "number_of_pages": 284
+  },
+  {
+   "key": "/books/OL28345239M",
+   "title": "De Hobbit",
+   "isbn_13": [
+    "9789022543207"
+   ],
+   "isbn_10": [
+    "902254320X"
+   ],
+   "publish_date": "2008-12",
+   "covers": [
+    10293565
+   ],
+   "physical_format": "hardcover"
+  },
+  {
+   "key": "/books/OL26456609M",
+   "title": "The Hobbit",
+   "subtitle": "or, There and Back Again",
+   "languages": [
+    {
+     "key": "/languages/eng"
+    }
+   ],
+   "isbn_10": [
+    "054792822X"
+   ],
+   "publish_date": "1966",
+   "publishers": [
+    "Mariner Books"
+   ],
+   "covers": [
+    14624642
+   ],
+   "physical_format": "paperback",
+   "number_of_pages": 300
+  },
+  {
+   "key": "/books/OL13896990M",
+   "title": "The hobbit 50th anniversary 1937-1987",
+   "subtitle": "a commemorative booklet celebrating the fiftieth anniversary of The Hobbit.",
+   "languages": [
+    {
+     "key": "/languages/eng"
+    }
+   ],
+   "publish_date": "1987",
+   "publishers": [
+    "Unwin Hyman"
+   ]
+  },
+  {
+   "key": "/books/OL25175071M",
+   "title": "El Hobbit",
+   "languages": [
+    {
+     "key": "/languages/spa"
+    }
+   ],
+   "isbn_10": [
+    "842261586X"
+   ],
+   "publish_date": "1983",
+   "publishers": [
+    "Circulo de Lectores"
+   ],
+   "covers": [
+    7013820
+   ],
+   "physical_format": "Hardcover"
+  },
+  {
+   "key": "/books/OL25159204M",
+   "title": "Der Hobbit",
+   "subtitle": "oder Hin und zurück",
+   "languages": [
+    {
+     "key": "/languages/ger"
+    }
+   ],
+   "isbn_13": [
+    "9783608938180"
+   ],
+   "publish_date": "2010",
+   "publishers": [
+    "Klett-Cotta"
+   ],
+   "covers": [
+    7002664
+   ],
+   "physical_format": "gebundene Ausgabe",
+   "number_of_pages": 384
+  },
+  {
+   "key": "/books/OL22942197M",
+   "title": "El hobbit",
+   "languages": [
+    {
+     "key": "/languages/spa"
+    }
+   ],
+   "isbn_10": [
+    "9684460368"
+   ],
+   "publish_date": "1985",
+   "publishers": [
+    "Minotauro"
+   ],
+   "number_of_pages": 315
+  },
+  {
+   "key": "/books/OL11038748M",
+   "title": "Bilbo le Hobbit",
+   "isbn_13": [
+    "9780785922056"
+   ],
+   "isbn_10": [
+    "0785922059"
+   ],
+   "publish_date": "January 1, 1988",
+   "publishers": [
+    "French & European Pubns"
+   ],
+   "covers": [
+    13810047
+   ],
+   "physical_format": "Paperback"
+  },
+  {
+   "key": "/books/OL9137994M",
+   "title": "El Hobbit / The Hobbit",
+   "languages": [
+    {
+     "key": "/languages/spa"
+    }
+   ],
+   "isbn_13": [
+    "9789505470631"
+   ],
+   "isbn_10": [
+    "9505470630"
+   ],
+   "publish_date": "January 30, 2005",
+   "publishers": [
+    "Minotauro"
+   ],
+   "covers": [
+    1052113
+   ],
+   "physical_format": "Paperback",
+   "number_of_pages": 309
+  },
+  {
+   "key": "/books/OL10925422M",
+   "title": "El Hobbit / the Hobbit",
+   "languages": [
+    {
+     "key": "/languages/spa"
+    }
+   ],
+   "isbn_13": [
+    "9780606244268"
+   ],
+   "isbn_10": [
+    "0606244263"
+   ],
+   "publish_date": "April 2002",
+   "publishers": [
+    "Turtleback Books Distributed by Demco Media"
+   ],
+   "covers": [
+    5080667
+   ],
+   "physical_format": "Turtleback"
+  },
+  {
+   "key": "/books/OL9403108M",
+   "title": "Bilbo Le Hobbit",
+   "languages": [
+    {
+     "key": "/languages/fre"
+    }
+   ],
+   "isbn_13": [
+    "9782010147807"
+   ],
+   "isbn_10": [
+    "2010147804"
+   ],
+   "publishers": [
+    "Hachette"
+   ],
+   "physical_format": "Unknown Binding"
+  },
+  {
+   "key": "/books/OL8890613M",
+   "title": "Bilbo le Hobbit",
+   "languages": [
+    {
+     "key": "/languages/fre"
+    }
+   ],
+   "isbn_13": [
+    "9782267013177"
+   ],
+   "isbn_10": [
+    "2267013177"
+   ],
+   "publish_date": "October 16, 2002",
+   "publishers": [
+    "Christian Bourgois"
+   ],
+   "covers": [
+    980929
+   ],
+   "physical_format": "Paperback",
+   "number_of_pages": 314
+  }
+ ]
+}

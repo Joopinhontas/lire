@@ -1,0 +1,33 @@
+{
+ "key": "/works/OL27482W",
+ "title": "The Hobbit",
+ "authors": [
+  {
+   "author": {
+    "key": "/authors/OL26320A"
+   },
+   "type": {
+    "key": "/type/author_role"
+   }
+  }
+ ],
+ "description": {
+  "type": "/type/text",
+  "value": "The Hobbit is a tale of high adventure, undertaken by a company of dwarves in search of dragon-guarded gold. A reluctant partner in this perilous quest is Bilbo Baggins, a comfort-loving unambitious hobbit, who surprises even himself by his resourcefulness and skill as a burglar.\r\n\r\nEncounters with trolls, goblins, dwarves, elves, and giant spiders, conversations with the dragon, Smaug, and a rather unwilling presence at the Battle of Five Armies are just some of the adventures that befall Bilbo.\r\n\r\nBilbo Baggins has taken his place among the ranks of the immortals of children’s fiction. Written by Professor Tolkien for his children, The Hobbit met with instant critical acclaim when published."
+ },
+ "covers": [
+  14627509
+ ],
+ "first_publish_date": "January 1938",
+ "subjects": [
+  "Fantasy",
+  "Arkenstone",
+  "Battle of Five Armies",
+  "invisibility",
+  "thrushes",
+  "hobbits"
+ ],
+ "type": {
+  "key": "/type/work"
+ }
+}

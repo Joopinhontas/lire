@@ -1,0 +1,87 @@
+{
+ "searchinfo": {
+  "search": "2600"
+ },
+ "search": [
+  {
+   "id": "Q11187340",
+   "title": "Q11187340",
+   "pageid": 12357838,
+   "concepturi": "http://www.wikidata.org/entity/Q11187340",
+   "repository": "wikidata",
+   "url": "//www.wikidata.org/wiki/Q11187340",
+   "display": {
+    "label": {
+     "value": "2600",
+     "language": "en"
+    },
+    "description": {
+     "value": "number",
+     "language": "en"
+    }
+   },
+   "label": "2600",
+   "description": "number",
+   "match": {
+    "type": "label",
+    "language": "en",
+    "text": "2600"
+   }
+  },
+  {
+   "id": "Q219293",
+   "title": "Q219293",
+   "pageid": 214230,
+   "concepturi": "http://www.wikidata.org/entity/Q219293",
+   "repository": "wikidata",
+   "url": "//www.wikidata.org/wiki/Q219293",
+   "display": {
+    "label": {
+     "value": "2600: The Hacker Quarterly",
+     "language": "en"
+    },
+    "description": {
+     "value": "American technology publication",
+     "language": "en"
+    }
+   },
+   "label": "2600: The Hacker Quarterly",
+   "description": "American technology publication",
+   "match": {
+    "type": "label",
+    "language": "en",
+    "text": "2600: The Hacker Quarterly"
+   }
+  },
+  {
+   "id": "Q539752",
+   "title": "Q539752",
+   "pageid": 508332,
+   "concepturi": "http://www.wikidata.org/entity/Q539752",
+   "repository": "wikidata",
+   "url": "//www.wikidata.org/wiki/Q539752",
+   "display": {
+    "label": {
+     "value": "9679 Crutzen",
+     "language": "mul"
+    },
+    "description": {
+     "value": "asteroid",
+     "language": "en"
+    }
+   },
+   "label": "9679 Crutzen",
+   "description": "asteroid",
+   "match": {
+    "type": "alias",
+    "language": "en",
+    "text": "2600 P-L"
+   },
+   "aliases": [
+    "2600 P-L"
+   ]
+  }
+ ],
+ "search-continue": 3,
+ "success": 1
+}

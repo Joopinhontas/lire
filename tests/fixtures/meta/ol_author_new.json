@@ -1,0 +1,163 @@
+{
+ "numFound": 26,
+ "start": 0,
+ "numFoundExact": true,
+ "num_found": 26,
+ "documentation_url": "https://openlibrary.org/dev/docs/api/search",
+ "q": "",
+ "offset": null,
+ "docs": [
+  {
+   "author_key": [
+    "OL26320A",
+    "OL2623360A",
+    "OL14022388A"
+   ],
+   "author_name": [
+    "J.R.R. Tolkien",
+    "Christopher Tolkien",
+    "ʻImanuʼel Loṭem"
+   ],
+   "cover_i": 12639912,
+   "first_publish_year": 2017,
+   "key": "/works/OL17755218W",
+   "language": [
+    "eng",
+    "ger",
+    "heb",
+    "por",
+    "pol",
+    "spa",
+    "tur",
+    "fre"
+   ],
+   "title": "Beren and Lúthien",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL47320309M",
+      "title": "Beren et Lúthien",
+      "language": [
+       "fre"
+      ],
+      "publish_date": [
+       "Oct 12, 2017"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_key": [
+    "OL26320A"
+   ],
+   "author_name": [
+    "J.R.R. Tolkien"
+   ],
+   "cover_i": 10587128,
+   "first_publish_year": 2009,
+   "key": "/works/OL14933422W",
+   "language": [
+    "eng",
+    "cat",
+    "spa",
+    "tur",
+    "hrv",
+    "fre"
+   ],
+   "title": "The Legend of Sigurd and Gudrún",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL47315408M",
+      "title": "La légende de Sigurd et Gudrun",
+      "language": [
+       "fre"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_key": [
+    "OL26320A"
+   ],
+   "author_name": [
+    "J.R.R. Tolkien"
+   ],
+   "cover_i": 8376899,
+   "first_publish_year": 2003,
+   "key": "/works/OL19063406W",
+   "language": [
+    "fre"
+   ],
+   "title": "Faërie et autres textes",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL26719105M",
+      "title": "Faërie et autres textes",
+      "language": [
+       "fre"
+      ],
+      "publish_date": [
+       "Sep 20, 2003"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_key": [
+    "OL26320A"
+   ],
+   "author_name": [
+    "J.R.R. Tolkien"
+   ],
+   "cover_i": 8220298,
+   "first_publish_year": 2001,
+   "key": "/works/OL27471W",
+   "language": [
+    "dut",
+    "chi",
+    "tur",
+    "ita",
+    "cat",
+    "heb",
+    "ger",
+    "por",
+    "spa",
+    "pol",
+    "eng",
+    "fre"
+   ],
+   "title": "The Children of Húrin",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL35445114M",
+      "title": "Narn I chîn Húrin",
+      "language": [
+       "fre"
+      ],
+      "publish_date": [
+       "2008"
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

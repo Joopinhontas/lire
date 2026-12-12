@@ -1,0 +1,45 @@
+{
+ "kind": "books#volumes",
+ "totalItems": 3,
+ "items": [
+  {
+   "kind": "books#volume",
+   "id": "gbPreOrder01",
+   "volumeInfo": {
+    "title": "Le Royaume des Brumes",
+    "subtitle": "Tome 2",
+    "authors": ["Claire Vautrin"],
+    "publisher": "Editions Exemple",
+    "publishedDate": "2027-03-04",
+    "industryIdentifiers": [{"type": "ISBN_13", "identifier": "9782000000019"}, {"type": "ISBN_10", "identifier": "2000000011"}],
+    "pageCount": 412,
+    "printType": "BOOK",
+    "language": "fr",
+    "imageLinks": {"smallThumbnail": "http://books.google.com/books/content?id=gbPreOrder01&zoom=5", "thumbnail": "http://books.google.com/books/content?id=gbPreOrder01&zoom=1"}
+   }
+  },
+  {
+   "kind": "books#volume",
+   "id": "gbVolume0001",
+   "volumeInfo": {
+    "title": "Le Royaume des Brumes",
+    "authors": ["Claire Vautrin"],
+    "publishedDate": "2025-10-01",
+    "description": "Une cartographe part chercher une ville que les cartes oublient.",
+    "industryIdentifiers": [{"type": "ISBN_13", "identifier": "9782000000002"}],
+    "language": "fr"
+   }
+  },
+  {
+   "kind": "books#volume",
+   "id": "gbUndated001",
+   "volumeInfo": {
+    "title": "Carnets de route",
+    "authors": ["Claire Vautrin"],
+    "publishedDate": "2019",
+    "industryIdentifiers": [{"type": "OTHER", "identifier": "UOM:39015000000000"}],
+    "language": "fr"
+   }
+  }
+ ]
+}
