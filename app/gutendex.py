@@ -3,6 +3,8 @@ only, each with a direct EPUB address (gutenberg.org redirects it to the file); 
 
 Gutendex is slow (answers above a minute were seen) and sometimes sends a proxy's 503 page instead: requests get a
 long timeout, are paced and cached, and a failure only empties the row for a while."""
+import re
+
 import meta
 
 API = "https://gutendex.com/books/"
@@ -17,13 +19,18 @@ def person(name: str) -> str:
     return f"{first} {last}".strip() if first else (name or "").strip()
 
 
+def title(raw) -> str:
+    """The title without the catalogue's subfield marks: 'Lucifer : $b roman moderne' -> 'Lucifer : roman moderne'."""
+    return " ".join(re.sub(r"(?:^|\s)\$[a-z](?=\s)", " ", raw or "").split())
+
+
 def book(b: dict) -> dict | None:
     """A free book, None when it has no EPUB or is not in the public domain."""
     formats = b.get("formats") or {}
     epub = formats.get("application/epub+zip")
     if not epub or b.get("copyright") is not False:
         return None
-    return {"id": b.get("id"), "title": " ".join((b.get("title") or "").split()),
+    return {"id": b.get("id"), "title": title(b.get("title")),
             "authors": [person(a.get("name")) for a in b.get("authors") or [] if a.get("name")],
             "langs": [x for x in b.get("languages") or [] if x in LANGS], "epub": epub,
             "cover": formats.get("image/jpeg"), "downloads": b.get("download_count") or 0}

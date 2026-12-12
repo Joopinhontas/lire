@@ -175,6 +175,9 @@ def test_gutendex_and_librivox_free_books(sources):
     found = run(gutendex.search("dumas monte", "fr"))
     assert found[0]["downloads"] >= found[-1]["downloads"] and fake.calls[-1][2]["languages"] == "fr"
     assert gutendex.book({"formats": {"application/epub+zip": "x"}, "copyright": True}) is None
+    marked = {"title": "Lucifer : $b roman\r\nmoderne", "formats": {"application/epub+zip": "x"}, "copyright": False}
+    assert gutendex.book(marked)["title"] == "Lucifer : roman moderne"
+    assert gutendex.title("$b Price: 5 $ only") == "Price: 5 $ only"
     audio = run(librivox.search(title="count of monte"))
     assert audio[0]["title"] == "Count of Monte Cristo" and audio[0]["lang"] == "en" and audio[0]["seconds"] == 178995
     assert audio[0]["zip"].startswith("https://archive.org/") and audio[0]["authors"] == ["Alexandre Dumas"]
