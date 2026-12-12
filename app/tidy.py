@@ -51,10 +51,12 @@ def core():
 # ---------- Plan (pure: file names in, moves out) ----------
 
 def strip_series(stem: str, series: str) -> str:
-    """The file name after the series name, when it starts with it (so 'Kaiju No. 8' never reads as volume 8)."""
+    """The file name after the series name (so 'Kaiju No. 8' never reads as volume 8). The name is looked for
+    anywhere, so a collection prefix ('100% Marvel - Punisher - 01 - Title') does not hide the volume number."""
     text = fold(_strip_meta(stem)).replace("#", " ")
     words = alias_tokens(series)
-    match = re.match(r"[^a-z0-9]*" + r"[^a-z0-9]+".join(map(re.escape, words)) + r"(?![a-z0-9])", text) if words else None
+    name = r"[^a-z0-9]+".join(map(re.escape, words))
+    match = re.search(r"(?<![a-z0-9])" + name + r"(?![a-z0-9])", text) if words else None
     return text[match.end():] if match else text
 
 

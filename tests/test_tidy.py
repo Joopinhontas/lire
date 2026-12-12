@@ -48,6 +48,11 @@ def test_names_kavita_reads_right():
     assert moves(plan_folder("Kaiju No. 8", ["x/Kaiju No.8 T01 (x).cbz"])) == {"x/Kaiju No.8 T01 (x).cbz": "Kaiju No. 8 Tome 01.cbz"}
     # never read the number of the series name as a volume
     assert plan_folder("Kaiju No. 8", ["Kaiju No. 8 - Le Guide.cbz"])["moves"][0]["to"] == "Kaiju No. 8 SP01.cbz"
+    # a collection prefix before the series and a volume title after the number are dropped
+    plan = plan_folder("Punisher", ["P/100% Marvel - Punisher - 01 - Un monde sans pitié.cbr",
+                                    "P/100% Marvel - Punisher - 09 - La Conjuration des Imbéciles.cbz"])
+    assert moves(plan) == {"P/100% Marvel - Punisher - 01 - Un monde sans pitié.cbr": "Punisher T01.cbr",
+                           "P/100% Marvel - Punisher - 09 - La Conjuration des Imbéciles.cbz": "Punisher T09.cbz"}
     # specials keep their number; a second one takes the next
     plan = plan_folder("One-Punch Man", ["One-Punch Man SP01.cbz", "x/One-Punch Man - Artbook.cbz", "x/One.Punch.Man.T26.cbz"])
     assert moves(plan) == {"x/One-Punch Man - Artbook.cbz": "One-Punch Man SP02.cbz", "x/One.Punch.Man.T26.cbz": "One-Punch Man T26.cbz"}
