@@ -244,6 +244,31 @@ def test_queue_lists_lire_torrents(fake_qb):
     assert [i["state"] for i in every] == ["downloading", "done"] and every[0]["eta"] == 60
 
 
+def test_a_magazine_download_carries_its_ref_for_its_label(fake_qb):
+    """Grabs keep an AniList id only: a magazine issue's queue row, removal and blocklist take the ref from its Lire
+    tag, so the page reads it 'Hors-série 24' (the ':hs' track), not '#24'."""
+    (main, activity, _, _), torrents, _ = fake_qb
+    hs = "d" * 40
+    torrents.append({"hash": hs, "name": "Byte Notes Hors-Serie N24 2025 FRENCH PDF", "category": "magazines",
+                     "tags": "lire, lire-m-m:byte-notes:hs, lire-lang-fr", "progress": 0.2, "state": "downloading",
+                     "save_path": "/data/magazines/Byte Notes", "size": 10, "added_on": 3})
+    with main.db() as con:
+        con.execute("INSERT INTO grabs (anilist_id, series, folder, release, info_hash, volumes, created_at, user_id) "
+                    "VALUES (NULL, 'Byte Notes Hors-série', 'Byte Notes', 'Byte Notes HS 24', ?, '24', 1, 1)", (hs,))
+    client = admin(main)
+    row = next(i for i in client.get("/api/admin/queue").json()["items"] if i["hash"] == hs)
+    assert (row["kind"], row["ref"], row["volumes"]) == ("magazine", "m:byte-notes:hs", "24")
+    berserk_row = next(i for i in client.get("/api/admin/queue").json()["items"] if i["hash"] == H1)
+    assert berserk_row["ref"] == 30002  # a manga keeps its AniList id
+    res = client.post(f"/api/admin/queue/{hs}/remove", json={"delete_files": False, "blocklist": True}, headers=CSRF)
+    assert res.status_code == 200
+    items = client.get("/api/admin/history").json()["items"]
+    assert [(i["event"], i["kind"], i["ref"]) for i in items[:2]] == [("removed", "magazine", "m:byte-notes:hs"),
+                                                                      ("blocklisted", "magazine", "m:byte-notes:hs")]
+    listed = client.get("/api/admin/blocklist").json()["items"]
+    assert [(i["kind"], i["ref"], i["volumes"]) for i in listed] == [("magazine", "m:byte-notes:hs", "24")]
+
+
 def test_queue_actions(fake_qb, monkeypatch):
     (main, activity, _, _), torrents, calls = fake_qb
     client = admin(main)

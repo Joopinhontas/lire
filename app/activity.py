@@ -138,17 +138,37 @@ async def clear_blocklist(request: Request):
     return {"removed": n}
 
 
-def block(h: str, release: str, user_id=None, reason: str = "manual"):
-    """Set a release aside for BLACKLIST_DAYS, with its history event."""
+def tag_ref(tags) -> str | None:
+    """The series ref a download's Lire tag names ('lire-m-Q123:hs' gives 'Q123:hs'), None without one."""
+    parsed = kinds.parse_tag(core().series_tag(tags) or "")
+    return parsed[1] if parsed else None
+
+
+def grab_of(con, h: str, t=None) -> tuple:
+    """(series, volumes, kind, ref) of a download: its grab row, then the kind and ref its grab event (or its Lire
+    tag, when the torrent is known) carries. Grabs keep an AniList id only, so a magazine issue needs the ref to
+    read 'Hors-série 24', not '#24'."""
+    grab = con.execute("SELECT series, volumes, anilist_id FROM grabs WHERE info_hash = ? ORDER BY id DESC LIMIT 1",
+                       (h,)).fetchone()
+    series, volumes, anilist_id = grab or (None, None, None)
+    if anilist_id:
+        return series, volumes, "manga", anilist_id
+    if t is not None and (ref := tag_ref(core().torrent_tags(t))):
+        return series, volumes, core().CATEGORY_KIND.get(t.get("category")), ref
+    seen = con.execute("SELECT kind, ref FROM history WHERE info_hash = ? AND kind IS NOT NULL AND ref IS NOT NULL "
+                       "ORDER BY id DESC LIMIT 1", (h,)).fetchone()
+    return series, volumes, *(seen or (None, None))
+
+
+def block(h: str, release: str, user_id=None, reason: str = "manual", t=None):
+    """Set a release aside for BLACKLIST_DAYS, with its history event (`t`: its torrent, when known)."""
     m = core()
     with db() as con:
         con.execute("INSERT OR REPLACE INTO failed (info_hash, release, created_at) VALUES (?,?,?)",
                     (h, release, time.time()))
-        grab = con.execute("SELECT series, volumes, anilist_id FROM grabs WHERE info_hash = ? ORDER BY id DESC LIMIT 1",
-                           (h,)).fetchone()
-    series, volumes, anilist_id = grab or (None, None, None)
+        series, volumes, kind, ref = grab_of(con, h, t)
     events.emit("blocklisted", series=series, volumes=volumes, release=release, info_hash=h, user_id=user_id,
-                ref=anilist_id, kind="manga" if anilist_id else None, reason=reason, days=m.FAILED_TTL / 86400,
+                ref=ref, kind=kind, reason=reason, days=m.FAILED_TTL / 86400,
                 admins=reason == "stalled", link="#/activite/liste-noire")  # only the watchdog's own decisions ring
 
 
@@ -188,7 +208,7 @@ async def queue(all: bool = False):
         eta = t.get("eta", 0)
         items.append({
             "hash": h, "name": t.get("name"), "series": series or m.series_folder(t), "volumes": volumes,
-            "kind": m.CATEGORY_KIND[t["category"]], "lang": m.torrent_lang(t), "ref": anilist_id,
+            "kind": m.CATEGORY_KIND[t["category"]], "lang": m.torrent_lang(t), "ref": anilist_id or tag_ref(tags),
             "lire": m.series_tag(tags) is not None, "state": state, "qb_state": t.get("state"),
             "progress": round(t.get("progress", 0), 4), "size": t.get("size", 0), "left": t.get("amount_left", 0),
             "dlspeed": t.get("dlspeed", 0), "upspeed": t.get("upspeed", 0),
@@ -225,13 +245,11 @@ async def remove_from_queue(info_hash: str, body: Removal, request: Request):
     await m.svc.qbit.delete([t["hash"]], files=body.delete_files)
     m.watch.pop(h, None)
     if body.blocklist:
-        block(h, t.get("name"), user["id"], reason="removed")
+        block(h, t.get("name"), user["id"], reason="removed", t=t)
     with db() as con:
-        grab = con.execute("SELECT series, volumes, anilist_id FROM grabs WHERE info_hash = ? ORDER BY id DESC LIMIT 1",
-                           (h,)).fetchone()
-    series, volumes, anilist_id = grab or (m.series_folder(t), None, None)
-    events.emit("removed", series=series, volumes=volumes, release=t.get("name"), info_hash=h, user_id=user["id"],
-                ref=anilist_id, delete_files=body.delete_files, blocklist=body.blocklist)
+        series, volumes, kind, ref = grab_of(con, h, t)
+    events.emit("removed", series=series or m.series_folder(t), volumes=volumes, release=t.get("name"), info_hash=h,
+                user_id=user["id"], kind=kind, ref=ref, delete_files=body.delete_files, blocklist=body.blocklist)
     log.info("download %s removed by %s (files %s)", t.get("name"), user["username"],
              "deleted" if body.delete_files else "kept")
     return {"ok": True}

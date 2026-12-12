@@ -1322,7 +1322,7 @@ async def replace_source(info_hash: str, torrents: list | None = None, user_id=N
     await svc.qbit.add_tags([t["hash"]], STALLED_TAG)
     with db() as con:
         con.execute("DELETE FROM failed WHERE created_at <= ?", (time.time() - FAILED_TTL,))
-    activity.block(h, stalled.title, user_id, reason="replaced" if user_id else "stalled")
+    activity.block(h, stalled.title, user_id, reason="replaced" if user_id else "stalled", t=t)
     log.info("paused stalled %r, replaced by %s", stalled.title, added)
     return {"replaced": True, "added": added, "reason": None}
 
