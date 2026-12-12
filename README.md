@@ -166,6 +166,21 @@ Connections and secrets live in `lire.env`; [`lire.env.example`](lire.env.exampl
 | `STALL_HOURS` / `BLACKLIST_DAYS` | `6` / `14` | When a download counts as stalled, and how long its release stays blocklisted |
 | `LOG_LEVEL` | `INFO` | Level of the log shown in System |
 
+### Download clients
+
+qBittorrent stays the default, and Lire can drive any number of clients side by side: **Settings > Download > Download clients** adds, tests, enables, orders and removes them. Each one has its address, login, a category and a save folder per shelf (as that client sees them; empty fields use the defaults of the page and of Media management) and a priority: a release goes to the first enabled client of its protocol. Passwords and API keys are write-only.
+
+| Client | Protocol | What it cannot do |
+| --- | --- | --- |
+| qBittorrent | torrent | Everything works, as before |
+| Transmission | torrent | Renames only within the same folder: a file that would leave it keeps its name; no tags of its own (Lire keeps them) |
+| Deluge (Web UI) | torrent | No tags of its own: Lire keeps them |
+| rTorrent / ruTorrent (XML-RPC, `/RPC2`) | torrent | No rename, no move, no queue order, never deletes files |
+| SABnzbd | usenet | No recheck; Lire renames on disk, nothing seeds |
+| NZBGet | usenet | No recheck, never deletes files |
+
+The page lists the same limits per client, and Activity only offers the actions a download's client can do. Usenet results show up in searches once a usenet client is enabled; seeders and minimum-seeder rules do not apply to them. In the usenet client, point each category to a subfolder of its shelf (for example `/data/manga/.usenet`): when a job is done Lire moves it into the series folder, never overwriting anything. A database from 2.4 keeps working: its `QBIT_*` settings become the first client, and a qBittorrent client whose address, login or password is left empty keeps following them. SABnzbd checks host names: add the name Lire uses to reach it to its `host_whitelist`.
+
 ### AniList
 
 Nothing to configure: a reader opens **My AniList** in the account menu and gives a public AniList user name. Lire shows what they are reading or planning that is not in the library yet, and can request it automatically (for members, through the approval queue).

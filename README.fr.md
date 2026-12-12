@@ -166,6 +166,21 @@ Connexions et secrets vivent dans `lire.env` ; [`lire.env.example`](lire.env.exa
 | `STALL_HOURS` / `BLACKLIST_DAYS` | `6` / `14` | Quand un téléchargement est jugé bloqué, et combien de temps sa sortie reste en liste noire |
 | `LOG_LEVEL` | `INFO` | Niveau du journal affiché dans Système |
 
+### Clients de téléchargement
+
+qBittorrent reste le client par défaut, et Lire peut en piloter autant que voulu côte à côte : **Réglages > Téléchargement > Clients de téléchargement** les ajoute, les teste, les active, les ordonne et les retire. Chacun a son adresse, ses identifiants, une catégorie et un dossier par rayon (tels que ce client les voit ; vides, ce sont ceux de la page et de Gestion des médias) et une priorité : une sortie part au premier client actif de son protocole. Mots de passe et clés d'API sont en écriture seule.
+
+| Client | Protocole | Ce qu'il ne sait pas faire |
+| --- | --- | --- |
+| qBittorrent | torrent | Tout marche, comme avant |
+| Transmission | torrent | Renomme seulement dans le même dossier : un fichier qui en sortirait garde son nom ; pas d'étiquettes (Lire les garde) |
+| Deluge (Web UI) | torrent | Pas d'étiquettes : Lire les garde lui-même |
+| rTorrent / ruTorrent (XML-RPC, `/RPC2`) | torrent | Ni renommage, ni déplacement, ni ordre de file, ne supprime jamais les fichiers |
+| SABnzbd | usenet | Pas de revérification ; Lire renomme sur le disque, rien n'est partagé |
+| NZBGet | usenet | Pas de revérification, ne supprime jamais les fichiers |
+
+La page affiche ces limites pour chaque client, et Activité ne propose que les actions que le client d'un téléchargement sait faire. Les résultats usenet apparaissent dans les recherches dès qu'un client usenet est actif ; le nombre de sources et son minimum ne les concernent pas. Dans le client usenet, range chaque catégorie dans un sous-dossier de son rayon (par exemple `/data/manga/.usenet`) : à la fin d'un téléchargement, Lire le déplace dans le dossier de la série, sans jamais rien écraser. Une base 2.4 continue de marcher : ses réglages `QBIT_*` deviennent le premier client, et un client qBittorrent dont l'adresse, l'identifiant ou le mot de passe reste vide continue de les suivre. SABnzbd vérifie les noms d'hôte : ajoute celui par lequel Lire le joint à son `host_whitelist`.
+
 ### AniList
 
 Rien à configurer : un lecteur ouvre **Ma liste AniList** dans le menu du compte et donne un nom d'utilisateur AniList public. Lire montre ce qu'il lit ou prévoit de lire et qui n'est pas encore en bibliothèque, et peut le demander automatiquement (pour les membres, en passant par les approbations).
