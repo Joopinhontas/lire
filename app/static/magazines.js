@@ -243,7 +243,10 @@ function expectedHtml(data) {
   const e = data.expected;
   if (!e) return "";
   const when = new Date(`${e.date}T12:00:00`).toLocaleDateString(locale(), { day: "numeric", month: "long", year: "numeric" });
-  return `<p class="mag-next"><span class="mag-next-mark" aria-hidden="true"></span><span>${esc(c.t(data.card.numbering === "date" ? "mag.nextDated" : "mag.next", { issue: issueText(data.card.numbering, e.key), date: when }))}</span></p>`;
+  const d = new Date();
+  const late = e.date < `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const key = late ? "mag.nextLate" : data.card.numbering === "date" ? "mag.nextDated" : "mag.next";
+  return `<p class="mag-next"><span class="mag-next-mark" aria-hidden="true"></span><span>${esc(c.t(key, { issue: issueText(data.card.numbering, e.key), date: when }))}</span></p>`;
 }
 
 function advancedHtml(data) {
