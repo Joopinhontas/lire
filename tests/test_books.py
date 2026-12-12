@@ -343,7 +343,10 @@ def test_book_tidy_names_the_file_after_its_folder_and_keeps_one_format():
     assert sorted(book_tidy.extra_formats(files, ["epub", "azw3", "pdf"])) == [1, 2]
 
 
-def test_a_finished_book_download_is_imported_with_one_format(bk, monkeypatch):
+@pytest.mark.parametrize("rename", [True, False])
+def test_a_finished_book_download_is_imported_with_one_format(bk, monkeypatch, rename):
+    """Renaming on: the book is filed as '<Title>.epub' and the other formats set aside. Renaming off: the files stay
+    as downloaded, like a manga's, and the book is owned all the same."""
     main, books, cat, root, grabbed = bk
     import importer
     import settings
@@ -387,11 +390,16 @@ def test_a_finished_book_download_is_imported_with_one_format(bk, monkeypatch):
         con.execute("INSERT INTO grabs (anilist_id, series, folder, release, info_hash, volumes, created_at, user_id) "
                     "VALUES (NULL, 'La Maison des Brumes', 'Claire Vautrin/La Maison des Brumes', 'x', 'h1', '1', 0, ?)",
                     (uid(main, "admin"),))
-    assert settings.get("media.rename") is False  # books are filed even when renaming is off
+    settings.put({"media.rename": rename})
     importer.scan["tick"] = 1
     run(importer.scanner_pass())
     names = sorted(p.relative_to(work).as_posix() for p in work.rglob("*") if p.is_file())
-    assert names == ["La Maison des Brumes.epub", f"{rel}/Maison.azw3.extra", f"{rel}/Maison.pdf.extra", f"{rel}/cover.jpg"]
+    if rename:
+        assert names == ["La Maison des Brumes.epub", f"{rel}/Maison.azw3.extra", f"{rel}/Maison.pdf.extra",
+                         f"{rel}/cover.jpg"]
+    else:
+        assert names == [f"{rel}/Maison.azw3", f"{rel}/Maison.epub", f"{rel}/Maison.pdf", f"{rel}/cover.jpg"]
+        assert not qb["renamed"] and books.disk_file("fr", "Claire Vautrin/La Maison des Brumes").name == "Maison.epub"
     assert calls[0] == "/books/Claire Vautrin/La Maison des Brumes"
     assert not list(work.rglob("*.cbz"))  # a book's cover is never packed as a comic
     with main.db() as con:

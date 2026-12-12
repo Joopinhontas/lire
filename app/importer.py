@@ -203,8 +203,7 @@ async def import_folder(kind, lang, folder, torrents):
         await pack_torrent(t)
     upgraded = []
     try:
-        if conf.get("media.rename") or kinds.get(kind).folder == kinds.AUTHOR_TITLE:  # clean names before Kavita
-            # first sees the files; a book is always filed (one file per work, named after its folder)
+        if conf.get("media.rename"):  # clean names before Kavita first sees the files
             await tidy.tidy_folder(kind, lang, folder, scan=False)
         upgraded = await finish_upgrades(sh, folder, hashes)
     except Exception as exc:  # noqa: BLE001  renaming is a nicety, never block an import
