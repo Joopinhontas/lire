@@ -192,6 +192,8 @@ class Client:
             r = await self.http.request(method, url, **kw)
         except httpx.HTTPError as exc:
             raise ClientDown(exc.__class__.__name__) from exc
+        if r.status_code == 403 and "hostname" in r.text[:300].lower():  # SABnzbd's host name check
+            raise ClientDown("host refused, HTTP 403")
         if r.status_code in (401, 403) or r.status_code >= 500:
             raise ClientDown(f"HTTP {r.status_code}")
         return r
@@ -267,6 +269,8 @@ class QBittorrent(Client):
                 r = await self.client.request(method, path, **kw)
         except httpx.HTTPError as exc:
             raise ClientDown(exc.__class__.__name__) from exc
+        if r.status_code == 403 and "hostname" in r.text[:300].lower():  # SABnzbd's host name check
+            raise ClientDown("host refused, HTTP 403")
         if r.status_code in (401, 403) or r.status_code >= 500:
             raise ClientDown(f"HTTP {r.status_code}")
         r.raise_for_status()
@@ -1181,7 +1185,6 @@ class Downloads:
                 self.store.save(client.cfg.id, item["remote"], moved_to=f"{m['save_path'].rstrip('/')}/{dst.name}")
 
 
-
 # ---------- Settings > Download clients ----------
 
 router = APIRouter()
@@ -1312,6 +1315,8 @@ async def create_client(body: ClientBody):
 @router.put("/api/admin/download-clients/{cid}")
 async def update_client(cid: int, body: ClientBody):
     values = checked(body)
+    if not values["url"] and not (values["kind"] == "qbittorrent" and defaults()[2].get("url")):
+        raise HTTPException(400, tr("bad_setting", field="url"))  # nothing to fall back on
     if body.secret:
         values["secret"] = body.secret
     with core().db() as con:
@@ -1362,6 +1367,7 @@ async def test_client(body: ClientProbe):
     except ClientDown as exc:
         text = str(exc).lower()
         refused = any(w in text for w in ("401", "403", "refused"))
-        return {"ok": False, "detail": "login_refused" if refused else "unreachable", "error": str(exc)[:80]}
+        detail = "host_refused" if "host refused" in text else "login_refused" if refused else "unreachable"
+        return {"ok": False, "detail": detail, "error": str(exc)[:80]}
     except (httpx.HTTPError, ValueError, KeyError) as exc:
         return {"ok": False, "detail": "unreachable", "error": exc.__class__.__name__}

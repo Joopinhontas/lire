@@ -10,7 +10,7 @@ function relRow(r, data) {
   const skipped = r.reasons.length > 0;
   const age = r.published ? Date.parse(r.published) / 1000 : 0;
   const tags = [r.format ? r.format.toUpperCase() : "", r.edition !== "Standard" ? r.edition : "", r.official ? h.t("ops.r.official") : "",
-    r.unofficial ? h.t("ops.r.unofficial") : "", ...r.langs.map((l) => (l === "ja" ? "JP" : l.toUpperCase()))].filter(Boolean);
+    r.unofficial ? h.t("ops.r.unofficial") : "", r.protocol === "usenet" ? h.t("ops.cl.proto.usenet") : "", ...r.langs.map((l) => (l === "ja" ? "JP" : l.toUpperCase()))].filter(Boolean);
   const action = skipped
     ? (data.can_override ? `<button class="btn btn-secondary btn-small" type="button" data-force="${h.esc(r.key)}">${ICON.alert}<span>${h.esc(h.t("ops.r.force"))}</span></button>` : "")
     : `<button class="btn ${data.approval ? "btn-secondary" : "btn-primary"} btn-small" type="button" data-grab="${h.esc(r.key)}">${ICON.get}<span>${h.esc(h.t(data.approval ? "ops.r.ask" : "ops.r.grab"))}</span></button>`;
@@ -20,7 +20,7 @@ function relRow(r, data) {
       ${skipped ? `<span class="ops-reasons">${ICON.alert}<span>${h.esc(r.reasons.map(reasonText).join(" · "))}</span></span>` : ""}</th>
     <td data-label="${h.esc(h.t("ops.r.volumes"))}" class="tnum">${h.esc(r.label || "?")}</td>
     <td data-label="${h.esc(h.t("ops.r.size"))}" class="tnum">${h.esc(r.size ? h.fmtSize(r.size) : "?")}</td>
-    <td data-label="${h.esc(h.t("ops.r.peers"))}" class="tnum">${r.seeders} / ${r.leechers}</td>
+    <td data-label="${h.esc(h.t("ops.r.peers"))}" class="tnum">${r.protocol === "usenet" ? h.esc(h.t("ops.r.noPeers")) : `${r.seeders} / ${r.leechers}`}</td>
     <td data-label="${h.esc(h.t("ops.r.age"))}">${age ? `<time title="${h.esc(fmtDate(age))}">${h.esc(fromNow(age))}</time>` : "?"}</td>
     <td class="ops-rel-act">${action}</td></tr>`;
 }

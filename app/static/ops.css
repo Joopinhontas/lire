@@ -203,8 +203,21 @@
 .ops-apikey .more { margin-top: 0; }
 .ops-key-out { display: grid; gap: var(--s-2); padding: var(--s-4); border-radius: var(--r-m); border: 1px solid var(--signal-line); background: var(--signal-soft); }
 .ops-key-out label { font-weight: 650; }
+/* Download clients: a list of clients, then one client's form in its place */
+.ops-clients { max-width: 880px; margin-bottom: var(--s-5); }
+.ops-clients .list { border-top: 1px solid var(--line); }
+.ops-client { grid-template-columns: auto 1fr; align-items: start; }
+.ops-client .row-meta code { overflow-wrap: anywhere; color: var(--ink-2); }
+.ops-cl-title { margin: 0; color: var(--ink-2); font-size: var(--fs-2); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.ops-cl-sub { margin: 0 0 var(--s-2); color: var(--ink-2); font-size: var(--fs-3); font-weight: 600; }
+.ops-cl-add .input { width: auto; flex: 1 1 12rem; max-width: 20rem; }
+.ops-cl-shelves { display: grid; gap: var(--s-4); margin: 0; padding: 0; border: 0; min-width: 0; }
+.ops-cl-shelves > legend { padding: 0; margin-bottom: var(--s-2); font-size: var(--fs-3); color: var(--ink-2); font-weight: 600; }
+.ops-cl-shelf { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--s-3) var(--s-4); }
+.ops-caps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: var(--s-2) var(--s-4); }
 @media (max-width: 699px) {
   .ops-group { padding: var(--s-4); }
+  .ops-cl-shelf { grid-template-columns: 1fr; }
   .ops-routes li { grid-template-columns: 1fr; }
   .ops-save .btn-primary { flex: 1; }
 }

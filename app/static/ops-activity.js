@@ -1,4 +1,4 @@
-// Activity: Queue (live qBittorrent view with actions), History (filtered, paged), Blocklist.
+// Activity: Queue (live view of every download client, with the actions each one can do), History (filtered, paged), Blocklist.
 import { h, ICON, badge, busy, fmtDate, fromNow, formDialog, page, params, setParams, tabs } from "./ops-core.js?v=19";
 
 const STATE = {
@@ -39,6 +39,7 @@ function queueInfo(i) {
     i.progress < 1 && i.seeds_total ? `<span class="tnum">${h.esc(h.t("ops.q.seeds", { n: i.seeds, total: i.seeds_total }))}</span>` : "",
     i.priority > 0 ? `<span class="tnum">${h.esc(h.t("ops.q.position", { n: i.priority }))}</span>` : "",
     i.user ? `<span>${h.esc(i.user)}</span>` : "",
+    i.client ? `<span>${h.esc(i.client)}${i.protocol === "usenet" ? ` · ${h.esc(h.t("ops.cl.proto.usenet"))}` : ""}</span>` : "",
   ].filter(Boolean).join("");
   return `<div class="row-title">${h.esc(i.series)}${i.volumes ? `<span class="tag">${h.esc(h.t("ops.vols", { v: i.volumes }))}</span>` : ""}${i.lang && i.lang !== "fr" ? `<span class="tag">${h.esc(i.lang.toUpperCase())}</span>` : ""}</div>
     <div class="row-meta">${meta}</div>
@@ -47,13 +48,14 @@ function queueInfo(i) {
 
 function queueMenu(i) {
   const paused = ["paused", "set_aside"].includes(i.state);
+  const can = (action) => !i.can || i.can.includes(action); // what this item's client knows how to do
   const item = (action, icon, label) => `<button type="button" class="menu-item" data-act="${action}">${icon}<span>${h.esc(h.t(label))}</span></button>`;
   return `<details class="ops-menu">
     <summary class="btn btn-secondary btn-small" aria-label="${h.esc(h.t("ops.q.actionsFor", { name: i.series }))}">${ICON.more}<span>${h.esc(h.t("ops.q.actions"))}</span></summary>
     <div class="ops-menu-list" role="group">
-      ${paused ? item("resume", ICON.play, "ops.q.resume") : item("pause", ICON.pause, "ops.q.pause")}
-      ${item("recheck", ICON.recheck, "ops.q.recheck")}
-      ${i.progress < 1 ? item("top", ICON.top, "ops.q.top") + item("up", ICON.up, "ops.q.up") + item("down", ICON.down, "ops.q.down") + item("bottom", ICON.bottom, "ops.q.bottom") : ""}
+      ${!can("pause") ? "" : paused ? item("resume", ICON.play, "ops.q.resume") : item("pause", ICON.pause, "ops.q.pause")}
+      ${can("recheck") ? item("recheck", ICON.recheck, "ops.q.recheck") : ""}
+      ${i.progress < 1 && can("queue") ? item("top", ICON.top, "ops.q.top") + item("up", ICON.up, "ops.q.up") + item("down", ICON.down, "ops.q.down") + item("bottom", ICON.bottom, "ops.q.bottom") : ""}
       ${i.lire && i.progress < 1 && i.state !== "set_aside" ? item("replace", ICON.swap, "ops.q.replace") : ""}
       ${i.ref ? `<a class="menu-item" href="#/manuel?${h.esc(new URLSearchParams({ kind: i.kind, ref: i.ref, rlang: i.lang }))}">${ICON.search}<span>${h.esc(h.t("ops.q.manual"))}</span></a>` : ""}
       ${item("remove", ICON.trash, "ops.q.remove")}
@@ -65,7 +67,8 @@ async function removeDialog(i) {
     title: h.t("ops.q.removeTitle", { name: i.series }), body: h.t("ops.q.removeBody"), confirm: h.t("ops.q.remove"), danger: true,
     fields: `<div class="ops-checks">
       <label class="ops-check"><input type="checkbox" name="blocklist"><span><b>${h.esc(h.t("ops.q.removeBlock"))}</b><small>${h.esc(h.t("ops.q.removeBlockHint"))}</small></span></label>
-      <label class="ops-check"><input type="checkbox" name="delete_files"><span><b>${h.esc(h.t("ops.q.removeFiles"))}</b><small>${h.esc(h.t("ops.q.removeFilesHint"))}</small></span></label>
+      ${!i.can || i.can.includes("delete_files") ? `<label class="ops-check"><input type="checkbox" name="delete_files"><span><b>${h.esc(h.t("ops.q.removeFiles"))}</b><small>${h.esc(h.t("ops.q.removeFilesHint"))}</small></span></label>`
+        : `<p>${badge(ICON.info, h.t("ops.q.keepsFiles", { client: i.client || "" }), "idle")}</p>`}
     </div>`,
   });
   return data && { blocklist: data.has("blocklist"), delete_files: data.has("delete_files") };

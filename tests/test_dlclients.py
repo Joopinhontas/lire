@@ -195,6 +195,10 @@ def test_sabnzbd_queue_history_add_and_key_refused():
         run(s.recheck(["SABnzbd_nzo_1"]))
     with pytest.raises(dc.ClientDown):
         run(mock(dc.Sabnzbd(cfg("sabnzbd", secret="nope")), handler).version())
+    host = mock(dc.Sabnzbd(cfg("sabnzbd", secret="key")),
+                lambda r: httpx.Response(403, text="Access denied - Hostname verification failed"))
+    with pytest.raises(dc.ClientDown, match="host refused"):  # Settings tells which list to fix
+        run(host.version())
 
 
 def test_nzbget_groups_history_and_edits():
@@ -442,6 +446,15 @@ def test_clients_api_add_edit_test_remove_and_secrets_stay_write_only(app_module
                       headers=CSRF).json()
     assert res == {"ok": True, "detail": "version", "version": "4.0.6"}
     assert seen["cfg"].url == "http://tr:9091" and seen["cfg"].secret == "tr-secret-pass"  # blanks: the saved ones
+
+    async def host_check(self):
+        raise main.dlclients.ClientDown("host refused, HTTP 403")
+
+    monkeypatch.setattr(main.dlclients.Transmission, "version", host_check)
+    res = client.post("/api/admin/download-clients/test", json={"id": tr["id"], "kind": "transmission"}, headers=CSRF)
+    assert res.json()["detail"] == "host_refused"
+    assert client.put(f"/api/admin/download-clients/{tr['id']}", json={**body, "url": ""},
+                      headers=CSRF).status_code == 400  # no address and nothing to fall back on
     assert client.delete(f"/api/admin/download-clients/{tr['id']}", headers=CSRF).status_code == 200
     assert [c["name"] for c in client.get("/api/admin/download-clients").json()["clients"]] == ["qBittorrent"]
     with main.db() as con:
