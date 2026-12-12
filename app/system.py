@@ -24,7 +24,7 @@ from i18n import tr
 
 router = APIRouter()
 log = logging.getLogger("lire")
-VERSION = "2.4.2"
+VERSION = "2.5.0"
 STARTED = time.time()
 BACKUP_RE = re.compile(r"^lire-\d{8}-\d{6}(-[a-z]+)?\.db$")
 

@@ -1,8 +1,8 @@
-import { date, lang, num, setLang, t, tn, translateDom } from "./i18n.js?v=19";
-import * as features from "./features.js?v=19"; // reader features (features.js)
-import * as servarr from "./servarr.js?v=19"; // monitored series, wanted, calendar, profiles (servarr.js)
-import * as ops from "./ops.js?v=19"; // admin operations: activity, settings, system (ops.js)
-import * as nav from "./nav.js?v=19"; // the navigation, one list for every role and screen (nav.js)
+import { date, lang, num, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=20";
+import * as features from "./features.js?v=20"; // reader features (features.js)
+import * as servarr from "./servarr.js?v=20"; // monitored series, wanted, calendar, profiles (servarr.js)
+import * as ops from "./ops.js?v=20"; // admin operations: activity, settings, system (ops.js)
+import * as nav from "./nav.js?v=20"; // the navigation, one list for every role and screen (nav.js)
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");
@@ -180,7 +180,7 @@ function storageSet(store, key, value) {
   try { store.setItem(key, value); } catch { /* private mode: nothing to remember */ }
 }
 
-const me = { username: "", role: "", oidc: null, kavitaLinked: true };
+const me = { username: "", role: "", oidc: null, kavitaLinked: true, reader: null };
 
 async function loadSession() {
   const s = await api("/api/session");
@@ -188,6 +188,7 @@ async function loadSession() {
   me.role = s.user?.role || "";
   me.oidc = s.oidc || null;
   me.kavitaLinked = Boolean(s.kavita_linked);
+  useReader(s.reader);
   nav.build(me.role);
   document.getElementById("me-name").textContent = me.username;
   document.getElementById("sso-link").hidden = !(s.auth && s.oidc && !s.sso_linked);
@@ -334,9 +335,76 @@ function ssoError() {
   return has(key) ? t(key) : t("login.error.sso_down");
 }
 
+/* ---------- Reader: Kavita or Komga ---------- */
+
+/** The reader this person reads in (session): names it in every string, and draws the account menu switch. */
+function useReader(reader) {
+  me.reader = reader || null;
+  const available = reader?.available || [];
+  setReader(reader?.label || "Kavita", available.map((r) => r.label));
+  const box = document.getElementById("menu-reader");
+  box.hidden = available.length < 2; // the switch only exists when both readers are set up
+  box.querySelector(".reader-switch").innerHTML = available.map((r) => {
+    const on = r.name === reader.name;
+    return `<button type="button" data-reader="${esc(r.name)}" aria-pressed="${on}">${on ? ICON.check : ICON.book}<span>${esc(r.label)}</span></button>`;
+  }).join("");
+}
+
+async function chooseReader(name) {
+  if (name === me.reader?.name) return;
+  try {
+    const res = await api("/api/me/reader", { method: "PUT", body: { reader: name } });
+    useReader(res.reader);
+    menu.hidePopover();
+    toast(t("reader.switched", { reader: res.reader.label }));
+    await linkKomgaFromSession();
+    route();
+  } catch (err) {
+    if (!(err instanceof AuthError)) toast(errText(err), true);
+  }
+}
+
+const KOMGA_HEAD = { "X-Requested-With": "XMLHttpRequest" }; // no browser sign-in popup on a 401
+
+/** Komga served under Lire's domain (/komga): is its session open in this browser? */
+async function komgaSession() {
+  try {
+    const r = await fetch("/komga/api/v2/users/me", { credentials: "same-origin", headers: KOMGA_HEAD });
+    return r.ok && (r.headers.get("content-type") || "").includes("json");
+  } catch { return false; }
+}
+
+/** Open a reader page. Komga's session ends on its own: sign in again through the provider first, silently, and
+ * land on the page asked for (the overlay script on Komga's page reads lire_next). */
+async function goReader(url) {
+  if (me.reader?.sso && url.startsWith("/komga/") && !(await komgaSession())) {
+    const secure = location.protocol === "https:" ? "; secure" : "";
+    document.cookie = `lire_next=${encodeURIComponent(url)}; path=/; max-age=300; samesite=lax${secure}`;
+    location.href = me.reader.sso;
+    return;
+  }
+  location.href = url;
+}
+
+/** Same domain as Komga and signed in there (single sign-on): mint this person's own Komga key for Lire, once. */
+async function linkKomgaFromSession() {
+  if (!me.reader || me.reader.komga_linked || !me.reader.available.some((r) => r.name === "komga")) return;
+  try {
+    if (!(await komgaSession())) return;
+    const r = await fetch("/komga/api/v2/users/me/api-keys", { method: "POST", credentials: "same-origin",
+      headers: { ...KOMGA_HEAD, "Content-Type": "application/json" }, body: JSON.stringify({ comment: `Lire ${new Date().toISOString()}` }) });
+    if (!r.ok) return;
+    const { key } = await r.json();
+    if (!key) return;
+    await api("/api/me/komga-key", { method: "POST", body: { key } });
+    me.reader.komga_linked = true;
+    if (me.reader.name === "komga") me.reader.linked = true;
+  } catch { /* no Komga session yet: the library offers to open Komga once */ }
+}
+
 /** Same domain as Kavita: when its session is open in this browser, hand the reader's own key to Lire once. */
 async function linkKavitaFromSession() {
-  if (me.kavitaLinked) return;
+  if (me.kavitaLinked || (me.reader && !me.reader.available.some((r) => r.name === "kavita"))) return;
   try {
     const r = await fetch("/kavita/api/Account/auth-keys", { credentials: "same-origin" });
     if (!r.ok) return;
@@ -1347,7 +1415,7 @@ async function loadVolumes(id, box) {
       btn.disabled = true;
       try {
         const res = await api(`/api/library/${id}/open`, { method: "POST", body: { volumeId: v.volumeId, page } });
-        location.href = res.url;
+        await goReader(res.url);
       } catch (err) {
         if (!(err instanceof AuthError)) toast(errText(err), true);
         btn.disabled = false;
@@ -1431,7 +1499,7 @@ async function openDetails(id, kind = "manga") {
 
 document.addEventListener("click", (event) => {
   const card = event.target.closest("[data-open]");
-  if (card) openDetails(Number(card.dataset.open), card.dataset.kind || "manga");
+  if (card) openDetails(card.dataset.open, card.dataset.kind || "manga");
 });
 
 function confirmDialog({ title, body, confirm, danger = false }) {
@@ -1514,10 +1582,13 @@ async function renderLibrary(token, { manage = false, kind = "manga" } = {}) {
       <div id="lib" class="lib-grid">${loadingLine()}</div>
     </div>`, { nav: "library" });
   features.libraryShown(token); // hook: reading stats, filters
-  linkKavitaFromSession().then(() => {
+  Promise.all([linkKavitaFromSession(), linkKomgaFromSession()]).then(() => {
     const note = main.querySelector("#lib-link");
-    if (!note || me.kavitaLinked || token !== renderToken) return;
-    note.innerHTML = `${ICON.book}<p>${esc(t("lib.linkKavita"))}</p><a class="btn btn-small btn-secondary" href="/kavita/">${esc(t("lib.openKavita"))}</a>`;
+    const komga = me.reader?.name === "komga";
+    const linked = komga ? me.reader.linked : me.kavitaLinked;
+    if (!note || linked || token !== renderToken) return;
+    const href = komga ? (me.reader.sso || `${me.reader.web}/`) : "/kavita/";
+    note.innerHTML = `${ICON.book}<p>${esc(t("lib.linkKavita"))}</p><a class="btn btn-small btn-secondary" href="${esc(href)}">${esc(t("lib.openKavita"))}</a>`;
     note.hidden = false;
   });
   const box = main.querySelector("#lib");
@@ -1571,7 +1642,7 @@ async function renderLibrary(token, { manage = false, kind = "manga" } = {}) {
   box.addEventListener("click", async (event) => {
     const btn = event.target.closest("[data-delete]");
     if (!btn) return;
-    const id = Number(btn.dataset.delete);
+    const id = btn.dataset.delete;
     const name = btn.dataset.name;
     const ok = await confirmDialog({ title: t("lib.deleteTitle", { name }), body: t("lib.deleteBody"), confirm: t("common.delete"), danger: true });
     if (!ok) return;
@@ -1580,7 +1651,7 @@ async function renderLibrary(token, { manage = false, kind = "manga" } = {}) {
     try {
       const res = await api(`/api/admin/library/${id}?${new URLSearchParams({ kind: btn.dataset.kind || "manga", lang: btn.dataset.lang || "" })}`, { method: "DELETE" });
       toast(res.freed ? t("lib.deletedFreed", { name: res.name, size: fmtSize(res.freed) }) : t("lib.deleted", { name: res.name }));
-      data.series = data.series.filter((s) => s.id !== id);
+      data.series = data.series.filter((s) => String(s.id) !== id);
       draw();
     } catch (err) {
       if (err instanceof AuthError) return;
@@ -1731,7 +1802,7 @@ syncLangButton();
 features.init({ // hook: helpers handed to features.js
   api, esc, t, tn, num, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, fmtSize, relTime,
   refreshBadge, spinner, ICON, AuthError, me, token: () => renderToken, errText, stateHtml, statusHtml,
-  setCount: nav.setCount,
+  setCount: nav.setCount, goReader,
 });
 servarr.init({ // hook: helpers handed to servarr.js
   api, esc, t, tn, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, relTime, spinner, ICON, AuthError,
@@ -1742,6 +1813,16 @@ ops.init({ // hook: helpers handed to ops.js
   refreshBadge, spinner, ICON, AuthError, me, token: () => renderToken, errText, stateHtml, showError, poll, backLink, has,
 });
 document.getElementById("lang").addEventListener("click", switchLang);
+document.getElementById("menu-reader").addEventListener("click", (event) => {
+  const btn = event.target.closest("[data-reader]");
+  if (btn) chooseReader(btn.dataset.reader);
+});
+document.addEventListener("click", (event) => { // a Komga link under Lire's domain: refresh its session first
+  const link = event.target.closest('a[href^="/komga/"]');
+  if (!link || !me.reader?.sso || event.metaKey || event.ctrlKey || event.shiftKey || event.button) return;
+  event.preventDefault();
+  goReader(link.getAttribute("href"));
+});
 window.addEventListener("hashchange", route);
 document.addEventListener("error", (event) => {
   const img = event.target;
@@ -1770,7 +1851,7 @@ document.getElementById("logout").addEventListener("click", async () => {
     return renderLogin();
   }
   if (new URLSearchParams(location.search).has("signed")) history.replaceState(history.state, "", location.pathname + location.hash);
-  await linkKavitaFromSession();
+  await Promise.all([linkKavitaFromSession(), linkKomgaFromSession()]);
   if (await ops.loadUi(setLang)) { translateDom(); syncLangButton(); } // hook: Settings > UI default language
   route();
   refreshBadge();

@@ -1,8 +1,8 @@
 // Interface strings. French is the reference; every key must exist in both languages.
 // Values are plain strings with {placeholders}, or {one, other} objects for counted nouns.
 
-import OPS from "./ops-i18n.js?v=19";
-import SERVARR from "./servarr-i18n.js?v=19";
+import OPS from "./ops-i18n.js?v=20";
+import SERVARR from "./servarr-i18n.js?v=20";
 
 const DICT = {
   fr: {
@@ -52,8 +52,8 @@ const DICT = {
     "login.error.sso_cancelled": "Connexion annulée.",
     "login.error.sso_expired": "La connexion a pris trop de temps, recommence.",
     "login.error.sso_user": "Ce compte ne peut pas se connecter à Lire.",
-    "lib.linkKavita": "Ta progression de lecture n'est pas encore reliée : ouvre Kavita une fois, connecte-toi, puis reviens ici.",
-    "lib.openKavita": "Ouvrir Kavita",
+    "lib.linkKavita": "Ta progression de lecture n'est pas encore reliée : ouvre {reader} une fois, connecte-toi, puis reviens ici.",
+    "lib.openKavita": "Ouvrir {reader}",
 
     "home.mangaTitle": "Quel manga ?",
     "home.bdTitle": "Quelle BD ?",
@@ -71,7 +71,7 @@ const DICT = {
     "home.noResultHint": "Essaie le titre original ou anglais, ou juste un mot du titre.",
     "home.active": "En route",
     "home.empty": "L'étagère est vide pour l'instant",
-    "home.emptyHint": "Cherche une série : Lire trouve tous les tomes disponibles et les range dans Kavita.",
+    "home.emptyHint": "Cherche une série : Lire trouve tous les tomes disponibles et les range dans {readers}.",
     "home.oneShot": "one shot",
 
     "status.RELEASING": "en cours",
@@ -118,11 +118,11 @@ const DICT = {
     "verdict.nothing": "Rien trouvé sur tes indexeurs pour ce titre.",
     "verdict.nothingSub": "Essaie une autre écriture depuis la recherche, ou reviens plus tard.",
     "verdict.toGet": "{vols} à télécharger.",
-    "verdict.toGetSub": "{torrents}, {size}, rangés dans « {folder} » pour Kavita.",
+    "verdict.toGetSub": "{torrents}, {size}, rangés dans « {folder} » pour {readers}.",
     "verdict.complete": "Tu as toute la série.",
     "verdict.completeSub": "Rien à télécharger, tous les tomes connus sont déjà là.",
     "verdict.coming": "Tout est déjà en route.",
-    "verdict.comingSub": "Les tomes arrivent dans Kavita dès que les téléchargements se terminent.",
+    "verdict.comingSub": "Les tomes arrivent dans {readers} dès que les téléchargements se terminent.",
     "verdict.dead": "Aucune source pour les tomes manquants en ce moment.",
     "verdict.deadSub": "Les sorties existantes n'ont plus de seeders. Reviens dans quelques jours.",
 
@@ -190,10 +190,10 @@ const DICT = {
     "lib.doneManaging": "Terminé",
     "lib.empty": "La bibliothèque est vide",
     "lib.emptyHint": "Les séries apparaissent ici quelques minutes après la fin de leur téléchargement.",
-    "lib.importing": "{names} : téléchargé, Kavita est en train de l'indexer. La série apparaît ici d'elle-même d'ici une à deux minutes.",
+    "lib.importing": "{names} : téléchargé, {readers} est en train de l'indexer. La série apparaît ici d'elle-même d'ici une à deux minutes.",
     "lib.deleteLabel": "Supprimer {name}",
     "lib.deleteTitle": "Supprimer {name} ?",
-    "lib.deleteBody": "Tous ses tomes sont effacés du serveur et la série disparaît de Kavita, pour tout le monde. Impossible d'annuler.",
+    "lib.deleteBody": "Tous ses tomes sont effacés du serveur et la série disparaît de {readers}, pour tout le monde. Impossible d'annuler.",
     "lib.deleted": "{name} supprimé.",
     "lib.deletedFreed": "{name} supprimé, {size} libérés.",
     "progress.new": "Pas commencé",
@@ -208,7 +208,7 @@ const DICT = {
     "detail.resume": "Reprendre",
     "detail.reread": "Relire",
     "detail.start": "Commencer",
-    "detail.kavita": "Ouvrir dans Kavita",
+    "detail.kavita": "Ouvrir dans {reader}",
     "detail.volumes": "Tomes",
     "detail.volumeN": "Tome {n}",
     "detail.special": "Hors-série",
@@ -226,12 +226,12 @@ const DICT = {
     "acc.newPassword": "Nouveau mot de passe pour « {name} »",
     "acc.shareOnce": "À transmettre tel quel. Ce mot de passe ne sera plus jamais affiché.",
     "acc.address": "Adresse",
-    "acc.sameKavita": "Les mêmes identifiants ouvrent Kavita.",
+    "acc.sameKavita": "Les mêmes identifiants ouvrent {readers}.",
     "acc.copy": "Copier le message",
     "acc.ssoLink": "Lien de connexion",
     "acc.fallback": "Mot de passe de secours",
     "acc.ssoShare": "À transmettre tel quel. Le lien sert une seule fois et expire dans 7 jours.",
-    "acc.ssoHint": "Au premier clic, ton ami enregistre une passkey (Face ID, empreinte). Ensuite, un seul bouton le connecte à Lire et à Kavita.",
+    "acc.ssoHint": "Au premier clic, ton ami enregistre une passkey (Face ID, empreinte). Ensuite, un seul bouton le connecte à Lire et à {readers}.",
     "acc.ssoButton": "Lien de connexion",
     "acc.ssoTitle": "Lien de connexion pour « {name} »",
     "acc.msgUrl": "Lire : {url}",
@@ -244,13 +244,18 @@ const DICT = {
     "acc.since": "depuis le {date}",
     "acc.reset": "Nouveau mot de passe",
     "acc.resetTitle": "Nouveau mot de passe pour {name} ?",
-    "acc.resetBody": "L'ancien ne marchera plus, dans Lire comme dans Kavita.",
+    "acc.resetBody": "L'ancien ne marchera plus, dans Lire comme dans {readers}.",
     "acc.generate": "Générer",
     "acc.removeTitle": "Supprimer le compte {name} ?",
-    "acc.removeBody": "Il ne pourra plus se connecter à Lire ni à Kavita. Les séries restent dans la bibliothèque.",
+    "acc.removeBody": "Il ne pourra plus se connecter à Lire ni à {readers}. Les séries restent dans la bibliothèque.",
     "acc.removed": "Compte {name} supprimé.",
 
     "err.kavita_down": "Kavita ne répond pas",
+    "err.komga_down": "Komga ne répond pas",
+    "err.komga_down.body": "La bibliothèque et la lecture sont indisponibles pour le moment. La recherche marche toujours.",
+    "reader.menu": "Lire dans",
+    "reader.switched": "Tu lis maintenant dans {reader}.",
+    "reader.and": "{a} et {b}",
     "err.kavita_down.body": "La bibliothèque et la lecture sont indisponibles pour le moment. La recherche marche toujours.",
     "err.qbittorrent_down": "Le client de téléchargement ne répond pas",
     "err.qbittorrent_down.body": "Impossible de voir ou de lancer des téléchargements pour le moment.",
@@ -279,7 +284,7 @@ const DICT = {
     "series.slow": "Plus long que d'habitude : certains indexeurs sont lents.",
     "series.cancel": "Annuler",
     "series.live": "Téléchargement en cours : {pct} %",
-    "series.liveDone": "Téléchargé, Kavita ajoute les tomes…",
+    "series.liveDone": "Téléchargé, {readers} ajoute les tomes…",
     "series.spineLive": "Tome {n}, en route, {pct} %",
     "dl.summaryActive": "{n} en cours",
     "dl.summaryIdle": "Rien ne bouge pour l'instant",
@@ -324,7 +329,7 @@ const DICT = {
     "feat.install.step2": "puis « Sur l'écran d'accueil ». Lire s'ouvrira en plein écran.",
     "feat.install.ok": "Compris",
     "feat.stats.title": "Ta lecture",
-    "feat.stats.down": "Statistiques indisponibles : Kavita ne répond pas pour l'instant.",
+    "feat.stats.down": "Statistiques indisponibles : {reader} ne répond pas pour l'instant.",
     "feat.stats.top": "La plus avancée",
     "feat.stats.topVolume": "Tome {v} · {pct} % de la série",
     "feat.stats.topPct": "{pct} % de la série",
@@ -436,7 +441,7 @@ const DICT = {
     "feat.n.toApprove": { one: "demande à approuver", other: "demandes à approuver" },
     "feat.tidy.title": "Ranger la bibliothèque",
     "feat.tidy.hint": "Un dossier par série, chaque tome directement dedans sous un nom propre (One-Punch Man T01.cbz). Rien n'est supprimé, les torrents continuent de partager.",
-    "feat.tidy.onImport": "Renommage à l'import : activé. Chaque téléchargement est rangé avant que Kavita le lise.",
+    "feat.tidy.onImport": "Renommage à l'import : activé. Chaque téléchargement est rangé avant que {readers} le lise.",
     "feat.tidy.onImportOff": "Renommage à l'import : désactivé. Rien ne bouge sans toi.",
     "feat.tidy.settings": "Réglages des médias",
     "feat.tidy.manga": "Manga",
@@ -447,7 +452,7 @@ const DICT = {
     "feat.tidy.seedTag": "Via qBittorrent",
     "feat.tidy.leftTitle": "Laissés tels quels (aucun tome reconnu)",
     "feat.tidy.last": "Dernier rangement {when} : {moved} renommés, {skipped} laissés.",
-    "feat.tidy.running": "Rangement en cours : les fichiers bougent, Kavita relit chaque série.",
+    "feat.tidy.running": "Rangement en cours : les fichiers bougent, {readers} relit chaque série.",
     "feat.tidy.apply": "Appliquer le rangement",
     "feat.tidy.plan": "Ce qui va changer",
     "feat.tidy.clean": "Tout est rangé",
@@ -459,7 +464,7 @@ const DICT = {
     "feat.n.duplicate": { one: "doublon gardé", other: "doublons gardés" },
     "feat.n.left": { one: "fichier laissé", other: "fichiers laissés" },
     "feat.n.seriesFolder": { one: "série", other: "séries" },
-    "feat.n.restore": { one: "progression de lecture à remettre après le passage de Kavita", other: "progressions de lecture à remettre après le passage de Kavita" },
+    "feat.n.restore": { one: "progression de lecture à remettre après le passage de {readers}", other: "progressions de lecture à remettre après le passage de {readers}" },
     "notif.title": "Notifications",
     "notif.readAll": "Tout marquer comme lu",
     "notif.more": "Voir plus",
@@ -520,11 +525,11 @@ const DICT = {
     "wr.png.genres": "Genres : {list}",
     "wr.png.month": "Mois le plus chargé : {month}",
     "wr.empty.title": "Rien de lu en {year}",
-    "wr.empty.body": "Ouvre un tome dans Kavita : ta progression nourrit ce bilan.",
+    "wr.empty.body": "Ouvre un tome dans {reader} : ta progression nourrit ce bilan.",
     "wr.noKavita.title": "Ta lecture n'est pas encore reliée",
-    "wr.noKavita.body": "Ouvre Kavita une fois et connecte-toi, puis reviens ici.",
+    "wr.noKavita.body": "Ouvre {reader} une fois et connecte-toi, puis reviens ici.",
     "wr.down.title": "Bilan indisponible",
-    "wr.down.body": "Kavita ne répond pas pour l'instant, réessaie dans un moment.",
+    "wr.down.body": "{reader} ne répond pas pour l'instant, réessaie dans un moment.",
     "wr.n.page": { one: "page", other: "pages" },
     "wr.n.volume": { one: "tome terminé", other: "tomes terminés" },
     "wr.n.volumeRead": { one: "tome terminé", other: "tomes terminés" },
@@ -581,8 +586,8 @@ const DICT = {
     "login.error.sso_cancelled": "Sign-in cancelled.",
     "login.error.sso_expired": "Sign-in took too long, start again.",
     "login.error.sso_user": "This account cannot sign in to Lire.",
-    "lib.linkKavita": "Your reading progress is not linked yet: open Kavita once, sign in, then come back here.",
-    "lib.openKavita": "Open Kavita",
+    "lib.linkKavita": "Your reading progress is not linked yet: open {reader} once, sign in, then come back here.",
+    "lib.openKavita": "Open {reader}",
 
     "home.mangaTitle": "Which manga?",
     "home.bdTitle": "Which comic?",
@@ -600,7 +605,7 @@ const DICT = {
     "home.noResultHint": "Try the original or English title, or a single word of it.",
     "home.active": "On the way",
     "home.empty": "The shelf is empty for now",
-    "home.emptyHint": "Search for a series: Lire finds every available volume and files it into Kavita.",
+    "home.emptyHint": "Search for a series: Lire finds every available volume and files it into {readers}.",
     "home.oneShot": "one shot",
 
     "status.RELEASING": "ongoing",
@@ -647,11 +652,11 @@ const DICT = {
     "verdict.nothing": "Nothing on your indexers for this title.",
     "verdict.nothingSub": "Try another spelling from the search, or come back later.",
     "verdict.toGet": "{vols} to download.",
-    "verdict.toGetSub": "{torrents}, {size}, filed under \"{folder}\" for Kavita.",
+    "verdict.toGetSub": "{torrents}, {size}, filed under \"{folder}\" for {readers}.",
     "verdict.complete": "You have the whole series.",
     "verdict.completeSub": "Nothing to download, every known volume is already here.",
     "verdict.coming": "Everything is already on the way.",
-    "verdict.comingSub": "Volumes land in Kavita as soon as the downloads finish.",
+    "verdict.comingSub": "Volumes land in {readers} as soon as the downloads finish.",
     "verdict.dead": "No source for the missing volumes right now.",
     "verdict.deadSub": "The existing releases have no seeders left. Check back in a few days.",
 
@@ -719,10 +724,10 @@ const DICT = {
     "lib.doneManaging": "Done",
     "lib.empty": "The library is empty",
     "lib.emptyHint": "Series show up here a few minutes after their download finishes.",
-    "lib.importing": "{names}: downloaded, Kavita is indexing it now. It shows up here by itself within a minute or two.",
+    "lib.importing": "{names}: downloaded, {readers} is indexing it now. It shows up here by itself within a minute or two.",
     "lib.deleteLabel": "Delete {name}",
     "lib.deleteTitle": "Delete {name}?",
-    "lib.deleteBody": "Every volume is erased from the server and the series leaves Kavita, for everyone. This cannot be undone.",
+    "lib.deleteBody": "Every volume is erased from the server and the series leaves {readers}, for everyone. This cannot be undone.",
     "lib.deleted": "{name} deleted.",
     "lib.deletedFreed": "{name} deleted, {size} freed.",
     "progress.new": "Not started",
@@ -737,7 +742,7 @@ const DICT = {
     "detail.resume": "Resume",
     "detail.reread": "Read again",
     "detail.start": "Start",
-    "detail.kavita": "Open in Kavita",
+    "detail.kavita": "Open in {reader}",
     "detail.volumes": "Volumes",
     "detail.volumeN": "Volume {n}",
     "detail.special": "Special",
@@ -755,12 +760,12 @@ const DICT = {
     "acc.newPassword": "New password for \"{name}\"",
     "acc.shareOnce": "Pass it on as is. This password will never be shown again.",
     "acc.address": "Address",
-    "acc.sameKavita": "The same credentials open Kavita.",
+    "acc.sameKavita": "The same credentials open {readers}.",
     "acc.copy": "Copy the message",
     "acc.ssoLink": "Sign-in link",
     "acc.fallback": "Fallback password",
     "acc.ssoShare": "Pass it on as is. The link works once and expires in 7 days.",
-    "acc.ssoHint": "On first use your friend registers a passkey (Face ID, fingerprint). After that, one button signs them in to Lire and Kavita.",
+    "acc.ssoHint": "On first use your friend registers a passkey (Face ID, fingerprint). After that, one button signs them in to Lire and {readers}.",
     "acc.ssoButton": "Sign-in link",
     "acc.ssoTitle": "Sign-in link for \"{name}\"",
     "acc.msgUrl": "Lire: {url}",
@@ -773,13 +778,18 @@ const DICT = {
     "acc.since": "since {date}",
     "acc.reset": "New password",
     "acc.resetTitle": "New password for {name}?",
-    "acc.resetBody": "The old one stops working, in Lire and in Kavita.",
+    "acc.resetBody": "The old one stops working, in Lire and in {readers}.",
     "acc.generate": "Generate",
     "acc.removeTitle": "Delete the account {name}?",
-    "acc.removeBody": "They will no longer sign in to Lire or Kavita. Their series stay in the library.",
+    "acc.removeBody": "They will no longer sign in to Lire or {readers}. Their series stay in the library.",
     "acc.removed": "Account {name} deleted.",
 
     "err.kavita_down": "Kavita is not answering",
+    "err.komga_down": "Komga is not answering",
+    "err.komga_down.body": "The library and reading are unavailable for now. Search still works.",
+    "reader.menu": "Read in",
+    "reader.switched": "You now read in {reader}.",
+    "reader.and": "{a} and {b}",
     "err.kavita_down.body": "The library and reading are unavailable for now. Search still works.",
     "err.qbittorrent_down": "The download client is not answering",
     "err.qbittorrent_down.body": "Downloads cannot be listed or started for now.",
@@ -808,7 +818,7 @@ const DICT = {
     "series.slow": "Slower than usual: some indexers are slow.",
     "series.cancel": "Cancel",
     "series.live": "Downloading: {pct}%",
-    "series.liveDone": "Downloaded, Kavita is adding the volumes…",
+    "series.liveDone": "Downloaded, {readers} is adding the volumes…",
     "series.spineLive": "Volume {n}, on the way, {pct}%",
     "dl.summaryActive": "{n} running",
     "dl.summaryIdle": "Nothing is moving right now",
@@ -853,7 +863,7 @@ const DICT = {
     "feat.install.step2": "then \"Add to Home Screen\". Lire will open full screen.",
     "feat.install.ok": "Got it",
     "feat.stats.title": "Your reading",
-    "feat.stats.down": "Stats unavailable: Kavita is not answering right now.",
+    "feat.stats.down": "Stats unavailable: {reader} is not answering right now.",
     "feat.stats.top": "Furthest along",
     "feat.stats.topVolume": "Volume {v} · {pct} % of the series",
     "feat.stats.topPct": "{pct} % of the series",
@@ -965,7 +975,7 @@ const DICT = {
     "feat.n.toApprove": { one: "request to approve", other: "requests to approve" },
     "feat.tidy.title": "Tidy the library",
     "feat.tidy.hint": "One folder per series, every volume directly in it under a clean name (One-Punch Man T01.cbz). Nothing is deleted, torrents keep seeding.",
-    "feat.tidy.onImport": "Renaming on import: on. Every download is tidied before Kavita reads it.",
+    "feat.tidy.onImport": "Renaming on import: on. Every download is tidied before {readers} reads it.",
     "feat.tidy.onImportOff": "Renaming on import: off. Nothing moves without you.",
     "feat.tidy.settings": "Media settings",
     "feat.tidy.manga": "Manga",
@@ -976,7 +986,7 @@ const DICT = {
     "feat.tidy.seedTag": "Through qBittorrent",
     "feat.tidy.leftTitle": "Left as they are (no volume recognised)",
     "feat.tidy.last": "Last tidy {when}: {moved} renamed, {skipped} left.",
-    "feat.tidy.running": "Tidying: files are moving, Kavita rereads each series.",
+    "feat.tidy.running": "Tidying: files are moving, {readers} rereads each series.",
     "feat.tidy.apply": "Apply",
     "feat.tidy.plan": "What will change",
     "feat.tidy.clean": "Everything is tidy",
@@ -988,7 +998,7 @@ const DICT = {
     "feat.n.duplicate": { one: "duplicate kept", other: "duplicates kept" },
     "feat.n.left": { one: "file left", other: "files left" },
     "feat.n.seriesFolder": { one: "series", other: "series" },
-    "feat.n.restore": { one: "reading progress to put back once Kavita has rescanned", other: "reading progresses to put back once Kavita has rescanned" },
+    "feat.n.restore": { one: "reading progress to put back once {readers} has rescanned", other: "reading progresses to put back once {readers} has rescanned" },
     "notif.title": "Notifications",
     "notif.readAll": "Mark all as read",
     "notif.more": "Show more",
@@ -1049,11 +1059,11 @@ const DICT = {
     "wr.png.genres": "Genres: {list}",
     "wr.png.month": "Busiest month: {month}",
     "wr.empty.title": "Nothing read in {year}",
-    "wr.empty.body": "Open a volume in Kavita: your progress feeds this review.",
+    "wr.empty.body": "Open a volume in {reader}: your progress feeds this review.",
     "wr.noKavita.title": "Your reading is not linked yet",
-    "wr.noKavita.body": "Open Kavita once and sign in, then come back here.",
+    "wr.noKavita.body": "Open {reader} once and sign in, then come back here.",
     "wr.down.title": "Review unavailable",
-    "wr.down.body": "Kavita is not answering right now, try again in a moment.",
+    "wr.down.body": "{reader} is not answering right now, try again in a moment.",
     "wr.n.page": { one: "page", other: "pages" },
     "wr.n.volume": { one: "volume finished", other: "volumes finished" },
     "wr.n.volumeRead": { one: "volume finished", other: "volumes finished" },
@@ -1089,16 +1099,31 @@ export function setLang(next) {
 
 const fill = (text, params) => text.replace(/\{(\w+)\}/g, (m, k) => (k in params ? String(params[k]) : m));
 
+// The reader named in the strings: {reader} is the one this person reads in, {readers} every reader Lire fills
+// (both when Kavita and Komga are set up). Set from the session; Kavita until then.
+const readerNames = { reader: "Kavita", list: ["Kavita"] };
+
+export function setReader(label, labels = [label]) {
+  readerNames.reader = label || "Kavita";
+  readerNames.list = labels.length ? labels : [readerNames.reader];
+}
+
+const readerParams = () => {
+  const [a, b] = readerNames.list;
+  const both = b ? fill(DICT[lang]["reader.and"] ?? DICT.fr["reader.and"], { a, b }) : a;
+  return { reader: readerNames.reader, readers: both };
+};
+
 /** Translated string; unknown keys fall back to French, then to the key itself. */
 export function t(key, params = {}) {
   const value = DICT[lang][key] ?? DICT.fr[key];
-  return typeof value === "string" ? fill(value, params) : key;
+  return typeof value === "string" ? fill(value, { ...readerParams(), ...params }) : key;
 }
 
 /** Counted noun: tn(3, "n.volume") gives "3 tomes" or "3 volumes". */
 export function tn(n, key, withNumber = true) {
   const forms = DICT[lang][key] ?? DICT.fr[key];
-  const word = plurals.select(n) === "one" ? forms.one : forms.other;
+  const word = fill(plurals.select(n) === "one" ? forms.one : forms.other, readerParams());
   return withNumber ? `${num(n)} ${word}` : word;
 }
 

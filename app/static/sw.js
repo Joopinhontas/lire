@@ -1,25 +1,25 @@
-const VERSION = "lire-19";
+const VERSION = "lire-20";
 const COVERS = "lire-covers-1";
 const COVER_LIMIT = 400;
 const SHELL = [
   "/",
-  "/static/app.css?v=19",
-  "/static/features.css?v=19",
-  "/static/ops.css?v=19",
-  "/static/app.js?v=19",
-  "/static/features.js?v=19",
-  "/static/servarr.css?v=19",
-  "/static/servarr.js?v=19",
-  "/static/i18n.js?v=19",
-  "/static/ops.js?v=19",
-  "/static/ops-core.js?v=19",
-  "/static/ops-i18n.js?v=19",
-  "/static/servarr-i18n.js?v=19",
-  "/static/nav.js?v=19",
-  "/static/ops-activity.js?v=19",
-  "/static/ops-search.js?v=19",
-  "/static/ops-settings.js?v=19",
-  "/static/ops-system.js?v=19",
+  "/static/app.css?v=20",
+  "/static/features.css?v=20",
+  "/static/ops.css?v=20",
+  "/static/app.js?v=20",
+  "/static/features.js?v=20",
+  "/static/servarr.css?v=20",
+  "/static/servarr.js?v=20",
+  "/static/i18n.js?v=20",
+  "/static/ops.js?v=20",
+  "/static/ops-core.js?v=20",
+  "/static/ops-i18n.js?v=20",
+  "/static/servarr-i18n.js?v=20",
+  "/static/nav.js?v=20",
+  "/static/ops-activity.js?v=20",
+  "/static/ops-search.js?v=20",
+  "/static/ops-settings.js?v=20",
+  "/static/ops-system.js?v=20",
   "/static/fonts/archivo-latin-standard-normal.woff2",
   "/static/fonts/archivo-latin-ext-standard-normal.woff2",
   "/static/icon-180.png",
@@ -65,7 +65,7 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(coverFirst(request));
     return;
   }
-  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/kavita")) return;
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/kavita") || url.pathname.startsWith("/komga")) return;
 
   if (url.pathname.startsWith("/static/")) {
     event.respondWith(

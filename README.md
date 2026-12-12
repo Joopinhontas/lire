@@ -4,7 +4,7 @@
 
 **Sonarr and Radarr, for manga and comics.**
 
-Lire is a self-hosted series manager built around volumes instead of episodes. Add a series once: Lire monitors it volume by volume, understands the release names returned by the indexers you configure in Prowlarr, grabs the smallest set of downloads that covers what is missing, keeps searching until every volume is there, and files the result straight into [Kavita](https://www.kavitareader.com/), where you read it.
+Lire is a self-hosted series manager built around volumes instead of episodes. Add a series once: Lire monitors it volume by volume, understands the release names returned by the indexers you configure in Prowlarr, grabs the smallest set of downloads that covers what is missing, keeps searching until every volume is there, and files the result straight into [Kavita](https://www.kavitareader.com/) or [Komga](https://komga.org/) (or both), where you read it.
 
 [![CI](https://github.com/Joopinhontas/lire/actions/workflows/ci.yml/badge.svg)](https://github.com/Joopinhontas/lire/actions/workflows/ci.yml)
 [![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-c43c1e)](LICENSE)
@@ -44,12 +44,12 @@ Lire does that reading for you, then does what an *arr does: it watches your ser
 - **Plans the cheapest complete download.** A weighted set cover picks the fewest, healthiest releases (official digital editions and CBZ first) that cover every volume you do not own yet.
 - **Interactive search.** Every release found for a series, what Lire read in its name, why it was kept or rejected, and a manual grab when you know better.
 - **Never leaves a download stuck.** A watchdog replaces downloads that have not moved for hours with the best available release covering the same volumes. It never deletes anything: the stalled download is paused in qBittorrent, tagged `lire-stalled`, and its release is blocklisted for a while.
-- **Pick the language of your volumes.** Each series shows what exists ("Available in FR 43 · EN 41 · JP 12"); your choice is remembered. Every language gets its own folder and its own Kavita library, created automatically, so editions never mix.
+- **Pick the language of your volumes.** Each series shows what exists ("Available in FR 43 · EN 41 · JP 12"); your choice is remembered. Every language gets its own folder and its own library in the reader, created automatically, so editions never mix.
 - **Comics and BD too.** Same flow for comics and Franco-Belgian albums.
 
 ### Import and keep tidy
 
-- **One import pipeline.** A finished download is packed (loose images become one CBZ per volume), renamed into a clean series folder when "Rename and tidy volumes on import" is on, scanned by Kavita, and recorded in the history.
+- **One import pipeline.** A finished download is packed (loose images become one CBZ per volume), renamed into a clean series folder when "Rename and tidy volumes on import" is on, scanned by Kavita or Komga, and recorded in the history.
 - **Upgrades without loss.** The file an upgrade replaces is set aside until the better one is in the library.
 - **Tidy the existing library.** Lire proposes a plan (what moves where) that you review before anything is touched.
 - **Activity.** The queue (pause, resume, recheck, priority, remove), the history of every grab, import, upgrade, rename and failure, and the blocklist.
@@ -57,14 +57,15 @@ Lire does that reading for you, then does what an *arr does: it watches your ser
 ### Read
 
 - **Shows the answer as a shelf.** Owned, on the way, planned, missing and dead volumes read at a glance, before any text.
-- **Picks up where you left off.** The library opens on a "Continue reading" row (per account): one tap and Kavita's reader opens at your page. The detail sheet lists every volume: pick one, slide to a page, and the reader opens right there.
+- **Picks up where you left off.** The library opens on a "Continue reading" row (per account): one tap and the reader (Kavita or Komga) opens at your page. The detail sheet lists every volume: pick one, slide to a page, and the reader opens right there.
+- **Kavita, Komga or both.** With both set up, each person picks where they read from the account menu ("Read in: Kavita | Komga"); links, resume points, progress, stats and the year in review follow that choice.
 - **Helps you find the next one.** Trending and all-time favourite manga from AniList, and for comics a curated list of essentials plus the latest releases on your indexers.
 - **AniList lists.** A reader links a public AniList user name: what they are reading or planning is offered, or requested automatically.
 - **Year in review.** Pages, volumes, series, genres and the busiest month of a reader's year.
 
 ### Share and run
 
-- **Accounts for friends, with requests.** The admin creates accounts in one tap (each gets a twin Kavita account). A member's download is a request an admin approves or refuses; trusted members skip the queue. Members see a short interface: Library, Search, Requests and a notification bell.
+- **Accounts for friends, with requests.** The admin creates accounts in one tap (each gets a twin account in Kavita and in Komga). A member's download is a request an admin approves or refuses; trusted members skip the queue. Members see a short interface: Library, Search, Requests and a notification bell.
 - **Notifications.** What happened to your requests; for admins, grabs, upgrades, failures and new requests, each of which can be switched off.
 - **Settings in the app.** Media management, profiles, indexers, download client, lists, notifications, general, interface. `lire.env` gives the defaults; changes apply without a restart and secrets never go back to the browser.
 - **System.** Status and health checks, background tasks you can run on demand, database backups and restore, events, the log, and an API key for scripts.
@@ -101,7 +102,7 @@ flowchart LR
   P --> T[(Your indexers)]
   L -->|parse, plan, add| Q[qBittorrent]
   Q -->|files per series| D[(Library folder)]
-  L -->|scan, covers, progress| K[Kavita]
+  L -->|scan, covers, progress| K[Kavita and/or Komga]
   K --> D
   U -->|read| K
 ```
@@ -111,7 +112,7 @@ flowchart LR
 3. **Parse** each release (`app/parse.py`): series match, edition, format, language, volumes.
 4. **Plan** (`app/plan.py`): weighted greedy cover of the missing volumes, then prune redundant picks; implausible volume numbers are capped against the known count.
 5. **Grab**: downloads go to qBittorrent with a per-series save path and tags, and the watchdog swaps stalled ones.
-6. **Import** (`app/importer.py`): pack, rename, set the replaced file aside, ask Kavita to scan, write the history, notify.
+6. **Import** (`app/importer.py`): pack, rename, set the replaced file aside, ask Kavita and/or Komga to scan, write the history, notify.
 7. **Monitor** (`app/monitor.py`): refresh each series (files, metadata, release dates), search what is wanted on a schedule, read the indexers' latest releases in between.
 
 ## Requirements
@@ -121,11 +122,11 @@ flowchart LR
 | Docker + Compose | Runs Lire |
 | [Prowlarr](https://prowlarr.com/) | Searches the indexers you configure |
 | [qBittorrent](https://www.qbittorrent.org/) | Download client, Web UI enabled |
-| [Kavita](https://www.kavitareader.com/) 0.8+ | Library and reader: one library for manga, optionally one for comics |
+| [Kavita](https://www.kavitareader.com/) 0.8+ and/or [Komga](https://komga.org/) 1.x | Library and reader: one library for manga, optionally one for comics |
 | [Ollama](https://ollama.com/) (optional) | Translates synopses that exist in only one language |
 | Google Books API key (optional) | Release dates for the calendar: requests without a key are often refused |
 
-qBittorrent, Kavita and Lire must see the same folders: qBittorrent writes to them, Kavita reads them, Lire mounts them to delete series cleanly.
+qBittorrent, the reader(s) and Lire must see the same folders: qBittorrent writes to them, Kavita and Komga read them, Lire mounts them to delete series cleanly.
 
 ## Quick start
 
@@ -157,6 +158,8 @@ Connections and secrets live in `lire.env`; [`lire.env.example`](lire.env.exampl
 | `PROWLARR_CATEGORIES` | `7000` | Categories searched |
 | `MANGA_CATEGORIES` / `COMICS_CATEGORIES` | `7030` | Categories a release must carry to count (your indexer's own ids if it has dedicated ones) |
 | `KAVITA_PUBLIC_URL` | `KAVITA_URL` | Address readers open |
+| `KOMGA_URL` / `KOMGA_API_KEY` | empty | Komga, instead of Kavita or next to it (see below) |
+| `DEFAULT_READER` | `kavita` | Reader of the accounts that have not picked one |
 | `OLLAMA_URL` | empty | Enables synopsis translation |
 | `MEMBER_APPROVAL` | `true` | Members' downloads wait for an admin's approval |
 | `WANTED_SEARCH_HOURS` / `WANTED_SEARCH_MAX` | `24` / `3` | Hours between two automatic searches of a series, and series searched per pass |
@@ -176,11 +179,19 @@ Nothing to configure: a reader opens **My AniList** in the account menu and give
 
 ### More than one language
 
-French is the default, but a series can be fetched in English, Japanese (raw), Spanish, Italian or German too. Lire reads language tags in release titles; for indexers whose releases carry no tag, declare their language with `INDEXER_LANGS=5:en` (Prowlarr indexer ids) or `CATEGORY_LANGS` (category ids). Non-default languages go to `manga-lang/<code>` next to your manga folder: mount it in Kavita as `/manga-lang` (and `comics-lang` as `/comics-lang`) and Lire creates "Mangas EN", "Mangas JP"… on first use and opens them to every account.
+French is the default, but a series can be fetched in English, Japanese (raw), Spanish, Italian or German too. Lire reads language tags in release titles; for indexers whose releases carry no tag, declare their language with `INDEXER_LANGS=5:en` (Prowlarr indexer ids) or `CATEGORY_LANGS` (category ids). Non-default languages go to `manga-lang/<code>` next to your manga folder: mount it in Kavita (and Komga) as `/manga-lang` (and `comics-lang` as `/comics-lang`) and Lire creates "Mangas EN", "Mangas JP"… in each reader on first use and opens them to every account.
 
-### Kavita inside Lire (optional, nice on iPad)
+### Komga (instead of Kavita, or next to it)
 
-If Kavita runs with the base URL `/kavita/` and your proxy serves it under Lire's own host, set `PUBLIC_URL` and Lire opens the reader in the same installed app instead of a new tab:
+Lire drives [Komga](https://komga.org/) like Kavita: library and owned volumes, scans, covers (AniList artwork pushed as the series poster), reading progress, "Continue reading", mark as unread, progress kept across a tidy, stats and year in review, twin accounts from the Accounts page, and one library per language. Set `KOMGA_URL` (with `/komga` if Komga runs with `SERVER_SERVLET_CONTEXT_PATH=/komga`) and either `KOMGA_API_KEY` (an API key of a Komga administrator) or `KOMGA_USER` / `KOMGA_PASSWORD`; everything is also in **Settings > Media**, with a test button.
+
+- **Both readers at once**: they index the same folders. Each person switches from the account menu; `DEFAULT_READER` (or Settings) is the reader of everyone who has not chosen. Ownership (what Lire counts as downloaded) is read from Kavita when it is set up, from Komga otherwise; scans, new libraries, covers and accounts reach both.
+- **Different paths or names**: `KOMGA_MANGA_ROOT`, `KOMGA_COMICS_ROOT`, `KOMGA_LIBRARY` and `KOMGA_COMICS_LIBRARY` default to the Kavita values.
+- **Differences**: Komga scans a whole library, not one folder, so an import rescans the library that holds it. Komga never reads loose images, so there is nothing to switch off there (Lire still packs them into CBZ). Lire does not use Kavita's reading profiles, so there is nothing to port; Komga keeps its own reading direction per series. Komga only lets an account create its own API keys: Lire creates each twin with a password, mints the key with it, and for an account that already existed in Komga it takes the key from that person's Komga session the first time they open Lire with Komga signed in.
+
+### Kavita or Komga inside Lire (optional, nice on iPad)
+
+If Kavita runs with the base URL `/kavita/` (Komga with `SERVER_SERVLET_CONTEXT_PATH=/komga`) and your proxy serves it under Lire's own host, set `PUBLIC_URL` and Lire opens the reader in the same installed app instead of a new tab:
 
 ```nginx
 location /kavita/ {
@@ -190,7 +201,22 @@ location /kavita/ {
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
 }
+
+location /komga/ {
+    proxy_pass http://komga:25600;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_http_version 1.1;
+    proxy_buffering off;                       # Komga's live updates (server-sent events)
+    # Optional, for both locations: a "back to Lire" button on the reader's pages. It also finishes Lire's
+    # single sign-on into Komga (see below), so keep it on /komga/ when you use SSO.
+    proxy_set_header Accept-Encoding "";
+    sub_filter_once on;
+    sub_filter '</body>' '<a id="lire-back" href="/" aria-label="Back to Lire">Lire</a><link rel="stylesheet" href="/static/kavita-overlay.css?v=1"><script src="/static/kavita-overlay.js?v=1" defer></script></body>';
+}
 ```
+
+Give Komga `SERVER_FORWARD_HEADERS_STRATEGY=framework` so it builds its sign-in addresses with the public host and scheme.
 
 ### Single sign-on
 
@@ -202,9 +228,28 @@ Lire and Kavita can share one login through any OpenID Connect provider (Pocket 
 
 Password accounts keep working. People known to the provider get a Lire account on their first sign-in. With Pocket ID and `POCKET_ID_API_KEY`, the Accounts page also creates each friend's sign-in account and hands you a one-time enrolment link to send them, and signing in to Lire signs in to Kavita in the same step. When Kavita is served under Lire's domain, Lire links each reader's progress automatically the first time they open Kavita.
 
+**Komga** joins the same sign-in when it is served under Lire's domain (`/komga/` above, with the overlay lines):
+
+1. In the provider, create a third client, Komga, with the callback `<PUBLIC_URL>/komga/login/oauth2/code/pocketid` (the last part is the registration id below). In Pocket ID, turn on "Skip consent" for the Lire and Komga clients (otherwise each person confirms "Sign in to Komga?" once).
+2. Give Komga the provider (Spring Boot settings, as environment variables):
+   ```
+   SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_POCKETID_PROVIDER=pocketid
+   SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_POCKETID_CLIENT_ID=<client id>
+   SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_POCKETID_CLIENT_SECRET=<client secret>
+   SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_POCKETID_CLIENT_NAME=Pocket ID
+   SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_POCKETID_SCOPE=openid,email,profile
+   SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_POCKETID_AUTHORIZATION_GRANT_TYPE=authorization_code
+   SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_POCKETID_REDIRECT_URI={baseUrl}/{action}/oauth2/code/{registrationId}
+   SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_POCKETID_ISSUER_URI=<OIDC_ISSUER>
+   SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_POCKETID_USER_NAME_ATTRIBUTE=sub
+   ```
+3. Nothing to set in Lire: it sees the provider in Komga and chains the sign-ins.
+
+One click on the sign-in button then opens a Lire session and a Komga session (and Kavita's, when it is set up too): Lire signs in, sends the browser through Komga's own sign-in (silent, the provider session is fresh), and Komga's page sends it back to Lire. Komga finds people by their verified email, the way Kavita does: Lire creates each Komga twin under the email the provider gives (`<name>@lire.invalid` for accounts made from the Accounts page), so leave Komga's `KOMGA_OAUTH2_ACCOUNT_CREATION` off. When the Komga session has expired, opening a book from Lire signs in again the same way and lands on the book.
+
 ### On an iPad
 
-Open Lire in Safari, tap Share, then **Add to Home Screen**. It runs full screen like an app, and Kavita opens inside it when the location above is set.
+Open Lire in Safari, tap Share, then **Add to Home Screen**. It runs full screen like an app, and Kavita or Komga opens inside it when the location above is set.
 
 ### On a NAS (Unraid, TrueNAS SCALE, Synology)
 
@@ -237,7 +282,7 @@ The test suite runs on realistic release names (`tests/fixtures`). When a title 
 
 ## Roadmap
 
-What comes next is tracked in [issues](https://github.com/Joopinhontas/lire/issues): more English release fixtures, Komga support, more interface languages, other download clients, and metadata pushed into Kavita. Ideas and questions are welcome in [Discussions](https://github.com/Joopinhontas/lire/discussions).
+What comes next is tracked in [issues](https://github.com/Joopinhontas/lire/issues): more English release fixtures, more interface languages, other download clients, and metadata pushed into Kavita. Ideas and questions are welcome in [Discussions](https://github.com/Joopinhontas/lire/discussions).
 
 If Lire saves you an evening of sorting volumes by hand, a star helps other readers find it.
 

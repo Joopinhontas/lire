@@ -1,11 +1,14 @@
 // Settings: one page per section, fields built from /api/admin/settings. Every field shows where its value
 // comes from (saved here, environment, default); secrets are write-only ("set" / "not set").
-import { h, ICON, badge, busy, fmtDate, page, tabs, ui } from "./ops-core.js?v=19";
+import { h, ICON, badge, busy, fmtDate, page, tabs, ui } from "./ops-core.js?v=20";
 
 const SECTIONS = [
   ["media", "gestion-medias", [["naming", ["media.rename", "media.pack_images"]],
     ["shelves", ["media.manga_save_root", "media.comics_save_root", "media.manga_kavita_root", "media.comics_kavita_root", "media.manga_library", "media.comics_library"]],
-    ["kavita", ["media.kavita_url", "media.kavita_key"], "kavita"]]],
+    ["kavita", ["media.kavita_url", "media.kavita_key"], "kavita"],
+    ["komga", ["media.komga_url", "media.komga_key", "media.komga_user", "media.komga_password", "media.manga_komga_root",
+      "media.comics_komga_root", "media.manga_komga_library", "media.comics_komga_library"], "komga"],
+    ["readers", ["media.default_reader"]]]],
   ["indexers", "indexeurs", [["prowlarr", ["indexers.prowlarr_url", "indexers.prowlarr_key"], "prowlarr"],
     ["categories", ["indexers.search_categories", "indexers.manga_categories", "indexers.comics_categories"]],
     ["search", ["indexers.search_hours", "indexers.search_max", "indexers.rss_minutes"]]]],
@@ -18,7 +21,8 @@ const SECTIONS = [
   ["general", "general", [["requests", ["general.member_approval"]], ["apikey", []], ["logs", ["general.log_level"]], ["backup", ["general.backup_every_hours", "general.backup_keep"]]]],
   ["ui", "interface", [["display", ["ui.language", "ui.date_format", "ui.first_day"]]]],
 ];
-const TEST_KEYS = { kavita: ["media.kavita_url", null, "media.kavita_key"], prowlarr: ["indexers.prowlarr_url", null, "indexers.prowlarr_key"],
+const TEST_KEYS = { kavita: ["media.kavita_url", null, "media.kavita_key"], komga: ["media.komga_url", "media.komga_user", "media.komga_key"],
+  prowlarr: ["indexers.prowlarr_url", null, "indexers.prowlarr_key"],
   qbittorrent: ["download.qbit_url", "download.qbit_user", "download.qbit_password"] };
 const LIRE_TAGS =["lire", "lire-<id>", "lire-c-<bd>", "lire-lang-<xx>", "lire-scanned", "lire-stalled"];
 
@@ -58,11 +62,12 @@ function fieldHtml(f) {
     <div class="ops-field-src">${source(f)}</div></div>`;
 }
 
-function shelvesHtml(shelves) {
+function shelvesHtml(shelves, readers = []) {
   const rows = shelves.filter((s) => s.exists || s.lang === "fr");
+  const komga = readers.includes("komga"); // a second column: Komga's library of each shelf
   return `<div class="ops-table-wrap"><table class="ops-table"><caption class="visually-hidden">${h.esc(h.t("ops.set.shelvesCaption"))}</caption>
-    <thead><tr><th scope="col">${h.esc(h.t("ops.set.shelf"))}</th><th scope="col">${h.esc(h.t("ops.set.library"))}</th><th scope="col">${h.esc(h.t("ops.set.folder"))}</th><th scope="col">${h.esc(h.t("ops.set.found"))}</th></tr></thead>
-    <tbody>${rows.map((s) => `<tr><th scope="row">${h.esc(h.t(`ops.kind.${s.kind}`))} ${h.esc(s.lang.toUpperCase())}</th><td>${h.esc(s.library)}</td><td><code>${h.esc(s.local)}</code></td>
+    <thead><tr><th scope="col">${h.esc(h.t("ops.set.shelf"))}</th><th scope="col">${h.esc(h.t("ops.set.library"))}</th>${komga ? `<th scope="col">${h.esc(h.t("ops.set.komgaLibrary"))}</th>` : ""}<th scope="col">${h.esc(h.t("ops.set.folder"))}</th><th scope="col">${h.esc(h.t("ops.set.found"))}</th></tr></thead>
+    <tbody>${rows.map((s) => `<tr><th scope="row">${h.esc(h.t(`ops.kind.${s.kind}`))} ${h.esc(s.lang.toUpperCase())}</th><td>${h.esc(s.library)}</td>${komga ? `<td>${h.esc(s.komga_library)}</td>` : ""}<td><code>${h.esc(s.local)}</code></td>
       <td>${s.exists ? badge(ICON.check, h.t("ops.set.present"), "done") : badge(ICON.alert, h.t("ops.set.missing"), "bad")}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
@@ -101,7 +106,7 @@ export async function render(token, parts) {
   for (const [group, keys, service] of groups) {
     const list = typeof keys === "string" ? data.fields.filter((f) => f.key.startsWith(keys)) : keys.map((k) => byKey[k]);
     let extra = "";
-    if (group === "shelves") extra = shelvesHtml(data.shelves);
+    if (group === "shelves") extra = shelvesHtml(data.shelves, data.readers);
     if (group === "apikey") extra = await apiKeyHtml();
     const after = group === "naming" || group === "anilist"; // links to the pages these options drive
     if (group === "naming") extra = pageLink("#/ranger", "ops.set.tidyPlan");

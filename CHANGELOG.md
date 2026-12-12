@@ -2,6 +2,20 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [2.5.0] - 2026-12-12
+
+Komga joins Kavita: Lire reads in either, or in both at once on the same folders.
+
+### Added
+- **Komga support** with the same features as Kavita: library and owned volumes, scans, covers (AniList artwork pushed as the series poster), reading progress, "Continue reading" and the next volume, open a volume at a page, mark as unread, progress kept across a tidy, stats and year in review, one library per language, and twin accounts created, reset and removed from the Accounts page.
+- **"Read in: Kavita | Komga"** in the account menu when both readers are set up: every link, resume point, progress, stat and year in review follows each person's choice. **Settings > Media** gets the default reader and the Komga connection (address, API key or administrator email and password, write-only secrets, a test button), plus Komga folders and library names when they differ from Kavita's.
+- **Single sign-on reaches Komga**: with Komga served under `/komga` on Lire's domain and the same OpenID Connect provider, one sign-in opens a Lire session and a Komga session (and Kavita's), and a Komga session that has expired is renewed silently when a book is opened from Lire. People signing in for the first time get their Komga account under the email the provider vouches for, so Komga links them by email.
+- New variables in `lire.env.example`: `KOMGA_URL`, `KOMGA_API_KEY`, `KOMGA_USER`, `KOMGA_PASSWORD`, `KOMGA_PUBLIC_URL`, `KOMGA_MANGA_ROOT`, `KOMGA_COMICS_ROOT`, `KOMGA_LIBRARY`, `KOMGA_COMICS_LIBRARY`, `DEFAULT_READER`. `KAVITA_URL` can now be left empty to run with Komga only.
+
+### Changed
+- Interface texts name the reader each person reads in (or both readers, for what reaches both) instead of always saying Kavita.
+- The database gains three account columns (reader choice, Komga key, the email confirmed by the provider), added in place on first start.
+
 ## [2.4.2] - 2026-12-12
 
 ### Fixed

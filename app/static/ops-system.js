@@ -1,5 +1,5 @@
 // System: status and health, background tasks, database backups, recent events, the app log.
-import { h, ICON, badge, busy, fmtDate, fmtDuration, fromNow, page, params, setParams, tabs } from "./ops-core.js?v=19";
+import { h, ICON, badge, busy, fmtDate, fmtDuration, fromNow, page, params, setParams, tabs } from "./ops-core.js?v=20";
 
 const TABS = [["status", "", "ops.sys.status"], ["tasks", "taches", "ops.sys.tasks"], ["backups", "sauvegardes", "ops.sys.backups"],
   ["events", "evenements", "ops.sys.events"], ["logs", "journaux", "ops.sys.logs"]];
@@ -33,7 +33,7 @@ function healthItem(i) {
 async function status(token, box, fresh = false) {
   const [s, health] = await Promise.all([h.api(`/api/admin/system/status${fresh ? "?fresh=true" : ""}`), h.api(`/api/admin/system/health${fresh ? "?fresh=true" : ""}`)]);
   if (token !== h.token()) return;
-  const svcState = { ok: [ICON.check, "done"], key_refused: [ICON.key, "bad"], down: [ICON.x, "bad"] };
+  const svcState = { ok: [ICON.check, "done"], key_refused: [ICON.key, "bad"], down: [ICON.x, "bad"], off: [ICON.x, "idle"] };
   const about = [["ops.st.version", s.version], ["ops.st.uptime", fmtDuration(s.uptime)], ["ops.st.started", fmtDate(s.started)],
     ["ops.st.db", h.fmtSize(s.db_size)], ["ops.st.backups", String(s.backups)], ["ops.st.python", s.python], ["ops.st.state", s.state_dir]];
   box.innerHTML = `

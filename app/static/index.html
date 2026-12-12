@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#080808">
-  <meta name="description" content="Trouve un manga ou une BD, récupère tous ses tomes, lis-les dans Kavita.">
+  <meta name="description" content="Trouve un manga ou une BD, récupère tous ses tomes, lis-les dans Kavita ou Komga.">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -16,19 +16,19 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png">
   <link rel="apple-touch-icon" href="/static/icon-180.png">
   <link rel="preload" href="/static/fonts/archivo-latin-standard-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/static/app.css?v=19">
-  <link rel="stylesheet" href="/static/features.css?v=19">
-  <link rel="stylesheet" href="/static/servarr.css?v=19">
-  <link rel="modulepreload" href="/static/i18n.js?v=19">
-  <link rel="modulepreload" href="/static/features.js?v=19">
-  <link rel="modulepreload" href="/static/servarr.js?v=19">
-  <link rel="stylesheet" href="/static/ops.css?v=19">
-  <link rel="modulepreload" href="/static/ops.js?v=19">
-  <link rel="modulepreload" href="/static/ops-core.js?v=19">
-  <link rel="modulepreload" href="/static/ops-i18n.js?v=19">
-  <link rel="modulepreload" href="/static/servarr-i18n.js?v=19">
-  <link rel="modulepreload" href="/static/nav.js?v=19">
-  <script type="module" src="/static/app.js?v=19"></script>
+  <link rel="stylesheet" href="/static/app.css?v=20">
+  <link rel="stylesheet" href="/static/features.css?v=20">
+  <link rel="stylesheet" href="/static/servarr.css?v=20">
+  <link rel="modulepreload" href="/static/i18n.js?v=20">
+  <link rel="modulepreload" href="/static/features.js?v=20">
+  <link rel="modulepreload" href="/static/servarr.js?v=20">
+  <link rel="stylesheet" href="/static/ops.css?v=20">
+  <link rel="modulepreload" href="/static/ops.js?v=20">
+  <link rel="modulepreload" href="/static/ops-core.js?v=20">
+  <link rel="modulepreload" href="/static/ops-i18n.js?v=20">
+  <link rel="modulepreload" href="/static/servarr-i18n.js?v=20">
+  <link rel="modulepreload" href="/static/nav.js?v=20">
+  <script type="module" src="/static/app.js?v=20"></script>
 </head>
 <body>
   <a class="skip" href="#main" data-i18n="app.skip">Aller au contenu</a>
@@ -50,6 +50,10 @@
       <div class="menu-head"><span class="avatar" id="menu-avatar" aria-hidden="true"></span><div><strong id="menu-name"></strong><span id="menu-role"></span></div></div>
       <a class="menu-item" href="#/bilan" id="menu-wrapped"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M9.3 20V4M14.6 20v-7M20 20V7"/></svg><span data-i18n="wr.nav">Mon année de lecture</span></a>
       <a class="menu-item" href="#/anilist" id="menu-anilist"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h10a4 4 0 0 1 4 4v10H9a4 4 0 0 1-4-4z"/><path d="M9 10h6M9 14h4"/></svg><span data-i18n="feat.al.nav">Ma liste AniList</span></a>
+      <div class="menu-reader" id="menu-reader" role="group" aria-labelledby="menu-reader-label" hidden>
+        <span class="menu-reader-label" id="menu-reader-label" data-i18n="reader.menu">Lire dans</span>
+        <div class="reader-switch"></div>
+      </div>
       <button class="menu-item" type="button" id="lang"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.6 3.5 5.4 3.5 8.5s-1.1 5.9-3.5 8.5c-2.4-2.6-3.5-5.4-3.5-8.5s1.1-5.9 3.5-8.5"/></svg><span id="lang-label"></span><small id="lang-code"></small></button>
       <button class="menu-item" type="button" id="sso-link" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg><span data-i18n="nav.ssoLink">Lier mon compte SSO</span></button>
       <button class="menu-item" type="button" id="logout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 8l-4 4 4 4M6 12h9"/></svg><span data-i18n="nav.logout">Se déconnecter</span></button>

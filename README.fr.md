@@ -4,7 +4,7 @@
 
 **Sonarr et Radarr, pour les mangas et la BD.**
 
-Lire est un gestionnaire de séries auto-hébergé, pensé pour des tomes plutôt que des épisodes. Ajoute une série une fois : Lire la suit tome par tome, comprend les noms de sorties renvoyés par les indexeurs que tu configures dans Prowlarr, récupère le plus petit ensemble de téléchargements qui couvre ce qui manque, cherche jusqu'à ce que chaque tome soit là, et range le tout directement dans [Kavita](https://www.kavitareader.com/), où tu le lis.
+Lire est un gestionnaire de séries auto-hébergé, pensé pour des tomes plutôt que des épisodes. Ajoute une série une fois : Lire la suit tome par tome, comprend les noms de sorties renvoyés par les indexeurs que tu configures dans Prowlarr, récupère le plus petit ensemble de téléchargements qui couvre ce qui manque, cherche jusqu'à ce que chaque tome soit là, et range le tout directement dans [Kavita](https://www.kavitareader.com/) ou [Komga](https://komga.org/) (ou les deux), où tu le lis.
 
 [![CI](https://github.com/Joopinhontas/lire/actions/workflows/ci.yml/badge.svg)](https://github.com/Joopinhontas/lire/actions/workflows/ci.yml)
 [![Licence : PolyForm Noncommercial](https://img.shields.io/badge/licence-PolyForm%20Noncommercial%201.0.0-c43c1e)](LICENSE)
@@ -44,12 +44,12 @@ Lire fait cette lecture à ta place, puis fait ce que fait un *arr : il surveill
 - **Planifie le téléchargement complet le moins cher.** Une couverture d'ensemble pondérée choisit le moins de téléchargements possible, les plus sains (éditions numériques officielles et CBZ d'abord), pour couvrir chaque tome qui te manque.
 - **Recherche interactive.** Toutes les sorties trouvées pour une série, ce que Lire a lu dans leur nom, pourquoi elles sont gardées ou écartées, et un ajout à la main quand tu sais mieux.
 - **Ne laisse jamais un téléchargement bloqué.** Un chien de garde remplace les téléchargements qui n'avancent plus depuis des heures par la meilleure sortie disponible couvrant les mêmes tomes. Il ne supprime jamais rien : le téléchargement bloqué est mis en pause dans qBittorrent, avec le tag `lire-stalled`, et sa sortie part un temps en liste noire.
-- **Choisis la langue de tes tomes.** Chaque série affiche ce qui existe (« Disponible en FR 43 · EN 41 · JP 12 ») ; ton choix est mémorisé. Chaque langue a son dossier et sa propre bibliothèque Kavita, créée automatiquement, pour que les éditions ne se mélangent jamais.
+- **Choisis la langue de tes tomes.** Chaque série affiche ce qui existe (« Disponible en FR 43 · EN 41 · JP 12 ») ; ton choix est mémorisé. Chaque langue a son dossier et sa propre bibliothèque dans la liseuse, créée automatiquement, pour que les éditions ne se mélangent jamais.
 - **Comics et BD aussi.** Même parcours pour les comics et la BD franco-belge.
 
 ### Importer et ranger
 
-- **Un seul circuit d'import.** Un téléchargement terminé est emballé (les images en vrac deviennent un CBZ par tome), renommé dans un dossier de série propre quand « Renommer et ranger les tomes à l'import » est activé, indexé par Kavita, et inscrit dans l'historique.
+- **Un seul circuit d'import.** Un téléchargement terminé est emballé (les images en vrac deviennent un CBZ par tome), renommé dans un dossier de série propre quand « Renommer et ranger les tomes à l'import » est activé, indexé par Kavita ou Komga, et inscrit dans l'historique.
 - **Des améliorations sans perte.** Le fichier qu'une amélioration remplace est mis de côté tant que le meilleur n'est pas en bibliothèque.
 - **Ranger la bibliothèque existante.** Lire propose un plan (ce qui va où) que tu relis avant que quoi que ce soit ne bouge.
 - **Activité.** La file d'attente (pause, reprise, vérification, priorité, retrait), l'historique de chaque ajout, import, amélioration, renommage et échec, et la liste noire.
@@ -57,14 +57,15 @@ Lire fait cette lecture à ta place, puis fait ce que fait un *arr : il surveill
 ### Lire
 
 - **Répond par une étagère.** Tomes déjà là, en route, prévus, introuvables ou sans source se lisent d'un coup d'œil, avant tout texte.
-- **Reprend là où tu t'es arrêté.** La bibliothèque s'ouvre sur une rangée « Reprendre » (par compte) : un geste et le lecteur Kavita s'ouvre à ta page. La fiche liste tous les tomes : choisis-en un, glisse jusqu'à la page voulue, le lecteur s'ouvre pile là.
+- **Kavita, Komga ou les deux.** Quand les deux sont configurés, chacun choisit où il lit depuis le menu de son compte (« Lire dans : Kavita | Komga ») ; liens, reprise, progression, statistiques et bilan de l'année suivent ce choix.
+- **Reprend là où tu t'es arrêté.** La bibliothèque s'ouvre sur une rangée « Reprendre » (par compte) : un geste et la liseuse (Kavita ou Komga) s'ouvre à ta page. La fiche liste tous les tomes : choisis-en un, glisse jusqu'à la page voulue, le lecteur s'ouvre pile là.
 - **T'aide à trouver la suivante.** Les tendances et les incontournables manga d'AniList, et côté BD une sélection d'incontournables plus les dernières sorties de tes indexeurs.
 - **Listes AniList.** Un lecteur relie un nom d'utilisateur AniList public : ce qu'il lit ou prévoit de lire lui est proposé, ou demandé automatiquement.
 - **Bilan de l'année.** Pages, tomes, séries, genres et mois le plus chargé de l'année d'un lecteur.
 
 ### Partager et administrer
 
-- **Des comptes pour les amis, avec demandes.** L'administrateur crée un compte en un geste (chacun reçoit un compte Kavita jumeau). Le téléchargement d'un membre est une demande qu'un admin approuve ou refuse ; les membres de confiance passent directement. Les membres voient une interface courte : Bibliothèque, Chercher, Demandes et une cloche de notifications.
+- **Des comptes pour les amis, avec demandes.** L'administrateur crée un compte en un geste (chacun reçoit un compte jumeau dans Kavita et dans Komga). Le téléchargement d'un membre est une demande qu'un admin approuve ou refuse ; les membres de confiance passent directement. Les membres voient une interface courte : Bibliothèque, Chercher, Demandes et une cloche de notifications.
 - **Notifications.** Ce qu'il advient de tes demandes ; pour les admins, ajouts, améliorations, échecs et nouvelles demandes, chacun pouvant être coupé.
 - **Les réglages dans l'appli.** Médias, profils, indexeurs, téléchargement, listes, notifications, général, interface. `lire.env` donne les valeurs par défaut ; un changement s'applique sans redémarrage et les secrets ne repartent jamais vers le navigateur.
 - **Système.** État et contrôles de santé, tâches de fond à lancer à la demande, sauvegardes de la base et restauration, événements, journal, et une clé d'API pour tes scripts.
@@ -101,7 +102,7 @@ flowchart LR
   P --> T[(Tes indexeurs)]
   L -->|analyse, plan, ajout| Q[qBittorrent]
   Q -->|un dossier par série| D[(Dossier bibliothèque)]
-  L -->|scan, couvertures, progression| K[Kavita]
+  L -->|scan, couvertures, progression| K[Kavita et/ou Komga]
   K --> D
   U -->|lit| K
 ```
@@ -111,7 +112,7 @@ flowchart LR
 3. **Analyser** chaque sortie (`app/parse.py`) : série, édition, format, langue, tomes.
 4. **Planifier** (`app/plan.py`) : couverture gloutonne pondérée des tomes manquants, puis élagage des choix redondants ; les numéros de tomes invraisemblables sont plafonnés d'après le nombre connu.
 5. **Lancer** : les téléchargements partent dans qBittorrent avec un dossier par série et des tags, et le chien de garde remplace ceux qui bloquent.
-6. **Importer** (`app/importer.py`) : emballer, renommer, mettre de côté le fichier remplacé, demander le scan à Kavita, écrire l'historique, notifier.
+6. **Importer** (`app/importer.py`) : emballer, renommer, mettre de côté le fichier remplacé, demander le scan à Kavita et/ou Komga, écrire l'historique, notifier.
 7. **Suivre** (`app/monitor.py`) : rafraîchir chaque série (fichiers, métadonnées, dates de sortie), chercher ce qui manque à intervalle régulier, lire entre-temps les dernières sorties des indexeurs.
 
 ## Prérequis
@@ -121,11 +122,11 @@ flowchart LR
 | Docker + Compose | Fait tourner Lire |
 | [Prowlarr](https://prowlarr.com/) | Interroge les indexeurs que tu configures |
 | [qBittorrent](https://www.qbittorrent.org/) | Client de téléchargement, interface web activée |
-| [Kavita](https://www.kavitareader.com/) 0.8+ | Bibliothèque et lecteur : une bibliothèque mangas, une comics en option |
+| [Kavita](https://www.kavitareader.com/) 0.8+ et/ou [Komga](https://komga.org/) 1.x | Bibliothèque et liseuse : une bibliothèque mangas, une comics en option |
 | [Ollama](https://ollama.com/) (optionnel) | Traduit les résumés disponibles dans une seule langue |
 | Clé d'API Google Books (optionnelle) | Dates de sortie du calendrier : sans clé, les requêtes sont souvent refusées |
 
-qBittorrent, Kavita et Lire doivent voir les mêmes dossiers : qBittorrent y écrit, Kavita les lit, Lire les monte pour supprimer proprement une série.
+qBittorrent, la ou les liseuses et Lire doivent voir les mêmes dossiers : qBittorrent y écrit, Kavita et Komga les lisent, Lire les monte pour supprimer proprement une série.
 
 ## Démarrage rapide
 
@@ -154,6 +155,8 @@ Connexions et secrets vivent dans `lire.env` ; [`lire.env.example`](lire.env.exa
 | `KAVITA_LIBRARY` / `KAVITA_COMICS_LIBRARY` | `Mangas` / `Comics & BD` | Noms des bibliothèques Kavita |
 | `MANGA_SAVE_ROOT` / `COMICS_SAVE_ROOT` | `/data/manga` / `/data/comics` | Dossiers de destination vus par qBittorrent |
 | `KAVITA_MANGA_ROOT` / `KAVITA_COMICS_ROOT` | `/manga` / `/comics` | Les mêmes dossiers vus par Kavita |
+| `KOMGA_URL` / `KOMGA_API_KEY` | vide | Komga, à la place de Kavita ou à côté (voir plus bas) |
+| `DEFAULT_READER` | `kavita` | Liseuse des comptes qui n'en ont pas choisi |
 | `PROWLARR_CATEGORIES` | `7000` | Catégories interrogées |
 | `MANGA_CATEGORIES` / `COMICS_CATEGORIES` | `7030` | Catégories qu'une sortie doit porter pour compter (les ids propres à ton indexeur s'il en a) |
 | `KAVITA_PUBLIC_URL` | `KAVITA_URL` | Adresse ouverte par les lecteurs |
@@ -176,11 +179,19 @@ Rien à configurer : un lecteur ouvre **Ma liste AniList** dans le menu du compt
 
 ### Plusieurs langues
 
-Le français est la langue par défaut, mais une série peut aussi être récupérée en anglais, japonais (raw), espagnol, italien ou allemand. Lire lit les tags de langue dans les titres ; pour les indexeurs dont les sorties n'en ont pas, déclare leur langue avec `INDEXER_LANGS=5:en` (ids d'indexeurs Prowlarr) ou `CATEGORY_LANGS` (ids de catégories). Les autres langues vont dans `manga-lang/<code>` à côté de ton dossier manga : monte-le dans Kavita en `/manga-lang` (et `comics-lang` en `/comics-lang`), Lire crée « Mangas EN », « Mangas JP »… à la première utilisation et les ouvre à tous les comptes.
+Le français est la langue par défaut, mais une série peut aussi être récupérée en anglais, japonais (raw), espagnol, italien ou allemand. Lire lit les tags de langue dans les titres ; pour les indexeurs dont les sorties n'en ont pas, déclare leur langue avec `INDEXER_LANGS=5:en` (ids d'indexeurs Prowlarr) ou `CATEGORY_LANGS` (ids de catégories). Les autres langues vont dans `manga-lang/<code>` à côté de ton dossier manga : monte-le dans Kavita (et Komga) en `/manga-lang` (et `comics-lang` en `/comics-lang`), Lire crée « Mangas EN », « Mangas JP »… dans chaque liseuse à la première utilisation et les ouvre à tous les comptes.
 
-### Kavita dans Lire (optionnel, idéal sur iPad)
+### Komga (à la place de Kavita, ou à côté)
 
-Si Kavita tourne avec l'URL de base `/kavita/` et que ton proxy le sert sous le domaine de Lire, renseigne `PUBLIC_URL` : Lire ouvre alors le lecteur dans la même app installée au lieu d'un nouvel onglet.
+Lire pilote [Komga](https://komga.org/) comme Kavita : bibliothèque et tomes possédés, scans, couvertures (l'illustration AniList poussée comme affiche de la série), progression de lecture, « Reprendre », marquer comme non lu, progression gardée après un rangement, statistiques et bilan de l'année, comptes jumeaux depuis la page Comptes, et une bibliothèque par langue. Renseigne `KOMGA_URL` (avec `/komga` si Komga tourne avec `SERVER_SERVLET_CONTEXT_PATH=/komga`) et soit `KOMGA_API_KEY` (une clé d'API d'un administrateur Komga), soit `KOMGA_USER` / `KOMGA_PASSWORD` ; tout se règle aussi dans **Réglages > Médias**, avec un bouton de test.
+
+- **Les deux liseuses à la fois** : elles indexent les mêmes dossiers. Chacun bascule depuis le menu de son compte ; `DEFAULT_READER` (ou les Réglages) fixe la liseuse de ceux qui n'ont pas choisi. Ce que Lire compte comme téléchargé se lit dans Kavita quand il est configuré, sinon dans Komga ; scans, nouvelles bibliothèques, couvertures et comptes vont dans les deux.
+- **Chemins ou noms différents** : `KOMGA_MANGA_ROOT`, `KOMGA_COMICS_ROOT`, `KOMGA_LIBRARY` et `KOMGA_COMICS_LIBRARY` reprennent par défaut les valeurs de Kavita.
+- **Différences** : Komga scanne une bibliothèque entière, pas un dossier, donc un import rescanne la bibliothèque qui le contient. Komga ne lit jamais les images en vrac, il n'y a donc rien à désactiver (Lire les emballe toujours en CBZ). Lire n'utilise pas les profils de lecture de Kavita, il n'y a donc rien à reporter ; Komga garde son propre sens de lecture par série. Komga ne laisse un compte créer que ses propres clés d'API : Lire crée chaque jumeau avec un mot de passe et en tire la clé, et pour un compte qui existait déjà dans Komga il prend la clé dans la session Komga de la personne, la première fois qu'elle ouvre Lire avec Komga connecté.
+
+### Kavita ou Komga dans Lire (optionnel, idéal sur iPad)
+
+Si Kavita tourne avec l'URL de base `/kavita/` (Komga avec `SERVER_SERVLET_CONTEXT_PATH=/komga`) et que ton proxy le sert sous le domaine de Lire, renseigne `PUBLIC_URL` : Lire ouvre alors le lecteur dans la même app installée au lieu d'un nouvel onglet.
 
 ```nginx
 location /kavita/ {
@@ -190,7 +201,22 @@ location /kavita/ {
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
 }
+
+location /komga/ {
+    proxy_pass http://komga:25600;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_http_version 1.1;
+    proxy_buffering off;                       # mises à jour en direct de Komga (server-sent events)
+    # Optionnel, pour les deux locations : un bouton « revenir à Lire » sur les pages de la liseuse. Il termine
+    # aussi la connexion unique de Lire vers Komga (voir plus bas) : garde-le sur /komga/ si tu utilises le SSO.
+    proxy_set_header Accept-Encoding "";
+    sub_filter_once on;
+    sub_filter '</body>' '<a id="lire-back" href="/" aria-label="Revenir à Lire">Lire</a><link rel="stylesheet" href="/static/kavita-overlay.css?v=1"><script src="/static/kavita-overlay.js?v=1" defer></script></body>';
+}
 ```
+
+Donne à Komga `SERVER_FORWARD_HEADERS_STRATEGY=framework` pour qu'il construise ses adresses de connexion avec l'hôte et le schéma publics.
 
 ### Connexion unique (SSO)
 
@@ -202,9 +228,28 @@ Lire et Kavita peuvent partager une seule connexion via n'importe quel fournisse
 
 Les comptes à mot de passe continuent de fonctionner. Une personne connue du fournisseur obtient un compte Lire à sa première connexion. Avec Pocket ID et `POCKET_ID_API_KEY`, la page Comptes crée aussi le compte de connexion de chaque ami et te donne un lien d'enrôlement à usage unique à lui envoyer, et se connecter à Lire connecte à Kavita dans la même étape. Quand Kavita est servi sous le domaine de Lire, Lire relie la progression de lecture de chacun automatiquement à la première ouverture de Kavita.
 
+**Komga** rejoint la même connexion quand il est servi sous le domaine de Lire (`/komga/` ci-dessus, avec les lignes du bouton) :
+
+1. Dans le fournisseur, crée un troisième client, Komga, avec l'URL de retour `<PUBLIC_URL>/komga/login/oauth2/code/pocketid` (la dernière partie est l'identifiant d'enregistrement ci-dessous). Dans Pocket ID, active « Skip consent » sur les clients Lire et Komga (sinon chacun confirme une fois « Se connecter à Komga ? »).
+2. Donne le fournisseur à Komga (réglages Spring Boot, en variables d'environnement) :
+   ```
+   SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_POCKETID_PROVIDER=pocketid
+   SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_POCKETID_CLIENT_ID=<id du client>
+   SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_POCKETID_CLIENT_SECRET=<secret du client>
+   SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_POCKETID_CLIENT_NAME=Pocket ID
+   SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_POCKETID_SCOPE=openid,email,profile
+   SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_POCKETID_AUTHORIZATION_GRANT_TYPE=authorization_code
+   SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_POCKETID_REDIRECT_URI={baseUrl}/{action}/oauth2/code/{registrationId}
+   SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_POCKETID_ISSUER_URI=<OIDC_ISSUER>
+   SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_POCKETID_USER_NAME_ATTRIBUTE=sub
+   ```
+3. Rien à régler dans Lire : il voit le fournisseur dans Komga et enchaîne les connexions.
+
+Un clic sur le bouton de connexion ouvre alors une session Lire et une session Komga (et celle de Kavita, s'il est aussi configuré) : Lire connecte la personne, fait passer le navigateur par la connexion de Komga (silencieuse, la session du fournisseur est toute fraîche), et la page de Komga le renvoie vers Lire. Komga retrouve les gens par leur e-mail vérifié, comme Kavita : Lire crée chaque jumeau Komga sous l'e-mail donné par le fournisseur (`<nom>@lire.invalid` pour les comptes créés depuis la page Comptes), laisse donc `KOMGA_OAUTH2_ACCOUNT_CREATION` désactivé dans Komga. Quand la session Komga a expiré, ouvrir un tome depuis Lire reconnecte de la même façon et arrive sur le tome.
+
 ### Sur iPad
 
-Ouvre Lire dans Safari, touche Partager puis **Sur l'écran d'accueil**. L'app tourne en plein écran, et Kavita s'ouvre dedans quand la location ci-dessus est en place.
+Ouvre Lire dans Safari, touche Partager puis **Sur l'écran d'accueil**. L'app tourne en plein écran, et Kavita ou Komga s'ouvre dedans quand la location ci-dessus est en place.
 
 ### Sur un NAS (Unraid, TrueNAS SCALE, Synology)
 
@@ -237,7 +282,7 @@ Les tests tournent sur des noms de sorties réalistes (`tests/fixtures`). Quand 
 
 ## Feuille de route
 
-La suite se suit dans les [issues](https://github.com/Joopinhontas/lire/issues) : davantage de fixtures de sorties anglaises, support de Komga, d'autres langues pour l'interface, autres clients de téléchargement, et métadonnées poussées dans Kavita. Idées et questions sont les bienvenues dans les [Discussions](https://github.com/Joopinhontas/lire/discussions).
+La suite se suit dans les [issues](https://github.com/Joopinhontas/lire/issues) : davantage de fixtures de sorties anglaises, d'autres langues pour l'interface, autres clients de téléchargement, et métadonnées poussées dans Kavita. Idées et questions sont les bienvenues dans les [Discussions](https://github.com/Joopinhontas/lire/discussions).
 
 Si Lire t'épargne une soirée à trier des tomes à la main, une étoile aide d'autres lecteurs à le trouver.
 
