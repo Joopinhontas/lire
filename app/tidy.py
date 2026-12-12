@@ -299,8 +299,12 @@ async def restore_pass():
                     left[uid] = items
                 continue
             s = target[0]
-            found = {ck: (v, ch) for v in await m.svc.kavita.volumes(s["id"], key)
-                     for ch in v.get("chapters") or [] if (ck := chapter_key(v, ch))}
+            found = {}
+            for v in await m.svc.kavita.volumes(s["id"], key):
+                for ch in v.get("chapters") or []:
+                    # by file name too: a book Kavita filed as a loose chapter is a numbered volume once renamed
+                    for ck in {chapter_key(v, ch), chapter_key({}, ch)} - {None}:
+                        found.setdefault(ck, (v, ch))
             for ck, pages in items.items():
                 if ck not in found:
                     left.setdefault(uid, {})[ck] = pages

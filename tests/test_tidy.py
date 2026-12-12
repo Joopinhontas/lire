@@ -226,6 +226,14 @@ def test_progress_on_a_special_follows_its_file_through_the_rename(lib, monkeypa
     assert kav["saved"] == [(31, 311, 9)]
     with main.db() as con:
         assert con.execute("SELECT COUNT(*) FROM tidy_restore").fetchone()[0] == 0
+    # a book Kavita filed as a loose chapter ('Punisher - 01 - Title') reads as volume 1 once renamed
+    kav["volumes"], kav["saved"] = [{"id": 40, "minNumber": -100000, "chapters": [
+        {"id": 400, "minNumber": -100000, "pagesRead": 93, "files": [{"filePath": "/manga/One Piece/Old/OP - 01 - Title.cbr"}]}]}], []
+    assert asyncio.run(tidy.snapshot(sh, "One Piece", [{"from": "Old/OP - 01 - Title.cbr", "to": "One Piece T01.cbr"}])) == 1
+    kav["volumes"] = [{"id": 41, "minNumber": 1, "chapters": [
+        {"id": 410, "minNumber": 0, "files": [{"filePath": "/manga/One Piece/One Piece T01.cbr"}]}]}]
+    asyncio.run(tidy.restore_pass())
+    assert kav["saved"] == [(41, 410, 93)]
 
 
 def test_setting_a_file_aside_never_deletes_or_overwrites(lib):

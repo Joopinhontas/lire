@@ -2,6 +2,12 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [2.4.1] - 2026-12-12
+
+### Fixed
+- Reading progress saved before tidying is put back on books Kavita listed as loose chapters ("Series - 01 - Title") and reads as numbered volumes once renamed; progress already waiting is restored on the next pass.
+- The interface string check of the test suite runs on Node 24.
+
 ## [2.4.0] - 2026-12-12
 
 Lire becomes a Sonarr and Radarr for manga and comics: series are monitored volume by volume, missing volumes are searched until they are found, and everything Lire does is visible and adjustable from the app.
