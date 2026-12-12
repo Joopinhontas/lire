@@ -105,7 +105,7 @@ def test_the_page_says_it_in_one_line_and_draws_the_issues_by_year(mags):
     assert [y["year"] for y in page["years"]][:3] == [2026, 2025, 2024] and page["years"][-1]["year"] is None
     assert page["expected"]["key"] == 141 and page["expected"]["date"] == "2026-03-03" and states[141] == "expected"
     assert page["hs"]["title"] == "Byte Notes Hors-série" and [i["key"] for i in page["hs"]["issues"]] == [25]
-    assert page["back"]["count"] == 21 and page["back"]["size"] > 0  # 20 issues and the hors-série
+    assert (page["back"]["count"], page["back"]["hs"]) == (20, 1) and page["back"]["size"] > 0  # counted apart
     with main.db() as con:
         assert con.execute("SELECT COUNT(*) FROM series_monitor").fetchone()[0] == 0  # looking saves nothing
 
@@ -272,7 +272,7 @@ def test_a_free_magazine_fetches_its_whole_back_catalogue_once(mags, monkeypatch
     admin = as_user(main, "admin")
     page = admin.get("/api/magazines/m:paged-out").json()
     assert page["source"] == "free" and not searched  # never the indexers
-    assert page["back"] == {"count": 3, "size": 3000} and set(issues_of(page).values()) <= {"planned", "expected"}
+    assert page["back"] == {"count": 3, "hs": 0, "size": 3000} and set(issues_of(page).values()) <= {"planned", "expected"}
     assert page["feed"] == "https://pagedout.institute/rss.xml"  # admins see the address
     res = admin.post("/api/magazines/m:paged-out/follow", json={}, headers=CSRF).json()
     assert res["back"] is True and kicked  # free: everything, fetched right away

@@ -278,8 +278,10 @@ function draw(token, ref, q, data) {
   const facts = [card.publisher, card.cadence_days ? cadenceText(card.cadence_days) : "", c.t(`mag.numbering.${card.numbering === "date" ? "date" : "number"}`)].filter(Boolean);
   const source = data.source === "free" ? c.t("mag.src.free") : c.t("mag.src.indexers");
   const follow = data.follow;
-  const back = data.back.count
-    ? `<button class="btn btn-secondary" type="button" data-back-issues>${c.ICON.down} <span>${esc(c.t("mag.back", { issues: c.tn(data.back.count, "mag.n.issue") }))}${data.back.size ? ` · ${esc(c.fmtSize(data.back.size))}` : ""}</span></button>`
+  const backWhat = [data.back.count ? c.tn(data.back.count, "mag.n.issue") : "",
+    data.back.hs ? c.t("mag.plusHs", { hs: c.tn(data.back.hs, "mag.n.hs") }) : ""].filter(Boolean).join(", ");
+  const back = data.back.count || data.back.hs // "Récupérer les anciens (21 numéros, plus 2 hors-série) · 1,1 Go"
+    ? `<button class="btn btn-secondary" type="button" data-back-issues>${c.ICON.down} <span>${esc(c.t("mag.back", { issues: backWhat }))}${data.back.size ? ` · ${esc(c.fmtSize(data.back.size))}` : ""}</span></button>`
     : "";
   const line = summaryLine(data.summary, card.numbering);
   c.setView(`

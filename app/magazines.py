@@ -858,7 +858,8 @@ async def view(ref, lang, query, user, refresh=False) -> dict:
         "hs": {"title": series_name(card, True), "issues": hs_t["issues"]} if hs_t["issues"] else None,
         "follow": {"id": s["id"], "monitored": s["monitored"]} if s and s["monitored"] else None,
         "series_id": s["id"] if s else None,
-        "back": {"count": len(back) + len([i for i in hs_t["issues"] if i["state"] == "planned"]), "size": back_size},
+        "back": {"count": len(back), "hs": len([i for i in hs_t["issues"] if i["state"] == "planned"]),
+                 "size": back_size},  # one button fetches both; the label counts them apart, as the page shows them
         "found": len([r for r in e["releases"] if r.reject != "wrong_category"]),
         "can_edit": monitor.can_edit(user) if user else False, "folder": folder, "shelf": sh["library"],
         "reader": {"name": rd.name, "label": rd.label},
