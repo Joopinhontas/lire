@@ -186,11 +186,12 @@ def test_twin_accounts_their_keys_password_and_removal(komga_only):
 def test_komga_alone_drives_the_library(komga_only):
     main, fake = komga_only
     c, uid = member(main, komga_key=None)
-    run(main.link_readers(uid, "ami", "pw"))  # no twin in Komga: nothing linked, nothing breaks
-    import komga
-    key = run(komga.komga.create_user("ami", "pw"))
+    run(main.link_readers(uid, "ami", "pw"))  # an account from before Komga: its twin is made on sign-in
     with main.db() as con:
-        con.execute("UPDATE users SET komga_key = ? WHERE id = ?", (key, uid))
+        key = con.execute("SELECT komga_key FROM users WHERE id = ?", (uid,)).fetchone()[0]
+    assert key and fake.users[fake.keys[key]]["email"] == "ami@lire.invalid"
+    run(main.link_readers(uid, "ami", "pw"))  # linked: a second sign-in makes nothing more
+    assert sum(u["email"] == "ami@lire.invalid" for u in fake.users.values()) == 1
     fake.set_progress(fake.keys[key], "B2", page=20)
     lib = c.get("/api/library").json()
     assert lib["reader"] == {"name": "komga", "label": "Komga"} and lib["has_kavita"]
@@ -485,3 +486,61 @@ def test_without_a_provider_in_komga_sign_in_lands_home(sso):
     main.komga.komga._oidc = None
     r = sign_in(c)
     assert r.headers["location"] == "/" and "lire_next" not in c.cookies
+
+
+# ---------- 2.5.0 review: what an unverified email or the admin sentinel must never reach ----------
+
+@pytest.mark.parametrize("verified", [None, False, "false"])
+def test_an_email_the_provider_does_not_vouch_for_makes_no_komga_link(sso, monkeypatch, verified):
+    main, fake, c = sso
+    from test_oidc import FakeResponse
+    claims = {"sub": "sub-lucas", "preferred_username": "Lucas", "email": "victim@example.org"}
+    if verified is not None:
+        claims["email_verified"] = verified
+
+    async def fake_get(url, **kw):
+        return FakeResponse(claims)
+
+    monkeypatch.setattr(main.svc.http, "get", fake_get)
+    fake.users["U7"] = {"id": "U7", "email": "victim@example.org", "password": "theirs", "roles": ["PAGE_STREAMING"]}
+    sign_in(c)
+    lucas = main.get_user_by_id(2)
+    assert lucas["sso_email"] is None  # not trusted: no email, so no Komga account found or made under it
+    assert fake.users[fake.keys[lucas["komga_key"]]]["email"] == "lucas@lire.invalid"
+    victim = run(main.komga.komga.key_with_password("victim@example.org", "theirs"))
+    assert c.post("/api/me/komga-key", json={"key": victim}, headers=CSRF).status_code == 403
+    assert admin(main).delete("/api/admin/users/2", headers=CSRF).json() == {"ok": True}
+    assert "U7" in fake.users  # removing the Lire account never removes an account Lire did not make
+
+
+def test_the_admin_sentinel_is_never_a_readers_key(sso):
+    main, fake, c = sso
+    sign_in(c)
+    for key in ("lire-admin", main.komga.KOMGA_KEY):
+        assert c.post("/api/me/komga-key", json={"key": key}, headers=CSRF).status_code == 400
+    with pytest.raises(ValueError):
+        run(main.komga.komga.key_owner("lire-admin"))
+
+
+def test_deleting_a_person_removes_the_komga_account_lire_made_for_them(sso):
+    main, fake, c = sso
+    sign_in(c)
+    assert main.get_user_by_id(2)["komga_twin"] == "lucas@example.org"
+    assert admin(main).delete("/api/admin/users/2", headers=CSRF).json() == {"ok": True}
+    assert all(u["email"] != "lucas@example.org" for u in fake.users.values())
+
+
+def test_an_existing_account_found_on_sign_in_is_not_lires_to_remove(sso):
+    main, fake, c = sso
+    fake.users["U7"] = {"id": "U7", "email": "lucas@example.org", "password": "theirs", "roles": ["PAGE_STREAMING"]}
+    sign_in(c)
+    assert main.get_user_by_id(2)["komga_twin"] is None
+    assert admin(main).delete("/api/admin/users/2", headers=CSRF).json() == {"ok": True}
+    assert "U7" in fake.users
+
+
+def test_a_missing_template_library_is_a_plain_reader_error(komga_only):
+    import httpx
+    import komga
+    with pytest.raises(httpx.HTTPError):
+        run(komga.komga.create_library("Mangas EN", "No such library", "/data/manga-lang/en"))

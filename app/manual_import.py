@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field
 
 import events
 import monitor
+import readers
 import tidy
 
 router = APIRouter()
@@ -496,13 +497,14 @@ def prune_dirs(path: Path, root: Path):
 
 async def scan(sh, folder):
     m = core()
-    try:
-        if (sh["local"] / folder).is_dir():
-            await m.svc.kavita.scan_folder(f"{sh['kavita']}/{folder}")
-        else:
-            await m.svc.kavita.scan_library(sh["library"])
-    except httpx.HTTPError as exc:
-        m.log.warning("manual import %s: kavita scan: %s", folder, exc)
+    for rd in readers.configured() or [readers.index()]:
+        try:
+            if (sh["local"] / folder).is_dir():
+                await rd.scan_folder(f"{rd.root(sh)}/{folder}")
+            else:
+                await rd.scan_library(rd.lib_name(sh))
+        except httpx.HTTPError as exc:
+            m.log.warning("manual import %s: %s scan: %s", folder, rd.name, exc)
 
 
 async def run(choices, plans, held, user, keep_rules):

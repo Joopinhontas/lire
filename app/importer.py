@@ -238,5 +238,8 @@ async def scanner_pass():
     if scan["rescan"] and not any(t.get("state") == "moving" for t in torrents):
         for rd in readers.configured() or [readers.index()]:
             for sh in m.shelves():
-                await rd.scan_library(rd.lib_name(sh))
+                try:  # a reader that is down scans on its own when it comes back
+                    await rd.scan_library(rd.lib_name(sh))
+                except httpx.HTTPError as exc:
+                    log.warning("%s scan of %s failed: %r", rd.name, rd.lib_name(sh), exc)
         scan["rescan"] = False

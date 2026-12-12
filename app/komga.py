@@ -188,7 +188,9 @@ class Komga:
         """A library for a language shelf with the settings of an existing one. Komga libraries are open to every
         account that has "all libraries" (Lire's twins have), so nobody needs updating."""
         libs = await self.all_libraries()
-        base = next(lib for lib in libs if lib["name"] == template)
+        base = next((lib for lib in libs if lib["name"] == template), None)
+        if base is None:  # nothing to copy settings from: Komga's own defaults would read the folder wrongly
+            raise httpx.HTTPError(f"no Komga library named {template}")
         body = {k: v for k, v in base.items() if k not in ("id", "unavailable")}
         body.update(name=name, root=folder)
         await self.request("POST", "/v1/libraries", json=body)
@@ -369,7 +371,10 @@ class Komga:
                 await self.request("DELETE", f"/v2/users/{user['id']}")
 
     async def key_owner(self, key):
-        """Email of the account a key belongs to (raises when Komga refuses the key)."""
+        """Email of the account a key belongs to (raises when Komga refuses the key). The admin sentinel and an
+        empty key would be read as Lire's own credentials, so they belong to nobody."""
+        if not key or key == ADMIN:
+            raise ValueError("not a reader key")
         return ((await self.request("GET", "/v2/users/me", key)).json().get("email") or "").lower()
 
     async def probe(self):

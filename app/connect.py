@@ -181,7 +181,8 @@ TEXT = {
 }
 NAMES = {"discord": "Discord", "telegram": "Telegram", "ntfy": "ntfy", "gotify": "Gotify", "pushover": "Pushover",
          "slack": "Slack", "email": "Email", "webhook": "Webhook"}  # a connection saved without a name
-SERVICES = {"prowlarr": "Prowlarr", "qbittorrent": "qBittorrent", "kavita": "Kavita"}
+SERVICES = {"prowlarr": "Prowlarr", "qbittorrent": "qBittorrent", "kavita": "Kavita", "komga": "Komga",
+            "downloads": {"fr": "Le client de téléchargement", "en": "The download client"}}
 DEFAULT_LINK = {"grabbed": "#/activite", "failed": "#/activite", "removed": "#/activite",
                 "blocklisted": "#/activite/liste-noire", "request_created": "#/approbations",
                 "health_issue": "#/systeme", "health_restored": "#/systeme"}
@@ -204,7 +205,8 @@ def say(lang, key, **params):
 
 def health_text(lang, item: dict) -> str:
     params = dict(item.get("params") or {})
-    params["service"] = SERVICES.get(params.get("service"), params.get("service", ""))
+    name = SERVICES.get(params.get("service"), params.get("service", ""))
+    params["service"] = name.get(lang, name["en"]) if isinstance(name, dict) else name
     if "free" in params:
         params["free"] = f"{(params['free'] or 0) / 1e9:.1f}".replace(".", "," if lang == "fr" else ".")
     try:
@@ -360,6 +362,8 @@ def send_email(cfg, msg):
         raise Failed("SMTP recipients refused", False) from exc
     except (smtplib.SMTPException, OSError) as exc:
         raise Failed(exc.__class__.__name__, True) from exc
+    except UnicodeEncodeError as exc:
+        raise Failed("SMTP login or address holds characters the server cannot take", False) from exc
     return "SMTP OK"
 
 
@@ -373,6 +377,8 @@ def attempt(kind, cfg, msg) -> str:
             return send_http(client, kind, cfg, msg)
     except httpx.HTTPError as exc:  # never the exception text: it quotes the address, which may hold a token
         raise Failed(exc.__class__.__name__, True) from exc
+    except UnicodeEncodeError as exc:  # a token with accents cannot go in a header: no retry will help
+        raise Failed("a token or key holds characters a header cannot carry", False) from exc
 
 
 _jobs: list = []
@@ -521,6 +527,7 @@ def from_tell(kind, title, body, link, users, admins):
 # ---------- Health watch ----------
 
 _streak: dict = {}
+_gone: dict = {}  # notified problems seen fixed, by passes in a row
 
 
 def health_key(item) -> str:
@@ -533,6 +540,9 @@ async def health_pass():
     news); a notified problem that is gone becomes `health_restored`. What was notified survives a restart."""
     if not wanted("health_issue", "health_restored"):
         _streak.clear()
+        _gone.clear()
+        if conf.get_raw("connect.health_told", {}):  # picked again later: no stale "restored" for old news
+            conf.put_raw("connect.health_told", None)
         return
     import system
     current = {health_key(i): i for i in (await system.health(fresh=True))["items"]}
@@ -546,8 +556,14 @@ async def health_pass():
         if _streak[key] >= 2 and key not in told:
             publish("health_issue", link="#/systeme", health=item)
             told[key] = item
+    for key in list(_gone):
+        if key in current:
+            del _gone[key]
     for key in [k for k in told if k not in current]:
-        publish("health_restored", link="#/systeme", health=told.pop(key))
+        _gone[key] = _gone.get(key, 0) + 1
+        if _gone[key] >= 2:  # back for two passes in a row, like an issue needs two bad ones: no flapping
+            del _gone[key]
+            publish("health_restored", link="#/systeme", health=told.pop(key))
     conf.put_raw("connect.health_told", told or None)
 
 

@@ -450,7 +450,7 @@ class Transmission(Client):
 
     async def rename_file(self, remote, old, new):
         """Transmission renames the last part of a path only: a file that changes folder stays where it is."""
-        if old.rsplit("/", 1)[0] != new.rsplit("/", 1)[0] or old.count("/") != new.count("/"):
+        if old.rpartition("/")[0] != new.rpartition("/")[0]:  # "a.cbz" has the folder "", like "b.cbz"
             self.no("rename")
         await self.rpc("torrent-rename-path", ids=[remote], path=old, name=new.rsplit("/", 1)[-1])
 
@@ -1162,7 +1162,12 @@ class Downloads:
             if not self.store:
                 return
             meta = self.store.load(client.cfg.id)
-            for item in await client.items():
+            try:
+                items = await client.items()
+            except httpx.HTTPError as exc:  # a client that does not answer only delays its own jobs
+                log.warning("%s: finished jobs not checked: %r", client.cfg.name, exc)
+                continue
+            for item in items:
                 m = meta.get(item["remote"])
                 if not m or m.get("moved_to") or not m.get("save_path") or item.get("state") != DONE_UP:
                     continue
@@ -1172,6 +1177,9 @@ class Downloads:
                     log.warning("%s: %s finished in %s, a folder Lire cannot see", client.cfg.name, item["name"],
                                 item.get("content_path"))
                     continue
+                if src == dst_dir:  # the job's own folder is the series folder: already in place
+                    self.store.save(client.cfg.id, item["remote"], moved_to=m["save_path"].rstrip("/"))
+                    continue
                 if src.parent == dst_dir:
                     dst = src
                 else:
@@ -1179,8 +1187,12 @@ class Downloads:
                     n = 2
                     while dst.exists():
                         dst, n = dst_dir / f"{src.name} ({n})", n + 1
-                    dst_dir.mkdir(parents=True, exist_ok=True)
-                    await asyncio.to_thread(shutil.move, str(src), str(dst))
+                    try:  # one job that cannot move (rights, a folder inside itself) never holds back the others
+                        dst_dir.mkdir(parents=True, exist_ok=True)
+                        await asyncio.to_thread(shutil.move, str(src), str(dst))
+                    except (OSError, shutil.Error) as exc:
+                        log.warning("%s: %s not moved into %s: %s", client.cfg.name, item["name"], dst_dir, exc)
+                        continue
                     log.info("%s: %s moved into %s", client.cfg.name, item["name"], dst_dir)
                 self.store.save(client.cfg.id, item["remote"], moved_to=f"{m['save_path'].rstrip('/')}/{dst.name}")
 

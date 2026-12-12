@@ -106,7 +106,8 @@ COLUMNS = (("grabs", "user_id", "INTEGER"), ("users", "session_version", "INTEGE
            ("users", "trusted", "INTEGER NOT NULL DEFAULT 0"),
            ("series_monitor", "loose", "INTEGER NOT NULL DEFAULT 0"),  # databases of 2.4.0 development builds
            ("users", "komga_key", "TEXT"), ("users", "reader", "TEXT"),  # 2.5.0: Komga, the reader each person picks
-           ("users", "sso_email", "TEXT"))
+           ("users", "sso_email", "TEXT"),
+           ("users", "komga_twin", "TEXT"))  # the provider-email Komga account Lire made itself
 
 
 def columns(con, table) -> set:

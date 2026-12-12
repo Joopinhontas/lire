@@ -280,6 +280,38 @@ def test_health_watch_tells_new_problems_once_then_their_end(app_module, monkeyp
     assert sent[1]["title"] == "Problème résolu" and sent[1]["text"] == "Résolu : qBittorrent ne répond pas (ConnectError)."
 
 
+def test_health_watch_does_not_flap_and_names_the_new_services(app_module, monkeypatch):
+    main = app_module
+    import connect
+    import system
+    sent = []
+    monkeypatch.setattr(connect, "attempt", lambda kind, cfg, msg: sent.append(msg) or "HTTP 200")
+    down = [{"level": "error", "code": "service_down", "params": {"service": "downloads", "err": "SAB: ClientDown"}}]
+    state = {"items": down}
+
+    async def fake_health(fresh=False):
+        return {"items": [dict(p) for p in state["items"]]}
+
+    monkeypatch.setattr(system, "health", fake_health)
+    add(main, "gotify", {"server": "https://g.example.org", "token": "t"}, ["health_issue", "health_restored"])
+    for items in (down, down, [], down, down, [], down, down):  # one good pass between bad ones is not "restored"
+        state["items"] = items
+        asyncio.run(connect.health_pass())
+    connect.wait_idle(5)
+    assert [(m["event"], m["text"]) for m in sent] == [
+        ("health_issue", "Le client de téléchargement ne répond pas (SAB: ClientDown).")]
+    assert connect.health_text("en", {"code": "key_refused", "params": {"service": "komga"}}) == \
+        "Komga refuses the API key."
+
+
+def test_a_token_a_header_cannot_carry_fails_once_without_a_crash(wire):
+    main, connect, sent, _ = wire
+    msg = connect.message("grabbed", "fr", series="Berserk", volumes="1", release="Berserk T01", link="")
+    with pytest.raises(connect.Failed) as err:
+        connect.attempt("ntfy", {"server": "https://ntfy.example.org", "topic": "t", "token": "tk_sécret-é123"}, msg)
+    assert err.value.retry is False  # no retry: the same token fails the same way
+
+
 # ---------- API ----------
 
 def test_admin_manages_connections_and_secrets_stay_write_only(lire, monkeypatch):  # noqa: F811

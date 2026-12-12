@@ -26,6 +26,7 @@ Komga joins Kavita, any download client joins qBittorrent, notifications leave L
 - Activity only offers the actions a download's client can do, and the System page probes every enabled client.
 - The "Events" group of Settings > Notifications is now called "Admins' bell".
 - The year in review is offered on the Library in December only, instead of all year.
+- Komga accounts follow the provider email only when the provider marks it verified (`email_verified`); otherwise the twin account uses the Lire address. Removing a person removes only the Komga account Lire made for them. Password accounts from before 2.5.0 get their Komga twin at their next sign-in.
 
 ## [2.4.2] - 2026-12-12
 

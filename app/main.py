@@ -138,7 +138,7 @@ def get_user_by_id(uid: int):
     """The account, with its key in each reader and the reader it reads in (`reader`, `reader_key`)."""
     with db() as con:
         row = con.execute("SELECT id, username, role, session_version, kavita_key, oidc_sub, komga_key, reader, "
-                          "sso_email FROM users WHERE id = ?", (uid,)).fetchone()
+                          "sso_email, komga_twin FROM users WHERE id = ?", (uid,)).fetchone()
     if not row:
         return None
     admin = row[2] == "admin"
@@ -147,7 +147,7 @@ def get_user_by_id(uid: int):
     reader = readers.resolve(row[7])
     return {"id": row[0], "username": row[1], "role": row[2], "version": row[3], "kavita_key": kavita_key,
             "komga_key": komga_key, "sso": bool(row[5]), "reader": reader, "reader_choice": row[7],
-            "reader_key": komga_key if reader == "komga" else kavita_key, "sso_email": row[8]}
+            "reader_key": komga_key if reader == "komga" else kavita_key, "sso_email": row[8], "komga_twin": row[9]}
 
 
 def reader_down(rd, exc=None):
@@ -542,7 +542,14 @@ async def link_readers(uid: int, username: str, password: str):
         try:
             key = await rd.login_key(username, password)
         except httpx.HTTPError:
-            continue
+            key = None
+        if not key and rd.name == "komga":  # an account from before Komga: its twin is made now, same password
+            try:
+                if await rd.find_user(komga.komga_email(username)) is None:
+                    key = await rd.create_user(username, password)
+                    log.info("komga account created for %s on sign-in", username)
+            except httpx.HTTPError as exc:
+                log.warning("komga account for %s: %r", username, exc)
         if key:
             store_key(uid, rd.name, key)
             log.info("%s key linked for %s", rd.name, username)
@@ -701,7 +708,8 @@ async def oidc_callback(request: Request, code: str = "", state: str = "", error
     if not row:
         return login_error("sso_user")
     log.info("single sign-on for %s", row[2])
-    email = (claims.get("email") or "").strip().lower() if claims.get("email_verified") is not False else ""
+    verified = claims.get("email_verified") in (True, "true")  # missing or "false" is not verified
+    email = (claims.get("email") or "").strip().lower() if verified else ""
     with db() as con:
         con.execute("UPDATE users SET sso_email = ? WHERE id = ?", (email or None, row[0]))
     await komga_twin(row[0], row[2], email)
@@ -730,6 +738,8 @@ async def komga_twin(uid: int, username: str, email: str):
     try:
         if await komga.komga.find_user(address) is None:
             key = await komga.komga.create_user(username, secrets.token_urlsafe(24), email=address)
+            with db() as con:  # Lire made it: removing the person removes it, never an account found there
+                con.execute("UPDATE users SET komga_twin = ? WHERE id = ?", (address, uid))
             if key:
                 store_key(uid, "komga", key)
                 log.info("komga account created for %s on single sign-on", username)
@@ -784,6 +794,8 @@ async def link_komga_key(body: KavitaKey, request: Request):
     user = request.state.user
     if not komga.komga.configured:
         raise HTTPException(404)
+    if body.key.strip() in ("", komga.ADMIN) or body.key == komga.KOMGA_KEY:
+        raise HTTPException(400)  # stands for Lire's own credentials: never a reader's key
     try:
         owner = await komga.komga.key_owner(body.key)
     except (httpx.HTTPError, ValueError) as exc:
@@ -1688,7 +1700,7 @@ async def delete_user(uid: int, request: Request):
     for rd in readers.configured():
         try:
             if rd.name == "komga":
-                await rd.delete_user(user["username"], user["sso_email"])
+                await rd.delete_user(user["username"], user["komga_twin"])
             else:
                 await rd.delete_user(user["username"])
         except httpx.HTTPError as exc:

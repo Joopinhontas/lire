@@ -89,6 +89,8 @@ def test_transmission_session_id_states_add_and_what_it_cannot_rename():
     with pytest.raises(dc.Unsupported):  # out of its folder: it cannot, nothing is sent
         run(t.rename_file(H, "Rel/a.cbz", "A T01.cbz"))
     assert calls[-1]["method"] == "torrent-rename-path" and len([c for c in calls if c["method"] == "torrent-rename-path"]) == 1
+    run(t.rename_file(H, "One Piece v01.cbz", "One Piece T01.cbz"))  # a single-file torrent: same (empty) folder
+    assert calls[-1]["arguments"] == {"ids": [H], "path": "One Piece v01.cbz", "name": "One Piece T01.cbz"}
 
 
 def test_deluge_signs_in_again_and_lists_qbittorrent_states():
@@ -371,6 +373,42 @@ def test_a_finished_usenet_job_moves_into_its_series_folder_never_over_a_file(st
     assert (after["state"], after["content_path"]) == (dc.DONE_UP, "/data/manga/One Piece/Rel C (2)")
     run(d.settle(to_local))  # once only
     assert sorted(p.name for p in (lire / "One Piece").iterdir()) == ["Rel C", "Rel C (2)"]
+
+
+def test_a_usenet_job_that_cannot_move_never_holds_back_the_next(store, tmp_path, monkeypatch):
+    lire = tmp_path / "manga"
+    for name in ("Rel A", "Rel B"):
+        (lire / ".usenet" / name).mkdir(parents=True)
+        (lire / ".usenet" / name / f"{name} T01.cbz").write_bytes(b"x")
+    items = [{"remote": f"nzo_{n}", "name": f"Rel {n}", "category": "manga", "state": dc.DONE_UP, "progress": 1,
+              "save_path": "/downloads/manga/.usenet", "content_path": f"/downloads/manga/.usenet/Rel {n}"}
+             for n in ("A", "B")]
+    sab = Fake(cfg("sabnzbd", roots={"manga": "/downloads/manga", "comics": "/downloads/bd"}), protocol=dc.USENET,
+               items=items)
+    remotes = iter(["nzo_A", "nzo_B"])
+
+    async def add(*args, **kw):
+        return next(remotes)
+
+    sab.add = add
+    d = downloads(store, sab)
+    for n in ("A", "B"):
+        run(d.add("nzb", b"<nzb/>", f"/data/manga/Series {n}", "lire", category="manga", info_hash=n * 40,
+                  release=f"Rel {n}"))
+    real = dc.shutil.move
+
+    def move(src, dst):
+        if "Rel A" in src:
+            raise PermissionError("read-only")
+        return real(src, dst)
+
+    monkeypatch.setattr(dc.shutil, "move", move)
+
+    def to_local(path):
+        return lire / path.removeprefix("/data/manga/") if path.startswith("/data/manga/") else None
+
+    run(d.settle(to_local))  # no exception: the watchdog pass goes on
+    assert (lire / "Series B" / "Rel B" / "Rel B T01.cbz").exists() and (lire / ".usenet" / "Rel A").exists()
 
 
 # ---------- Searching: usenet releases ----------
