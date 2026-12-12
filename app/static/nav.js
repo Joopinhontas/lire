@@ -1,8 +1,8 @@
 // The navigation, one list for everyone. Admins get the whole of it, Sonarr style: a sidebar from 700 px, a bottom
 // tab bar with a "Plus" menu on phones. Members get the short list: top bar links, the same tab bar on phones.
 // app.js calls build() once the session is known (and after a language change) and mark() on every view.
-import { t } from "./i18n.js?v=20";
-import { ICON } from "./ops-core.js?v=20";
+import { t } from "./i18n.js?v=21";
+import { ICON } from "./ops-core.js?v=21";
 
 // `tab` keeps an entry in the phone tab bar (four at most, the rest goes under "Plus"); `badge` names the count
 // it carries: "dl" downloads in progress, "req" requests waiting for an admin.

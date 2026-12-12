@@ -2,7 +2,7 @@
 // replacing a stuck download, install hint and offline banner. app.js hands over its helpers through init()
 // and calls the hooks below; nothing here touches app.js internals directly.
 
-import * as kinds from "./kinds.js?v=20";
+import * as kinds from "./kinds.js?v=21";
 
 let c = null; // helpers from app.js: api, esc, t, tn, toast, ...
 
@@ -592,7 +592,7 @@ export async function renderTidy(token) {
 
 /** Route #/bilan?y=YYYY. */
 export async function renderWrapped(token, params) {
-  const wrapped = await import("./wrapped.js?v=20");
+  const wrapped = await import("./wrapped.js?v=21");
   if (token === c.token()) await wrapped.render(token, params, c);
 }
 

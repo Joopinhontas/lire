@@ -205,7 +205,7 @@ A reader may also get their own news (request approved or refused, requested vol
 The generic webhook receives a JSON `POST` (with `Authorization: Bearer <token>` when a token is set):
 
 ```json
-{"app": "lire", "version": "2.5.0", "event": "grabbed", "title": "Download started",
+{"app": "lire", "version": "2.6.0", "event": "grabbed", "title": "Download started",
  "message": "Berserk, volumes 7-9\nBerserk T07-09 [CBZ]", "url": "https://lire.example.org/#/activite",
  "at": "2026-12-12T09:49:04Z", "series": "Berserk", "volumes": "7-9", "release": "Berserk T07-09 [CBZ]",
  "details": {"kind": "manga", "lang": "fr"}}

@@ -2,7 +2,7 @@
 // Sonarr's "Connect". Admins manage the server's list in Settings > Notifications; every reader may add their own
 // ntfy topic or Discord webhook on #/alertes. One list and one editor for both, built from what the API describes
 // (providers, their fields, the events). Secrets are write-only: the page only learns whether one is set.
-import { h, ICON, badge, busy, fmtDate, page } from "./ops-core.js?v=20";
+import { h, ICON, badge, busy, fmtDate, page } from "./ops-core.js?v=21";
 
 const svg = (body) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 const BELL = svg('<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5h4"/>');

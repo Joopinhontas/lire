@@ -1,8 +1,8 @@
 // Magazines (2.6.0): the Magazines search tab and the magazine page (#/magazine/<ref>). The server side is
 // app/magazines.py. One obvious path: type the name, pick the magazine, Follow. What Lire inferred (numbering,
 // cadence, language) can be corrected under Advanced; a free magazine can be added by its feed address.
-import { lang as uiLang } from "./i18n.js?v=20";
-import * as kinds from "./kinds.js?v=20";
+import { lang as uiLang } from "./i18n.js?v=21";
+import * as kinds from "./kinds.js?v=21";
 
 let c; // helpers handed by app.js (init)
 

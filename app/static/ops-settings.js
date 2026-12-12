@@ -1,8 +1,8 @@
 // Settings: one page per section, fields built from /api/admin/settings. Every field shows where its value
 // comes from (saved here, environment, default); secrets are write-only ("set" / "not set").
-import { h, ICON, badge, busy, fmtDate, page, tabs, ui } from "./ops-core.js?v=20";
-import * as connections from "./ops-connect.js?v=20";
-import * as kinds from "./kinds.js?v=20";
+import { h, ICON, badge, busy, fmtDate, page, tabs, ui } from "./ops-core.js?v=21";
+import * as connections from "./ops-connect.js?v=21";
+import * as kinds from "./kinds.js?v=21";
 
 const SECTIONS = [
   ["media", "gestion-medias", [["naming", ["media.rename", "media.pack_images"]],

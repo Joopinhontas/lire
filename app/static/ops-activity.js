@@ -1,6 +1,6 @@
 // Activity: Queue (live view of every download client, with the actions each one can do), History (filtered, paged), Blocklist.
-import { h, ICON, badge, busy, fmtDate, fromNow, formDialog, page, params, setParams, tabs } from "./ops-core.js?v=20";
-import * as kinds from "./kinds.js?v=20";
+import { h, ICON, badge, busy, fmtDate, fromNow, formDialog, page, params, setParams, tabs } from "./ops-core.js?v=21";
+import * as kinds from "./kinds.js?v=21";
 
 /** The volumes tag of a queue, history or blocklist row: "T1-3", a magazine issue "#130" / "03/2026" (2.6.0), or
  *  for a book (one volume per work) its kind instead of "V1". */

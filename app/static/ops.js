@@ -1,13 +1,13 @@
 // Operations side for admins, Sonarr style: Activity (queue, history, blocklist), interactive search, Settings
 // and System. app.js hands over its helpers through init() and calls owns()/render()/seriesDrawn().
-import { h, ICON, fmtDate, ui } from "./ops-core.js?v=20";
-import * as activity from "./ops-activity.js?v=20";
-import * as search from "./ops-search.js?v=20";
-import * as settingsPage from "./ops-settings.js?v=20";
-import * as systemPage from "./ops-system.js?v=20";
-import * as connectPage from "./ops-connect.js?v=20";
-import * as manualImport from "./manual-import.js?v=20";
-import * as kinds from "./kinds.js?v=20";
+import { h, ICON, fmtDate, ui } from "./ops-core.js?v=21";
+import * as activity from "./ops-activity.js?v=21";
+import * as search from "./ops-search.js?v=21";
+import * as settingsPage from "./ops-settings.js?v=21";
+import * as systemPage from "./ops-system.js?v=21";
+import * as connectPage from "./ops-connect.js?v=21";
+import * as manualImport from "./manual-import.js?v=21";
+import * as kinds from "./kinds.js?v=21";
 
 export { fmtDate, ui }; // for other pages: dates in the chosen format, first day of the week
 export const settingsTabs = settingsPage.settingsTabs;

@@ -2,6 +2,32 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [2.6.0] - 2026-12-12
+
+Lire now follows books, audiobooks and magazines next to manga and comics: one search, one library, the same downloads and readers.
+
+### Added
+- **Books**: a Books tab in Search and Library. Type a title or an author: Lire shows the works (Open Library, Google Books) and their editions in your language, one book page per work with its series, original title and one tile per format. Wanted books are searched every day and fetched as soon as a release appears.
+- **Follow an author**: new books from today on are fetched automatically, ebooks by default; audiobooks are one tick away. Books you already own are left alone.
+- **Free books**: public domain ebooks from Project Gutenberg (found through Gutendex) come straight from the source, no indexer needed.
+- **Audiobooks with Audiobookshelf**: an Audiobook tile on each book page (Get, then Listen), narrator and length from Audible through your Audiobookshelf, "Continue" mixing reading and listening. Settings > Media gets the Audiobookshelf connection (address, API key, Test, advanced options folded). Without Audiobookshelf, no audio option shows.
+- **Audiobook import**: a single m4b, a folder of MP3 or CD folders are flattened into the work folder (through the download client for files it still seeds), then scanned and matched in Audiobookshelf. Ebook and audiobook of one work share one folder, so Audiobookshelf shows them as one item.
+- **Free audiobooks** from LibriVox, downloaded track by track into your library.
+- Single sign-on reaches Audiobookshelf: people get their Audiobookshelf account under the email the provider vouches for, and System warns when Audiobookshelf does not match accounts by email.
+- **Magazines**: follow a magazine by its name. Lire finds its record (Wikidata and your indexers), lists its issues, announces the next expected issue and files each one under a name Kavita and Komga read (`Title #130 (2026-03).pdf`, or `#202603` for dated magazines). Hors-série issues are their own series, with their own page and their own "Get the back issues" button.
+- **Free magazines**: Paged Out!, PoC||GTFO and Phrack (converted to EPUB) come straight from their publishers, back issues included. An admin can add more by their feed address.
+- Calendar: expected issues show with a clock, a dotted outline and the word "expected", and "late" once the date has passed.
+- Manual import recognises magazine issues and hors-série by name.
+- New variables in `lire.env.example`: `BOOKS_SAVE_ROOT`, `KAVITA_BOOKS_ROOT`, `KAVITA_BOOKS_LIBRARY`, `KOMGA_BOOKS_ROOT`, `KOMGA_BOOKS_LIBRARY`, `MAGAZINES_SAVE_ROOT`, `KAVITA_MAGAZINES_ROOT`, `KAVITA_MAGAZINES_LIBRARY`, `KOMGA_MAGAZINES_ROOT`, `KOMGA_MAGAZINES_LIBRARY`, `ABS_URL`, `ABS_API_KEY`, `ABS_LIBRARY`, `ABS_BOOKS_ROOT`, `ABS_PUBLIC_URL`, `AUDIOBOOK_CATEGORIES`, `AUDIOBOOK_SEARCH_CATEGORIES`. New optional mounts in `docker-compose.yml`: `/library/books` and `/library/magazines` (plus their `-lang` siblings).
+
+### Changed
+- Every kind (manga, comics, books, audiobooks, magazines) now goes through one registry, so Series, Missing, Activity, Calendar, approvals and notifications name each item the right way ("#141", "12/2026", "Hors-série 24", a book title) instead of "Vol. 3".
+- Library headers and reading stats speak of books or issues on their tabs.
+- On phones, the kind tabs scroll instead of running under the Manage button, and long titles are hyphenated instead of split anywhere.
+
+### Security
+- Direct downloads (free books, audiobooks and magazines) resolve each host once, refuse private and loopback addresses at every redirect and connect to the address that was checked, with a size cap, an extension allowlist and atomic writes.
+
 ## [2.5.0] - 2026-12-12
 
 Komga joins Kavita, any download client joins qBittorrent, notifications leave Lire, and files Lire could not place can be imported by hand.

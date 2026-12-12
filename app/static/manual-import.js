@@ -2,9 +2,9 @@
 // the admin browses to, each with Lire's guess (series, volume or special, shelf). The admin corrects a file or
 // a selection, sees the name it will get and what is in the way, then imports. The server plans again on apply.
 // Strings live in manual-import-i18n.js.
-import { h, ICON, badge, busy, page, params } from "./ops-core.js?v=20";
-import { activityTabs } from "./ops-activity.js?v=20";
-import * as kinds from "./kinds.js?v=20";
+import { h, ICON, badge, busy, page, params } from "./ops-core.js?v=21";
+import { activityTabs } from "./ops-activity.js?v=21";
+import * as kinds from "./kinds.js?v=21";
 
 const SRC = { unmapped: ICON.alert, download: ICON.get, loose: ICON.books, browse: ICON.books };
 let state = null; // { data, items, mode, root, path }

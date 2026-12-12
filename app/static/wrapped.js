@@ -2,7 +2,7 @@
 // Loaded on demand by features.js, which hands over the app helpers. Swipe = native scroll snapping; arrows,
 // Home/End and Escape drive it from a keyboard; off-screen cards are inert so Tab stays on the visible one.
 
-import { lang } from "./i18n.js?v=20";
+import { lang } from "./i18n.js?v=21";
 
 let c = null;
 const MOTION = () => !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
