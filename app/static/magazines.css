@@ -31,6 +31,10 @@
 .mag-shelf { --spine-min: 44px; grid-template-columns: repeat(auto-fill, minmax(var(--spine-min), 60px)); }
 .mag-spine { font-size: 0.72rem; font-stretch: 80%; }
 
+/* Every state has its own shape or mark, never a colour alone: here (check), to fetch (down arrow, filled),
+   on the way (outline, moving arrow), expected (double outline, clock), not found (dotted), no source (dashed, cross). */
+.mag-spine[data-state="owned"]::after { background: var(--paper-ink); mask: var(--ico-check) center / contain no-repeat; -webkit-mask: var(--ico-check) center / contain no-repeat; }
+
 /* Expected: a double outline, a clock at the top, and its word in the legend and the calendar. */
 .spine[data-state="expected"] { border: 3px double var(--ink-2); color: var(--ink-2); background: transparent; }
 .spine[data-state="expected"]::after { background: var(--ink-2); mask: var(--ico-clock) center / contain no-repeat; -webkit-mask: var(--ico-clock) center / contain no-repeat; }
@@ -47,3 +51,6 @@
 .mag-adv-form label { display: grid; gap: 6px; color: var(--ink-2); font-size: var(--fs-3); font-weight: 600; }
 .mag-feed-url code { overflow-wrap: anywhere; }
 .srv-expected { background: transparent; border: 1px dashed var(--line-strong); }
+.mag-page .legend i[data-state="owned"]::after { background: var(--paper-ink); mask: var(--ico-check) center / contain no-repeat; -webkit-mask: var(--ico-check) center / contain no-repeat; }
+/* A row's trailing arrow keeps its icon size (an SVG without one fills the row on a phone). */
+.row-side > svg { width: 20px; height: 20px; }

@@ -212,7 +212,7 @@ function spine(numbering, i, n) {
   const dated = numbering === "date" || i.key >= 100000;
   const short = dated ? new Date(Math.floor(i.key / 100), (i.key % 100) - 1, 1).toLocaleDateString(locale(), { month: "short" }) : String(i.key);
   const label = c.t("mag.spine", { issue: issueText(numbering, i.key), state: c.t(`mag.state.${i.state}`) });
-  return `<li><span class="spine mag-spine" data-state="${i.state}" data-i="${Math.min(n, 90)}" title="${esc(label)}"><span class="visually-hidden">${esc(label)}</span><span aria-hidden="true">${esc(short)}</span></span></li>`;
+  return `<li><span class="spine mag-spine" role="img" aria-label="${esc(label)}" data-state="${i.state}" data-i="${Math.min(n, 90)}" title="${esc(label)}"><span aria-hidden="true">${esc(short)}</span></span></li>`;
 }
 
 function legend(issues) {
