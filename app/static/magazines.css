@@ -52,5 +52,3 @@
 .mag-feed-url code { overflow-wrap: anywhere; }
 .srv-expected { background: transparent; border: 1px dashed var(--line-strong); }
 .mag-page .legend i[data-state="owned"]::after { background: var(--paper-ink); mask: var(--ico-check) center / contain no-repeat; -webkit-mask: var(--ico-check) center / contain no-repeat; }
-/* A row's trailing arrow keeps its icon size (an SVG without one fills the row on a phone). */
-.row-side > svg { width: 20px; height: 20px; }

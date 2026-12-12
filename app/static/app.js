@@ -653,7 +653,7 @@ function pickCard(p, kind) {
 function newsRow(n, kind) {
   const when = n.date ? relTime(Date.parse(n.date) / 1000) : "";
   return `
-    <a class="row" href="${esc(queryHash(kind, n.title))}">
+    <a class="row row-go" href="${esc(queryHash(kind, n.title))}">
       <span class="row-lead" aria-hidden="true">${ICON.book}</span>
       <div class="row-main">
         <div class="row-title">${esc(n.title)}</div>

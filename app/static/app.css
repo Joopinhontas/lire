@@ -470,7 +470,12 @@ a.row:hover { background: linear-gradient(90deg, transparent, var(--bg-raised) 1
   .row-side strong { display: inline; font-size: var(--fs-5); }
   .row-actions { grid-column: 1 / -1; justify-content: flex-start; }
   .row-title { font-size: var(--fs-4); }
+  /* A link row ending with an arrow keeps it on the right, centred, on a phone too (not under the text). */
+  .row.row-go { grid-template-columns: auto 1fr auto; }
+  .row-go .row-side { grid-column: auto; display: block; align-self: center; }
 }
+/* A link row's trailing arrow keeps its icon size (an SVG without one fills the row on a phone). */
+.row-go .row-side > svg { display: block; width: 20px; height: 20px; }
 
 .tag { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 9px; border-radius: var(--r-pill); font-size: var(--fs-1); font-weight: 680; background: var(--surface-2); color: var(--ink-2); letter-spacing: 0.02em; white-space: nowrap; }
 .tag svg { width: 13px; height: 13px; }

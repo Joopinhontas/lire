@@ -101,7 +101,7 @@ export function home(token, { input, spin, clear, results, extra, keepQuery }) {
         <section class="section bk-authors" aria-labelledby="h-bk-authors">
           <div class="section-head"><h2 id="h-bk-authors">${esc(c.t("bk.authors"))}</h2></div>
           <div class="list">${data.authors.map((a) => `
-            <a class="row" href="${esc(authorHref(a.ref, rlang))}">
+            <a class="row row-go" href="${esc(authorHref(a.ref, rlang))}">
               <span class="row-lead" aria-hidden="true">${c.ICON.user}</span>
               <div class="row-main"><div class="row-title">${esc(a.name)}</div>
                 <div class="row-meta">${esc([c.tn(a.works, "bk.nWorks"), a.top].filter(Boolean).join(" · "))}</div></div>

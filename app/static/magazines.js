@@ -127,7 +127,7 @@ export async function wireHome(token, { input, spin, clear, results, extra, keep
   extra.innerHTML = `
     ${home.followed.length ? `<section class="section" aria-labelledby="h-mag-mine">
       <div class="section-head"><h2 id="h-mag-mine">${esc(c.t("mag.followed"))}</h2></div>
-      <div class="list">${home.followed.map((f) => `<a class="row" href="${esc(pageHash(f.ref, f.title, f.lang))}">
+      <div class="list">${home.followed.map((f) => `<a class="row row-go" href="${esc(pageHash(f.ref, f.title, f.lang))}">
         <span class="row-lead" aria-hidden="true">${c.ICON.book}</span>
         <div class="row-main"><div class="row-title">${esc(f.title)}</div><div class="row-meta">${esc(f.free ? c.t("mag.src.free") : c.t("mag.src.indexers"))}</div></div>
         <div class="row-side">${c.ICON.arrow}</div></a>`).join("")}</div></section>` : ""}
@@ -143,16 +143,16 @@ export async function wireHome(token, { input, spin, clear, results, extra, keep
 
 function searchResults(data) {
   const line = data.summary ? summaryLine(data.summary, data.summary.numbering) : "";
-  const rows = data.candidates.map((m) => `<a class="row" href="${esc(pageHash(m.ref, data.query, m.lang))}">
+  const rows = data.candidates.map((m) => `<a class="row row-go" href="${esc(pageHash(m.ref, data.query, m.lang))}">
       <span class="row-lead" aria-hidden="true">${c.ICON.book}</span>
       <div class="row-main"><div class="row-title">${esc(m.title)}</div>
         <div class="row-meta">${esc([m.publisher, m.cadence_days ? cadenceText(m.cadence_days) : "", (m.issn || [])[0] ? `ISSN ${m.issn[0]}` : ""].filter(Boolean).join(" · "))}</div></div>
       <div class="row-side">${c.ICON.arrow}</div></a>`);
-  const free = data.free.map((p) => `<a class="row" href="${esc(pageHash(p.ref, p.title))}">
+  const free = data.free.map((p) => `<a class="row row-go" href="${esc(pageHash(p.ref, p.title))}">
       <span class="row-lead" aria-hidden="true">${c.ICON.book}</span>
       <div class="row-main"><div class="row-title">${esc(p.title)}</div><div class="row-meta"><span class="tag">${esc(c.t("mag.free"))}</span></div></div>
       <div class="row-side">${c.ICON.arrow}</div></a>`);
-  const asIs = `<a class="row" href="${esc(pageHash(data.slug, data.query))}">
+  const asIs = `<a class="row row-go" href="${esc(pageHash(data.slug, data.query))}">
       <span class="row-lead" aria-hidden="true">${c.ICON.search}</span>
       <div class="row-main"><div class="row-title">${esc(c.t("mag.asIs", { q: data.query }))}</div><div class="row-meta">${esc(c.t("mag.asIsHint"))}</div></div>
       <div class="row-side">${c.ICON.arrow}</div></a>`;
