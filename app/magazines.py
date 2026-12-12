@@ -478,7 +478,10 @@ async def search(s, numbers=None, user=None, entry_=None):
         ok = monitor.acceptable(s, entry_["releases"], prof, rps, "Standard")
         vols = monitor.volume_rows(s["id"])
         top = max((v["number"] for v in vols if not str(v["source"] or "").startswith("expected:")), default=0)
-        seen = known_issue_dates(entry_["mag"]) if entry_.get("mag") else {}
+        if s["ref"].endswith(HS):  # the hors-série row learns its own numbers, never the main track's
+            seen = {k: None for r in entry_["releases"] if not r.reject for k in r.volumes}
+        else:
+            seen = known_issue_dates(entry_["mag"]) if entry_.get("mag") else {}
         add_issues(s["id"], {k: d for k, d in seen.items() if k > top}, s["monitor_new"])
         add_issues(s["id"], {k: d for k, d in seen.items() if k <= top}, False)
         downloading = (await monitor.downloading_map()).get((monitor.series_key(s), s["lang"]), set())

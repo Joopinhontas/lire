@@ -163,6 +163,9 @@ def test_search_grabs_missing_issues_with_the_smallest_set_of_releases(mags):
     assert grabbed[-1]["titles"] == ["Byte Notes N°139 Novembre 2025 FRENCH PDF"]
     forced = run(monitor.search_series(monitor.one_series(s["id"]), numbers={121, 122}))
     assert forced["grabbed"] == [121, 122]
+    hs = monitor.series_rows("WHERE ref = 'Q1:hs'")[0]
+    run(monitor.search_series(monitor.one_series(hs["id"])))
+    assert {v["number"] for v in monitor.volume_rows(hs["id"])} == {25}  # the hors-série row never takes N°118...
 
 
 def test_rss_takes_the_new_issue_of_a_followed_magazine(mags):
