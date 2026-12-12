@@ -73,12 +73,11 @@ export function libraryShown(token) {
   loadStats(token);
 }
 
-/** Library entry point: the year in review, in December and January only (Wanted lives in the navigation). */
+/** Library entry point: the year in review, in December only, so it does not linger (Wanted lives in the navigation). */
 function libraryLinks() {
   const now = new Date();
-  const month = now.getMonth() + 1;
-  const year = month === 1 ? now.getFullYear() - 1 : now.getFullYear();
-  if (month !== 12 && month !== 1) return "";
+  if (now.getMonth() !== 11) return "";
+  const year = now.getFullYear();
   return `<div class="feat-links">
     <a class="wr-teaser" href="#/bilan?y=${year}">
       <span class="wr-teaser-year tnum" aria-hidden="true">${year}</span>
