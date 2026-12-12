@@ -4,17 +4,28 @@ All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.c
 
 ## [2.5.0] - 2026-12-12
 
-Komga joins Kavita: Lire reads in either, or in both at once on the same folders.
+Komga joins Kavita, any download client joins qBittorrent, notifications leave Lire, and files Lire could not place can be imported by hand.
 
 ### Added
 - **Komga support** with the same features as Kavita: library and owned volumes, scans, covers (AniList artwork pushed as the series poster), reading progress, "Continue reading" and the next volume, open a volume at a page, mark as unread, progress kept across a tidy, stats and year in review, one library per language, and twin accounts created, reset and removed from the Accounts page.
 - **"Read in: Kavita | Komga"** in the account menu when both readers are set up: every link, resume point, progress, stat and year in review follows each person's choice. **Settings > Media** gets the default reader and the Komga connection (address, API key or administrator email and password, write-only secrets, a test button), plus Komga folders and library names when they differ from Kavita's.
 - **Single sign-on reaches Komga**: with Komga served under `/komga` on Lire's domain and the same OpenID Connect provider, one sign-in opens a Lire session and a Komga session (and Kavita's), and a Komga session that has expired is renewed silently when a book is opened from Lire. People signing in for the first time get their Komga account under the email the provider vouches for, so Komga links them by email.
 - New variables in `lire.env.example`: `KOMGA_URL`, `KOMGA_API_KEY`, `KOMGA_USER`, `KOMGA_PASSWORD`, `KOMGA_PUBLIC_URL`, `KOMGA_MANGA_ROOT`, `KOMGA_COMICS_ROOT`, `KOMGA_LIBRARY`, `KOMGA_COMICS_LIBRARY`, `DEFAULT_READER`. `KAVITA_URL` can now be left empty to run with Komga only.
+- **Download clients**: besides qBittorrent, Lire drives Transmission, Deluge, rTorrent/ruTorrent, SABnzbd and NZBGet, as many as you like. Settings > Download adds, tests, enables, orders and removes them, and each client says what it cannot do.
+- **Usenet**: NZB results from Prowlarr go to SABnzbd or NZBGet. Lire moves the finished job into the series folder without overwriting anything; seeder rules do not apply to it.
+- **Notifications outside Lire** (Settings > Notifications): Discord, Telegram, ntfy, Gotify, Pushover, Slack, SMTP e-mail and a JSON webhook, with the events chosen per connection, a Test button, pause, background sending with 3 tries and a warning in System > Events.
+- **"My notifications"**: each reader can get their own news (request accepted or refused, volumes arrived) on their ntfy topic or Discord webhook; the admin picks the ntfy server and can switch the option off.
+- `health_issue` and `health_restored` events, with a new "Health watch" task.
+- **Manual import** (Activity > Manual import): files Lire could not place, or any folder of a shelf, with Lire's guess (series, volume or special, shelf), editable one by one or in bulk. Moves keep seeding, never overwrite (`+2`) or delete (`.replaced`), keep reading progress, and the series chosen for a release name is remembered.
+- Settings > Lists explains step by step how to get a free Google Books key and tests it against Google (exact refusal reason, key never shown back). Saving a key refreshes release dates right away, and the calendar tells admins when no key is set.
 
 ### Changed
 - Interface texts name the reader each person reads in (or both readers, for what reaches both) instead of always saying Kavita.
 - The database gains three account columns (reader choice, Komga key, the email confirmed by the provider), added in place on first start.
+- Upgrade: a 2.4 database adopts its qBittorrent (`QBIT_*` variables) as the first download client; empty fields keep following those variables. `QBIT_URL` is now optional.
+- Activity only offers the actions a download's client can do, and the System page probes every enabled client.
+- The "Events" group of Settings > Notifications is now called "Admins' bell".
+- The year in review is offered on the Library in December only, instead of all year.
 
 ## [2.4.2] - 2026-12-12
 
