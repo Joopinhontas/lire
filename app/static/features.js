@@ -64,15 +64,15 @@ function matches(s, filter) {
   return (s.progress?.status || "new") === filter;
 }
 
-/** Hook: the library page is on screen (before its grid loads). */
-export function libraryShown(token) {
+/** Hook: the library page of one kind is on screen (before its grid loads). */
+export function libraryShown(token, kind = kinds.DEFAULT) {
   const head = document.querySelector(".page-head");
   const bar = document.querySelector(".lib-bar");
   if (!head || !bar) return;
   head.insertAdjacentHTML("afterend", '<section class="feat-stats" id="feat-stats" aria-labelledby="h-feat-stats" hidden></section>');
   bar.insertAdjacentHTML("afterend", '<div class="feat-filters" id="feat-filters" hidden></div>');
   document.getElementById("feat-stats").insertAdjacentHTML("afterend", libraryLinks());
-  loadStats(token);
+  loadStats(token, kind);
 }
 
 /** Library entry point: the year in review, in December only, so it does not linger (Wanted lives in the navigation). */
@@ -88,10 +88,11 @@ function libraryLinks() {
     </a></div>`;
 }
 
-async function loadStats(token) {
+/** The reading card of the kind's tab: its own figures, in its own words ("livre lu ce mois" on Books). */
+async function loadStats(token, kind) {
   const box = document.getElementById("feat-stats");
   let s;
-  try { s = await c.api("/api/stats"); } catch { return; }
+  try { s = await c.api(`/api/stats?kind=${encodeURIComponent(kind)}`); } catch { return; }
   if (token !== c.token() || !box) return;
   if (!s.available) {
     if (/^(kavita|komga)_down$/.test(s.reason)) {
@@ -102,10 +103,10 @@ async function loadStats(token) {
   }
   const figure = (value, label) => `<div class="read-fig"><dt>${c.esc(label)}</dt><dd class="tnum">${c.esc(c.num(value))}</dd></div>`;
   const top = s.top ? `
-    <button class="read-top" type="button" data-open="${s.top.id}" data-kind="${kinds.DEFAULT}" aria-label="${c.esc(`${c.t("feat.stats.top")} : ${s.top.name}`)}">
+    <button class="read-top" type="button" data-open="${s.top.id}" data-kind="${c.esc(kind)}" aria-label="${c.esc(`${c.t("feat.stats.top")} : ${s.top.name}`)}">
       <span class="cover"><img src="${c.esc(s.top.cover)}" alt="" loading="lazy" decoding="async"></span>
       <span class="read-top-text"><b>${c.esc(s.top.name)}</b>
-        <span>${c.esc([c.t("feat.stats.top"), s.top.volume ? c.t("feat.stats.topVolume", { v: s.top.volume, pct: s.top.pct }) : c.t("feat.stats.topPct", { pct: s.top.pct })].join(" · "))}</span>
+        <span>${c.esc([c.t("feat.stats.top"), s.top.volume && !kinds.isSingle(kind) ? c.t("feat.stats.topVolume", { v: s.top.volume, pct: s.top.pct }) : c.t(kinds.libKey(kind, "topPct"), { pct: s.top.pct })].join(" · "))}</span>
         <span class="bar" data-tone="done" role="progressbar" aria-label="${c.esc(s.top.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${s.top.pct}"><span data-p="${s.top.pct / 100}"></span></span>
       </span>
     </button>` : "";
@@ -115,9 +116,9 @@ async function loadStats(token) {
     <div class="read-card${top ? "" : " read-card-plain"}">
       ${top}
       <dl class="read-figs">
-        ${figure(s.volumes_month, c.tn(s.volumes_month, "feat.n.volumeMonth", false))}
+        ${figure(s.volumes_month, c.tn(s.volumes_month, kinds.libKey(kind, "volumeMonth"), false))}
         ${figure(s.pages, c.tn(s.pages, "feat.n.pageRead", false))}
-        ${figure(s.series_done, c.tn(s.series_done, "feat.n.seriesDone", false))}
+        ${figure(s.series_done, c.tn(s.series_done, kinds.libKey(kind, "seriesDone"), false))}
       </dl>
     </div>`;
   c.applyStagger(box);
@@ -237,7 +238,7 @@ const reqState = (status) => `<span class="status" data-tone="${REQ_TONE[status]
 
 function requestLine(r, { withTitle = false } = {}) {
   const when = r.status === "pending" ? c.relTime(r.created_at) : c.relTime(r.decided_at || r.created_at);
-  const vols = kinds.isSingle(r.kind) ? c.t("bk.ebook") : r.volumes?.length ? c.humanVolumes(r.volumes) : c.tn(r.releases, "n.release");
+  const vols = kinds.isSingle(r.kind) ? c.t(kinds.singleLabel(r.kind)) : r.volumes?.length ? c.humanVolumes(r.volumes) : c.tn(r.releases, "n.release");
   return [withTitle ? r.title : null, vols, when].filter(Boolean).join(" · ");
 }
 

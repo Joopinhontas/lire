@@ -106,7 +106,9 @@ def cover_url(s):
 
 
 @router.get("/api/stats")
-async def stats(request: Request):
+async def stats(request: Request, kind: str = ""):
+    """Reading figures of one kind's library tab (all kinds without `kind`): volumes read this month, pages,
+    series finished, the series furthest along."""
     user = request.state.user
     rd = reader_of(user)
     if not user["reader_key"]:
@@ -115,6 +117,9 @@ async def stats(request: Request):
         data = await overview(user)
     except httpx.HTTPError:
         return {"available": False, "reason": f"{rd.name}_down"}
+    if kind in kinds.enabled():
+        data = {"series": [it for it in data["series"] if it[1]["kind"] == kind],
+                "touched": [it for it in data["touched"] if it[1]["kind"] == kind]}
     month = time.strftime("%Y-%m", time.gmtime())
     reading = []
     for s, _, _, st in data["touched"]:

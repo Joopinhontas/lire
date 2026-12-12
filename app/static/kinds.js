@@ -9,7 +9,8 @@
 //   enabled: false while the kind is being built (kinds.py has the same flag): no tab, route, shelf or setting
 //           shows it; its milestone flips both. tab: false for a kind that lives on another's pages (audiobooks
 //           are a format tile of the book page) and has no search or library tab of its own; shares: the kind
-//           whose folders it uses (Settings fields of that kind); single: one volume per work (books)
+//           whose folders it uses (Settings fields of that kind); single: one volume per work (books), the i18n key
+//           lists show instead of "Volume 1" ("Ebook", "Audiobook")
 //   lib:    the library page's words for this kind (count, hint, empty...), each falling back to the shared one
 
 export const KINDS = {
@@ -25,14 +26,15 @@ export const KINDS = {
   },
   book: {
     name: "book", source: "openlibrary", type: "livres", route: "livre", api: "books", tag: "lire-b-", tagRef: "<OL…W>",
-    label: "home.books", shelf: "feat.tidy.book", single: true,
+    label: "home.books", shelf: "feat.tidy.book", single: "bk.ebook",
     lib: { count: "bk.nWorks", hint: "bk.lib.hint", manageHint: "bk.lib.manageHint", empty: "bk.lib.empty",
-      emptyHint: "bk.lib.emptyHint", importing: "bk.lib.importing", deleteBody: "bk.lib.deleteBody" },
+      emptyHint: "bk.lib.emptyHint", importing: "bk.lib.importing", deleteBody: "bk.lib.deleteBody",
+      volumeMonth: "bk.lib.volumeMonth", seriesDone: "bk.lib.done", topPct: "bk.lib.topPct" },
     home: { title: "home.bookTitle", label: "home.bookLabel", placeholder: "home.bookPlaceholder", hint: "home.bookHint" },
   },
   audiobook: {
     name: "audiobook", source: "openlibrary", type: "", route: "livre", api: "books", tag: "lire-a-", tagRef: "<OL…W>",
-    label: "home.audiobooks", shelf: "feat.tidy.audiobook", enabled: false, tab: false, shares: "book",
+    label: "home.audiobooks", shelf: "feat.tidy.audiobook", tab: false, shares: "book", single: "bk.audiobook",
     home: { title: "home.bookTitle", label: "home.bookLabel", placeholder: "home.bookPlaceholder", hint: "home.bookHint" },
   },
   magazine: {
@@ -53,11 +55,14 @@ export const TABS = LIST.filter((k) => k.tab !== false);
 export const hiddenKey = (key) => ALL.some((k) => k.enabled === false && (key.split(".")[1] || "").startsWith(`${k.name}_`));
 
 const LIB = { count: "n.series", hint: "lib.hint", manageHint: "lib.manageHint", empty: "lib.empty",
-  emptyHint: "lib.emptyHint", importing: "lib.importing", deleteBody: "lib.deleteBody" };
+  emptyHint: "lib.emptyHint", importing: "lib.importing", deleteBody: "lib.deleteBody",
+  volumeMonth: "feat.n.volumeMonth", seriesDone: "feat.n.seriesDone", topPct: "feat.stats.topPct" };
 /** The i18n key of one library page text for a kind: its own ("bk.lib.hint"), else the shared one ("lib.hint"). */
 export const libKey = (name, key) => get(name).lib?.[key] || LIB[key];
 /** True for a kind of one volume per work (a book): lists say "Ebook" instead of "Volume 1". */
 export const isSingle = (name) => Boolean(KINDS[name]?.single);
+/** The i18n key lists show for the one volume of such a kind: "bk.ebook", "bk.audiobook". */
+export const singleLabel = (name) => KINDS[name]?.single || "bk.ebook";
 /** The kind of this name, the default one when unknown or missing. */
 export const kindOf = (name) => (NAMES.includes(name) ? name : DEFAULT);
 export const get = (name) => KINDS[kindOf(name)];
