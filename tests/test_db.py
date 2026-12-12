@@ -75,3 +75,19 @@ def test_restoring_an_older_backup_brings_it_up_to_date(tmp_path, monkeypatch):
     assert [s["title"] for s in monitor.series_rows("ORDER BY title")] == ["Berserk", "Blacksad"]  # tables are back
     with main.db() as con:
         assert con.execute("SELECT COUNT(*) FROM history").fetchone()[0] == 3
+
+
+def test_manual_import_rules_table_is_added_once(tmp_path, monkeypatch):
+    old = sqlite3.connect(tmp_path / "lire.db")
+    old.executescript(V230)
+    old.close()
+    main = fresh_app(monkeypatch, tmp_path)
+    import db
+    with main.db() as con:
+        con.execute("INSERT INTO import_rules (key, kind, lang, folder, created_at) VALUES ('hana saga', 'manga', 'fr', "
+                    "'Hana Saga', 1)")
+    db.reset()
+    with main.db() as con:  # a second start keeps the rule
+        assert con.execute("SELECT key, folder FROM import_rules").fetchall() == [("hana saga", "Hana Saga")]
+        cols = [r[1] for r in con.execute("PRAGMA table_info(import_rules)")]
+    assert cols == ["key", "kind", "lang", "series_id", "anilist_id", "folder", "title", "created_at"]

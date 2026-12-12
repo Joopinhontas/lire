@@ -20,8 +20,10 @@ or overwritten; only folders left empty by a move are removed (rmdir). Reading p
 the move and put back once Kavita has rescanned (a renamed file keeps its chapter when its series and volume do not
 change: ProcessSeries.UpdateChapters finds chapters by volume and range; series that merge lose it without this)."""
 import asyncio
+import errno
 import json
 import re
+import shutil
 import time
 from pathlib import Path, PurePosixPath
 
@@ -184,8 +186,26 @@ async def library_plan():
 
 # ---------- Apply ----------
 
+def rename_on_disk(src: Path, dst: Path):
+    """Rename a file no torrent holds. Across two mounts (a manual import to another language shelf) the file is
+    copied under a '.part' name, put in place only if the name is still free, and the original removed last."""
+    try:
+        src.rename(dst)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        part = dst.with_name(dst.name + ".part")
+        shutil.copy2(src, part)
+        if dst.exists():
+            part.unlink()
+            raise FileExistsError(dst) from exc
+        part.rename(dst)
+        src.unlink()
+
+
 async def move(series_dir: Path, mv, held) -> str | None:
-    """One move; None when done, else why it was skipped. Never overwrites, never leaves the series folder."""
+    """One move; None when done, else why it was skipped. Never overwrites, never leaves `series_dir` (the series
+    folder for tidy, the common folder of both ends for a manual import)."""
     m = core()
     src, dst = series_dir / mv["from"], series_dir / mv["to"]
     if not src.is_file():
@@ -194,7 +214,7 @@ async def move(series_dir: Path, mv, held) -> str | None:
         return "exists"
     hit = held.get(src)
     if hit is None:
-        src.rename(dst)  # same folder tree, checked free just above
+        rename_on_disk(src, dst)  # checked free just above
         return None
     info_hash, inside, save = hit
     try:

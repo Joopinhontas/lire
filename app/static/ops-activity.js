@@ -8,11 +8,12 @@ const STATE = {
   error: [ICON.alert, "bad"], missing: [ICON.alert, "bad"], done: [ICON.check, "done"],
 };
 
-function activityTabs(current) {
+export function activityTabs(current) {
   return tabs(h.t("ops.act.tabs"), [
     ["queue", "#/activite", h.t("ops.act.queue")],
     ["history", "#/activite/historique", h.t("ops.act.history")],
     ["blocklist", "#/activite/liste-noire", h.t("ops.act.blocklist")],
+    ["manual", "#/import-manuel", h.t("mi.tab")], // manual-import.js, Sonarr's Wanted > Manual Import
   ], current);
 }
 
@@ -189,6 +190,7 @@ function eventDetails(e) {
   if (d.delete_files) bits.push(h.t("ops.h.filesDeleted"));
   if (d.hours) bits.push(h.t("ops.h.stalledFor", { n: d.hours }));
   if (d.backfill) bits.push(h.t("ops.h.backfill"));
+  if (d.manual) bits.push(h.t("mi.h.manual"));
   return bits.join(" · ");
 }
 

@@ -123,7 +123,7 @@ flowchart LR
 | [qBittorrent](https://www.qbittorrent.org/) | Client de téléchargement, interface web activée |
 | [Kavita](https://www.kavitareader.com/) 0.8+ | Bibliothèque et lecteur : une bibliothèque mangas, une comics en option |
 | [Ollama](https://ollama.com/) (optionnel) | Traduit les résumés disponibles dans une seule langue |
-| Clé d'API Google Books (optionnelle) | Dates de sortie du calendrier : sans clé, les requêtes sont souvent refusées |
+| Clé d'API Google Books (optionnelle) | Dates de sortie du calendrier : sans clé, les requêtes sont refusées. La clé est gratuite : dans la [console Google Cloud](https://console.cloud.google.com/), crée un projet, active « Books API » (API et services > Bibliothèque), puis Identifiants > Créer des identifiants > Clé API, restreinte à la Books API. Colle-la dans Réglages > Listes et appuie sur « Tester la clé » |
 
 qBittorrent, Kavita et Lire doivent voir les mêmes dossiers : qBittorrent y écrit, Kavita les lit, Lire les monte pour supprimer proprement une série.
 
@@ -169,6 +169,10 @@ Connexions et secrets vivent dans `lire.env` ; [`lire.env.example`](lire.env.exa
 ### AniList
 
 Rien à configurer : un lecteur ouvre **Ma liste AniList** dans le menu du compte et donne un nom d'utilisateur AniList public. Lire montre ce qu'il lit ou prévoit de lire et qui n'est pas encore en bibliothèque, et peut le demander automatiquement (pour les membres, en passant par les approbations).
+
+### Import manuel
+
+Quand Lire ne sait pas lire un nom de fichier (pas de numéro de tome, des chapitres, un dossier de sortie à la racine d'une étagère), le fichier reste où il est et apparaît dans **Activité > Import manuel** (aussi dans la navigation, et en lien depuis le plan de rangement). Chaque fichier arrive avec la proposition de Lire : série, tome ou hors-série, étagère, édition. Corrige-la (une série que Lire connaît, une trouvée sur AniList, ou un nouveau dossier), vérifie le nom qu'il recevra et ce qui gêne, puis importe un fichier ou toute une sélection ; pour une sélection, les numéros de tome sont lus dans chaque nom. Un nom déjà pris donne un doublon `+2` ; un tome déjà présent n'est remplacé que si tu le coches, et l'ancien fichier est mis de côté avec le suffixe `.replaced`, jamais supprimé. Les fichiers qu'un torrent partage bougent via qBittorrent et continuent d'être partagés (un déplacement hors du dossier du torrent est refusé). La progression de lecture est gardée, Kavita relit la série, l'historique note l'import, et la série choisie pour un nom de sortie est retenue pour la suivante. **Parcourir un dossier** liste tous les livres de n'importe quel dossier de tes étagères, et rien en dehors.
 
 ### Clé d'API
 

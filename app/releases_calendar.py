@@ -19,6 +19,7 @@ from datetime import date, datetime, timedelta, timezone
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
 from parse import match_series, parse_volumes
+from pydantic import BaseModel, Field
 
 router = APIRouter()
 log = logging.getLogger("lire")
@@ -89,7 +90,7 @@ async def google_books(title, aliases, lang="fr", variant="Standard"):
     if conf.get("lists.google_books_key"):
         params["key"] = conf.get("lists.google_books_key")
     try:
-        r = await svc.http.get("https://www.googleapis.com/books/v1/volumes", params=params, timeout=20)
+        r = await svc.http.get(GOOGLE_BOOKS, params=params, timeout=20)
         r.raise_for_status()
         dates = dates_from_items(r.json().get("items") or [], aliases, variant)
     except (httpx.HTTPError, ValueError) as exc:  # never log the URL: it may carry the key
@@ -98,6 +99,74 @@ async def google_books(title, aliases, lang="fr", variant="Standard"):
         return {}
     _store(key, dates)
     return dates
+
+
+GOOGLE_BOOKS = "https://www.googleapis.com/books/v1/volumes"
+# Google's error reasons (error.details[].reason, else error.errors[].reason) and what the page says about them.
+KEY_REFUSALS = {"API_KEY_INVALID": "key_invalid", "keyInvalid": "key_invalid", "SERVICE_DISABLED": "api_disabled",
+                "accessNotConfigured": "api_disabled", "API_KEY_SERVICE_BLOCKED": "key_restricted",
+                "API_KEY_HTTP_REFERRER_BLOCKED": "key_restricted", "API_KEY_IP_ADDRESS_BLOCKED": "key_restricted",
+                "API_KEY_ANDROID_APP_BLOCKED": "key_restricted", "API_KEY_IOS_APP_BLOCKED": "key_restricted",
+                "RATE_LIMIT_EXCEEDED": "quota", "rateLimitExceeded": "quota", "dailyLimitExceeded": "quota",
+                "userRateLimitExceeded": "quota"}
+
+
+def google_refusal(r, key: str) -> dict:
+    """What Google's error answer says, the key itself never repeated (it is cut out of the message)."""
+    try:
+        err = r.json().get("error") or {}
+    except ValueError:
+        err = {}
+    reasons = [d.get("reason") for d in err.get("details") or [] if isinstance(d, dict) and d.get("reason")]
+    reasons += [e.get("reason") for e in err.get("errors") or [] if isinstance(e, dict) and e.get("reason")]
+    reason = next((x for x in reasons if x in KEY_REFUSALS), reasons[0] if reasons else None)
+    detail = KEY_REFUSALS.get(reason) or ("quota" if r.status_code == 429 else "refused")
+    if detail == "quota" and not key:
+        detail = "no_key"
+    message = str(err.get("message") or "")[:300]
+    if key:
+        message = message.replace(key, "…")
+    return {"ok": False, "detail": detail, "status": r.status_code, "reason": reason, "message": message}
+
+
+async def test_books_key(key: str) -> dict:
+    """One real Google Books request with this key (or none): accepted, or Google's exact refusal."""
+    import services as svc
+    params = {"q": 'intitle:"One Piece"', "maxResults": 1, "printType": "books", "langRestrict": "fr"}
+    if key:
+        params["key"] = key
+    try:
+        r = await svc.http.get(GOOGLE_BOOKS, params=params, timeout=15)
+    except httpx.HTTPError as exc:  # never the URL: it carries the key
+        return {"ok": False, "detail": "unreachable", "error": exc.__class__.__name__}
+    if r.status_code == 200:
+        try:
+            found = int(r.json().get("totalItems") or 0)
+        except (ValueError, AttributeError):
+            found = 0
+        return {"ok": True, "detail": "accepted" if key else "keyless", "found": found}
+    return google_refusal(r, key)
+
+
+def key_changed():
+    """A Google Books key was saved or removed: the lookups that failed are forgotten and every monitored series
+    gets its release dates read again by the next refresh passes, not hours later."""
+    with db() as con:
+        con.execute("DELETE FROM release_dates WHERE key LIKE 'gb:%' AND (data IS NULL OR data = '{}')")
+        n = con.execute("UPDATE series_monitor SET refreshed_at = 0 WHERE monitored = 1").rowcount
+    log.info("google books key changed: release dates of %d series refreshed soon", n)
+    return n
+
+
+class KeyProbe(BaseModel):
+    key: str = Field(default="", max_length=300)
+
+
+@router.post("/api/admin/books/test")
+async def books_test(body: KeyProbe):
+    """Test the key typed in the form, else the saved one, else none (Google then usually answers with quota 0)."""
+    import settings as conf
+    return await test_books_key(body.key.strip() or conf.get("lists.google_books_key"))
 
 
 async def mangaupdates_total(title, year=None):
@@ -167,7 +236,9 @@ async def calendar(start: str = "", end: str = "", unmonitored: bool = False):
     end = _iso(end, (first + timedelta(days=62)).replace(day=1).isoformat())
     if (date.fromisoformat(end) - date.fromisoformat(start)).days > 400:
         raise HTTPException(400)
-    return {"start": start, "end": end, "today": today(), "events": events(start, end, unmonitored)}
+    import settings as conf
+    return {"start": start, "end": end, "today": today(), "events": events(start, end, unmonitored),
+            "release_dates": bool(conf.get("lists.google_books_key"))}
 
 
 def _hash(token):

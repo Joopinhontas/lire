@@ -5,11 +5,12 @@ import * as activity from "./ops-activity.js?v=19";
 import * as search from "./ops-search.js?v=19";
 import * as settingsPage from "./ops-settings.js?v=19";
 import * as systemPage from "./ops-system.js?v=19";
+import * as manualImport from "./manual-import.js?v=19";
 
 export { fmtDate, ui }; // for other pages: dates in the chosen format, first day of the week
 export const settingsTabs = settingsPage.settingsTabs;
 
-const ROUTES = { activite: activity, manuel: search, reglages: settingsPage, systeme: systemPage };
+const ROUTES = { activite: activity, manuel: search, reglages: settingsPage, systeme: systemPage, "import-manuel": manualImport };
 export function init(helpers) {
   Object.assign(h, helpers);
 }

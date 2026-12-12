@@ -1,0 +1,596 @@
+"""Manual import, Sonarr style: the files Lire could not place by itself, assigned by an admin.
+
+Lire leaves a file where it is when tidy cannot read its volume (tidy.classify gives None, the plan calls it
+'unmapped'), and a file lying loose at the root of a shelf belongs to no series folder at all. This page lists both,
+and every book of any folder of a shelf the admin browses to, with Lire's best guess for each: series, volume or
+special, shelf, edition. The admin corrects what needs it and applies; the moves go through tidy's own code:
+- a file a torrent holds moves through qBittorrent (renameFile), so seeding goes on; a move that would take it out
+  of the torrent's save path is refused, never done behind qBittorrent's back;
+- the clean name is pack.volume_name, or tidy's '<Series> SP01' for a special; a name already taken gives '+2',
+  nothing is ever overwritten;
+- a volume already owned is only replaced when the admin asks, and the old file is set aside ('.replaced'), never
+  deleted;
+- reading progress is saved before (tidy.snapshot) and put back once Kavita has rescanned (tidy.restore_pass).
+Every path comes in as (shelf, path relative to the shelf root) and is resolved inside that root: '..', absolute
+paths and links leading out are refused. Each choice is remembered (import_rules) by the file name without its
+volume numbers, so the next release named the same way gets the same series as its first guess."""
+import os
+import re
+import time
+from pathlib import Path, PurePosixPath
+
+import httpx
+from fastapi import APIRouter, HTTPException, Request
+from i18n import tr
+from pack import ARCHIVES, volume_name, volume_of
+from parse import LANG_TAGS, LANG_WORDS, LANGS, NOISE, STOP_TOKENS, VARIANTS, _strip_meta, alias_tokens, fmt_volumes, \
+    match_series, parse_volumes, tokens
+from pydantic import BaseModel, Field
+
+import events
+import monitor
+import tidy
+
+router = APIRouter()
+MAX_ITEMS = 500  # files listed at once
+MAX_APPLY = 200  # files imported in one go
+BAD_FOLDER = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+
+
+def core():
+    import main
+    return main
+
+
+# ---------- Paths: always inside a shelf ----------
+
+def root_id(sh) -> str:
+    return f"{sh['kind']}:{sh['lang']}"
+
+
+def shelf_of(root: str):
+    m = core()
+    kind, _, lang = (root or "").partition(":")
+    if kind not in m.KINDS or lang not in LANGS:
+        raise HTTPException(400, tr("path_refused"))
+    return m.shelf(kind, lang)
+
+
+def inside(sh, rel: str) -> Path:
+    """`rel` under the shelf root, as Lire names it (no link resolved, so qBittorrent's paths match); refused when
+    it is absolute, climbs with '..', or leads out of the root through a link."""
+    rel = rel or ""
+    if "\x00" in rel or "\\" in rel or rel.startswith("/") or len(rel) > 1000:
+        raise HTTPException(400, tr("path_refused"))
+    parts = [p for p in rel.split("/") if p not in ("", ".")]
+    if ".." in parts:
+        raise HTTPException(400, tr("path_refused"))
+    root = sh["local"]
+    path = root.joinpath(*parts)
+    try:
+        real_root, real = root.resolve(), path.resolve()
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(400, tr("path_refused")) from exc
+    if real != real_root and real_root not in real.parents:
+        raise HTTPException(400, tr("path_refused"))
+    return path
+
+
+def clean_folder(name: str) -> str:
+    """A series folder name typed by the admin: one level, no hidden or special name."""
+    name = re.sub(r"\s+", " ", name or "").strip(" .")
+    if not name or BAD_FOLDER.search(name) or name in (".", "..") or len(name) > 120:
+        raise HTTPException(400, tr("mi_bad_folder"))
+    return name
+
+
+# ---------- Guessing ----------
+
+def release_key(name: str) -> str:
+    """A file or folder name without its volume numbers, language and format words: what stays the same from one
+    release of a series to the next. Empty when nothing is left."""
+    path = PurePosixPath(name)
+    stem = path.stem if path.suffix.lower() in ARCHIVES else name
+    words = [t for t in tokens(_strip_meta(stem)) if not any(c.isdigit() for c in t)
+             and t not in STOP_TOKENS and t not in NOISE and len(t) > 1]
+    return " ".join(words)[:200]
+
+
+def title_guess(stem: str) -> str:
+    """The words before the first volume marker or number: a starting point for a search."""
+    text = re.sub(r"[._]+", " ", _strip_meta(stem))
+    cut = re.search(r"(?i)\b(?:t|tomes?|vol(?:ume)?s?|v)\s*\.?\s*\d|\b(?:chap\w*|ch)\b|\b\d{1,4}\b|[\[(]", text)
+    words = re.sub(r"\s+", " ", text[:cut.start()] if cut else text).strip(" -_.,#").split(" ")
+    while len(words) > 1 and (not tokens(words[-1]) or all(t in NOISE for t in tokens(words[-1]))):
+        words.pop()  # 'Integrale', 'FR', a lone dash: words of the release, not of the title
+    return " ".join(words).strip(" -_.,#")[:120]
+
+
+def release_like(folder: str) -> bool:
+    """A folder named like a release ('Kumo.no.Hana.Pack.FR-Fake'), not like a series: a torrent saved at the
+    root of the shelf."""
+    return " " not in folder and bool(re.search(r"[._]", folder))
+
+
+def lang_hint(name: str):
+    """A language the file name states explicitly, or None."""
+    toks = set(tokens(name))
+    found = {lang for lang, words in LANG_WORDS.items() if toks & words}
+    found |= {lang for lang, rx in LANG_TAGS.items() if rx.search(name)}
+    return next(iter(found)) if len(found) == 1 else None
+
+
+def names_of(s) -> list[str]:
+    return [n for n in [s.get("folder"), s.get("title"), *(s.get("names") or [])] if n]
+
+
+def volume_guess(stem: str, names) -> tuple[int | None, bool]:
+    """(volume, special) read from a file name once the series name is taken off; (None, False) when unclear."""
+    if parse_volumes(stem)[1]:  # chapters only: no volume number to guess, the admin decides
+        return None, False
+    for name in names:
+        kind = tidy.classify(stem, name)
+        if kind:
+            return (kind[1], False) if kind[0] == "T" else (None, True)
+    rest = tidy.strip_series(stem, names[0]) if names else stem
+    vols, chapters, _ = parse_volumes(rest)
+    if len(vols) == 1 and not chapters:
+        return next(iter(vols)), False
+    v = volume_of(rest) if not vols else None
+    return (v, False) if v and v >= 1 else (None, False)
+
+
+def rules() -> dict:
+    with core().db() as con:
+        rows = con.execute("SELECT key, kind, lang, series_id, anilist_id, folder, title FROM import_rules").fetchall()
+    return {r[0]: dict(zip(("key", "kind", "lang", "series_id", "anilist_id", "folder", "title"), r)) for r in rows}
+
+
+def guess(sh, rel: str, series, known_rules) -> dict:
+    """Lire's best guess for one file, as an editable choice, and where it comes from."""
+    path = PurePosixPath(rel)
+    top = path.parts[0] if len(path.parts) > 1 else None
+    same = [s for s in series if s["kind"] == sh["kind"] and s["lang"] == sh["lang"]]
+    target, why, found = None, None, None
+    rule = known_rules.get(release_key(path.name)) or (
+        known_rules.get(release_key(path.parent.name)) if len(path.parts) > 2 else None)
+    if rule:
+        found = next((s for s in series if s["id"] == rule["series_id"]), None)
+        target = {"series_id": found["id"]} if found else {"folder": rule["folder"], "kind": rule["kind"],
+                                                             "lang": rule["lang"]}
+        why = "remembered"
+    if target is None and top:
+        found = next((s for s in same if s["folder"] == top), None)
+        if found:
+            target, why = {"series_id": found["id"]}, "folder"
+    if target is None:
+        for s in same + [s for s in series if s not in same]:
+            aliases = [a for a in (alias_tokens(n) for n in names_of(s)) if a]
+            if aliases and match_series(path.stem, aliases)[0]:
+                found, target, why = s, {"series_id": s["id"]}, "name"
+                break
+    if target is None and top and not release_like(top):
+        target, why = {"folder": top, "kind": sh["kind"], "lang": sh["lang"]}, "folder"
+    title = (found or {}).get("title") or (target or {}).get("folder") or title_guess(path.stem)
+    names = names_of(found) if found else [n for n in [(target or {}).get("folder"), title] if n]
+    volume, special = volume_guess(path.stem, names)
+    variant = "Standard"
+    if found:
+        aliases = [a for a in (alias_tokens(n) for n in names_of(found)) if a]
+        variant = match_series(path.stem, aliases)[1] if aliases else variant
+    else:
+        variant = next((VARIANTS[t] for t in tokens(path.stem) if t in VARIANTS), variant)
+    return {"target": target, "volume": volume, "special": special, "replace": False, "why": why,
+            "title": title, "variant": variant, "lang_hint": lang_hint(path.name)}
+
+
+# ---------- Planning: where each file goes ----------
+
+class Target(BaseModel):
+    series_id: int | None = None
+    anilist_id: int | None = None
+    title: str = Field(default="", max_length=200)
+    folder: str = Field(default="", max_length=200)
+    kind: str = Field(default="", max_length=10)
+    lang: str = Field(default="", max_length=5)
+
+
+class Choice(BaseModel):
+    root: str = Field(max_length=20)
+    path: str = Field(max_length=1000)
+    target: Target | None = None
+    volume: int | None = Field(default=None, ge=0, le=999)
+    special: bool = False
+    replace: bool = False
+
+
+async def resolve_target(t: Target, sh, cache) -> dict:
+    """{kind, lang, folder, title, series_id, ref, card} of a choice's series."""
+    m = core()
+    key = (t.series_id, t.anilist_id, t.folder, t.kind, t.lang)
+    if key in cache:
+        return cache[key]
+    if t.series_id:
+        s = monitor.one_series(t.series_id)
+        folder = s["folder"]
+        if not folder:
+            try:
+                folder = (await monitor.metadata(s))[2]
+            except (httpx.HTTPError, KeyError, ValueError):
+                folder = m.svc.folder_name({"id": s["ref"], "english": s["title"] or s["ref"]}, [])
+        out = {"kind": s["kind"], "lang": s["lang"], "folder": clean_folder(folder), "title": s["title"] or folder,
+               "series_id": s["id"], "ref": s["ref"], "card": None}
+    elif t.anilist_id:
+        lang = t.lang if t.lang in LANGS else sh["lang"]
+        rows = monitor.series_rows("WHERE kind = 'manga' AND ref = ? AND lang = ?", (str(t.anilist_id), lang))
+        if rows and rows[0]["folder"]:
+            s = rows[0]
+            out = {"kind": "manga", "lang": lang, "folder": s["folder"], "title": s["title"] or s["folder"],
+                   "series_id": s["id"], "ref": s["ref"], "card": None}
+        else:
+            try:
+                card = await m.svc.series_card(t.anilist_id)
+                fr, _ = await m.svc.french_titles(card)
+            except httpx.HTTPError as exc:
+                raise HTTPException(502, tr("anilist_down", err=exc.__class__.__name__)) from exc
+            folder = m.svc.folder_name(card, fr if lang == "fr" else [])
+            title = fr[0] if fr and lang == "fr" else card.get("title") or folder
+            out = {"kind": "manga", "lang": lang, "folder": clean_folder(folder), "title": title,
+                   "series_id": rows[0]["id"] if rows else None, "ref": str(t.anilist_id), "card": card}
+    else:
+        kind = t.kind if t.kind in m.KINDS else sh["kind"]
+        lang = t.lang if t.lang in LANGS else sh["lang"]
+        folder = clean_folder(t.folder)
+        rows = monitor.series_rows("WHERE kind = ? AND lang = ? AND folder = ?", (kind, lang, folder))
+        out = {"kind": kind, "lang": lang, "folder": folder, "title": rows[0]["title"] if rows else folder,
+               "series_id": rows[0]["id"] if rows else None, "ref": rows[0]["ref"] if rows else None, "card": None}
+    cache[key] = out
+    return out
+
+
+def folder_files(folder_dir: Path) -> list[str]:
+    if not folder_dir.is_dir():
+        return []
+    return sorted(p.relative_to(folder_dir).as_posix() for p in folder_dir.rglob("*") if p.is_file())
+
+
+def sp_numbers(folder: str, names) -> set:
+    rx = re.compile(re.escape(folder) + r" SP(\d{2,3})(?:\+\d+)?$")
+    return {int(mt.group(1)) for n in names if "/" not in n and (mt := rx.match(PurePosixPath(n).stem))}
+
+
+async def plan(choices, held, busy) -> list[dict]:
+    """One plan per choice, in order; the names given inside the batch count as taken, as in tidy.plan_folder."""
+    cache, files_cache, given, out = {}, {}, {}, []
+    for c in choices:
+        src_sh = shelf_of(c.root)
+        src = inside(src_sh, c.path)
+        p = {"root": c.root, "path": c.path, "name": src.name, "to": None, "target_root": None, "folder": None,
+             "title": None, "volume": None, "special": False, "replace": False, "warnings": [], "owned": [],
+             "blocked": None, "clean": False, "torrent": src in held}
+        out.append(p)
+        if not src.is_file() or src.suffix.lower() not in ARCHIVES:
+            p["blocked"] = "not_book"
+            continue
+        if src in busy or src.name.lower().endswith(tidy.PARTIAL):
+            p["blocked"] = "busy"
+            continue
+        if c.target is None:
+            p["blocked"] = "no_series"
+            continue
+        try:
+            t = await resolve_target(c.target, src_sh, cache)
+        except HTTPException as exc:
+            p["blocked"] = "no_series" if exc.status_code == 404 else "bad_folder" if exc.status_code == 400 else "anilist_down"
+            continue
+        sh = core().shelf(t["kind"], t["lang"])
+        folder, ext = t["folder"], src.suffix.lower()
+        folder_dir = sh["local"] / folder
+        if (root_id(sh), folder) not in files_cache:
+            files_cache[(root_id(sh), folder)] = folder_files(folder_dir)
+        files = files_cache[(root_id(sh), folder)]
+        taken_here = given.setdefault((root_id(sh), folder), set())
+        p.update(target_root=root_id(sh), folder=folder, title=t["title"], series_id=t["series_id"])
+        if root_id(sh) != c.root:
+            p["warnings"].append("other_shelf")
+        volume, special = c.volume or None, c.special
+        if not volume and not special:
+            volume, special = volume_guess(src.stem, [folder, t["title"]])
+        if not volume and not special:
+            p["blocked"] = "no_volume"
+            continue
+        p.update(volume=volume, special=special)
+        here = src.relative_to(folder_dir).as_posix() if folder_dir in src.parents else None
+        classified = {f: tidy.classify(PurePosixPath(f).stem, folder) for f in files
+                      if PurePosixPath(f).suffix.lower() in ARCHIVES}
+        if special:
+            mine = sp_numbers(folder, [here]) if here else set()  # already a numbered special here: it keeps it
+            used = sp_numbers(folder, files) | sp_numbers(folder, taken_here)
+            number = next(iter(mine)) if mine else next(n for n in range(1, 1000) if n not in used)
+            name = f"{folder} SP{number:02d}{ext}"
+        else:
+            width = 3 if volume >= 100 or any(k and k[1] and k[1] >= 100 for k in classified.values()) else 2
+            name = volume_name(folder, volume, ext, width)
+            owned = sorted(f for f, k in classified.items() if k == ("T", volume) and f != here)
+            p["owned"] = owned
+            if owned and c.replace:
+                p["replace"] = True
+            elif owned:
+                p["warnings"].append("owned")
+        freed = set(p["owned"]) if p["replace"] else set()
+        taken = (set(files) - freed) | taken_here
+        stem = name[: -len(ext)]
+        for n in range(1, 1000):
+            target = name if n == 1 else f"{stem}+{n}{ext}"
+            if target == here:
+                p["clean"] = True
+                break
+            if target not in taken:
+                break
+        if n > 1:
+            p["warnings"].append("duplicate")
+        taken_here.add(target)
+        p["to"] = f"{folder}/{target}"
+        dst = sh["local"] / folder / target
+        hit = held.get(src)
+        if hit and not p["clean"]:
+            try:
+                dst.relative_to(hit[2])
+            except ValueError:
+                p["blocked"] = "torrent_elsewhere"
+    return out
+
+
+# ---------- Listing ----------
+
+async def torrent_state():
+    """(held, busy, qBittorrent reachable)."""
+    try:
+        held, busy = await tidy.torrent_files()
+        return held, busy, True
+    except httpx.HTTPError:
+        return {}, set(), False
+
+
+def pending(held) -> list[tuple]:
+    """(shelf, path, source) of every book tidy cannot place: unmapped files of the series folders (from a download
+    when a torrent holds them) and books lying loose at the root of a shelf."""
+    out = []
+    for sh in core().shelves():
+        root = sh["local"]
+        if not root.is_dir():
+            continue
+        for entry in sorted(root.iterdir()):
+            if entry.name.startswith("."):
+                continue
+            if entry.is_file() and entry.suffix.lower() in ARCHIVES:
+                out.append((sh, entry.name, "loose"))
+            elif entry.is_dir():
+                files = sorted(p.relative_to(entry).as_posix() for p in entry.rglob("*") if p.is_file())
+                for rel in tidy.plan_folder(entry.name, files)["unmapped"]:
+                    out.append((sh, f"{entry.name}/{rel}", "download" if entry / rel in held else "unmapped"))
+            if len(out) >= MAX_ITEMS:
+                return out
+    return out
+
+
+def browse(sh, rel) -> tuple[list, list]:
+    """Sub-folders of a folder, and every book under it (as many as MAX_ITEMS); at the shelf root only the books
+    lying directly in it, not the whole library."""
+    folder = inside(sh, rel)
+    if not folder.is_dir():
+        raise HTTPException(404, tr("path_refused"))
+    dirs = sorted(d.name for d in folder.iterdir() if d.is_dir() and not d.name.startswith("."))
+    books = []
+    for p in sorted(folder.rglob("*") if folder != sh["local"] else folder.iterdir()):
+        if p.is_file() and p.suffix.lower() in ARCHIVES and not any(x.startswith(".") for x in p.relative_to(folder).parts):
+            books.append(p.relative_to(sh["local"]).as_posix())
+            if len(books) >= MAX_ITEMS:
+                break
+    return dirs, books
+
+
+def series_brief(s) -> dict:
+    return {"id": s["id"], "title": s["title"] or s["ref"], "kind": s["kind"], "lang": s["lang"], "folder": s["folder"],
+            "cover": monitor.cover_of(s), "ref": s["ref"]}
+
+
+@router.get("/api/admin/manual-import")
+async def listing(root: str = "", path: str = ""):
+    """Books waiting for a decision (no root given) or every book of one folder, each with Lire's guess and the
+    plan that guess gives. Nothing moves."""
+    m = core()
+    held, busy, qbit = await torrent_state()
+    series, known = monitor.series_rows(), rules()
+    if root:
+        sh = shelf_of(root)
+        dirs, books = browse(sh, path)
+        found = [(sh, rel, "browse") for rel in books]
+    else:
+        dirs, found = [], pending(held)
+    choices, guesses = [], []
+    for sh, rel, _ in found:
+        g = guess(sh, rel, series, known)
+        guesses.append(g)
+        choices.append(Choice(root=root_id(sh), path=rel, target=Target(**g["target"]) if g["target"] else None,
+                              volume=g["volume"], special=g["special"]))
+    plans = await plan(choices, held, busy)
+    items = []
+    for (sh, rel, source), g, p in zip(found, guesses, plans):
+        full = sh["local"] / rel
+        items.append({"root": root_id(sh), "path": rel, "name": full.name, "source": source,
+                      "size": full.stat().st_size if full.is_file() else 0, "torrent": full in held,
+                      "guess": g, "plan": p})
+    shelves = [{"id": root_id(sh), "kind": sh["kind"], "lang": sh["lang"], "library": sh["library"],
+                "exists": sh["local"].is_dir()} for sh in m.shelves()]
+    return {"qbit": qbit, "running": tidy.state["running"], "root": root, "path": path.strip("/"), "dirs": dirs,
+            "items": items, "shelves": shelves, "truncated": len(found) >= MAX_ITEMS}
+
+
+@router.get("/api/admin/manual-import/series")
+async def find_series(q: str = ""):
+    """Series Lire knows whose title, names or folder hold the words typed."""
+    words = tokens(q)
+    out = []
+    for s in monitor.series_rows("ORDER BY title COLLATE NOCASE"):
+        text = " ".join(tokens(" ".join(names_of(s) + [s["ref"] or ""])))
+        if all(w in text for w in words):
+            out.append(series_brief(s))
+        if len(out) >= 30:
+            break
+    return {"series": out}
+
+
+class Batch(BaseModel):
+    items: list[Choice] = Field(max_length=MAX_ITEMS)
+    remember: bool = True
+
+
+@router.post("/api/admin/manual-import/plan")
+async def preview(body: Batch):
+    """The plan of the choices as the admin edits them: target names, warnings, what blocks. Nothing moves."""
+    held, busy, _ = await torrent_state()
+    return {"items": await plan(body.items, held, busy)}
+
+
+# ---------- Applying ----------
+
+def remember(choice: Choice, p, t):
+    """The series chosen for this name, for the next file named the same way."""
+    keys = {release_key(p["name"])}
+    parent = PurePosixPath(choice.path).parent
+    if len(parent.parts) > 1:  # a release folder inside a series folder names the release too
+        keys.add(release_key(parent.name))
+    rows = [(k, t["kind"], t["lang"], t["series_id"], int(t["ref"]) if t["ref"] and t["kind"] == "manga"
+             and str(t["ref"]).isdigit() else None, t["folder"], t["title"], time.time()) for k in keys if k]
+    with core().db() as con:
+        con.executemany("INSERT OR REPLACE INTO import_rules (key, kind, lang, series_id, anilist_id, folder, title, "
+                        "created_at) VALUES (?,?,?,?,?,?,?,?)", rows)
+
+
+def known_series(t, user_id):
+    """The series row of a target: created (unmonitored) for a series picked on AniList, folder filled in."""
+    with core().db() as con:
+        if t["series_id"]:
+            con.execute("UPDATE series_monitor SET folder = ? WHERE id = ? AND folder IS NULL", (t["folder"], t["series_id"]))
+            return t["series_id"]
+        if t["ref"] and t["card"] is not None:
+            card = t["card"]
+            return con.execute("INSERT OR IGNORE INTO series_monitor (kind, ref, lang, title, cover, query, monitored, "
+                               "folder, user_id, added_at) VALUES ('manga',?,?,?,?,?,0,?,?,?)",
+                               (t["ref"], t["lang"], t["title"], card.get("cover"), t["title"], t["folder"], user_id,
+                                time.time())).lastrowid
+    return None
+
+
+def prune_dirs(path: Path, root: Path):
+    """Remove the folders a move left empty, up to the shelf root (never the root itself)."""
+    for d in path.parents:
+        if d == root or root not in d.parents:
+            return
+        try:
+            d.rmdir()  # only an empty folder goes
+        except OSError:
+            return
+
+
+async def scan(sh, folder):
+    m = core()
+    try:
+        if (sh["local"] / folder).is_dir():
+            await m.svc.kavita.scan_folder(f"{sh['kavita']}/{folder}")
+        else:
+            await m.svc.kavita.scan_library(sh["library"])
+    except httpx.HTTPError as exc:
+        m.log.warning("manual import %s: kavita scan: %s", folder, exc)
+
+
+async def run(choices, plans, held, user, keep_rules):
+    """Apply the plans, one target series folder at a time."""
+    m = core()
+    report = {"moved": 0, "replaced": 0, "skipped": [], "folders": []}
+    groups: dict[tuple, list] = {}
+    for c, p in zip(choices, plans):
+        if p["blocked"]:
+            report["skipped"].append({"path": p["path"], "reason": p["blocked"]})
+        elif p["clean"]:
+            report["skipped"].append({"path": p["path"], "reason": "clean"})
+        else:
+            groups.setdefault((p["target_root"], p["folder"]), []).append((c, p))
+    cache = {}
+    for (troot, folder), todo in groups.items():
+        sh = shelf_of(troot)
+        sources = {(c.root, PurePosixPath(c.path).parts[0]) for c, _ in todo if len(PurePosixPath(c.path).parts) > 1}
+        try:  # progress of the series these files go to, and of the series folders they leave
+            await tidy.snapshot(sh, folder, [{"from": p["name"], "to": PurePosixPath(p["to"]).name} for _, p in todo])
+            for sroot, sfolder in sources - {(troot, folder)}:
+                await tidy.snapshot(shelf_of(sroot), sfolder)
+        except httpx.HTTPError as exc:  # without a snapshot a merge could lose progress: leave these alone
+            m.log.warning("manual import %s: no progress snapshot (%s)", folder, exc)
+            report["skipped"] += [{"path": p["path"], "reason": "no_snapshot"} for _, p in todo]
+            continue
+        (sh["local"] / folder).mkdir(parents=True, exist_ok=True)
+        done, replaced = [], 0
+        for c, p in todo:
+            src = inside(shelf_of(c.root), c.path)
+            dst = sh["local"] / p["to"]
+            if p["replace"]:  # the old file goes aside first ('.replaced'), so the clean name is free
+                kept = []
+                for old in p["owned"]:
+                    if await tidy.set_aside(sh["local"] / folder / old):
+                        replaced += 1
+                    elif (sh["local"] / folder / old).exists():
+                        kept.append(old)
+                if kept:
+                    report["skipped"].append({"path": p["path"], "reason": "replace_failed"})
+                    continue
+                held, _ = await tidy.torrent_files()  # what torrents hold changed with the set-aside
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            base = Path(os.path.commonpath([src, dst]))
+            try:
+                why = await tidy.move(base, {"from": src.relative_to(base).as_posix(),
+                                             "to": dst.relative_to(base).as_posix()}, held)
+            except OSError as exc:
+                m.log.warning("manual import %s: %r", c.path, exc)
+                why = "error"
+            if why:
+                report["skipped"].append({"path": p["path"], "reason": why})
+                continue
+            prune_dirs(src, shelf_of(c.root)["local"])
+            done.append((c, p))
+            m.log.info("manual import by %s: %s -> %s", user["username"], c.path, p["to"])
+        if not done:
+            continue
+        t = await resolve_target(done[0][0].target, sh, cache)
+        sid = known_series(t, user["id"])
+        if keep_rules:
+            for c, p in done:
+                remember(c, p, {**t, "series_id": sid or t["series_id"]})
+        volumes = {p["volume"] for _, p in done if p["volume"]}
+        specials = sum(1 for _, p in done if p["special"])
+        events.emit("imported", series=t["title"], volumes=fmt_volumes(volumes) if volumes else None,
+                    release=done[0][1]["name"] if len(done) == 1 else None, kind=t["kind"], lang=t["lang"],
+                    ref=t["ref"], user_id=user["id"], manual=True, specials=specials, replaced=replaced,
+                    files=[[c.path, p["to"]] for c, p in done][:50])
+        await scan(sh, folder)
+        for sroot, sfolder in sources - {(troot, folder)}:
+            await scan(shelf_of(sroot), sfolder)
+        monitor.refresh_soon(t["kind"], t["lang"], folder)
+        report["moved"] += len(done)
+        report["replaced"] += replaced
+        report["folders"].append({"root": troot, "folder": folder, "title": t["title"], "moved": len(done)})
+    return report
+
+
+@router.post("/api/admin/manual-import")
+async def apply(body: Batch, request: Request):
+    """Import the files as chosen. The plan is made again here: the browser's target names are never trusted."""
+    if tidy.state["running"]:
+        raise HTTPException(409, tr("tidy_running"))
+    if len(body.items) > MAX_APPLY:
+        raise HTTPException(400, tr("mi_too_many", n=MAX_APPLY))
+    held, busy, qbit = await torrent_state()
+    if not qbit:  # without the torrent list a file a torrent holds would move behind qBittorrent's back
+        raise HTTPException(503, tr("mi_qbit_down"))
+    plans = await plan(body.items, held, busy)
+    return await tidy.guarded(run(body.items, plans, held, request.state.user, body.remember))

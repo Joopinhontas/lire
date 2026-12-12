@@ -30,6 +30,7 @@ import events
 import features
 import i18n
 import importer
+import manual_import
 import monitor
 import notify
 import services as svc
@@ -1649,7 +1650,7 @@ async def healthz():
 
 
 for router in (features.router, notify.router, tidy.router, wrapped.router, anilist.router, *monitor.ROUTERS,
-               activity.router, conf.router, system.router):  # before the SPA catch-all below
+               activity.router, conf.router, system.router, manual_import.router):  # before the SPA catch-all below
     app.include_router(router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 

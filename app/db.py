@@ -68,6 +68,9 @@ CREATE TABLE IF NOT EXISTS release_profiles (
 CREATE TABLE IF NOT EXISTS release_dates (key TEXT PRIMARY KEY, data TEXT, fetched_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS ical_tokens (
     user_id INTEGER PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS import_rules (
+    key TEXT PRIMARY KEY, kind TEXT NOT NULL, lang TEXT NOT NULL, series_id INTEGER, anilist_id INTEGER,
+    folder TEXT NOT NULL, title TEXT, created_at REAL NOT NULL);
 """
 HISTORY = """
 CREATE TABLE history (

@@ -508,7 +508,9 @@ async function renderCalendar(token, params) {
   const inMonth = data.events.filter((e) => e.date.startsWith(monthParam(first)));
   const listed = view === "agenda" ? data.events : inMonth;
   const box = document.getElementById("srv-body");
-  box.innerHTML = `
+  const noKey = isAdmin() && data.release_dates === false // Settings > Lists: dates need a Google Books key
+    ? `<div class="banner banner-warn" role="status">${c.ICON.alert}<p>${esc(c.t("books.calHint"))}</p><a class="btn btn-quiet btn-small" href="#/reglages/listes">${esc(c.t("books.calLink"))}</a></div>` : "";
+  box.innerHTML = `${noKey}
     <div class="srv-bar-top">
       <div class="seg" role="group" aria-label="${esc(c.t("srv.cal.view"))}">
         <a href="#/calendrier?vue=mois&m=${monthParam(first)}"${view === "mois" ? ' aria-current="page"' : ""}>${esc(c.t("srv.cal.month"))}</a>
