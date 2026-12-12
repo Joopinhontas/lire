@@ -106,7 +106,7 @@ async function loadStats(token, kind) {
     <button class="read-top" type="button" data-open="${s.top.id}" data-kind="${c.esc(kind)}" aria-label="${c.esc(`${c.t("feat.stats.top")} : ${s.top.name}`)}">
       <span class="cover"><img src="${c.esc(s.top.cover)}" alt="" loading="lazy" decoding="async"></span>
       <span class="read-top-text"><b>${c.esc(s.top.name)}</b>
-        <span>${c.esc([c.t("feat.stats.top"), s.top.volume && !kinds.isSingle(kind) ? c.t("feat.stats.topVolume", { v: s.top.volume, pct: s.top.pct }) : c.t(kinds.libKey(kind, "topPct"), { pct: s.top.pct })].join(" · "))}</span>
+        <span>${c.esc([c.t("feat.stats.top"), s.top.volume && !kinds.isSingle(kind) && !kinds.LABELERS[kind] ? c.t("feat.stats.topVolume", { v: s.top.volume, pct: s.top.pct }) : c.t(kinds.libKey(kind, "topPct"), { pct: s.top.pct })].join(" · "))}</span>
         <span class="bar" data-tone="done" role="progressbar" aria-label="${c.esc(s.top.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${s.top.pct}"><span data-p="${s.top.pct / 100}"></span></span>
       </span>
     </button>` : "";

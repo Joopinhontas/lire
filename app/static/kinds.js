@@ -40,6 +40,9 @@ export const KINDS = {
   magazine: {
     name: "magazine", source: "wikidata", type: "magazines", route: "magazine", api: "magazines", tag: "lire-m-", tagRef: "<Q…>",
     label: "home.magazines", shelf: "feat.tidy.magazine",
+    lib: { count: "mag.n.magazine", hint: "mag.lib.hint", manageHint: "mag.lib.manageHint", empty: "mag.lib.empty",
+      emptyHint: "mag.lib.emptyHint", importing: "mag.lib.importing", deleteBody: "mag.lib.deleteBody",
+      volumeMonth: "mag.lib.issueMonth", seriesDone: "mag.lib.done", topPct: "mag.lib.topPct" },
     home: { title: "home.magTitle", label: "home.magLabel", placeholder: "home.magPlaceholder", hint: "home.magHint" },
   },
 };

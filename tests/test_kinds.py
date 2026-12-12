@@ -157,8 +157,12 @@ def test_every_i18n_key_named_by_the_interface_registry_exists():
     src = (STATIC / "kinds.js").read_text(encoding="utf-8")
     keys = set(re.findall(r'(?:label|shelf|title|hint|placeholder|field|\w+Key): "([\w.]+)"', src))
     assert {"home.books", "feat.tidy.magazine", "home.bookHint", "home.magTitle"} <= keys
+    libs = re.findall(r"lib: \{([^}]*)\}", src)  # the library page words of a kind: books and magazines have theirs
+    assert len(libs) == 2
+    keys |= {k for block in libs for k in re.findall(r'"([\w.]+)"', block)}
+    assert {"bk.nWorks", "mag.n.magazine", "mag.lib.issueMonth"} <= keys
     strings = "".join((STATIC / f).read_text(encoding="utf-8") for f in ("i18n.js", "ops-i18n.js", "manual-import-i18n.js",
-                                                                            "books-i18n.js"))
+                                                                            "books-i18n.js", "magazines-i18n.js"))
     for key in sorted(keys):
         assert strings.count(f'"{key}":') == 2, key  # French and English
     for k in kinds.KINDS.values():
