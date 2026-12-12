@@ -204,6 +204,9 @@ async def mangaupdates_total(title, year=None):
 
 # ---------- Calendar ----------
 
+LABELS: dict = {}  # kind -> (series, volume) -> {"label", "expected"}: how its issues read (magazines.calendar_label)
+
+
 def events(start: str, end: str, unmonitored=False):
     """Dated volumes between two ISO dates (included), with their state."""
     import monitor
@@ -217,7 +220,8 @@ def events(start: str, end: str, unmonitored=False):
                 continue
             out.append({"series_id": s["id"], "title": s["title"], "kind": s["kind"], "lang": s["lang"],
                         "cover": monitor.cover_of(s), "number": v["number"], "date": d,
-                        "state": monitor.volume_state(v, s["monitored"], set(), today())})
+                        "state": monitor.volume_state(v, s["monitored"], set(), today()),
+                        **(LABELS[s["kind"]](s, v) if s["kind"] in LABELS else {})})
     out.sort(key=lambda e: (e["date"], e["title"].lower(), e["number"]))
     return out
 
@@ -301,7 +305,7 @@ def ics(evts, label="Lire"):
         lines += ["BEGIN:VEVENT", f"UID:lire-{e['series_id']}-{e['number']}@lire", f"DTSTAMP:{stamp}",
                   f"DTSTART;VALUE=DATE:{day.strftime('%Y%m%d')}",
                   f"DTEND;VALUE=DATE:{(day + timedelta(days=1)).strftime('%Y%m%d')}",
-                  f"SUMMARY:{ics_text(e['title'])} T{e['number']}", "TRANSP:TRANSPARENT", "END:VEVENT"]
+                  f"SUMMARY:{ics_text(e['title'])} {e.get('label') or 'T' + str(e['number'])}", "TRANSP:TRANSPARENT", "END:VEVENT"]
     lines.append("END:VCALENDAR")
     return "\r\n".join(ics_fold(x) for x in lines) + "\r\n"
 

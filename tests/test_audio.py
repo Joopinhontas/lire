@@ -51,7 +51,7 @@ def test_without_audiobookshelf_every_audio_control_is_hidden(bk):
     res = admin.post("/api/books/OL1W/get", json={"lang": "fr", "format": "audiobook"}, headers=CSRF)
     assert res.status_code == 409 and not grabbed
     assert admin.get("/api/books/free/audio?lang=fr").json()["shown"] is False
-    assert [p["name"] for p in admin.get("/api/profiles").json()["profiles"]] == ["Standard", "Ebook"]
+    assert [p["name"] for p in admin.get("/api/profiles").json()["profiles"]] == ["Standard", "Ebook", "Magazine"]
     assert admin.post("/api/books/OL1W/get", json={"lang": "fr", "format": "vinyl"}, headers=CSRF).status_code == 422
 
 

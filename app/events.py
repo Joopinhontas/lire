@@ -56,5 +56,7 @@ def emit(event: str, *, users=(), admins=False, link="", series=None, volumes=No
     connect.publish(event, series=series, volumes=volumes, release=release, link=link, kind=kind, lang=lang,
                     **details)
     if users or admins:
-        tell(event, series or release or "", volumes or "", link, users=users, admins=admins)
+        import kinds
+        body = kinds.volumes_text(kind, volumes, ref, lang) if volumes else ""  # '#130' for a magazine
+        tell(event, series or release or "", body, link, users=users, admins=admins)
     return row_id

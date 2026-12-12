@@ -172,11 +172,17 @@ async def torrent_files(only: Path | None = None):
     return held, busy
 
 
+PLANNERS: dict = {}  # kind -> planner(sh, folder, files, held) for kinds named otherwise (magazines.tidy_plan)
+
+
 def folder_plan(sh, folder: str, held, busy) -> dict:
     series_dir = sh["local"] / folder
     files = sorted(p.relative_to(series_dir).as_posix() for p in series_dir.rglob("*") if p.is_file())
     hashes = {rel: held[series_dir / rel][0] for rel in files if series_dir / rel in held}
-    if kinds.get(sh["kind"]).folder == kinds.AUTHOR_TITLE:  # a book: one file per work (book_tidy.py)
+    planner = PLANNERS.get(sh["kind"])
+    if planner:  # a kind with its own file names (magazines, 2.6.0)
+        plan = planner(sh, folder, files, hashes)
+    elif kinds.get(sh["kind"]).folder == kinds.AUTHOR_TITLE:  # a book: one file per work (book_tidy.py)
         import book_tidy
         plan = book_tidy.plan_book(folder, files, hashes, book_tidy.formats_for(sh["kind"], sh["lang"], folder))
     else:

@@ -143,7 +143,7 @@ def test_profiles_api(lire):
                                                          "preferred": [["officiel", 20]]}, headers=CSRF).json()
     assert rp["release_profile"]["ignored"] == ["fan"]
     listing = member.get("/api/profiles").json()
-    assert [p["name"] for p in listing["profiles"]] == ["Standard", "Ebook", "CBZ only"]
+    assert [p["name"] for p in listing["profiles"]] == ["Standard", "Ebook", "Magazine", "CBZ only"]
     assert len(listing["release_profiles"]) == 1
     s = add_series(monitor, profile_id=pid)
     assert admin.delete(f"/api/admin/profiles/{pid}", headers=CSRF).status_code == 200

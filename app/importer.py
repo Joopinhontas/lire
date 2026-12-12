@@ -11,7 +11,7 @@ import asyncio
 import logging
 import time
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import httpx
 
@@ -174,12 +174,16 @@ def landed(hashes, link=None):
     with core().db() as con:
         rows = con.execute(f"SELECT user_id, anilist_id, series, folder, volumes FROM grabs WHERE user_id IS NOT NULL "
                            f"AND info_hash IN ({marks})", [h.lower() for h in hashes]).fetchall()
+        mags = {r[0]: r[1] for r in con.execute("SELECT title, ref FROM series_monitor WHERE kind = 'magazine'")}
     found: dict[tuple, set] = {}
     for uid, aid, series, folder, vols in rows:
         found.setdefault((uid, aid, series or folder), set()).update(monitor.parse_label(vols))
     for (uid, aid, series), vols in found.items():
         page = link or (f"#/serie/{aid}?{urlencode({'q': series})}" if aid else f"#/bd?{urlencode({'q': series})}")
-        events.tell("imported", series, "" if link else fmt_volumes(vols), page, users=[uid])
+        text = "" if link else fmt_volumes(vols)
+        if not link and not aid and series in mags:  # a magazine: '#130', and its page
+            text, page = kinds.volumes_text("magazine", vols, mags[series]), f"#/magazine/{quote(mags[series])}"
+        events.tell("imported", series, text, page, users=[uid])
 
 
 def page_of(kind, torrents):

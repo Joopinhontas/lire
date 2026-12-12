@@ -5,6 +5,7 @@ import OPS from "./ops-i18n.js?v=20";
 import SERVARR from "./servarr-i18n.js?v=20";
 import MANUAL_IMPORT from "./manual-import-i18n.js?v=20";
 import BOOKS from "./books-i18n.js?v=20";
+import MAGAZINES from "./magazines-i18n.js?v=20";
 
 const DICT = {
   fr: {
@@ -1167,7 +1168,7 @@ export function translateDom(root = document) {
 }
 
 // One dictionary: the pages with many strings keep theirs in a file of their own, merged here.
-for (const more of [OPS, SERVARR, MANUAL_IMPORT, BOOKS]) {
+for (const more of [OPS, SERVARR, MANUAL_IMPORT, BOOKS, MAGAZINES]) {
   for (const code of Object.keys(DICT)) Object.assign(DICT[code], more[code]);
 }
 export const KEYS = { fr: Object.keys(DICT.fr), en: Object.keys(DICT.en) };

@@ -238,7 +238,7 @@ const reqState = (status) => `<span class="status" data-tone="${REQ_TONE[status]
 
 function requestLine(r, { withTitle = false } = {}) {
   const when = r.status === "pending" ? c.relTime(r.created_at) : c.relTime(r.decided_at || r.created_at);
-  const vols = kinds.isSingle(r.kind) ? c.t(kinds.singleLabel(r.kind)) : r.volumes?.length ? c.humanVolumes(r.volumes) : c.tn(r.releases, "n.release");
+  const vols = kinds.isSingle(r.kind) ? c.t(kinds.singleLabel(r.kind)) : r.volumes?.length ? c.humanVolumes(r.volumes, true, r.kind, r.ref) : c.tn(r.releases, "n.release");
   return [withTitle ? r.title : null, vols, when].filter(Boolean).join(" · ");
 }
 
@@ -287,7 +287,7 @@ export async function seriesDrawn(token, data) {
 
 /** Hook: answer of a grab; a held request gets its own message. */
 export function grabbed(res) {
-  if (res.request) c.toast(c.t("feat.req.sent", { vols: res.request.label ? c.humanVolumes(res.request.volumes) : "" }));
+  if (res.request) c.toast(c.t("feat.req.sent", { vols: res.request.label ? c.humanVolumes(res.request.volumes, true, res.request.kind, res.request.ref) : "" }));
 }
 
 /* ---------- Downloads: member requests, stuck sources (admin) ---------- */
@@ -420,13 +420,14 @@ function askReason(r) {
 
 function pendingCard(r, i) {
   const lang = r.lang && r.lang !== "fr" ? `<span class="tag">${c.esc(r.lang === "ja" ? "JP" : r.lang.toUpperCase())}</span>` : "";
+  const kind = r.kind && r.kind !== "manga" ? ` <span class="tag">${c.esc(c.t(`ops.kind.${r.kind}`))}</span>` : ""; // 2.6.0
   return `
     <article class="appr" data-id="${r.id}" data-i="${i}">
       <a class="cover" href="${c.esc(seriesHref(r))}" aria-label="${c.esc(r.title)}" tabindex="-1">${r.cover ? `<img src="${c.esc(r.cover)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : `<span class="cover-fallback">${c.esc(r.title)}</span>`}</a>
       <div class="appr-body">
         <p class="appr-who"><span class="avatar" aria-hidden="true">${c.esc((r.username || "?").slice(0, 1))}</span><span>${c.esc(c.t("feat.appr.asks", { who: r.username || c.t("feat.appr.gone") }))}</span><span class="appr-when">${c.esc(c.relTime(r.created_at))}</span></p>
-        <h3><a href="${c.esc(seriesHref(r))}">${c.esc(r.title)}</a>${lang}</h3>
-        <p class="appr-vols">${c.esc(r.volumes?.length ? c.humanVolumes(r.volumes) : c.tn(r.releases, "n.release"))}</p>
+        <h3><a href="${c.esc(seriesHref(r))}">${c.esc(r.title)}</a>${lang}${kind}</h3>
+        <p class="appr-vols">${c.esc(r.volumes?.length ? c.humanVolumes(r.volumes, true, r.kind, r.ref) : c.tn(r.releases, "n.release"))}</p>
         <p class="appr-meta tnum">${c.esc([c.tn(r.releases, "n.torrent"), r.size ? c.fmtSize(r.size) : null].filter(Boolean).join(" · "))}</p>
         <div class="appr-actions">
           <button class="btn btn-on btn-small" type="button" data-approve="${r.id}">${ICON.check}<span>${c.esc(c.t("feat.appr.approve"))}</span></button>

@@ -39,7 +39,7 @@ export const KINDS = {
   },
   magazine: {
     name: "magazine", source: "wikidata", type: "magazines", route: "magazine", api: "magazines", tag: "lire-m-", tagRef: "<Q…>",
-    label: "home.magazines", shelf: "feat.tidy.magazine", enabled: false,
+    label: "home.magazines", shelf: "feat.tidy.magazine",
     home: { title: "home.magTitle", label: "home.magLabel", placeholder: "home.magPlaceholder", hint: "home.magHint" },
   },
 };
@@ -63,6 +63,14 @@ export const libKey = (name, key) => get(name).lib?.[key] || LIB[key];
 export const isSingle = (name) => Boolean(KINDS[name]?.single);
 /** The i18n key lists show for the one volume of such a kind: "bk.ebook", "bk.audiobook". */
 export const singleLabel = (name) => KINDS[name]?.single || "bk.ebook";
+/** kind -> fn(number, ref) -> label, for kinds whose volumes are not "T12": magazines.js adds "#130", "03/2026". */
+export const LABELERS = {};
+/** One volume as people read it in this kind, or null when the kind uses the usual "T12" / "Tome 12". */
+export const volumeLabel = (kind, n, ref = "") => (LABELERS[kind] ? LABELERS[kind](Number(n), String(ref || "")) : null);
+/** A stored "1-3, 5" volumes text relabelled for this kind ("#130-#132"), or null for the usual kinds. */
+export const volumesLabel = (kind, text, ref = "") => (LABELERS[kind] && text != null && text !== ""
+  ? String(text).replace(/\d+/g, (n) => LABELERS[kind](Number(n), String(ref || ""))) : null);
+
 /** The kind of this name, the default one when unknown or missing. */
 export const kindOf = (name) => (NAMES.includes(name) ? name : DEFAULT);
 export const get = (name) => KINDS[kindOf(name)];

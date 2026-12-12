@@ -2,9 +2,10 @@
 import { h, ICON, badge, busy, fmtDate, fromNow, formDialog, page, params, setParams, tabs } from "./ops-core.js?v=20";
 import * as kinds from "./kinds.js?v=20";
 
-/** The volumes tag of a row; a book (one volume per work) shows its kind instead of "V1". */
-const volTag = (kind, v) => (kinds.isSingle(kind) ? `<span class="tag">${h.esc(h.t(`mi.kind.${kind}`))}</span>`
-  : v ? `<span class="tag">${h.esc(h.t("ops.vols", { v }))}</span>` : "");
+/** The volumes tag of a queue, history or blocklist row: "T1-3", a magazine issue "#130" / "03/2026" (2.6.0), or
+ *  for a book (one volume per work) its kind instead of "V1". */
+const volsTag = (x) => (kinds.isSingle(x.kind) ? `<span class="tag">${h.esc(h.t(`mi.kind.${x.kind}`))}</span>`
+  : x.volumes ? `<span class="tag">${h.esc(kinds.volumesLabel(x.kind, x.volumes, x.ref) ?? h.t("ops.vols", { v: x.volumes }))}</span>` : "");
 
 const STATE = {
   downloading: [ICON.get, "live"], importing: [ICON.books, "live"], moving: [ICON.books, "live"],
@@ -47,7 +48,7 @@ function queueInfo(i) {
     i.user ? `<span>${h.esc(i.user)}</span>` : "",
     i.client ? `<span>${h.esc(i.client)}${i.protocol === "usenet" ? ` · ${h.esc(h.t("ops.cl.proto.usenet"))}` : ""}</span>` : "",
   ].filter(Boolean).join("");
-  return `<div class="row-title">${h.esc(i.series)}${volTag(i.kind, i.volumes)}${i.lang && i.lang !== "fr" ? `<span class="tag">${h.esc(i.lang.toUpperCase())}</span>` : ""}</div>
+  return `<div class="row-title">${h.esc(i.series)}${volsTag(i)}${i.lang && i.lang !== "fr" ? `<span class="tag">${h.esc(i.lang.toUpperCase())}</span>` : ""}</div>
     <div class="row-meta">${meta}</div>
     <div class="rel-raw" title="${h.esc(i.name)}">${h.esc(i.name)}</div>`;
 }
@@ -209,7 +210,7 @@ function historyRow(e) {
   return `<div class="row ops-h" data-tone="${tone}">
     <span class="row-lead" aria-hidden="true">${icon}</span>
     <div class="row-main">
-      <div class="row-title">${h.esc(e.series || e.release || "?")}${volTag(e.kind, e.volumes)}</div>
+      <div class="row-title">${h.esc(e.series || e.release || "?")}${volsTag(e)}</div>
       <div class="row-meta">${badge(icon, h.t(`ops.ev.${e.event}`), tone)}<span>${h.esc(e.username || h.t("ops.h.system"))}</span>${extra ? `<span>${h.esc(extra)}</span>` : ""}</div>
       ${e.release && e.release !== e.series ? `<div class="rel-raw" title="${h.esc(e.release)}">${h.esc(e.release)}</div>` : ""}
     </div>
@@ -293,7 +294,7 @@ async function renderBlocklist(token) {
       <div class="row" data-tone="bad">
         <span class="row-lead" aria-hidden="true">${ICON.block}</span>
         <div class="row-main">
-          <div class="row-title">${h.esc(b.series || b.release)}${b.volumes ? `<span class="tag">${h.esc(h.t("ops.vols", { v: b.volumes }))}</span>` : ""}</div>
+          <div class="row-title">${h.esc(b.series || b.release)}${volsTag(b)}</div>
           <div class="row-meta"><span>${h.esc(h.t("ops.b.since", { when: fmtDate(b.created_at) }))}</span><span>${h.esc(h.t("ops.b.until", { when: fmtDate(b.expires_at, { time: false }) }))}</span></div>
           ${b.series ? `<div class="rel-raw" title="${h.esc(b.release)}">${h.esc(b.release)}</div>` : ""}
         </div>

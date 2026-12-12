@@ -1,0 +1,381 @@
+"""Magazine issues in release, feed and file names, in French and English. Pure: names in, issues out.
+
+A magazine is numbered one of two ways (`card.numbering`), and an issue is one integer in either:
+- "number": the issue number printed on the cover ('N°130', 'No 130', 'n130', '#130', 'Issue 130', 'Numéro 130').
+  'Vol 42 No 3' (journals restarting their numbers each volume) is issue 4203: volume * 100 + number;
+- "date": YYYYMM of the cover month, for magazines without issue numbers ('Mars-Avril 2026' is 202603, the first
+  month of a double issue; 'Spring 2026' is 202603: Spring 03, Summer 06, Autumn 09, Winter 12; '2026-03', '03.2026').
+Hors-série issues ('HS 25', 'HS n°25', 'Hors-Série 25', 'Special 25') are numbered on their own track.
+Packs name several issues: 'N°120 à 130', '#120-130', and whole years ('2025 complete', 'Collection 2025', 'Année
+2025'), which only mean the issues of that year Lire already knows the dates of.
+
+Magazine families share words ('Kernel Pratique' and 'GNU/Kernel Magazine'): a release names a magazine only when
+every word of its title is there, in order, after nothing but noise, and when it does not name a longer known title
+(a sibling) as well. Fixtures use made-up titles only."""
+import math
+import re
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+
+from parse import ARTICLES, AUDIO, FORMATS, LANG_WORDS, MAGAZINE_CATEGORIES, NOISE, Release, fold, release_langs, \
+    tokens, usenet_hash
+
+NUMBER, DATE = "number", "date"
+MONTHS = {
+    "janvier": 1, "janv": 1, "jan": 1, "january": 1, "fevrier": 2, "fevr": 2, "fev": 2, "feb": 2, "february": 2,
+    "mars": 3, "mar": 3, "march": 3, "avril": 4, "avr": 4, "apr": 4, "april": 4, "mai": 5, "may": 5,
+    "juin": 6, "jun": 6, "june": 6, "juillet": 7, "juil": 7, "jul": 7, "july": 7, "aout": 8, "aug": 8, "august": 8,
+    "septembre": 9, "sept": 9, "sep": 9, "september": 9, "octobre": 10, "oct": 10, "october": 10,
+    "novembre": 11, "nov": 11, "november": 11, "decembre": 12, "dec": 12, "december": 12,
+}
+SEASONS = {"spring": 3, "printemps": 3, "summer": 6, "ete": 6, "autumn": 9, "fall": 9, "automne": 9, "winter": 12,
+           "hiver": 12}
+CADENCES = (7, 14, 30, 61, 91, 182)  # a week, two weeks, a month, two, three and six months, in days
+MONTH_WORD = "|".join(sorted(MONTHS, key=len, reverse=True))
+SEASON_WORD = "|".join(SEASONS)
+YEAR = r"((?:19|20)\d\d)"
+MARK = r"(?:#|\bn(?:o|um|umero|r)?\.?|\bissues?|\bnumeros?)"  # 'N°' folds to 'n'
+NUM_RE = re.compile(rf"{MARK}\s*0*(\d{{1,4}})(?!\d)")
+RANGE_RE = re.compile(rf"{MARK}\s*0*(\d{{1,4}})\s*(?:a|au|-|to|~|>)\s*(?:{MARK})?\s*0*(\d{{1,4}})(?!\d)")
+HS_RE = re.compile(r"\b(?:hs|hors\s*-?\s*series?|specials?|speciale)\b\s*(?:(?:n(?:o|umero)?\.?|#|issue)\s*)?0*(\d{1,4})?(?!\d)")
+VOL_RE = re.compile(r"\bvol(?:ume)?\.?\s*0*(\d{1,3})\s*[,-]?\s*(?:no|n|nr|issue|numero|#)\.?\s*0*(\d{1,3})(?!\d)")
+MONTH_RE = re.compile(rf"\b({MONTH_WORD})\.?(?:\s*(?:-|/|&|et|and|a)\s*(?:{MONTH_WORD})\.?)?\s*,?\s*{YEAR}\b")
+SEASON_RE = re.compile(rf"\b({SEASON_WORD})\s*,?\s*{YEAR}\b")
+YM_RE = re.compile(rf"(?<!\d){YEAR}[-.](0[1-9]|1[0-2])(?:[-.](?:0[1-9]|[12]\d|3[01]))?(?!\d)")
+MY_RE = re.compile(rf"(?<!\d)(0[1-9]|1[0-2])[-./]{YEAR}(?!\d)")
+YEAR_PACK_RE = re.compile(rf"\b(?:collection|annee|year|integrale|complete|full\s+year)\s+{YEAR}\b"
+                          rf"|\b{YEAR}\s+(?:complete|complet|completes|integrale|full\s+year|collection)\b")
+BARE_RE = re.compile(r"^[\s\W]*0*(\d{1,4})(?!\d)")
+EXTRA_NOISE = {"magazine", "mag", "revue", "journal", "pdf", "cbz", "epub", "true", "retail", "hq", "web"}
+
+
+@dataclass
+class Issue:
+    """What one name says about issues: numbers, cover months (YYYYMM), whole years, the hors-série track."""
+    numbers: set = field(default_factory=set)
+    months: list = field(default_factory=list)
+    years: set = field(default_factory=set)
+    hs: bool = False
+
+    @property
+    def pack(self) -> bool:
+        return len(self.numbers) > 1 or bool(self.years)
+
+
+def months_between(a: int, b: int) -> int:
+    """Months from YYYYMM a to YYYYMM b."""
+    return (b // 100 - a // 100) * 12 + (b % 100 - a % 100)
+
+
+def add_months(yyyymm: int, n: int) -> int:
+    y, m = divmod((yyyymm // 100) * 12 + (yyyymm % 100 - 1) + n, 12)
+    return y * 100 + m + 1
+
+
+def month_of(iso: str | None) -> int | None:
+    """YYYYMM of an ISO date ('2026-03-01')."""
+    found = re.match(r"^((?:19|20)\d\d)-(\d\d)", iso or "")
+    return int(found.group(1)) * 100 + int(found.group(2)) if found else None
+
+
+def first_day(yyyymm: int) -> str:
+    return f"{yyyymm // 100:04d}-{yyyymm % 100:02d}-01"
+
+
+def issue_of(text: str) -> Issue:
+    """The issues a name (or what is left of it once the magazine title is taken off) speaks of."""
+    s = fold(text)
+    out = Issue()
+    for rx in (YM_RE, MY_RE):  # numeric dates first: they use the dots and dashes the rest treats as spaces
+        for m in rx.finditer(s):
+            year, month = (m.group(1), m.group(2)) if rx is YM_RE else (m.group(2), m.group(1))
+            out.months.append(int(year) * 100 + int(month))
+        s = rx.sub(" ", s)
+    s = re.sub(r"[._]+", " ", s)
+    for m in MONTH_RE.finditer(s):
+        out.months.append(int(m.group(2)) * 100 + MONTHS[m.group(1)])
+    s = MONTH_RE.sub(" ", s)
+    for m in SEASON_RE.finditer(s):
+        out.months.append(int(m.group(2)) * 100 + SEASONS[m.group(1)])
+    s = SEASON_RE.sub(" ", s)
+    for m in YEAR_PACK_RE.finditer(s):
+        out.years.add(int(m.group(1) or m.group(2)))
+    s = YEAR_PACK_RE.sub(" ", s)
+    hs = HS_RE.search(s)
+    if hs:
+        out.hs = True
+        if hs.group(1):
+            out.numbers.add(int(hs.group(1)))
+        s = s[:hs.start()] + " " + s[hs.end():]
+    for m in VOL_RE.finditer(s):
+        out.numbers.add(int(m.group(1)) * 100 + int(m.group(2)))
+    s = VOL_RE.sub(" ", s)
+    for m in RANGE_RE.finditer(s):
+        a, b = int(m.group(1)), int(m.group(2))
+        if a < b <= a + 400:
+            out.numbers.update(range(a, b + 1))
+    s = RANGE_RE.sub(" ", s)
+    if not out.numbers or not out.hs:
+        for m in NUM_RE.finditer(s):
+            out.numbers.add(int(m.group(1)))
+    out.months = sorted(dict.fromkeys(m for m in out.months if 1 <= m % 100 <= 12))
+    return out
+
+
+def bare_number(rest: str) -> int | None:
+    """A number written right after the title without a marker ('Kernel Pratique 130 Mars 2026'), never a year."""
+    s = re.sub(r"[._]+", " ", fold(rest))
+    found = BARE_RE.match(s)
+    if not found:
+        return None
+    n = int(found.group(1))
+    return None if 1900 <= n <= 2099 and len(found.group(1)) == 4 else n
+
+
+# ---------- Title matching, siblings ----------
+
+def _clean(title: str) -> str:
+    """Release title without bracketed tags and braces ('[PDF]', '{group}'); parentheses stay (they hold dates)."""
+    return re.sub(r"\[[^\]]*\]|\{[^}]*\}", " ", title)
+
+
+def _find(toks, alias):
+    """Index just past `alias` in `toks` when it appears after nothing but noise, else None."""
+    n = len(alias)
+    for i in range(len(toks) - n + 1):
+        if toks[i:i + n] == alias:
+            if all(t in NOISE or t in ARTICLES or t in EXTRA_NOISE for t in toks[:i]):
+                return i + n
+            return None
+    return None
+
+
+AFTER_TITLE = {"n", "no", "nr", "num", "numero", "numeros", "issue", "issues", "hs", "hors", "serie", "series",
+               "special", "specials", "speciale", "vol", "volume", "collection", "annee", "year", "integrale",
+               "complete", "full", "edition", "the", "and", "et"}
+
+
+def _other_title_word(tok: str) -> bool:
+    """True for a word right after the title that starts another title ('Byte Notes Pro'): a plain word that is
+    none of the issue, date, language, format or noise words a release puts there."""
+    return (tok.isalpha() and len(tok) > 1 and tok not in AFTER_TITLE and tok not in MONTHS and tok not in SEASONS
+            and tok not in NOISE and tok not in ARTICLES and tok not in EXTRA_NOISE and tok not in FORMATS
+            and not any(tok in words for words in LANG_WORDS.values()))
+
+
+def match_title(title: str, aliases, siblings=()):
+    """(matched, reason, rest): `rest` is the name after the title words. `aliases` and `siblings` are token lists;
+    a sibling is another known magazine: a release naming a longer one that contains ours is that one's."""
+    text = fold(_clean(title))
+    toks = tokens(text)
+    for alias in aliases:
+        if not alias:
+            continue
+        end = _find(toks, list(alias))
+        if end is None:
+            continue
+        for other in siblings:
+            other = list(other)
+            if len(other) > len(alias) and other != list(alias) and _find(toks, other) is not None:
+                return False, "other_title", ""
+        if end < len(toks) and _other_title_word(toks[end]):  # an unknown longer title: never ours
+            return False, "other_title", ""
+        # the text after the last title word: find it again in the folded text to keep its punctuation
+        pattern = r"[^a-z0-9]+".join(map(re.escape, alias))
+        found = list(re.finditer(rf"(?<![a-z0-9]){pattern}(?![a-z0-9])", text))
+        return True, None, text[found[0].end():] if found else " ".join(toks[end:])
+    return False, "other_title", ""
+
+
+# ---------- Issue keys ----------
+
+def keys(issue: Issue, numbering: str | None, known: dict | None = None) -> set:
+    """The issue keys a name stands for in a numbering scheme. `known` maps keys to their cover month (YYYYMM), so
+    a date names a numbered issue, and a year pack the issues of that year."""
+    known = known or {}
+    if numbering == DATE:  # a whole year is its twelve months (those known, when some are)
+        out = set(issue.months[:1])
+        for year in issue.years:
+            of_year = {k for k in known if k // 100 == year}
+            out |= of_year or {year * 100 + m for m in range(1, 13)}
+        return out
+    out = set(issue.numbers)
+    if not out and issue.months:
+        by_month = {mo: k for k, mo in known.items() if mo}
+        if issue.months[0] in by_month:
+            out.add(by_month[issue.months[0]])
+        elif numbering is None:
+            out.add(issue.months[0])
+    out |= {k for k, mo in known.items() if mo and mo // 100 in issue.years}
+    return out
+
+
+def analyse(raw, aliases, siblings=(), categories=MAGAZINE_CATEGORIES, hs=False, numbering=None, known=None):
+    """A parse.Release whose volumes are issue keys, for the main track (`hs` False) or the hors-série one. Its
+    `issue` attribute keeps what the name said (numbers, months, years)."""
+    usenet = raw.get("protocol") == "usenet"
+    r = Release(title=raw["title"], seeders=int(raw.get("seeders") or 0), size=int(raw.get("size") or 0),
+                info_hash=usenet_hash(raw) if usenet else (raw.get("infoHash") or "").lower() or None,
+                indexer_id=raw.get("indexerId"), protocol="usenet" if usenet else "torrent",
+                categories={c["id"] if isinstance(c, dict) else c for c in raw.get("categories", [])}, raw=raw)
+    r.issue = Issue()
+    if categories and not (r.categories & categories):
+        r.reject = "wrong_category"
+        return r
+    ok, reason, rest = match_title(r.title, aliases, siblings)
+    if not ok:
+        r.reject = reason
+        return r
+    r.issue = issue = issue_of(rest)
+    if not issue.numbers and not issue.months and not issue.years and (n := bare_number(rest)) is not None:
+        issue.numbers.add(n)
+    toks = set(tokens(r.title))
+    named = {FORMATS[t] for t in toks if t in FORMATS}  # an audio edition ('MP3') names a format too
+    r.formats = {f for f in named if f not in AUDIO}
+    readable = r.formats & {"pdf", "cbz", "cbr", "epub"}
+    if named and not readable:
+        r.reject = "unreadable_format"
+        return r
+    r.fmt = "pdf" if "pdf" in readable else next(iter(sorted(readable)), None)
+    r.langs = release_langs(r.title, toks, r.indexer_id, r.categories)
+    if issue.hs != hs:
+        r.reject = "other_track"
+        return r
+    r.volumes = keys(issue, numbering, known)
+    if not r.volumes:
+        r.reject = "no_volumes"
+    return r
+
+
+# ---------- What a magazine looks like from its issues ----------
+
+def snap(days: float) -> int:
+    """The usual cadence closest to a gap in days."""
+    return min(CADENCES, key=lambda c: abs(math.log(max(days, 1) / c)))
+
+
+def median(values):
+    values = sorted(values)
+    mid = len(values) // 2
+    return values[mid] if len(values) % 2 else (values[mid - 1] + values[mid]) / 2
+
+
+def cadence(dated: dict, numbering: str = NUMBER) -> int | None:
+    """Days between two issues from {key: ISO date}: the median gap between consecutive dated issues, per issue
+    when numbered keys skip some, snapped to a usual cadence. None with fewer than two dates."""
+    points = sorted((k, date.fromisoformat(d)) for k, d in dated.items() if d)
+    gaps = []
+    for (k1, d1), (k2, d2) in zip(points, points[1:]):
+        days = (d2 - d1).days
+        if days <= 0:
+            continue
+        steps = k2 - k1 if numbering == NUMBER else 1  # dated keys: one issue per date
+        gaps.append(days / max(steps, 1))
+    return snap(median(gaps)) if gaps else None
+
+
+def infer(releases, wikidata_cadence=None, default_lang="fr") -> dict:
+    """Numbering, cadence, language and hors-série track of a magazine from its parsed releases (or feed items):
+    'number' when at least 60% of the single issues carry a number, else 'date'; the cadence from the dates seen
+    (Wikidata's publication interval wins); the language most releases are in."""
+    usable = [r for r in releases if not r.reject or r.reject in ("other_track", "no_volumes")]
+    main = [r for r in usable if not r.issue.hs]
+    singles = [r for r in main if not r.issue.pack] or main
+    numbered = sum(1 for r in singles if r.issue.numbers)
+    numbering = NUMBER if singles and numbered >= 0.6 * len(singles) else DATE
+    known = known_dates(main, numbering)
+    langs: dict[str, int] = {}
+    for r in main:
+        for lang in r.langs or ():
+            langs[lang] = langs.get(lang, 0) + 1
+    return {"numbering": numbering, "known": known,
+            "cadence_days": wikidata_cadence or cadence({k: first_day(m) for k, m in known.items() if m}, numbering),
+            "cadence_source": "wikidata" if wikidata_cadence else "issues",
+            "lang": max(langs, key=lambda k: (langs[k], k == default_lang)) if langs else default_lang,
+            "hs": any(r.issue.hs and r.issue.numbers for r in usable)}
+
+
+def known_dates(releases, numbering) -> dict:
+    """{issue key: cover month YYYYMM or None} of every single issue the releases name."""
+    out: dict[int, int | None] = {}
+    for r in releases:
+        issue = r.issue
+        if issue.hs:  # the hors-série track has its own keys
+            continue
+        if issue.pack:
+            if numbering == NUMBER:
+                for n in issue.numbers:
+                    out.setdefault(n, None)
+            continue
+        if numbering == DATE:
+            for mo in issue.months[:1]:
+                out[mo] = mo
+        elif issue.numbers:
+            n = next(iter(issue.numbers))
+            if issue.months:
+                out[n] = issue.months[0]
+            else:
+                out.setdefault(n, None)
+    return out
+
+
+def summary(keys_dates: dict, numbering: str, cadence_days, lang) -> dict:
+    """The one line the add page shows: {count, first, last, cadence_days, lang, numbering}."""
+    ks = sorted(keys_dates)
+    return {"count": len(ks), "first": ks[0] if ks else None, "last": ks[-1] if ks else None,
+            "cadence_days": cadence_days, "lang": lang, "numbering": numbering}
+
+
+def next_issue(dated: dict, numbering: str, cadence_days) -> dict | None:
+    """The issue expected after the last dated one: {key, date, missing_from} (ISO dates). It turns missing only
+    half a cadence after its expected date, so nobody searches too early."""
+    points = sorted((k, d) for k, d in dated.items() if d)
+    if not points or not cadence_days:
+        return None
+    last, day = points[-1]
+    expected = date.fromisoformat(day) + timedelta(days=cadence_days)
+    key = last + 1 if numbering == NUMBER else month_of(expected.isoformat())
+    if numbering == DATE and key <= last:
+        key = add_months(last, 1)
+    return {"key": key, "date": expected.isoformat(),
+            "missing_from": (expected + timedelta(days=max(cadence_days // 2, 3))).isoformat()}
+
+
+# ---------- File names ----------
+
+def width(numbers) -> int:
+    """Digits of the '#' numbers of one series: three, four once an issue reaches 1000, six for YYYYMM; the same for
+    every issue of the series, so the readers' name order is the issue order."""
+    top = max(numbers, default=0)
+    return 6 if top >= 100000 else max(3, len(str(top)))
+
+
+def track_title(title: str, hs: bool, lang: str) -> str:
+    """The series name of a track: the hors-série issues are a series of their own in the readers."""
+    return f"{title} {'Hors-série' if lang == 'fr' else 'Special'}" if hs else title
+
+
+def file_name(series: str, key: int, digits: int, ext: str, day: str | None = None) -> str:
+    """'<Series> #130 (2026-03).pdf': Kavita's comic parser reads '#130' as the issue (ComicChapterRegex
+    `^(?<Series>.+?)(?:\\s|_)#(?<Chapter>-?\\d+)`) and the name before it as the series (ComicSeriesRegex
+    `^(?<Series>.*)(?: |_)#-?\\d+`); the cover month in parentheses is dropped from the series by CleanTitle."""
+    month = f" ({day[:7]})" if day and re.match(r"^\d{4}-\d\d", day) else ""
+    if not month and key >= 100000:
+        month = f" ({key // 100:04d}-{key % 100:02d})"
+    return f"{series} #{key:0{digits}d}{month}{ext}"
+
+
+NAME_RE = re.compile(r"^(?P<series>.+?) #(?P<key>\d{1,6})(?: \((?P<month>\d{4}-\d\d)\))?(?:\+\d+)?$")
+
+
+def parse_name(stem: str):
+    """(series, key) of a name Lire gave, None otherwise."""
+    found = NAME_RE.match(stem)
+    return (found.group("series"), int(found.group("key"))) if found else None
+
+
+def issue_label(numbering: str | None, key: int) -> dict:
+    """How the interface writes an issue: {'kind': 'number'|'date', 'n', 'year', 'month'}."""
+    if numbering == DATE or key >= 100000:
+        return {"kind": DATE, "n": key, "year": key // 100, "month": key % 100}
+    return {"kind": NUMBER, "n": key}

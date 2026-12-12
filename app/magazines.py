@@ -1,0 +1,1193 @@
+"""Magazines (2.6.0): a title found by its name, its issues from the indexers or straight from a free publisher.
+
+A magazine is one `series_monitor` row (kind 'magazine') whose volumes are its issues: the issue number ('#130'),
+or the cover month as YYYYMM (202603) for a magazine without numbers (`card.numbering`). Its hors-série issues are
+a row of their own, ref '<ref>:hs', shown on the same page and kept in the same folder under their own series
+name ('<Title> Hors-série #025.pdf'). The ref is a Wikidata item ('Q219293'), or 'm:<slug>' for a title Wikidata does
+not know (the curated free magazines, a feed added by its address, a folder found on disk).
+
+Following a magazine takes its new issues from now on. A free magazine (a publisher's feed, `card.feed`) takes its
+whole back catalogue by default, since it costs nothing but disk space: the page says how many issues and how big.
+
+Issue keys are not small consecutive numbers, so the shared machinery gets them through hooks: monitor.HOOKS
+(refresh from the folder on disk, search, RSS), tidy.PLANNERS (file names) and monitor.IMPORTERS (folders found on
+disk). Plans go through `plan()`, which renumbers the keys 1..n for plan.build_plan and back."""
+import asyncio
+import dataclasses
+import json
+import logging
+import time
+from pathlib import PurePosixPath
+
+import httpx
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse
+from i18n import tr
+from parse import alias_tokens, fmt_volumes
+from plan import build_plan
+from pydantic import BaseModel, Field
+
+import events
+import feeds
+import kinds
+import manual_import
+import monitor
+import parse
+import parse_mag
+import profiles
+import releases_calendar as rc
+import tidy
+import wikidata
+
+router = APIRouter()
+log = logging.getLogger("lire")
+
+KIND = "magazine"
+HS = ":hs"
+READABLE = (".pdf", ".cbz", ".cbr", ".epub")
+LOGO_HOSTS = ("commons.wikimedia.org", "upload.wikimedia.org")
+FEED_RETRY = 6 * 3600  # a failed download of a feed item is tried again after this long
+_feed_lock = asyncio.Lock()
+
+# Free magazines offered on the search page (each one checked by hand at its source, December 2026).
+FREE_PICKS = [
+    {"ref": "m:paged-out", "title": "Paged Out!", "publisher": "Paged Out! Institute", "lang": "en",
+     "website": "https://pagedout.institute/", "about": "mag.pick.pagedOut",
+     "feed": {"url": "https://pagedout.institute/rss.xml", "mode": "rss"}},
+    {"ref": "m:poc-gtfo", "title": "PoC||GTFO", "publisher": None, "lang": "en",
+     "website": "https://www.sultanik.com/pocorgtfo/", "about": "mag.pick.poc",  # a mirror run by its editor
+     "feed": {"url": "https://www.sultanik.com/pocorgtfo/", "mode": "index"}},
+    {"ref": "m:phrack", "title": "Phrack", "publisher": None, "lang": "en", "website": "https://phrack.org/",
+     "about": "mag.pick.phrack",  # text archives, made into EPUB here
+     "feed": {"url": "https://archives.phrack.org/tgz/", "mode": "index", "convert": "phrack"}},
+]
+
+
+def core():
+    import main
+    return main
+
+
+def db():
+    return core().db()
+
+
+def base_ref(ref: str) -> str:
+    return ref[: -len(HS)] if ref.endswith(HS) else ref
+
+
+def pick(ref):
+    return next((p for p in FREE_PICKS if p["ref"] == ref), None)
+
+
+def rows(ref=None, lang=None):
+    where, params = ["kind = ?"], [KIND]
+    if ref is not None:
+        where.append("ref = ?")
+        params.append(ref)
+    if lang is not None:
+        where.append("lang = ?")
+        params.append(lang)
+    return monitor.series_rows("WHERE " + " AND ".join(where), tuple(params))
+
+
+def folder_of(title: str) -> str:
+    return kinds.folder_name(KIND, title)
+
+
+def series_name(card, hs=False) -> str:
+    """The series name the readers show: the title as a file name, '<Title> Hors-série' for the hors-série track."""
+    return kinds.clean_name(parse_mag.track_title(card["title"], hs, card.get("lang") or "fr")) or "Magazine"
+
+
+def label(card, key, hs=False) -> str:
+    """'#130', '03/2026' for a dated issue, 'Hors-série 24' ('Special 24') for the hors-série track."""
+    if hs:
+        return f"{'Hors-série' if ((card or {}).get('lang') or 'fr') == 'fr' else 'Special'} {key}"
+    info = parse_mag.issue_label((card or {}).get("numbering"), key)
+    return f"{info['month']:02d}/{info['year']}" if info["kind"] == parse_mag.DATE else f"#{key}"
+
+
+def number_label(n, ref, lang) -> str:
+    """kinds.LABELERS hook: an issue number alone; a YYYYMM key reads as a month."""
+    numbering = parse_mag.DATE if n >= 100000 else parse_mag.NUMBER
+    return label({"numbering": numbering, "lang": lang}, n, ref.endswith(HS))
+
+
+# ---------- Identity ----------
+
+async def identity(ref: str, query: str = "", lang: str = "fr") -> dict:
+    """The card of a magazine: its saved row, a free pick, its Wikidata item, else its title."""
+    saved = rows(ref)
+    if saved and saved[0]["card"]:
+        return dict(saved[0]["card"])
+    card = {"id": ref, "title": "", "aliases": [], "publisher": None, "issn": [], "website": None, "logo": None,
+            "lang": None, "feed": None, "cadence_days": None}
+    if p := pick(ref):
+        card.update({k: v for k, v in p.items() if k != "ref"})
+    elif wikidata.valid(ref):
+        found = await wikidata.entity(ref, lang if lang in ("fr", "en") else "fr")
+        if found:
+            card.update({k: v for k, v in found.items() if k != "ref"})
+            card["feed"] = None  # Wikidata's P1019 is a news feed, rarely the issues: never followed on its own
+    if not card["title"]:
+        card["title"] = query.strip() or ref.removeprefix("m:").replace("-", " ").title()
+    card["id"] = ref
+    return card
+
+
+def aliases_of(card, query="") -> list:
+    return list(dict.fromkeys(n for n in [card["title"], *(card.get("aliases") or []), query.strip()] if n))
+
+
+async def siblings_of(card, ref) -> list:
+    """Token lists of the other magazines whose name starts like this one ('Kernel Pratique Essentiel' next to
+    'Kernel Pratique'): their releases are never ours."""
+    names = [n for s in rows() if base_ref(s["ref"]) != ref for n in s["names"] or []]
+    try:
+        found = await wikidata.search(card["title"], card.get("lang") if card.get("lang") in ("fr", "en") else "fr")
+    except Exception:  # noqa: BLE001  siblings are a refinement
+        found = None
+    names += [n for c in found or [] if c["ref"] != ref for n in [c["title"], *c.get("aliases", [])] if n]
+    mine = {" ".join(alias_tokens(a)) for a in aliases_of(card)}
+    return [t for t in (alias_tokens(n) for n in dict.fromkeys(names)) if t and " ".join(t) not in mine]
+
+
+# ---------- Indexers ----------
+
+async def indexer_search(terms) -> list:
+    """Raw releases of the magazine categories (Settings > Indexers) for each term, merged. Raises
+    services.ProwlarrDown when every search failed."""
+    svc = core().svc
+
+    async def one(term):
+        params = [("query", term), ("type", "search"), ("limit", "100")]
+        params += [("categories", str(c)) for c in sorted(parse.MAGAZINE_SEARCH)]
+        r = await svc.http.get(f"{svc.PROWLARR_URL}/api/v1/search", params=params,
+                               headers={"X-Api-Key": svc.PROWLARR_KEY}, timeout=90)
+        r.raise_for_status()
+        data = r.json()
+        data = data if isinstance(data, list) else []
+        return data if svc.qbit.accepts(svc.USENET) else [x for x in data if x.get("protocol") != svc.USENET]
+
+    results = await asyncio.gather(*(one(t) for t in dict.fromkeys(terms) if t), return_exceptions=True)
+    if results and all(isinstance(x, Exception) for x in results):
+        raise svc.ProwlarrDown(results[0].__class__.__name__) from results[0]
+    merged, seen = [], set()
+    for res in results:
+        for r in [] if isinstance(res, Exception) else res:
+            key = (r.get("infoHash") or "").lower() or r.get("guid")
+            if key not in seen:
+                seen.add(key)
+                merged.append(r)
+    return merged
+
+
+def analyse_all(raws, aliases, siblings, card):
+    """(info, main releases, hors-série releases): the releases parsed twice, the second time in the numbering
+    the first pass found (or the one set by hand)."""
+    toks = [alias_tokens(a) for a in aliases]
+    first = [parse_mag.analyse(r, toks, siblings) for r in raws]
+    info = parse_mag.infer(first, card.get("cadence_days"), card.get("lang") or "fr")
+    info["numbering"] = card.get("numbering_set") or info["numbering"]
+    if card.get("cadence_set"):
+        info.update(cadence_days=card["cadence_set"], cadence_source="set")
+    info["lang"] = card.get("lang_set") or info["lang"]
+    known = parse_mag.known_dates(first, info["numbering"])
+    info["known"] = known
+    main = [parse_mag.analyse(r, toks, siblings, numbering=info["numbering"], known=known) for r in raws]
+    extra = [parse_mag.analyse(r, toks, siblings, hs=True, numbering=parse_mag.NUMBER) for r in raws]
+    return info, main, [r for r in extra if not r.reject]
+
+
+def plan(releases, owned=frozenset(), weight=None):
+    """plan.build_plan over issue keys: renumbered 1..n (in key order) for it, and back. Returns (picks
+    [(release, keys)], covered keys, dead keys, size)."""
+    usable = [r for r in releases if not r.reject]
+    keys = sorted({v for r in usable for v in r.volumes} | set(owned))
+    index = {k: i for i, k in enumerate(keys, 1)}
+    back = {i: k for k, i in index.items()}
+    copies, original = [], {}
+    for r in usable:
+        c = dataclasses.replace(r, volumes={index[v] for v in r.volumes})
+        original[id(c)] = r
+        copies.append(c)
+    p = build_plan(copies, "Standard", owned={index[k] for k in owned},
+                   weight=(lambda c: weight(original[id(c)])) if weight else None)
+    picks = [(original[id(c)], {back[i] for i in vols}) for c, vols in p.picks]
+    return picks, {back[i] for i in p.covered}, {back[i] for i in p.dead}, p.size
+
+
+# ---------- Free magazines: their feed ----------
+
+def feed_numbering(items) -> str:
+    """'date' when most items name a month and no number, else 'number'."""
+    dated = sum(1 for i in items if (x := parse_mag.issue_of(i.get("title") or "")).months and not x.numbers)
+    return parse_mag.DATE if items and dated >= 0.6 * len(items) else parse_mag.NUMBER
+
+
+def feed_issues(items, numbering) -> dict:
+    """{issue key: item} of a feed's items (main track; the first item of a key wins)."""
+    out = {}
+    for item in items:
+        key, hs = feeds.item_key(item, numbering)
+        if key is not None and not hs and key >= 0:
+            out.setdefault(key, item)
+    return out
+
+
+async def read_feed(card, sizes=True) -> dict:
+    """{title, mode, numbering, issues {key: item}} of a magazine's feed, with the sizes of its items."""
+    got = await feeds.read(card["feed"])
+    items = got["items"] or []
+    if sizes:
+        await feeds.sizes(items)
+    numbering = card.get("numbering_set") or feed_numbering(items)
+    return {"title": got["title"], "mode": got["mode"], "numbering": numbering,
+            "issues": feed_issues(items, numbering)}
+
+
+# ---------- Entries (main.load_entry) ----------
+
+async def load(ref: str, query: str = "", refresh: bool = False, title: str = "") -> dict:
+    """The entry of a magazine (its main track; '<ref>:hs' gives the hors-série one), cached like the others."""
+    m = core()
+    want_hs = ref.endswith(HS)
+    ref = base_ref(ref)
+    key = kinds.get(KIND).cache_key(ref)
+    hit = m.cache.get(key)
+    if not (hit and not refresh and time.time() - hit["at"] < m.CACHE_TTL):
+        card = await identity(ref, query or title)
+        aliases = aliases_of(card, query)
+        if card.get("feed"):
+            feed = await read_feed(card)
+            known = {k: parse_mag.month_of(i.get("date")) for k, i in feed["issues"].items()}
+            info = {"numbering": feed["numbering"], "known": known, "lang": card.get("lang") or "en", "hs": False,
+                    "cadence_days": card.get("cadence_set") or parse_mag.cadence(
+                        {k: i["date"] for k, i in feed["issues"].items() if i.get("date")}, feed["numbering"]),
+                    "cadence_source": "set" if card.get("cadence_set") else "issues", "feed": feed["issues"]}
+            main, extra = [], []
+        else:
+            raws = await indexer_search(aliases[:3])
+            info, main, extra = analyse_all(raws, aliases, await siblings_of(card, ref), card)
+            info["feed"] = None
+        card.update(numbering=info["numbering"], lang=card.get("lang") or info["lang"],
+                    cadence_days=info["cadence_days"], hs=bool(extra) or bool(card.get("hs")))
+        hit = entry(card, aliases, main, info)
+        m.cache[key] = hit
+        hs_card = {**card, "id": ref + HS, "title": parse_mag.track_title(card["title"], True, card["lang"])}
+        m.cache[kinds.get(KIND).cache_key(ref + HS)] = entry(hs_card, aliases, extra, {**info, "numbering":
+                                                                                        parse_mag.NUMBER})
+    return m.cache[kinds.get(KIND).cache_key(ref + HS)] if want_hs else hit
+
+
+def entry(card, aliases, releases, info):
+    m = core()
+    return {"at": time.time(), "card": card, "fr": [], "names": aliases, "queries": {card["title"]},
+            "releases": releases, "by_key": {m.release_key(r.raw): r for r in releases},
+            "folder": folder_of(card["title"].removesuffix(" Hors-série").removesuffix(" Special")
+                                if card["id"].endswith(HS) else card["title"]),
+            "kind": KIND, "tag": kinds.tag(KIND, card["id"]), "anilist_id": None, "mag": info}
+
+
+# ---------- Files on disk ----------
+
+def scan(sh, folder, card) -> dict:
+    """{(hors-série, key): path} of the issues in a magazine folder: names Lire gave first, else what the name says
+    once the title is taken off (a single issue only)."""
+    base = sh["local"] / folder
+    if not base.is_dir():
+        return {}
+    hs_name = series_name(card, True)
+    toks = [alias_tokens(a) for a in aliases_of(card)]
+    out = {}
+    for p in sorted(base.rglob("*")):
+        if not p.is_file() or p.suffix.lower() not in READABLE or any(x.startswith(".") for x in p.relative_to(base).parts):
+            continue
+        found = issue_from_name(p.stem, card, toks, hs_name)
+        if found:
+            out.setdefault(found, p)
+    return out
+
+
+def issue_from_name(stem, card, toks, hs_name):
+    given = parse_mag.parse_name(stem)
+    if given:
+        return given[0] == hs_name, given[1]
+    ok, _, rest = parse_mag.match_title(stem, toks)
+    if not ok:
+        rest = stem
+    issue = parse_mag.issue_of(rest)
+    if not issue.numbers and not issue.months and (n := parse_mag.bare_number(rest)) is not None:
+        issue.numbers.add(n)
+    found = parse_mag.keys(issue, parse_mag.NUMBER if issue.hs else card.get("numbering"), {})
+    return (issue.hs, next(iter(found))) if len(found) == 1 and not issue.pack else None
+
+
+def tidy_plan(sh, folder, files, held) -> dict:
+    """tidy.PLANNERS hook: every issue of a magazine folder directly in it as '<Series> #130 (2026-03).pdf'."""
+    found = [r for r in rows(lang=sh["lang"]) if r["folder"] == folder and not r["ref"].endswith(HS)]
+    card = (found[0]["card"] if found else None) or {"title": folder, "numbering": None, "lang": sh["lang"]}
+    dates = {}
+    if found:
+        for s in [found[0], *rows(found[0]["ref"] + HS, sh["lang"])]:
+            for v in monitor.volume_rows(s["id"]):
+                dates[(s["ref"].endswith(HS), v["number"])] = v["release_date"]
+    toks = [alias_tokens(a) for a in aliases_of(card)]
+    hs_name = series_name(card, True)
+    issues, unmapped = [], []
+    for rel in sorted(files):
+        path = PurePosixPath(rel)
+        if path.suffix.lower() not in READABLE or any(x.startswith(".") for x in path.parts):
+            continue
+        it = issue_from_name(path.stem, card, toks, hs_name)
+        (issues.append((rel, it)) if it else unmapped.append(rel))
+    digits = {hs: parse_mag.width([k for (h, k) in (i for _, i in issues) if h == hs]) for hs in (False, True)}
+    taken, given, moves, clean = set(files), set(), [], 0
+    for rel, (hs, key) in sorted(issues, key=lambda x: x[0]):
+        ext = PurePosixPath(rel).suffix.lower()
+        day = dates.get((hs, key)) if card.get("numbering") != parse_mag.DATE or hs else None
+        name = parse_mag.file_name(series_name(card, hs), key, digits[hs], ext, day)
+        stem = name[: -len(ext)]
+        for n in range(1, 1000):
+            target = name if n == 1 else f"{stem}+{n}{ext}"
+            if target == rel:
+                clean += 1
+                break
+            if target not in taken and target not in given:
+                moves.append({"from": rel, "to": target, "volume": key, "special": hs, "duplicate": n > 1,
+                              "torrent": held.get(rel)})
+                break
+        given.add(target)
+    moved = {mv["from"] for mv in moves}
+    left = {str(PurePosixPath(f).parent) for f in files if f not in moved}
+    dirs = sorted({str(p) for mv in moves for p in PurePosixPath(mv["from"]).parents if str(p) != "."}
+                  - {str(p) for d in left for p in [PurePosixPath(d), *PurePosixPath(d).parents]},
+                  key=lambda d: -d.count("/"))
+    return {"folder": folder, "moves": moves, "unmapped": unmapped, "clean": clean, "dirs": dirs, "duplicates": {}}
+
+
+# ---------- Rows and their issues ----------
+
+def save_row(card, lang, *, hs=False, monitored=None, user_id=None, query=""):
+    """The series_monitor row of a magazine track, made or updated; returns its id."""
+    ref = card["id"] + (HS if hs else "")
+    title = series_name(card, hs) if hs else card["title"]
+    names = aliases_of(card, query)
+    with db() as con:
+        row = con.execute("SELECT id FROM series_monitor WHERE kind = ? AND ref = ? AND lang = ?",
+                          (KIND, ref, lang)).fetchone()
+        if row:
+            sid = row[0]
+            con.execute("UPDATE series_monitor SET card = ?, names = ?, title = ?, folder = COALESCE(folder, ?) "
+                        "WHERE id = ?", (json.dumps(card), json.dumps(names), title, folder_of(card["title"]), sid))
+        else:
+            sid = con.execute("INSERT INTO series_monitor (kind, ref, lang, title, query, monitored, card, names, "
+                              "folder, user_id, added_at) VALUES (?,?,?,?,?,0,?,?,?,?,?)",
+                              (KIND, ref, lang, title, query or card["title"], json.dumps(card), json.dumps(names),
+                               folder_of(card["title"]), user_id, time.time())).lastrowid
+        if monitored is not None:
+            con.execute("UPDATE series_monitor SET monitored = ?, searched_at = 0, user_id = COALESCE(user_id, ?) "
+                        "WHERE id = ?", (int(monitored), user_id, sid))
+    return sid
+
+
+def add_issues(sid, dated: dict, monitored: bool, source=None):
+    """Issue rows for {key: ISO date or None}; a known date fills an empty one (or an expected one)."""
+    with db() as con:
+        for key, day in dated.items():
+            con.execute("INSERT OR IGNORE INTO series_volumes (series_id, number, monitored, release_date, source) "
+                        "VALUES (?,?,?,?,?)", (sid, key, int(monitored), day, source))
+            if day:
+                con.execute("UPDATE series_volumes SET release_date = ?, source = CASE WHEN source LIKE 'expected:%' "
+                            "THEN ? ELSE source END WHERE series_id = ? AND number = ? AND (release_date IS NULL OR "
+                            "source LIKE 'expected:%')", (day, source, sid, key))
+
+
+def known_issue_dates(info) -> dict:
+    """{key: ISO date or None} of the issues an entry knows (cover month, else the feed item's date)."""
+    out = {k: (parse_mag.first_day(mo) if mo else None) for k, mo in (info.get("known") or {}).items()}
+    for k, item in (info.get("feed") or {}).items():
+        out[k] = out.get(k) or item.get("date")
+    return out
+
+
+def set_expected(s, cadence_days):
+    """The next issue as an 'expected' row (release_date: the expected day; source 'expected:<day it turns
+    missing>'). Only for the main track of a followed magazine whose cadence is known."""
+    vols = monitor.volume_rows(s["id"])
+    dated = {v["number"]: v["release_date"] for v in vols if v["release_date"]
+             and not str(v["source"] or "").startswith("expected:")}
+    nxt = parse_mag.next_issue(dated, (s["card"] or {}).get("numbering") or parse_mag.NUMBER, cadence_days)
+    with db() as con:
+        con.execute("DELETE FROM series_volumes WHERE series_id = ? AND has_file = 0 AND source LIKE 'expected:%' "
+                    "AND number != ?", (s["id"], nxt["key"] if nxt else -1))
+        if nxt and nxt["key"] not in {v["number"] for v in vols if not str(v["source"] or "").startswith("expected:")}:
+            con.execute("INSERT OR REPLACE INTO series_volumes (series_id, number, monitored, release_date, source) "
+                        "VALUES (?,?,?,?,?)", (s["id"], nxt["key"], int(s["monitor_new"]), nxt["date"],
+                                               f"expected:{nxt['missing_from']}"))
+    return nxt
+
+
+def expected_state(v, today):
+    """monitor.volume_state's rule for an expected issue: 'unreleased' until half a cadence after its date."""
+    src = str(v.get("source") or "")
+    return src.startswith("expected:") and not v["has_file"] and src[len("expected:"):] > today
+
+
+async def refresh(s):
+    """monitor.HOOKS refresh: the issues in the folder (no reader needed: Lire named them), then the expected one."""
+    m = core()
+    card = s["card"] or {"title": s["title"], "numbering": None, "lang": s["lang"]}
+    hs = s["ref"].endswith(HS)
+    sh = m.shelf(KIND, s["lang"])
+    folder = s["folder"] or folder_of(card["title"])
+    found = {key: p for (h, key), p in (await asyncio.to_thread(scan, sh, folder, card)).items() if h == hs}
+    with db() as con:
+        con.execute("UPDATE series_volumes SET has_file = 0, file = NULL, fmt = NULL WHERE series_id = ?", (s["id"],))
+        for key, path in found.items():
+            con.execute("INSERT OR IGNORE INTO series_volumes (series_id, number, monitored) VALUES (?,?,1)",
+                        (s["id"], key))
+            con.execute("UPDATE series_volumes SET has_file = 1, file = ?, fmt = ?, source = CASE WHEN source LIKE "
+                        "'expected:%' THEN NULL ELSE source END WHERE series_id = ? AND number = ?",
+                        (str(path), profiles.file_format(str(path)), s["id"], key))
+        con.execute("UPDATE series_monitor SET folder = ?, refreshed_at = ? WHERE id = ?", (folder, time.time(), s["id"]))
+    nxt = set_expected(s, card.get("cadence_set") or card.get("cadence_days")) if not hs and s["monitored"] else None
+    return {"files": len(found), "dates": 0, "expected": nxt}
+
+
+# ---------- Search and RSS (indexers) ----------
+
+def expected_keys(s) -> set:
+    """The expected issue, when monitored: taken as soon as it shows up, even before it is due."""
+    return {v["number"] for v in monitor.volume_rows(s["id"]) if v["monitored"] and not v["has_file"]
+            and str(v["source"] or "").startswith("expected:")}
+
+
+def wanted_now(s, numbers=None, downloading=frozenset()):
+    today = rc.today()
+    states = {v["number"]: monitor.volume_state(v, s["monitored"], downloading, today) for v in monitor.volume_rows(s["id"])}
+    if numbers is None:
+        return {n for n, st in states.items() if st == "missing"} | (expected_keys(s) - set(downloading)), states
+    return {n for n, st in states.items() if st in ("missing", "unmonitored") and n in numbers}, states
+
+
+async def search(s, numbers=None, user=None, entry_=None):
+    """monitor.HOOKS search: a free magazine reads its feed; the others search the indexers for missing issues.
+    Issues the indexers show after the last known one are new: monitored when the magazine takes new issues."""
+    now = time.time()
+    if (s["card"] or {}).get("feed"):
+        got = await feed_series(s, force=True)
+        result = {"at": now, "grabbed": got, "upgraded": [], "review": [], "missing": [], "requested": False,
+                  "error": None}
+    else:
+        entry_ = entry_ or await load(s["ref"], s["query"] or "", refresh=True, title=s["title"])
+        prof, rps = profiles.profile(s["profile_id"], KIND), profiles.release_profiles(True)
+        ok = monitor.acceptable(s, entry_["releases"], prof, rps, "Standard")
+        vols = monitor.volume_rows(s["id"])
+        top = max((v["number"] for v in vols if not str(v["source"] or "").startswith("expected:")), default=0)
+        if s["ref"].endswith(HS):  # the hors-série row learns its own numbers, never the main track's
+            seen = {k: None for r in entry_["releases"] if not r.reject for k in r.volumes}
+        else:
+            seen = known_issue_dates(entry_["mag"]) if entry_.get("mag") else {}
+        add_issues(s["id"], {k: d for k, d in seen.items() if k > top}, s["monitor_new"])
+        add_issues(s["id"], {k: d for k, d in seen.items() if k <= top}, False)
+        downloading = (await monitor.downloading_map()).get((monitor.series_key(s), s["lang"]), set())
+        missing, states = wanted_now(s, numbers, downloading)
+        picks, review = choose(ok, missing, set(states), forced=numbers is not None, prof=prof, rps=rps)
+        started, request = await monitor.grab(s, entry_, picks, user)
+        grabbed = sorted({v for r, new in picks if r.title in started for v in new})
+        with db() as con:
+            for r, new in picks:
+                if r.title in started:
+                    con.executemany("UPDATE series_volumes SET grabbed_at = ?, source = ? WHERE series_id = ? AND "
+                                    "number = ?", [(now, profiles.source_of(r), s["id"], n) for n in new])
+        result = {"at": now, "grabbed": grabbed, "upgraded": [], "review": [
+            {"title": r.title, "volumes": sorted(new)} for r, new in review][:5], "missing": sorted(missing - set(grabbed)),
+            "requested": bool(request), "error": None}
+        if grabbed and user is None:
+            events.tell("grabbed", s["title"], ", ".join(label(s["card"], k, s["ref"].endswith(HS)) for k in grabbed), page_link(s),
+                        users=[s["user_id"]], admins=True)
+    with db() as con:
+        con.execute("UPDATE series_monitor SET searched_at = ?, last_result = ? WHERE id = ?",
+                    (now, json.dumps(result), s["id"]))
+    return result
+
+
+def choose(ok, wanted, everything, forced=False, prof=None, rps=None):
+    """(picks, review) like monitor.choose, over issue keys."""
+    if not wanted or not ok:
+        return [], []
+    weight = (lambda r: profiles.weight(r, prof, rps)) if prof else None
+    picks, _, _, _ = plan(ok, owned=(set(everything) | wanted) - wanted, weight=weight)
+    out, review = [], []
+    for r, keys in picks:
+        new = keys & wanted
+        if new:
+            (out if forced or len(new) >= monitor.PACK_RATIO * len(keys) else review).append((r, new))
+    return out, review
+
+
+def rss_matches(s, raws, missing, top, prof, rps):
+    """monitor.HOOKS rss: the latest uploads that are missing issues of this magazine, or new ones."""
+    card = s["card"] or {}
+    if card.get("feed"):
+        return []
+    hs = s["ref"].endswith(HS)
+    toks = [alias_tokens(n) for n in s["names"] if n]
+    releases = [parse_mag.analyse(r, toks, hs=hs, numbering=parse_mag.NUMBER if hs else card.get("numbering"))
+                for r in raws]
+    ok = monitor.acceptable(s, releases, prof, rps, "Standard")
+    early = expected_keys(s)
+    wanted = {v for r in ok for v in r.volumes if v in missing or v in early or (s["monitor_new"] and v > top)}
+    return choose(ok, wanted, {v for r in ok for v in r.volumes} | missing)[0]
+
+
+# ---------- Free magazines: fetching issues ----------
+
+def record_items(s, issues: dict, monitored_new: bool):
+    """feed_items rows (the URL is the key: an issue is never fetched twice) and their issue rows."""
+    with db() as con:
+        top = con.execute("SELECT COALESCE(MAX(number), -1) FROM series_volumes WHERE series_id = ? AND (source IS "
+                          "NULL OR source NOT LIKE 'expected:%')", (s["id"],)).fetchone()[0]
+        for key, item in issues.items():
+            con.execute("INSERT OR IGNORE INTO feed_items (url, series_id, number, status, size) VALUES (?,?,?,?,?)",
+                        (item["url"], s["id"], key, "new", item.get("size") or 0))
+    add_issues(s["id"], {k: i.get("date") for k, i in issues.items() if k > top}, monitored_new, "feed")
+    add_issues(s["id"], {k: i.get("date") for k, i in issues.items() if k <= top}, False, "feed")
+
+
+def place(files, sh, folder, card, key, day) -> list:
+    """Move fetched files into the magazine folder under their issue name; returns their paths."""
+    target_dir = sh["local"] / folder
+    target_dir.mkdir(parents=True, exist_ok=True)
+    out = []
+    digits = parse_mag.width([key, *(k for (h, k) in scan(sh, folder, card) if not h)])
+    for f in files:
+        ext = ".tar.gz" if f.name.endswith(".tar.gz") else f.suffix.lower()
+        dest = feeds._free(target_dir / parse_mag.file_name(series_name(card), key, digits, ext, day))
+        f.rename(dest)
+        out.append(dest)
+    return out
+
+
+async def feed_series(s, force=False, limit=feeds.PER_PASS) -> list:
+    """Read a free magazine's feed when due (POLL_EVERY, or now when forced) and fetch up to `limit` monitored
+    issues it lacks. Returns the issue keys fetched."""
+    m = core()
+    card = dict(s["card"])
+    feed = card["feed"]
+    sh = m.shelf(KIND, s["lang"])
+    now = time.time()
+    if force or now - (card.get("feed_at") or 0) >= feeds.POLL_EVERY:
+        card["feed_at"] = now
+        try:
+            got = await feeds.read(feed, card.get("feed_etag", ""), card.get("feed_modified", ""))
+            card.update(feed_etag=got.get("etag", ""), feed_modified=got.get("modified", ""), feed_error=None)
+            if got["items"] is not None:
+                record_items(s, feed_issues(got["items"], card.get("numbering") or parse_mag.NUMBER),
+                             s["monitor_new"])
+        except feeds.Refused as exc:
+            card["feed_error"] = exc.code
+            log.warning("feed %s: %s", feeds.safe(feed["url"]), exc.code)
+        with db() as con:
+            con.execute("UPDATE series_monitor SET card = ? WHERE id = ?", (json.dumps(card), s["id"]))
+    if not s["monitored"]:
+        return []
+    with db() as con:
+        todo = con.execute("SELECT f.url, f.number, v.release_date FROM feed_items f JOIN series_volumes v ON "
+                           "v.series_id = f.series_id AND v.number = f.number WHERE f.series_id = ? AND v.monitored = 1"
+                           " AND v.has_file = 0 AND (f.status = 'new' OR (f.status = 'failed' AND f.fetched_at < ?)) "
+                           "ORDER BY f.number DESC LIMIT ?", (s["id"], now - FEED_RETRY, limit)).fetchall()
+    fetched = []
+    folder = s["folder"] or folder_of(card["title"])
+    for url, key, day in todo:
+        status = "done"
+        try:
+            files = await feeds.fetch_issue(url, sh["local"] / ".lire-feed", feed.get("convert"), key, card["title"])
+            paths = place(files, sh, folder, card, key, day) if files else []
+            if not paths:
+                status = "refused:empty"
+        except feeds.Refused as exc:
+            status = f"refused:{exc.code}"
+        except (httpx.HTTPError, OSError) as exc:
+            log.warning("feed issue %s #%s: %r", s["title"], key, exc)
+            status = "failed"
+        with db() as con:
+            con.execute("UPDATE feed_items SET status = ?, fetched_at = ? WHERE url = ?", (status, time.time(), url))
+            if status == "done":
+                con.execute("UPDATE series_volumes SET has_file = 1, file = ?, fmt = ?, source = 'feed', grabbed_at = ? "
+                            "WHERE series_id = ? AND number = ?", (str(paths[0]), profiles.file_format(str(paths[0])),
+                                                                     time.time(), s["id"], key))
+        if status == "done":
+            fetched.append(key)
+    if fetched:
+        await scan_readers(sh, folder)
+        events.emit("imported", series=s["title"], volumes=fmt_volumes(set(fetched)), kind=KIND, lang=s["lang"],
+                    ref=s["ref"], source="feed")
+        events.tell("imported", s["title"], ", ".join(label(card, k) for k in sorted(fetched)), page_link(s),
+                    users=[s["user_id"]])
+    return fetched
+
+
+def manual_guess(stem, found, title, sh, series=()):
+    """manual_import.GUESSERS hook: (issue, series) a loose file's name gives, read by the magazine parser: the
+    magazine whose title starts the name (its hors-série row for a hors-série), then its issue."""
+    if not found:
+        for s in series:
+            if s["kind"] == KIND and s["lang"] == sh["lang"] and not s["ref"].endswith(HS) and s.get("card") and \
+                    parse_mag.match_title(stem, [alias_tokens(a) for a in aliases_of(s["card"])])[0]:
+                found = s
+                break
+    card = (found or {}).get("card") or {"title": title, "numbering": None, "lang": sh["lang"]}
+    got = issue_from_name(stem, card, [alias_tokens(a) for a in aliases_of(card)], series_name(card, True))
+    if not got:
+        return None, found
+    if got[0] and found and not found["ref"].endswith(HS):  # a hors-série: its own row
+        found = next((s for s in series if s["ref"] == found["ref"] + HS and s["lang"] == found["lang"]), found)
+    return got[1], found
+
+
+def manual_plan(p, choice, src, t, sh, files, taken_here, held) -> None:
+    """manual_import.PLANNERS hook: a file sent to a magazine takes its issue name, '<Title> #130 (2026-03).pdf', in
+    the main track or the hors-série one; the issue is the one given, else what the file name says."""
+    folder = t["folder"]
+    same = [r for r in rows(lang=sh["lang"]) if r["folder"] == folder]
+    main_row = next((r for r in same if not r["ref"].endswith(HS)), None)
+    card = (main_row or {}).get("card") or {"title": t["title"] or folder, "numbering": None, "lang": sh["lang"]}
+    target_row = next((r for r in same if r["id"] == t.get("series_id")), None)
+    hs = bool(target_row and target_row["ref"].endswith(HS))
+    key = choice.volume or None
+    if key is None:
+        found = issue_from_name(src.stem, card, [alias_tokens(a) for a in aliases_of(card)], series_name(card, True))
+        if found:
+            hs, key = hs or found[0], found[1]
+    if not key:
+        p["blocked"] = "no_volume"
+        return
+    p.update(volume=key, special=False, label=label(card, key, hs))
+    existing = scan(sh, folder, card)
+    day = None
+    for r in same:
+        if r["ref"].endswith(HS) == hs:
+            day = next((v["release_date"] for v in monitor.volume_rows(r["id"]) if v["number"] == key), None) or day
+    ext = src.suffix.lower()
+    name = parse_mag.file_name(series_name(card, hs), key, parse_mag.width([key, *(k for (h, k) in existing if h == hs)]),
+                               ext, day)
+    folder_dir = sh["local"] / folder
+    here = src.relative_to(folder_dir).as_posix() if folder_dir in src.parents else None
+    p["owned"] = sorted(path.relative_to(folder_dir).as_posix() for (h, k), path in existing.items()
+                        if (h, k) == (hs, key) and path != src)
+    if p["owned"] and choice.replace:
+        p["replace"] = True
+    elif p["owned"]:
+        p["warnings"].append("owned")
+    taken = (set(files) - (set(p["owned"]) if p["replace"] else set())) | taken_here
+    stem, target = name[: -len(ext)], name
+    for n in range(1, 1000):
+        target = name if n == 1 else f"{stem}+{n}{ext}"
+        if target == here:
+            p["clean"] = True
+            break
+        if target not in taken:
+            break
+    if target != name and not p["clean"]:
+        p["warnings"].append("duplicate")
+    taken_here.add(target)
+    p["to"] = f"{folder}/{target}"
+    hit = held.get(src)
+    if hit and not p["clean"]:
+        try:
+            (folder_dir / target).relative_to(hit[2])
+        except ValueError:
+            p["blocked"] = "torrent_elsewhere"
+
+
+async def scan_readers(sh, folder):
+    import readers
+    try:
+        await core().ensure_library(sh)  # the Magazines library is made on first use
+    except httpx.HTTPError as exc:
+        log.warning("magazines library: %s", exc)
+    for rd in readers.configured() or [readers.index()]:
+        try:
+            await rd.scan_folder(f"{rd.root(sh)}/{folder}")
+        except httpx.HTTPError as exc:
+            log.warning("%s scan of magazines/%s: %s", rd.name, folder, exc)
+
+
+async def feeds_pass():
+    """The 'magazine_feeds' loop: every followed free magazine, its feed read every POLL_EVERY and a few of its
+    missing issues fetched each pass (a whole back catalogue arrives over a few passes)."""
+    if _feed_lock.locked():
+        return
+    async with _feed_lock:
+        for s in rows():
+            if s["monitored"] and (s["card"] or {}).get("feed") and not s["ref"].endswith(HS):
+                try:
+                    await feed_series(s)
+                except Exception as exc:  # one broken feed must not stop the others
+                    log.warning("feed %s: %r", s["title"], exc)
+
+
+def kick(sid):
+    """Fetch a free magazine's issues now rather than at the next pass."""
+    async def run():
+        async with _feed_lock:
+            for s in monitor.series_rows("WHERE id = ?", (sid,)):
+                try:
+                    await feed_series(s, force=True, limit=feeds.PER_PASS)
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("feed %s: %r", s["title"], exc)
+    return asyncio.get_running_loop().create_task(run())
+
+
+# ---------- Folders found on disk ----------
+
+async def import_folders():
+    """monitor.IMPORTERS hook: a folder of the magazine shelves no row knows becomes an (unfollowed) magazine."""
+    m = core()
+    if KIND not in kinds.enabled():
+        return 0
+    for lang in parse.LANGS:
+        sh = m.shelf(KIND, lang)
+        if not sh["local"].is_dir():
+            continue
+        known = {s["folder"] for s in rows(lang=lang)}
+        for d in sorted(p for p in sh["local"].iterdir() if p.is_dir() and not p.name.startswith(".")):
+            if d.name in known:
+                continue
+            card = {"id": f"m:{m.svc.slug(d.name) or 'magazine'}", "title": d.name, "aliases": [], "lang": lang,
+                    "feed": None, "numbering": None, "cadence_days": None}
+            if rows(card["id"], lang):
+                continue
+            names = [parse_mag.parse_name(p.stem) for p in d.iterdir() if p.is_file()]
+            dated = sum(1 for n in names if n and n[1] >= 100000)
+            card["numbering"] = parse_mag.DATE if names and dated > len(names) / 2 else parse_mag.NUMBER
+            save_row(card, lang)
+    return 0
+
+
+# ---------- The page ----------
+
+def page_link(s) -> str:
+    return f"#/magazine/{base_ref(s['ref'])}?rlang={s['lang']}"
+
+
+def issue_view(card, key, state, day=None, size=None):
+    return {"key": key, "label": label(card, key), "state": state, "date": day, "size": size}
+
+
+def gaps(keys, numbering) -> list:
+    """Issues missing between the first and the last one known, shown as not found so a hole reads as a hole.
+    Nothing when the holes outnumber half the known issues: the numbers are then more likely misread."""
+    ks = sorted(k for k in keys if isinstance(k, int))
+    if len(ks) < 2:
+        return []
+    have = set(ks)
+    if numbering == parse_mag.DATE:
+        out, (y, mo) = [], divmod(ks[0], 100)
+        while True:
+            y, mo = (y + 1, 1) if mo == 12 else (y, mo + 1)
+            k = y * 100 + mo
+            if k >= ks[-1]:
+                break
+            if k not in have:
+                out.append(k)
+    else:
+        out = [k for k in range(ks[0], ks[-1]) if k not in have] if ks[-1] - ks[0] < 2000 else []
+    return out if len(out) <= max(3, len(ks) // 2) else []
+
+
+def by_year(card, issues):
+    groups: dict = {}
+    for i in issues:
+        year = i["key"] // 100 if card.get("numbering") == parse_mag.DATE else (int(i["date"][:4]) if i["date"] else None)
+        groups.setdefault(year, []).append(i)
+    return [{"year": y, "issues": sorted(v, key=lambda i: i["key"])}
+            for y, v in sorted(groups.items(), key=lambda kv: (kv[0] is None, -(kv[0] or 0)))]
+
+
+async def view(ref, lang, query, user, refresh=False) -> dict:
+    m = core()
+    e = await load(ref, query, refresh)
+    card, info = e["card"], e["mag"]
+    lang = m.pick_lang(lang or card.get("lang") or "fr")
+    sh = m.shelf(KIND, lang)
+    s = next(iter(rows(ref, lang)), None)
+    hs_row = next(iter(rows(ref + HS, lang)), None)
+    folder = (s or {}).get("folder") or e["folder"]
+    on_disk = await asyncio.to_thread(scan, sh, folder, card)
+    today = rc.today()
+    dl = await monitor.downloading_map()
+    tracks = []
+    for hs, row, ent in ((False, s, e), (True, hs_row, m.cache.get(kinds.get(KIND).cache_key(ref + HS)))):
+        vols = {v["number"]: v for v in monitor.volume_rows(row["id"])} if row else {}
+        owned = {k for (h, k) in on_disk if h == hs} | {k for k, v in vols.items() if v["has_file"]}
+        busy = dl.get((kinds.tag(KIND, ref + (HS if hs else "")), lang), set()) - owned
+        dates = {} if hs else known_issue_dates(info)
+        dates.update({k: v["release_date"] for k, v in vols.items() if v["release_date"]})
+        releases = [r for r in (ent or {}).get("releases", []) if lang in r.langs and r.info_hash not in m.failed_hashes()]
+        picks, covered, dead, size = plan(releases, owned | busy)
+        free_issues = (info.get("feed") or {}) if not hs else {}
+        issues = []
+        keys = set(dates) | set(vols) | owned | busy | covered | set(free_issues)
+        holes = set() if hs else set(gaps(keys, card.get("numbering") or parse_mag.NUMBER))
+        last_day = None
+        for key in sorted(keys | holes):
+            v = vols.get(key)
+            day = dates.get(key) or (v or {}).get("release_date")
+            if key in holes:  # a hole takes the date of the issue before it, for its year
+                issues.append({**issue_view(card, key, "missing", last_day), "hole": True})
+                continue
+            last_day = day or last_day
+            if key in owned:
+                state = "owned"
+            elif key in busy:
+                state = "downloading"
+            elif v and expected_state(v, today):
+                state = "expected"
+            elif key in covered or key in free_issues:
+                state = "planned"
+            elif key in dead:
+                state = "dead"
+            else:
+                state = "missing"
+            issues.append(issue_view(card, key, state, day, (free_issues.get(key) or {}).get("size")))
+        tracks.append({"issues": issues, "picks": picks, "size": size, "row": row})
+    main_t, hs_t = tracks
+    back = [i for i in main_t["issues"] if i["state"] in ("planned",)]
+    if info.get("feed") is not None:
+        sizes = [i["size"] for i in back if i["size"]]
+        back_size = round(sum(sizes) / len(sizes) * len(back)) if sizes else 0
+    else:
+        back_size = main_t["size"] + hs_t["size"]
+    known = [i for i in main_t["issues"] if i["state"] != "expected"]
+    expected = next((i for i in main_t["issues"] if i["state"] == "expected"), None)
+    if not expected and card.get("cadence_days"):
+        dated = {i["key"]: i["date"] for i in known if i["date"] and not i.get("hole")}
+        nxt = parse_mag.next_issue(dated, card.get("numbering") or parse_mag.NUMBER, card["cadence_days"])
+        if nxt and nxt["key"] not in {i["key"] for i in known}:
+            expected = issue_view(card, nxt["key"], "expected", nxt["date"])
+    summary = parse_mag.summary({i["key"]: i["date"] for i in known if not i.get("hole")}, card.get("numbering") or parse_mag.NUMBER,
+                                card.get("cadence_days"), card.get("lang") or lang)
+    summary.update(first_label=label(card, summary["first"]) if summary["first"] is not None else None,
+                   last_label=label(card, summary["last"]) if summary["last"] is not None else None)
+    import readers
+    rd = readers.for_user(user)
+    return {
+        "ref": ref, "kind": KIND, "lang": lang, "card": {**{k: card.get(k) for k in (
+            "title", "publisher", "issn", "website", "lang", "numbering", "cadence_days")},
+            "logo": f"/api/magazines/{ref}/logo" if card.get("logo") else None, "about": card.get("about")},
+        "source": "free" if info.get("feed") is not None else "indexers",
+        "feed": (card.get("feed") or {}).get("url") if user and user["role"] == "admin" else None,
+        "feed_error": (s or {}).get("card", {}).get("feed_error") if s and s.get("card") else None,
+        "cadence_source": info.get("cadence_source"), "summary": summary,
+        "years": by_year(card, known + ([expected] if expected else [])), "expected": expected,
+        "hs": {"title": series_name(card, True), "issues": hs_t["issues"]} if hs_t["issues"] else None,
+        "follow": {"id": s["id"], "monitored": s["monitored"]} if s and s["monitored"] else None,
+        "series_id": s["id"] if s else None,
+        "back": {"count": len(back), "hs": len([i for i in hs_t["issues"] if i["state"] == "planned"]),
+                 "size": back_size},  # one button fetches both; the label counts them apart, as the page shows them
+        "found": len([r for r in e["releases"] if r.reject != "wrong_category"]),
+        "can_edit": monitor.can_edit(user) if user else False, "folder": folder, "shelf": sh["library"],
+        "reader": {"name": rd.name, "label": rd.label},
+    }
+
+
+# ---------- API ----------
+
+def refused(exc) -> str:
+    """The reason a feed was refused, in the person's language."""
+    key = f"feed_{exc.code}"
+    try:
+        return tr("feed_refused", why=tr(key))
+    except KeyError:
+        return tr("feed_refused", why=tr("feed_other"))
+
+
+def entry_or_409(ref):
+    e = core().cache.get(kinds.get(KIND).cache_key(ref))
+    if not e:
+        raise HTTPException(409, tr("reload_page"))
+    return e
+
+
+@router.get("/api/magazines/home")
+async def home(request: Request, lang: str = ""):
+    """The search tab: the free magazines and the magazines followed."""
+    followed = [{"ref": base_ref(s["ref"]), "title": s["title"], "lang": s["lang"],
+                 "logo": f"/api/magazines/{s['ref']}/logo" if (s["card"] or {}).get("logo") else None,
+                 "free": bool((s["card"] or {}).get("feed"))}
+                for s in rows() if s["monitored"] and not s["ref"].endswith(HS)]
+    mine = {f["ref"] for f in followed}
+    return {"free": [{"ref": p["ref"], "title": p["title"], "publisher": p["publisher"], "lang": p["lang"],
+                      "about": p["about"], "followed": p["ref"] in mine} for p in FREE_PICKS],
+            "followed": followed, "can_add_feed": request.state.user["role"] == "admin"}
+
+
+@router.get("/api/magazines/search")
+async def find(q: str, request: Request, lang: str = ""):
+    """Add by name: Wikidata candidates and what the indexers hold under that name, side by side."""
+    q = q.strip()[:120]
+    if len(q) < 2:
+        raise HTTPException(400, tr("two_letters"))
+    m = core()
+    wlang = lang if lang in ("fr", "en") else "fr"
+    found, raws = await asyncio.gather(wikidata.search(q, wlang), indexer_search([q]), return_exceptions=True)
+    candidates = [] if isinstance(found, BaseException) or found is None else found
+    out = {"query": q, "candidates": [{**{k: c.get(k) for k in ("ref", "title", "publisher", "cadence_days", "lang",
+                                                                  "issn")}, "logo": None} for c in candidates[:8]],
+           "free": [{"ref": p["ref"], "title": p["title"]} for p in FREE_PICKS
+                    if parse.fold(q) in parse.fold(p["title"])],
+           "wikidata_down": found is None or isinstance(found, BaseException),
+           "indexers_down": isinstance(raws, BaseException), "summary": None, "slug": f"m:{m.svc.slug(q) or 'magazine'}"}
+    if not isinstance(raws, BaseException):
+        card = {"title": q, "aliases": [], "lang": None}
+        info, main, extra = analyse_all(raws, [q], [alias_tokens(c["title"]) for c in candidates
+                                                   if " ".join(alias_tokens(c["title"])) != " ".join(alias_tokens(q))],
+                                        card)
+        dated = {k: parse_mag.first_day(mo) if mo else None for k, mo in info["known"].items()}
+        s = parse_mag.summary(dated, info["numbering"], info["cadence_days"], info["lang"])
+        if s["count"]:
+            s.update(first_label=label(info, s["first"]), last_label=label(info, s["last"]), hs=len(extra))
+            out["summary"] = s
+    return out
+
+
+@router.get("/api/magazines/{ref}")
+async def magazine(ref: str, request: Request, q: str = "", rlang: str = "", refresh: bool = False):
+    m = core()
+    try:
+        return await view(base_ref(ref), rlang, q.strip()[:120], request.state.user, refresh)
+    except m.svc.ProwlarrDown:
+        raise
+    except feeds.Refused as exc:
+        raise HTTPException(502, refused(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise m.ServiceDown("search_down", exc) from exc
+
+
+class FollowIn(BaseModel):
+    lang: str = Field(default="", max_length=8)
+    query: str = Field(default="", max_length=120)
+    back: bool | None = None  # None: the default (a free magazine's whole back catalogue, else new issues only)
+
+
+@router.post("/api/magazines/{ref}/follow")
+async def follow(ref: str, body: FollowIn, request: Request):
+    """Follow a magazine: its new issues from now on, and for a free magazine its whole back catalogue."""
+    user = request.state.user
+    if not monitor.can_edit(user):
+        raise HTTPException(403, tr("follow_needs_trust"))
+    ref = base_ref(ref)
+    e = entry_or_409(ref)
+    m = core()
+    card, info = e["card"], e["mag"]
+    lang = m.pick_lang(body.lang or card.get("lang") or "fr")
+    free = info.get("feed") is not None
+    back = free if body.back is None else body.back
+    sid = save_row(card, lang, monitored=True, user_id=user["id"], query=body.query)
+    issues = known_issue_dates(info)
+    add_issues(sid, issues, back, "feed" if free else None)
+    if back:
+        with db() as con:
+            con.execute("UPDATE series_volumes SET monitored = 1 WHERE series_id = ? AND has_file = 0", (sid,))
+    hs_e = m.cache.get(kinds.get(KIND).cache_key(ref + HS))
+    if hs_e and hs_e["releases"]:
+        hid = save_row(card, lang, hs=True, monitored=True, user_id=user["id"], query=body.query)
+        add_issues(hid, {k: None for r in hs_e["releases"] for k in r.volumes}, back)
+    s = monitor.one_series(sid)
+    if free:
+        record_items(s, info["feed"], True)
+        if back:
+            with db() as con:
+                con.execute("UPDATE series_volumes SET monitored = 1 WHERE series_id = ? AND has_file = 0", (sid,))
+    await refresh(monitor.one_series(sid))
+    if free:
+        kick(sid)
+    return {"follow": {"id": sid, "monitored": True}, "back": back}
+
+
+class LangIn(BaseModel):
+    lang: str = Field(default="", max_length=8)
+
+
+@router.post("/api/magazines/{ref}/unfollow")
+async def unfollow(ref: str, body: LangIn, request: Request):
+    if not monitor.can_edit(request.state.user):
+        raise HTTPException(403, tr("follow_needs_trust"))
+    m = core()
+    ref = base_ref(ref)
+    with db() as con:
+        con.execute("UPDATE series_monitor SET monitored = 0 WHERE kind = ? AND ref IN (?, ?) AND lang = ?",
+                    (KIND, ref, ref + HS, m.pick_lang(body.lang)))
+    return {"follow": None}
+
+
+@router.post("/api/magazines/{ref}/back")
+async def back_issues(ref: str, body: LangIn, request: Request):
+    """'Get back issues': every known issue the shelf lacks. A member waiting on approval asks for them instead."""
+    import features
+    m = core()
+    user = request.state.user
+    ref = base_ref(ref)
+    e = entry_or_409(ref)
+    lang = m.pick_lang(body.lang or e["card"].get("lang") or "fr")
+    free = e["mag"].get("feed") is not None
+    if features.needs_approval(user) and user["role"] != "admin":
+        if free:
+            raise HTTPException(403, tr("follow_needs_trust"))
+        picks, _, _, _ = plan([r for r in e["releases"] if lang in r.langs])
+        keys = {id(r): k for k, r in e["by_key"].items()}
+        return features.hold(e, [keys[id(r)] for r, _ in picks if id(r) in keys], user, lang) or {"request": None}
+    rows_now = rows(ref, lang)
+    if not rows_now or not rows_now[0]["monitored"]:
+        return await follow(ref, FollowIn(lang=lang, back=True), request)
+    with db() as con:
+        con.execute("UPDATE series_volumes SET monitored = 1 WHERE has_file = 0 AND (source IS NULL OR source NOT LIKE "
+                    "'expected:%') AND series_id IN (SELECT id FROM series_monitor WHERE kind = ? AND ref IN (?, ?) "
+                    "AND lang = ?)", (KIND, ref, ref + HS, lang))
+        con.execute("UPDATE series_monitor SET searched_at = 0 WHERE kind = ? AND ref IN (?, ?) AND lang = ?",
+                    (KIND, ref, ref + HS, lang))
+    if free:
+        kick(rows_now[0]["id"])
+    else:
+        for s in rows(ref, lang) + rows(ref + HS, lang):
+            asyncio.get_running_loop().create_task(_search_quietly(s))
+    return {"back": True}
+
+
+async def _search_quietly(s):
+    try:
+        await search(s)
+    except Exception as exc:  # noqa: BLE001  the Wanted loop tries again
+        log.warning("magazine search %s: %r", s["title"], exc)
+
+
+class Corrections(BaseModel):
+    lang: str = Field(default="", max_length=8)
+    numbering: str | None = Field(default=None, pattern="^(number|date)$")
+    cadence_days: int | None = Field(default=None, ge=0, le=400)
+    magazine_lang: str | None = Field(default=None, max_length=8)
+
+
+@router.post("/api/magazines/{ref}/corrections")
+async def corrections(ref: str, body: Corrections, request: Request):
+    """Advanced: what Lire inferred, corrected by hand (numbering, cadence, language). 0 or null clears it."""
+    if not monitor.can_edit(request.state.user):
+        raise HTTPException(403, tr("follow_needs_trust"))
+    ref = base_ref(ref)
+    e = entry_or_409(ref)
+    card = dict(e["card"])
+    for key, value in (("numbering_set", body.numbering), ("cadence_set", body.cadence_days),
+                       ("lang_set", body.magazine_lang)):
+        if value is not None:
+            card[key] = value or None
+    m = core()
+    for s in rows(ref) + rows(ref + HS):
+        with db() as con:
+            con.execute("UPDATE series_monitor SET card = ? WHERE id = ?",
+                        (json.dumps({**card, "id": s["ref"]} if s["ref"].endswith(HS) else card), s["id"]))
+    m.cache.pop(kinds.get(KIND).cache_key(ref), None)
+    return {"ok": True}
+
+
+class FeedIn(BaseModel):
+    url: str = Field(min_length=8, max_length=500)
+    title: str = Field(default="", max_length=120)
+    lang: str = Field(default="", max_length=8)
+
+
+@router.post("/api/admin/magazines/feed/preview")
+async def feed_preview(body: FeedIn):
+    """'Add a free magazine by its feed address': what the address gives, before anything is saved."""
+    try:
+        got = await read_feed({"feed": {"url": body.url.strip(), "mode": "auto"}})
+    except feeds.Refused as exc:
+        raise HTTPException(400, refused(exc)) from exc
+    issues = got["issues"]
+    sizes = [i["size"] for i in issues.values() if i.get("size")]
+    return {"title": got["title"], "mode": got["mode"], "count": len(issues), "numbering": got["numbering"],
+            "first": min(issues, default=None), "last": max(issues, default=None),
+            "size": round(sum(sizes) / len(sizes) * len(issues)) if sizes else 0}
+
+
+@router.post("/api/admin/magazines/feed")
+async def feed_add(body: FeedIn, request: Request):
+    """Save a free magazine from its feed address and follow it (its whole back catalogue)."""
+    m = core()
+    url = body.url.strip()
+    try:
+        got = await read_feed({"feed": {"url": url, "mode": "auto"}}, sizes=False)
+    except feeds.Refused as exc:
+        raise HTTPException(400, refused(exc)) from exc
+    title = (body.title.strip() or got["title"] or feeds.safe(url).split("/")[2])[:120]
+    ref = f"m:{m.svc.slug(title) or 'magazine'}"
+    lang = m.pick_lang(body.lang or "en")
+    card = {"id": ref, "title": title, "aliases": [], "publisher": None, "issn": [], "website": None, "logo": None,
+            "lang": lang, "feed": {"url": url, "mode": got["mode"]}, "numbering": got["numbering"],
+            "cadence_days": None}
+    save_row(card, lang)
+    m.cache.pop(kinds.get(KIND).cache_key(ref), None)
+    await load(ref, title, refresh=True)
+    await follow(ref, FollowIn(lang=lang, back=True), request)
+    return {"ref": ref, "lang": lang}
+
+
+@router.get("/api/magazines/{ref}/logo")
+async def logo(ref: str):
+    """A magazine's Wikimedia Commons logo, cached as WebP (only the logo its card names: never an open proxy)."""
+    m = core()
+    ref = base_ref(ref)
+    card = next((s["card"] for s in rows(ref) if s["card"]), None)
+    if not card:
+        hit = m.cache.get(kinds.get(KIND).cache_key(ref))
+        card = hit["card"] if hit else None
+    url = (card or {}).get("logo") or ""
+    if not url or (PurePosixPath(url.split("://", 1)[-1]).parts or [""])[0] not in LOGO_HOSTS:
+        raise HTTPException(404)
+    path = m.COVER_DIR / f"mag-{m.svc.slug(ref)}.webp"
+    if not path.exists():
+        try:
+            data = await fetch_logo(url)
+            thumb = await asyncio.to_thread(m.make_thumbnail, data)
+        except (feeds.Refused, httpx.HTTPError, OSError, ValueError) as exc:
+            raise HTTPException(404) from exc
+        m.COVER_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_bytes(thumb)
+        tmp.replace(path)
+    return FileResponse(path, media_type="image/webp", headers={"Cache-Control": "public, max-age=2592000"})
+
+
+async def fetch_logo(url) -> bytes:
+    for _ in range(4):
+        if (PurePosixPath(url.split("://", 1)[-1]).parts or [""])[0] not in LOGO_HOSTS:
+            raise feeds.Refused("bad_host")
+        r = await feeds.client.get(url)
+        if r.has_redirect_location:
+            url = str(r.next_request.url) if r.next_request else ""
+            continue
+        r.raise_for_status()
+        if len(r.content) > 5 * 1024 * 1024:
+            raise feeds.Refused("too_big")
+        return r.content
+    raise feeds.Refused("too_many_redirects")
+
+
+# ---------- Wiring ----------
+
+def calendar_label(s, v) -> dict:
+    """releases_calendar.LABELS hook: how an issue reads in the calendar, and whether it is only expected."""
+    return {"label": label(s["card"], v["number"], s["ref"].endswith(HS)), "expected": str(v["source"] or "").startswith("expected:")}
+
+
+LOOP_PLAN = {"magazine_feeds": (feeds_pass, 600, 7200, 120)}
+monitor.HOOKS[KIND] = {"refresh": refresh, "search": search, "rss": rss_matches}
+monitor.IMPORTERS.append(import_folders)
+tidy.PLANNERS[KIND] = tidy_plan
+rc.LABELS[KIND] = calendar_label
+kinds.LABELERS[KIND] = number_label
+manual_import.PLANNERS[KIND] = manual_plan
+manual_import.GUESSERS[KIND] = manual_guess

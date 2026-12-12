@@ -1,0 +1,439 @@
+"""Magazines end to end (magazines.py): the page, following (new issues only, or a free magazine's whole back
+catalogue), the expected issue, the hooks into refresh, search, RSS, tidy and the calendar. Made-up titles only;
+no network: the indexers, Wikidata and the publishers' feeds are replaced."""
+import asyncio
+import json
+import sqlite3
+from pathlib import Path
+
+import pytest
+from conftest import fresh_app
+from test_monitor import CSRF, as_user, lire  # noqa: F401  (fixture)
+
+MONTHS = {1: "Janvier", 3: "Mars", 5: "Mai", 7: "Juillet", 9: "Septembre", 11: "Novembre"}
+TODAY = "2026-02-15"
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def raw(title, seeders=8, size=40_000_000, n=[0]):  # noqa: B006  (a counter for unique hashes)
+    n[0] += 1
+    return {"title": title, "seeders": seeders, "size": size, "infoHash": f"{n[0]:040x}", "categories": [{"id": 7010}],
+            "indexerId": 1, "downloadUrl": f"http://x/{n[0]}", "protocol": "torrent"}
+
+
+def byte_notes_releases():
+    """N°130 (May 2024) to N°140 (January 2026), every two months, one missing on the indexers (N°135), a pack of
+    older issues, a hors-série and a sibling magazine that must not count."""
+    out = []
+    for i, n in enumerate(range(130, 141)):
+        if n == 135:
+            continue
+        month = 5 + 2 * i
+        year, month = 2024 + (month - 1) // 12, (month - 1) % 12 + 1
+        out.append(raw(f"Byte Notes N°{n} {MONTHS[month]} {year} FRENCH PDF"))
+    out.append(raw("Byte Notes N°120 à 129 FRENCH PDF", size=300_000_000))
+    out.append(raw("Byte Notes Hors-Série N°25 2025 FRENCH PDF"))
+    out.append(raw("Byte Notes Pro N°12 2026 FRENCH PDF"))  # a sibling
+    return out
+
+
+@pytest.fixture()
+def mags(lire, monkeypatch, tmp_path):  # noqa: F811
+    main, monitor, profiles, rc, features, grabbed = lire
+    import feeds
+    import magazines
+    import wikidata
+    monkeypatch.setitem(main.KINDS["magazine"], "local", tmp_path / "magazines")
+    (tmp_path / "magazines").mkdir()
+    monkeypatch.setattr(rc, "today", lambda: TODAY)
+    card = {"ref": "Q1", "title": "Byte Notes", "aliases": [], "issn": ["1234-5678"], "publisher": "Éditions Exemple",
+            "cadence_days": None, "website": None, "feed": None, "lang": "fr", "logo": None}
+    sibling = {**card, "ref": "Q2", "title": "Byte Notes Pro", "issn": []}
+
+    async def entity(ref, lang="fr"):
+        return {"Q1": card, "Q2": sibling}.get(ref)
+
+    async def search(name, lang="fr", limit=10):
+        return [card, sibling]
+    searched = []
+
+    async def indexers(terms):
+        searched.append(list(terms))
+        return byte_notes_releases()
+    monkeypatch.setattr(wikidata, "entity", entity)
+    monkeypatch.setattr(wikidata, "search", search)
+    monkeypatch.setattr(magazines, "indexer_search", indexers)
+    kicked = []
+    monkeypatch.setattr(magazines, "kick", kicked.append)
+
+    async def no_scan(sh, folder):
+        return None
+    monkeypatch.setattr(magazines, "scan_readers", no_scan)
+    return main, monitor, magazines, feeds, rc, grabbed, kicked, searched
+
+
+def issues_of(page):
+    return {i["key"]: i["state"] for y in page["years"] for i in y["issues"]}
+
+
+# ---------- The kind is on ----------
+
+def test_magazines_are_a_kind_with_a_page_and_free_picks(mags):
+    main, monitor, magazines, *_ = mags
+    assert "magazine" in main.kinds.enabled() and main.CATEGORY_KIND["magazines"] == "magazine"
+    assert run(main.discover("magazine"))["free"][0]["ref"] == "m:paged-out"
+    entry = run(main.load_entry("magazine", "Q1", "Byte Notes"))
+    assert entry["kind"] == "magazine" and entry["tag"] == "lire-m-Q1" and entry["folder"] == "Byte Notes"
+    hs = run(main.load_entry("magazine", "Q1:hs"))
+    assert hs["tag"] == "lire-m-Q1:hs" and hs["card"]["title"] == "Byte Notes Hors-série" and hs["folder"] == "Byte Notes"
+    assert main.kinds.parse_tag("lire-m-Q1:hs") == ("magazine", "Q1:hs")
+
+
+def test_the_page_says_it_in_one_line_and_draws_the_issues_by_year(mags):
+    main, *_ = mags
+    admin = as_user(main, "admin")
+    page = admin.get("/api/magazines/Q1", params={"q": "Byte Notes"}).json()
+    assert page["card"]["title"] == "Byte Notes" and page["card"]["publisher"] == "Éditions Exemple"
+    assert page["source"] == "indexers" and page["follow"] is None and page["card"]["numbering"] == "number"
+    s = page["summary"]
+    assert (s["count"], s["first"], s["last"], s["cadence_days"], s["lang"]) == (20, 120, 140, 61, "fr")
+    states = issues_of(page)
+    assert states[140] == "planned" and states[135] == "missing" and 12 not in states  # a hole; the sibling's N°12 is not ours
+    assert [y["year"] for y in page["years"]][:3] == [2026, 2025, 2024] and page["years"][-1]["year"] is None
+    assert page["expected"]["key"] == 141 and page["expected"]["date"] == "2026-03-03" and states[141] == "expected"
+    assert page["hs"]["title"] == "Byte Notes Hors-série" and [i["key"] for i in page["hs"]["issues"]] == [25]
+    assert (page["back"]["count"], page["back"]["hs"]) == (20, 1) and page["back"]["size"] > 0  # counted apart
+    with main.db() as con:
+        assert con.execute("SELECT COUNT(*) FROM series_monitor").fetchone()[0] == 0  # looking saves nothing
+
+
+def test_following_takes_new_issues_only_and_expects_the_next_one(mags):
+    main, monitor, magazines, feeds, rc, grabbed, *_ = mags
+    admin = as_user(main, "admin")
+    admin.get("/api/magazines/Q1", params={"q": "Byte Notes"})
+    res = admin.post("/api/magazines/Q1/follow", json={"lang": "fr", "query": "Byte Notes"}, headers=CSRF).json()
+    assert res["back"] is False and res["follow"]["monitored"]
+    s = monitor.series_rows("WHERE kind = 'magazine' AND ref = 'Q1'")[0]
+    vols = {v["number"]: v for v in monitor.volume_rows(s["id"])}
+    assert not any(vols[n]["monitored"] for n in range(120, 141) if n != 135)  # the back catalogue stays put
+    assert vols[141]["source"] == "expected:2026-04-02" and vols[141]["release_date"] == "2026-03-03"
+    assert vols[130]["release_date"] == "2024-05-01"
+    state = lambda today: monitor.volume_state(vols[141], True, set(), today)  # noqa: E731
+    assert state("2026-03-10") == "unreleased"  # expected date passed, half a cadence not yet
+    assert state("2026-04-03") == "missing"
+    assert monitor.series_rows("WHERE ref = 'Q1:hs'")[0]["monitored"]
+    page = admin.get("/api/magazines/Q1").json()
+    assert page["follow"]["monitored"] and issues_of(page)[141] == "expected"
+    evts = rc.events("2026-03-01", "2026-03-31")
+    assert [(e["label"], e["expected"], e["state"]) for e in evts] == [("#141", True, "unreleased")]
+    assert "SUMMARY:Byte Notes #141" in rc.ics(evts)
+
+
+def test_a_member_waiting_on_approval_cannot_follow(mags, monkeypatch):
+    main, monitor, magazines, *_ = mags
+    import features
+    monkeypatch.setattr(features, "needs_approval", lambda user: user["role"] != "admin")
+    with main.db() as con:
+        con.execute("UPDATE users SET session_version = 0 WHERE username = 'ami'")
+    ami = as_user(main, "ami")
+    ami.get("/api/magazines/Q1", params={"q": "Byte Notes"})
+    assert ami.post("/api/magazines/Q1/follow", json={"lang": "fr"}, headers=CSRF).status_code == 403
+    held = ami.post("/api/magazines/Q1/back", json={"lang": "fr"}, headers=CSRF).json()
+    assert held["request"]  # the back issues become a request for an admin
+    with main.db() as con:
+        kind, ref = con.execute("SELECT kind, ref FROM requests").fetchone()
+    assert (kind, ref) == ("magazine", "Q1")
+
+
+# ---------- Hooks: search, RSS, refresh, tidy ----------
+
+def test_search_grabs_missing_issues_with_the_smallest_set_of_releases(mags):
+    main, monitor, magazines, feeds, rc, grabbed, *_ = mags
+    admin = as_user(main, "admin")
+    admin.get("/api/magazines/Q1", params={"q": "Byte Notes"})
+    admin.post("/api/magazines/Q1/follow", json={"lang": "fr"}, headers=CSRF)
+    s = monitor.series_rows("WHERE ref = 'Q1'")[0]
+    with main.db() as con:
+        con.execute("UPDATE series_volumes SET monitored = 1 WHERE series_id = ? AND number IN (121, 122, 139)", (s["id"],))
+    result = run(monitor.search_series(monitor.one_series(s["id"])))
+    assert result["grabbed"] == [139] and result["review"][0]["volumes"] == [121, 122]  # a pack mostly unwanted waits
+    assert grabbed[-1]["titles"] == ["Byte Notes N°139 Novembre 2025 FRENCH PDF"]
+    forced = run(monitor.search_series(monitor.one_series(s["id"]), numbers={121, 122}))
+    assert forced["grabbed"] == [121, 122]
+    hs = monitor.series_rows("WHERE ref = 'Q1:hs'")[0]
+    run(monitor.search_series(monitor.one_series(hs["id"])))
+    assert {v["number"] for v in monitor.volume_rows(hs["id"])} == {25}  # the hors-série row never takes N°118...
+
+
+def test_rss_takes_the_new_issue_of_a_followed_magazine(mags):
+    main, monitor, magazines, *_ = mags
+    admin = as_user(main, "admin")
+    admin.get("/api/magazines/Q1", params={"q": "Byte Notes"})
+    admin.post("/api/magazines/Q1/follow", json={"lang": "fr"}, headers=CSRF)
+    s = monitor.series_rows("WHERE ref = 'Q1'")[0]
+    import profiles
+    prof, rps = profiles.profile(None, "magazine"), profiles.release_profiles(True)
+    fresh = [raw("Byte Notes N°141 Mars 2026 FRENCH PDF"), raw("Byte Notes Pro N°13 FRENCH PDF"),
+             raw("Byte Notes N°100 FRENCH PDF")]
+    hits = monitor.rss_matches(s, fresh, set(), 141, prof, rps)
+    assert [(r.title, new) for r, new in hits] == [("Byte Notes N°141 Mars 2026 FRENCH PDF", {141})]
+
+
+def test_refresh_reads_the_folder_and_tidy_names_issues_for_the_readers(mags):
+    main, monitor, magazines, *_ = mags
+    import tidy
+    admin = as_user(main, "admin")
+    admin.get("/api/magazines/Q1", params={"q": "Byte Notes"})
+    admin.post("/api/magazines/Q1/follow", json={"lang": "fr"}, headers=CSRF)
+    sh = main.shelf("magazine", "fr")
+    folder = sh["local"] / "Byte Notes"
+    (folder / "Byte.Notes.N139.Novembre.2025.FRENCH.PDF").mkdir(parents=True)
+    (folder / "Byte.Notes.N139.Novembre.2025.FRENCH.PDF" / "Byte Notes 139.pdf").write_bytes(b"%PDF")
+    (folder / "Byte Notes Hors-Serie N25.pdf").write_bytes(b"%PDF")
+    (folder / "Byte Notes #140 (2026-01).pdf").write_bytes(b"%PDF")
+    (folder / "cover.jpg").write_bytes(b"x")
+    plan = tidy.folder_plan(sh, "Byte Notes", {}, set())
+    assert sorted((m["from"], m["to"]) for m in plan["moves"]) == [
+        ("Byte Notes Hors-Serie N25.pdf", "Byte Notes Hors-série #025.pdf"),
+        ("Byte.Notes.N139.Novembre.2025.FRENCH.PDF/Byte Notes 139.pdf", "Byte Notes #139 (2025-11).pdf")]
+    assert plan["clean"] == 1 and plan["dirs"] == ["Byte.Notes.N139.Novembre.2025.FRENCH.PDF"]
+    run(tidy.apply_plan(sh, plan, {}))
+    again = tidy.folder_plan(sh, "Byte Notes", {}, set())
+    assert again["moves"] == [] and again["clean"] == 3  # idempotent
+    s = monitor.series_rows("WHERE ref = 'Q1'")[0]
+    run(monitor.refresh_series(s))
+    owned = {v["number"] for v in monitor.volume_rows(s["id"]) if v["has_file"]}
+    assert owned == {139, 140}
+    hs = monitor.series_rows("WHERE ref = 'Q1:hs'")[0]
+    run(monitor.refresh_series(hs))
+    assert {v["number"] for v in monitor.volume_rows(hs["id"]) if v["has_file"]} == {25}
+    page = admin.get("/api/magazines/Q1").json()
+    assert issues_of(page)[139] == "owned" and page["hs"]["issues"][0]["state"] == "owned"
+
+
+def test_a_folder_found_on_disk_becomes_an_unfollowed_magazine(mags):
+    main, monitor, magazines, *_ = mags
+    sh = main.shelf("magazine", "fr")
+    (sh["local"] / "Revue Libre").mkdir()
+    (sh["local"] / "Revue Libre" / "Revue Libre #202603 (2026-03).pdf").write_bytes(b"%PDF")
+    (sh["local"] / ".lire-feed").mkdir()
+    run(magazines.import_folders())
+    rows = monitor.series_rows("WHERE kind = 'magazine'")
+    assert [(r["ref"], r["title"], r["monitored"], r["card"]["numbering"]) for r in rows] == [
+        ("m:revue-libre", "Revue Libre", False, "date")]
+    run(monitor.refresh_series(rows[0]))
+    assert [v["number"] for v in monitor.volume_rows(rows[0]["id"]) if v["has_file"]] == [202603]
+    run(magazines.import_folders())
+    assert len(monitor.series_rows("WHERE kind = 'magazine'")) == 1
+
+
+def test_plans_renumber_issue_keys_and_back():
+    import parse_mag
+    from parse import Release
+    releases = []
+    for title, keys in (("a", {202601}), ("b", {202601, 202602, 202603}), ("c", {202603})):
+        r = Release(title=title, seeders=5, size=10, info_hash=title * 40, indexer_id=1, categories={7010})
+        r.volumes, r.langs = keys, {"fr"}
+        releases.append(r)
+    import magazines
+    picks, covered, dead, size = magazines.plan(releases, owned={202602})
+    assert covered == {202601, 202602, 202603} and not dead and parse_mag.width(covered) == 6
+    assert [r.title for r, _ in picks] == ["b"] and size == 10
+
+
+# ---------- Free magazines: the whole back catalogue ----------
+
+FEED_ITEMS = [{"url": f"https://zine.example/ZineHebdo_00{n}.pdf", "title": f"Zine Hebdo #{n}", "date": d, "size": 1000}
+              for n, d in ((3, "2026-01-20"), (2, "2025-10-01"), (1, "2025-07-01"))]
+
+
+def test_a_free_magazine_fetches_its_whole_back_catalogue_once(mags, monkeypatch, tmp_path):
+    main, monitor, magazines, feeds, rc, grabbed, kicked, searched = mags
+    reads = []
+
+    async def read(feed, etag="", modified=""):
+        reads.append(feed["url"])
+        return {"status": 200, "items": [dict(i) for i in FEED_ITEMS], "title": "Zine Hebdo", "mode": "rss",
+                "etag": '"e1"', "modified": ""}
+
+    async def sizes(items, limit=40):
+        return None
+    fetched = []
+
+    async def fetch_issue(url, work, convert, key, series):
+        fetched.append(key)
+        work.mkdir(parents=True, exist_ok=True)
+        f = work / Path(url).name
+        f.write_bytes(b"%PDF")
+        return [f]
+    monkeypatch.setattr(feeds, "read", read)
+    monkeypatch.setattr(feeds, "sizes", sizes)
+    monkeypatch.setattr(feeds, "fetch_issue", fetch_issue)
+    admin = as_user(main, "admin")
+    page = admin.get("/api/magazines/m:paged-out").json()
+    assert page["source"] == "free" and not searched  # never the indexers
+    assert page["back"] == {"count": 3, "hs": 0, "size": 3000} and set(issues_of(page).values()) <= {"planned", "expected"}
+    assert page["feed"] == "https://pagedout.institute/rss.xml"  # admins see the address
+    res = admin.post("/api/magazines/m:paged-out/follow", json={}, headers=CSRF).json()
+    assert res["back"] is True and kicked  # free: everything, fetched right away
+    s = monitor.series_rows("WHERE ref = 'm:paged-out'")[0]
+    assert s["lang"] == "en" and all(v["monitored"] for v in monitor.volume_rows(s["id"]))
+    got = run(magazines.feed_series(s, force=True, limit=10))
+    assert sorted(got) == [1, 2, 3] and sorted(fetched) == [1, 2, 3]
+    folder = main.shelf("magazine", "en")["local"] / "Paged Out!"
+    assert sorted(p.name for p in folder.iterdir()) == ["Paged Out! #001 (2025-07).pdf", "Paged Out! #002 (2025-10).pdf",
+                                                        "Paged Out! #003 (2026-01).pdf"]
+    assert run(magazines.feed_series(monitor.one_series(s["id"]), force=True)) == []  # never twice
+    with main.db() as con:
+        assert {r[0] for r in con.execute("SELECT status FROM feed_items")} == {"done"}
+        history = con.execute("SELECT event, kind, details FROM history WHERE event = 'imported'").fetchall()
+    assert history and history[0][1] == "magazine" and json.loads(history[0][2])["source"] == "feed"
+    card = monitor.one_series(s["id"])["card"]
+    assert card["feed_etag"] == '"e1"' and card["feed_at"]
+    page = admin.get("/api/magazines/m:paged-out").json()
+    assert {k: v for k, v in issues_of(page).items() if v != "expected"} == {1: "owned", 2: "owned", 3: "owned"}
+    assert page["back"]["count"] == 0
+
+
+def test_a_refused_item_is_not_tried_again(mags, monkeypatch):
+    main, monitor, magazines, feeds, *_ = mags
+
+    async def read(feed, etag="", modified=""):
+        return {"status": 200, "items": [dict(FEED_ITEMS[0])], "title": "", "mode": "rss", "etag": "", "modified": ""}
+
+    async def sizes(items, limit=40):
+        return None
+    calls = []
+
+    async def fetch_issue(url, work, convert, key, series):
+        calls.append(url)
+        raise feeds.Refused("too_big")
+    monkeypatch.setattr(feeds, "read", read)
+    monkeypatch.setattr(feeds, "sizes", sizes)
+    monkeypatch.setattr(feeds, "fetch_issue", fetch_issue)
+    admin = as_user(main, "admin")
+    admin.get("/api/magazines/m:phrack")
+    admin.post("/api/magazines/m:phrack/follow", json={}, headers=CSRF)
+    s = monitor.series_rows("WHERE ref = 'm:phrack'")[0]
+    assert run(magazines.feed_series(s, force=True)) == [] and len(calls) == 1
+    assert run(magazines.feed_series(s, force=True)) == [] and len(calls) == 1
+    with main.db() as con:
+        assert con.execute("SELECT status FROM feed_items").fetchone()[0] == "refused:too_big"
+
+
+def test_only_admins_add_a_feed_by_its_address(mags, monkeypatch):
+    main, monitor, magazines, feeds, *_ = mags
+
+    modes = []
+
+    async def read(feed, etag="", modified=""):
+        modes.append(feed["mode"])
+        return {"status": 200, "items": [dict(i) for i in FEED_ITEMS], "title": "Zine Hebdo", "mode": "rss",
+                "etag": "", "modified": ""}
+
+    async def sizes(items, limit=40):
+        return None
+    monkeypatch.setattr(feeds, "read", read)
+    monkeypatch.setattr(feeds, "sizes", sizes)
+    body = {"url": "https://zine.example/rss.xml"}
+    assert as_user(main, "ami").post("/api/admin/magazines/feed/preview", json=body, headers=CSRF).status_code == 403
+    admin = as_user(main, "admin")
+    preview = admin.post("/api/admin/magazines/feed/preview", json=body, headers=CSRF).json()
+    assert (preview["title"], preview["count"], preview["first"], preview["last"], preview["size"]) == (
+        "Zine Hebdo", 3, 1, 3, 3000)
+    added = admin.post("/api/admin/magazines/feed", json=body, headers=CSRF).json()
+    assert added == {"ref": "m:zine-hebdo", "lang": "en"}
+    assert modes[:2] == ["auto", "auto"] and set(modes[2:]) == {"rss"}  # once known, the mode it was found in
+    s = monitor.series_rows("WHERE ref = 'm:zine-hebdo'")[0]
+    assert s["monitored"] and s["card"]["feed"] == {"url": "https://zine.example/rss.xml", "mode": "rss"}
+
+    async def refuse(feed, etag="", modified=""):
+        raise feeds.Refused("private_address")
+    monkeypatch.setattr(feeds, "read", refuse)
+    bad = admin.post("/api/admin/magazines/feed/preview", json={"url": "http://192.168.1.2/rss"}, headers=CSRF)
+    assert bad.status_code == 400 and "privée" in bad.json()["detail"]
+
+
+# ---------- Upgrading from 2.5.0 ----------
+
+def test_a_2_5_0_database_opens_with_magazines_on(tmp_path, monkeypatch):
+    v250 = (Path(__file__).parent / "fixtures" / "db-2.5.0.sql").read_text(encoding="utf-8")
+    old = sqlite3.connect(tmp_path / "lire.db")
+    old.executescript(v250)
+    old.close()
+    main = fresh_app(monkeypatch, tmp_path)
+    import magazines
+    import monitor
+    monkeypatch.setitem(main.KINDS["magazine"], "local", tmp_path / "magazines")
+    with main.db() as con:
+        uid, version = con.execute("SELECT id, session_version FROM users WHERE role = 'admin'").fetchone()
+    from fastapi.testclient import TestClient
+    client = TestClient(main.app)
+    client.cookies.set(main.COOKIE_PLAIN, main.make_session(uid, version))
+    home = client.get("/api/magazines/home")
+    assert home.status_code == 200 and [p["ref"] for p in home.json()["free"]] == [
+        "m:paged-out", "m:poc-gtfo", "m:phrack"]
+    run(magazines.import_folders())  # no magazines folder yet: nothing, no error
+    assert not monitor.series_rows("WHERE kind = 'magazine'")
+    assert all(s["kind"] in ("manga", "comics") for s in monitor.series_rows())
+
+
+def test_holes_between_known_issues_show_as_not_found():
+    import magazines as mg
+    import parse_mag
+    assert mg.gaps({118, 119, 121, 124}, parse_mag.NUMBER) == [120, 122, 123]
+    assert mg.gaps({202511, 202602}, parse_mag.DATE) == [202512, 202601]
+    assert mg.gaps({1, 140}, parse_mag.NUMBER) == []  # more holes than issues: misread numbers, not holes
+
+
+def test_manual_import_names_a_loose_file_as_an_issue(mags, monkeypatch):
+    main, monitor, magazines, *_ = mags
+    import manual_import
+
+    async def nothing(*a, **k):
+        return []
+
+    monkeypatch.setattr(manual_import.monitor, "refresh_soon", lambda *a, **k: None)
+    monkeypatch.setattr(main.svc.qbit, "torrents", nothing)
+    for name in ("library", "scan_folder", "scan_library"):  # no Kavita here: no progress to keep, nothing to scan
+        monkeypatch.setattr(main.svc.kavita, name, nothing)
+    admin = as_user(main, "admin")
+    admin.get("/api/magazines/Q1", params={"q": "Byte Notes"})
+    admin.post("/api/magazines/Q1/follow", json={"lang": "fr"}, headers=CSRF)
+    sh = main.shelf("magazine", "fr")
+    (sh["local"] / "Byte.Notes.N137.Mai.2025.FRENCH.pdf").write_bytes(b"%PDF")
+    (sh["local"] / "scan maison.pdf").write_bytes(b"%PDF")
+    sid = monitor.series_rows("WHERE ref = 'Q1'")[0]["id"]
+    hs_id = monitor.series_rows("WHERE ref = 'Q1:hs'")[0]["id"]
+    items = [{"root": "magazine:fr", "path": "Byte.Notes.N137.Mai.2025.FRENCH.pdf", "target": {"series_id": sid}},
+             {"root": "magazine:fr", "path": "scan maison.pdf", "target": {"series_id": hs_id}, "volume": 26},
+             {"root": "magazine:fr", "path": "scan maison.pdf", "target": {"series_id": sid}}]
+    plan = admin.post("/api/admin/manual-import/plan", json={"items": items}, headers=CSRF).json()["items"]
+    assert plan[0]["to"].startswith("Byte Notes/Byte Notes #137") and plan[0]["to"].endswith(".pdf")
+    assert plan[0]["volume"] == 137 and not plan[0]["blocked"]
+    assert plan[1]["to"] == "Byte Notes/Byte Notes Hors-série #026.pdf"
+    assert plan[2]["blocked"] == "no_volume"  # no issue in the name and none given: the admin says which
+    report = admin.post("/api/admin/manual-import", json={"items": items[:1]}, headers=CSRF).json()
+    assert report["moved"] == 1 and (sh["local"] / plan[0]["to"]).is_file()
+
+
+def test_issue_numbers_read_the_same_everywhere(mags):
+    main, monitor, magazines, *_ = mags
+    import kinds
+    import manual_import
+    assert kinds.volumes_text("magazine", {130, 132, 133}, "Q1") == "#130, #132-#133"
+    assert kinds.volumes_text("magazine", "202603", "m:revue") == "03/2026"
+    assert kinds.volumes_text("magazine", {24}, "Q1:hs") == "Hors-série 24"
+    assert kinds.volumes_text("magazine", {24}, "m:x:hs", "en") == "Special 24"
+    assert kinds.volumes_text("manga", {1, 2, 3, 5}) == "1-3, 5"  # the other kinds are untouched
+    admin = as_user(main, "admin")
+    admin.get("/api/magazines/Q1", params={"q": "Byte Notes"})
+    admin.post("/api/magazines/Q1/follow", json={"lang": "fr"}, headers=CSRF)
+    s = monitor.series_rows("WHERE ref = 'Q1'")[0]
+    sh = main.shelf("magazine", "fr")
+    # the manual import suggestion reads a magazine name with the magazine parser, not the manga one
+    g = manual_import.guess(sh, "Byte.Notes.N137.Mai.2025.FRENCH.pdf", monitor.series_rows(), {})
+    assert g["volume"] == 137 and g["target"] == {"series_id": s["id"]}

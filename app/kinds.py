@@ -108,9 +108,9 @@ KINDS = {k.name: k for k in (
          route="#/livre/{ref}", folder=AUTHOR_TITLE, max_volume=1, formats=("m4b", "mp3", "flac", "opus"),
          profile="Audiobook", library=NO_LIBRARY, shares="book", dir="books", required=False, flatten=True,
          service="abs"),
-    Kind(name="magazine", source=WIKIDATA, loader="", tag="lire-m-", cache="m:",
+    Kind(name="magazine", source=WIKIDATA, loader="load_magazine", tag="lire-m-", cache="m:",
          categories=parse.MAGAZINE_CATEGORIES, search=parse.MAGAZINE_SEARCH, category="magazines",
-         route="#/magazine/{ref}", folder=TITLE, max_volume=999999, enabled=False, formats=("pdf", "cbz", "epub"),
+         route="#/magazine/{ref}", folder=TITLE, max_volume=999999, formats=("pdf", "cbz", "epub"),
          profile="Magazine", library=COMIC, dir="magazines", required=False),
 )}
 NAMES = tuple(KINDS)  # every kind, enabled or not: database columns, settings fields, tag parsing
@@ -151,6 +151,19 @@ def pick(name) -> str:
 
 def by_source(source) -> tuple:
     return tuple(k.name for k in KINDS.values() if k.source == source)
+
+
+LABELERS: dict = {}  # kind -> fn(number, ref, lang) -> str, for kinds whose volumes are not "T12" (magazines.py)
+
+
+def volumes_text(kind, vols, ref="", lang="fr") -> str:
+    """Volumes as people read them: '1-3, 5' for a manga, '#130, #132' or '03/2026' for a magazine. `vols` is a set
+    of numbers or the stored '1-3, 5' text (history and grabs keep that form, it is parsed back)."""
+    text = vols if isinstance(vols, str) else parse.fmt_volumes(set(vols or ()))
+    fn = LABELERS.get(kind)
+    if not fn or not text:
+        return text or ""
+    return re.sub(r"\d+", lambda m: fn(int(m.group()), str(ref or ""), lang or "fr"), text)
 
 
 def tag(kind, ref) -> str:

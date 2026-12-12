@@ -78,7 +78,7 @@ function guessHtml(it) {
   const bits = [];
   if (it.choice.target) bits.push(`<span class="mi-series">${esc(p.title || it.label || h.t("mi.noSeries"))}</span>`);
   else if (it.guess.title) bits.push(`<span class="hint">${esc(it.guess.title)} ?</span>`); // only a search hint
-  if (p.volume) bits.push(`<span class="tag">${esc(h.t("mi.volume", { n: p.volume }))}</span>`);
+  if (p.volume) bits.push(`<span class="tag">${esc(p.label || h.t("mi.volume", { n: p.volume }))}</span>`); // a magazine: "#130"
   if (p.special) bits.push(`<span class="tag">${esc(h.t("mi.special"))}</span>`);
   if (p.target_root) bits.push(`<span class="tag">${esc(shelfName(p.target_root))}</span>`);
   if (it.guess.variant && it.guess.variant !== "Standard") bits.push(`<span class="tag">${esc(h.t("mi.edition", { name: it.guess.variant }))}</span>`);
@@ -216,7 +216,7 @@ function editDialog(items, bulk) {
       <div class="field"><label for="mi-shelf">${esc(h.t("mi.shelf"))}</label><select class="input" id="mi-shelf">${shelfOptions(draft.shelf)}</select>
         <p class="hint" id="mi-shelf-hint" hidden>${esc(h.t("mi.dlg.shelfLocked"))}</p></div>
       ${bulk ? "" : `<div class="mi-vol">
-        <div class="field"><label for="mi-volume">${esc(h.t("mi.dlg.volume"))}</label><input class="input tnum" id="mi-volume" type="number" inputmode="numeric" min="1" max="999" value="${draft.volume || ""}" aria-describedby="mi-volume-hint"><p class="hint" id="mi-volume-hint">${esc(h.t("mi.dlg.volumeHint"))}</p></div>
+        <div class="field"><label for="mi-volume">${esc(h.t("mi.dlg.volume"))}</label><input class="input tnum" id="mi-volume" type="number" inputmode="numeric" min="1" max="999999" value="${draft.volume || ""}" aria-describedby="mi-volume-hint"><p class="hint" id="mi-volume-hint">${esc(h.t("mi.dlg.volumeHint"))}</p></div>
         <label class="ops-check"><input type="checkbox" id="mi-special"${draft.special ? " checked" : ""}><span><b>${esc(h.t("mi.dlg.special"))}</b><small>${esc(h.t("mi.dlg.specialHint"))}</small></span></label>
         <label class="ops-check" id="mi-replace-box" hidden><input type="checkbox" id="mi-replace"${draft.replace ? " checked" : ""}><span><b>${esc(h.t("mi.dlg.replace"))}</b><small>${esc(h.t("mi.dlg.replaceHint"))}</small></span></label>
       </div>
