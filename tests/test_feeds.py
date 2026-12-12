@@ -47,9 +47,15 @@ def run(coro):
     return asyncio.run(coro)
 
 
+def as_written(request) -> str:
+    """The address a pinned request was made for: it arrives at an IP, its host name in the Host header and SNI."""
+    return str(request.url.copy_with(host=request.headers["host"].split(":")[0]))
+
+
 @pytest.fixture()
 def net(monkeypatch):
-    """A fake web: {url: handler or (status, headers, body)}; records the requests made."""
+    """A fake web: {url: handler or (status, headers, body)}; records the requests made. Requests go through feeds'
+    own PinnedTransport, so they reach the fake web at the address that was checked."""
     routes, seen = {}, []
 
     async def resolve(host):
@@ -59,7 +65,7 @@ def net(monkeypatch):
 
     def handler(request):
         seen.append(request)
-        route = routes.get(str(request.url))
+        route = routes.get(as_written(request))
         if route is None:
             return httpx.Response(404)
         if callable(route):
@@ -68,7 +74,8 @@ def net(monkeypatch):
         return httpx.Response(status, headers=headers, content=body)
 
     monkeypatch.setattr(feeds, "resolve", resolve)
-    monkeypatch.setattr(feeds, "client", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(feeds.pinned, "inner", httpx.MockTransport(handler))
+    monkeypatch.setattr(feeds.pinned, "pins", {})
     return routes, seen
 
 
@@ -170,6 +177,44 @@ def test_a_redirect_to_a_private_address_is_refused(net):
     with pytest.raises(feeds.Refused) as err:
         run(feeds.fetch_page("https://zine.example/loop.xml"))
     assert err.value.code == "too_many_redirects"
+
+
+def test_credentials_in_a_feed_address_are_refused(net):
+    with pytest.raises(feeds.Refused) as err:
+        run(feeds.fetch_page("https://user:pw@zine.example/rss.xml"))
+    assert err.value.code == "credentials" and not net[1]
+
+
+def test_feeds_connect_to_the_address_they_checked(net, monkeypatch, tmp_path):
+    """DNS rebinding: the name resolves to a public address for the check, then to a private one. The page and the
+    download both go to the checked address, resolved once per hop; Host and the TLS server name keep the name."""
+    routes, seen = net
+    routes["https://zine.example/rss.xml"] = (200, {}, RSS)
+    routes["https://zine.example/download/ZineHebdo_003.pdf"] = (200, {}, b"%PDF-1.7")
+    asked = []
+
+    async def rebinding(host):
+        asked.append(host)
+        return ["93.184.216.34"] if len(asked) % 2 else ["127.0.0.1"]
+    monkeypatch.setattr(feeds, "resolve", rebinding)
+    assert run(feeds.fetch_page("https://zine.example/rss.xml"))["status"] == 200
+    assert asked == ["zine.example"]
+    asked.clear()
+    got = run(feeds.download("https://zine.example/download/ZineHebdo_003.pdf", tmp_path))
+    assert got.read_bytes() == b"%PDF-1.7" and asked == ["zine.example"]
+    assert [(r.url.host, r.headers["host"], r.extensions.get("sni_hostname")) for r in seen] == [
+        ("93.184.216.34", "zine.example", "zine.example")] * 2
+    asked.clear()  # the next check gets the private answer: refused before any connection
+    monkeypatch.setattr(feeds, "resolve", lambda host: asyncio.sleep(0, ["127.0.0.1"]))
+    with pytest.raises(feeds.Refused) as err:
+        run(feeds.fetch_page("https://zine.example/rss.xml"))
+    assert err.value.code == "private_address" and len(seen) == 2
+
+
+def test_a_host_nobody_checked_never_gets_a_connection(net):
+    with pytest.raises(feeds.direct.Refused) as err:  # the shared client used without feeds.send: no pin, no request
+        run(feeds.client.get("https://zine.example/rss.xml"))
+    assert err.value.code == "private_address" and not net[1]
 
 
 def test_addresses_are_logged_without_their_query():

@@ -6,8 +6,11 @@ each item to an issue through parse_mag (its title, else its file name), records
 key: nothing is fetched twice) and downloads the monitored issues the shelf lacks, a few per pass.
 
 Feed addresses come from an admin, but what they point to is not trusted:
-- http and https only; every hop of a redirect is checked, and an address that resolves to a private, loopback,
-  link-local or reserved network is refused (the first one included);
+- http and https only, no user:password in the address; every hop of a redirect is checked, and an address that
+  resolves to a private, loopback, link-local or reserved network is refused (the first one included). The checks
+  are direct.py's: the name is resolved once per hop and the connection goes to that checked address
+  (direct.PinnedTransport), so a DNS answer that changes in between (rebinding) cannot send it elsewhere; the Host
+  header, the TLS server name and the certificate check keep the host's own name;
 - a download goes to '<name>.part' and is renamed into place only once complete; it stops at MAX_BYTES (announced
   or counted), and only ALLOWED extensions are taken;
 - archives are read with a path-escape guard (members leaving the folder, links and devices are refused) and only
@@ -15,11 +18,9 @@ Feed addresses come from an admin, but what they point to is not trusted:
 - nothing downloaded is ever executed, and addresses are logged without their query string."""
 import asyncio
 import email.utils
-import ipaddress
 import logging
 import re
 import shutil
-import socket
 import tarfile
 import time
 import xml.etree.ElementTree as ET
@@ -30,6 +31,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+import direct
 import parse_mag
 import textepub
 
@@ -43,8 +45,9 @@ POLL_EVERY = 12 * 3600
 PER_PASS = 3  # downloads per pass and magazine: a whole back catalogue arrives over a few passes
 ALLOWED = (".pdf", ".cbz", ".epub", ".zip", ".tar.gz", ".tgz")
 KEPT = (".pdf", ".cbz", ".epub")  # what an archive may hold that Lire keeps
-client = httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=15.0), follow_redirects=False,
-                           headers={"User-Agent": USER_AGENT})
+pinned = direct.PinnedTransport()  # every request goes to the address check() verified for its host
+client = httpx.AsyncClient(transport=pinned, timeout=httpx.Timeout(60.0, connect=15.0), follow_redirects=False,
+                           headers={"User-Agent": USER_AGENT}, trust_env=False)  # no proxy from the environment
 
 
 class Refused(Exception):
@@ -69,43 +72,35 @@ def extension(url: str) -> str | None:
 
 # ---------- Addresses that may be fetched ----------
 
-async def resolve(host: str) -> list[str]:
-    """The addresses a host name resolves to (replaced by tests)."""
-    infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
-    return [info[4][0] for info in infos]
+resolve = direct.resolve  # the addresses a host name resolves to (replaced by tests)
+CODES = {"scheme": "bad_scheme", "dns": "unreachable"}  # direct.py's refusal codes, as feeds name them
 
 
-def public(address: str) -> bool:
-    ip = ipaddress.ip_address(address.split("%", 1)[0])
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped
-    return ip.is_global and not ip.is_multicast
-
-
-async def check(url: str):
-    """Raises Refused unless `url` is http(s) to a host that resolves to public addresses only."""
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise Refused("bad_scheme")
+async def check(url: str) -> str:
+    """The checked address to connect to for `url`; Refused unless it is http(s), without credentials, to a host
+    that resolves to public addresses only (direct.check_url)."""
     try:
-        addresses = [str(ipaddress.ip_address(parts.hostname))]
-    except ValueError:
-        try:
-            addresses = await resolve(parts.hostname)
-        except OSError as exc:
-            raise Refused("unreachable") from exc
-    if not addresses or not all(public(a) for a in addresses):
-        raise Refused("private_address")
+        return await direct.check_url(url, resolve)
+    except direct.Refused as exc:
+        raise Refused(CODES.get(exc.code, exc.code)) from exc
+
+
+async def send(url: str, method: str = "GET", headers: dict | None = None) -> httpx.Response:
+    """One hop, redirects not followed: `url` is checked, then sent to the address that was checked, never to a
+    fresh DNS answer. A streamed response; the caller closes it."""
+    pinned.pins[urlsplit(url).hostname] = await check(url)
+    try:
+        return await client.send(client.build_request(method, url, headers=headers or {}), stream=True)
+    except httpx.HTTPError as exc:
+        raise Refused("unreachable") from exc
+    except direct.Refused as exc:  # no checked address for this host: nothing was sent
+        raise Refused(exc.code) from exc
 
 
 async def open_url(url: str, method: str = "GET", headers: dict | None = None) -> httpx.Response:
     """A streamed response, redirects followed by hand so every hop is checked. The caller closes it."""
     for _ in range(MAX_REDIRECTS + 1):
-        await check(url)
-        try:
-            response = await client.send(client.build_request(method, url, headers=headers or {}), stream=True)
-        except httpx.HTTPError as exc:
-            raise Refused("unreachable") from exc
+        response = await send(url, method, headers)
         if response.has_redirect_location:  # not is_redirect: a 304 is a 3xx too
             await response.aclose()
             url = urljoin(url, response.headers.get("location", ""))

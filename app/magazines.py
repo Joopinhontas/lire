@@ -18,6 +18,7 @@ import json
 import logging
 import time
 from pathlib import PurePosixPath
+from urllib.parse import urljoin
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
@@ -1162,17 +1163,24 @@ async def logo(ref: str):
 
 
 async def fetch_logo(url) -> bytes:
+    """A Wikimedia logo, every hop on LOGO_HOSTS and checked like a feed (feeds.send), at most 5 MB."""
     for _ in range(4):
         if (PurePosixPath(url.split("://", 1)[-1]).parts or [""])[0] not in LOGO_HOSTS:
             raise feeds.Refused("bad_host")
-        r = await feeds.client.get(url)
-        if r.has_redirect_location:
-            url = str(r.next_request.url) if r.next_request else ""
-            continue
-        r.raise_for_status()
-        if len(r.content) > 5 * 1024 * 1024:
-            raise feeds.Refused("too_big")
-        return r.content
+        r = await feeds.send(url)
+        try:
+            if r.has_redirect_location:
+                url = urljoin(url, r.headers.get("location", ""))
+                continue
+            r.raise_for_status()
+            body = bytearray()
+            async for chunk in r.aiter_bytes():
+                body += chunk
+                if len(body) > 5 * 1024 * 1024:
+                    raise feeds.Refused("too_big")
+            return bytes(body)
+        finally:
+            await r.aclose()
     raise feeds.Refused("too_many_redirects")
 
 

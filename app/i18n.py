@@ -28,6 +28,7 @@ MESSAGES = {
     "reload_page": {"fr": "Recharge la page puis réessaie.", "en": "Reload the page and try again."},
     "feed_refused": {"fr": "Lire ne suit pas cette adresse : {why}.", "en": "Lire will not follow this address: {why}."},
     "feed_bad_scheme": {"fr": "seules les adresses http et https sont acceptées", "en": "only http and https addresses are taken"},
+    "feed_credentials": {"fr": "elle contient un identifiant ou un mot de passe", "en": "it carries a user name or password"},
     "feed_private_address": {"fr": "elle mène à une adresse privée ou locale", "en": "it leads to a private or local address"},
     "feed_unreachable": {"fr": "le site ne répond pas", "en": "the site is not answering"},
     "feed_http_error": {"fr": "le site refuse la demande", "en": "the site refuses the request"},
