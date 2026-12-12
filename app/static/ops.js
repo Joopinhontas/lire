@@ -5,17 +5,20 @@ import * as activity from "./ops-activity.js?v=19";
 import * as search from "./ops-search.js?v=19";
 import * as settingsPage from "./ops-settings.js?v=19";
 import * as systemPage from "./ops-system.js?v=19";
+import * as connectPage from "./ops-connect.js?v=19";
 
 export { fmtDate, ui }; // for other pages: dates in the chosen format, first day of the week
 export const settingsTabs = settingsPage.settingsTabs;
 
-const ROUTES = { activite: activity, manuel: search, reglages: settingsPage, systeme: systemPage };
+const ROUTES = { activite: activity, manuel: search, reglages: settingsPage, systeme: systemPage, alertes: connectPage };
+const OPEN = ["manuel", "alertes"]; // open to every reader: the interactive search, one's own notifications
 export function init(helpers) {
   Object.assign(h, helpers);
 }
 
-/** Routes this module draws. The interactive search is open to everyone (members' grabs become requests). */
-export const owns = (first) => Boolean(ROUTES[first]) && (first === "manuel" || h.me.role === "admin");
+/** Routes this module draws. The interactive search is open to everyone (members' grabs become requests), and so
+ * is #/alertes (each reader's own notification connections). */
+export const owns = (first) => Boolean(ROUTES[first]) && (OPEN.includes(first) || h.me.role === "admin");
 
 export function render(token, parts, params) {
   return ROUTES[parts[0]].render(token, parts, params);

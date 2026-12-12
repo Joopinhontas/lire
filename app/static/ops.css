@@ -226,3 +226,49 @@
   .ops-log-msg { grid-column: 1 / -1; }
 }
 .ops-link { margin: 0 0 var(--s-3); }
+
+/* ---------- Connections (Settings > Notifications, #/alertes) ---------- */
+.cn-box { display: grid; gap: var(--s-4); min-width: 0; }
+.cn-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-3); }
+.cn-item {
+  display: grid; gap: var(--s-2); padding: var(--s-4); border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface);
+}
+.cn-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-3); }
+.cn-kind { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: var(--fs-2); font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; }
+.cn-kind svg, .cn-sub svg { width: 16px; height: 16px; flex: none; }
+.cn-name { font-size: var(--fs-4); font-weight: 700; overflow-wrap: anywhere; }
+.cn-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); }
+.cn-item, .cn-list { min-width: 0; }
+.cn-item .status, .cn-try .status { white-space: normal; overflow-wrap: anywhere; }
+.cn-events { margin: 0; color: var(--ink-2); font-size: var(--fs-2); }
+.cn-item .ops-row-btns .btn-small, .cn-try .btn-small { min-height: 44px; }
+.cn-sheet { width: min(640px, calc(100% - 32px)); max-height: calc(100dvh - 32px); overflow: auto; overscroll-behavior: contain; }
+.cn-sub { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: 0; color: var(--ink-2); font-weight: 650; }
+.cn-sub .btn { margin-left: auto; }
+.cn-kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: var(--s-2); }
+.cn-kind-btn {
+  display: grid; gap: 2px; min-height: 64px; padding: var(--s-3) var(--s-4); text-align: left; cursor: pointer; font: inherit; color: var(--ink);
+  border: 1px solid var(--line-strong); border-radius: var(--r-m); background: var(--surface);
+  transition: border-color var(--d-1) var(--ease), background-color var(--d-1) var(--ease);
+}
+.cn-kind-btn span { color: var(--ink-2); font-size: var(--fs-2); }
+.cn-kind-btn:hover { border-color: var(--signal-line); background: var(--surface-2); }
+.cn-kind-btn:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+.cn-events-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 0 var(--s-4); margin: 0; padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-m); }
+.cn-events-pick legend { padding: 0 var(--s-2); color: var(--ink-2); font-size: var(--fs-2); font-weight: 700; }
+.cn-check { display: flex; align-items: center; gap: var(--s-3); min-height: 44px; cursor: pointer; }
+.cn-check input { width: 20px; height: 20px; flex: none; margin: 0; accent-color: var(--signal-fill); }
+.cn-enabled { display: flex; align-items: center; gap: var(--s-3); min-height: 44px; cursor: pointer; font-weight: 560; }
+.cn-form .form-error:empty { display: none; }
+.cn-sheet .sheet-actions { position: sticky; bottom: calc(-1 * var(--s-6)); z-index: 1; margin: 0 calc(-1 * var(--s-6)) calc(-1 * var(--s-6)); padding: var(--s-3) var(--s-6) var(--s-5); background: var(--bg-raised); border-top: 1px solid var(--line); }
+.cn-h { margin: 0; color: var(--ink-2); font-size: var(--fs-2); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+@media (max-width: 699px) {
+  .cn-item .ops-row-btns { display: grid; grid-template-columns: 1fr 1fr; }
+  .cn-item .ops-row-btns .ops-test { grid-column: 1 / -1; }
+  .cn-item .ops-row-btns .btn { min-width: 0; justify-content: center; padding-inline: var(--s-2); }
+  .cn-sheet { width: 100%; max-width: 100%; max-height: calc(100dvh - env(safe-area-inset-top) - 24px); margin: auto 0 0; border-radius: var(--r-l) var(--r-l) 0 0; border-bottom: 0; }
+  .cn-sheet[open] { animation: sheet-up var(--d-3) var(--ease); }
+  .cn-sheet .sheet-body { padding: var(--s-5) var(--s-4) calc(var(--s-5) + env(safe-area-inset-bottom)); }
+  .cn-sheet .sheet-actions { bottom: calc(-1 * (var(--s-5) + env(safe-area-inset-bottom))); margin: 0 calc(-1 * var(--s-4)) calc(-1 * (var(--s-5) + env(safe-area-inset-bottom))); padding: var(--s-3) var(--s-4) calc(var(--s-4) + env(safe-area-inset-bottom)); }
+  .cn-sheet .sheet-actions .btn { flex: 1; }
+}

@@ -1,6 +1,7 @@
 // Settings: one page per section, fields built from /api/admin/settings. Every field shows where its value
 // comes from (saved here, environment, default); secrets are write-only ("set" / "not set").
 import { h, ICON, badge, busy, fmtDate, page, tabs, ui } from "./ops-core.js?v=19";
+import * as connections from "./ops-connect.js?v=19";
 
 const SECTIONS = [
   ["media", "gestion-medias", [["naming", ["media.rename", "media.pack_images"]],
@@ -13,7 +14,8 @@ const SECTIONS = [
     ["categories", ["download.manga_category", "download.comics_category", "download.top_priority"]],
     ["watchdog", ["download.stall_hours", "download.blocklist_days"]]]],
   ["lists", "listes", [["anilist", ["lists.anilist_sync_hours"]], ["books", ["lists.google_books_key"]]]],
-  ["connect", "notifications", [["events", "connect."]]],
+  ["connect", "notifications", [["connections", []], ["events", ["connect.grabbed", "connect.failed", "connect.blocklisted", "connect.upgraded", "connect.request_created"]],
+    ["readers", ["connect.readers", "connect.reader_ntfy_server"]]]],
   ["tags", "etiquettes", [["extra", ["download.extra_tags"]]]],
   ["general", "general", [["requests", ["general.member_approval"]], ["apikey", []], ["logs", ["general.log_level"]], ["backup", ["general.backup_every_hours", "general.backup_keep"]]]],
   ["ui", "interface", [["display", ["ui.language", "ui.date_format", "ui.first_day"]]]],
@@ -103,6 +105,7 @@ export async function render(token, parts) {
     let extra = "";
     if (group === "shelves") extra = shelvesHtml(data.shelves);
     if (group === "apikey") extra = await apiKeyHtml();
+    if (group === "connections") extra = connections.adminHtml();
     const after = group === "naming" || group === "anilist"; // links to the pages these options drive
     if (group === "naming") extra = pageLink("#/ranger", "ops.set.tidyPlan");
     if (group === "anilist") extra = pageLink("#/anilist", "ops.set.anilistLink");
@@ -115,6 +118,7 @@ export async function render(token, parts) {
     ${hasFields ? `<div class="ops-save"><button class="btn btn-primary" type="submit">${ICON.check}<span>${h.esc(h.t("ops.save"))}</span></button><span class="hint" id="ops-dirty" aria-live="polite"></span></div>` : ""}</form>`;
   box.innerHTML = html;
   const form = box.querySelector("#ops-form");
+  if (section === "connect") connections.mountAdmin(form).catch((err) => { if (!(err instanceof h.AuthError)) h.toast(h.errText(err), true); });
 
   const changed = () => {
     const out = {};

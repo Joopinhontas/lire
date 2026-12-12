@@ -20,6 +20,7 @@ const SHELL = [
   "/static/ops-search.js?v=19",
   "/static/ops-settings.js?v=19",
   "/static/ops-system.js?v=19",
+  "/static/ops-connect.js?v=19",
   "/static/fonts/archivo-latin-standard-normal.woff2",
   "/static/fonts/archivo-latin-ext-standard-normal.woff2",
   "/static/icon-180.png",
