@@ -34,7 +34,7 @@ export const KINDS = {
   },
   magazine: {
     name: "magazine", source: "wikidata", type: "magazines", route: "magazine", api: "magazines", tag: "lire-m-", tagRef: "<Q…>",
-    label: "home.magazines", shelf: "feat.tidy.magazine", enabled: false,
+    label: "home.magazines", shelf: "feat.tidy.magazine",
     home: { title: "home.magTitle", label: "home.magLabel", placeholder: "home.magPlaceholder", hint: "home.magHint" },
   },
 };

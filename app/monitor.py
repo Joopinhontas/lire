@@ -56,6 +56,11 @@ _import = {"due": 0.0}
 _rss = {"at": 0.0}
 _rss_seen: dict[str, float] = {}
 _search_lock = asyncio.Lock()
+# Kinds whose volumes are not small consecutive numbers (magazine issues: '#130', or 202603 for a cover month) bring
+# their own refresh, search and RSS steps: {kind: {"refresh": async (s), "search": async (s, numbers, user, entry),
+# "rss": (s, raws, missing, top, prof, rps)}}. IMPORTERS run after each library import (folders found on disk).
+HOOKS: dict[str, dict] = {}
+IMPORTERS: list = []
 
 
 def core():
@@ -109,6 +114,8 @@ def volume_state(v, series_monitored, downloading, today):
         return "downloaded"
     if v["number"] in downloading:
         return "downloading"
+    if str(v.get("source") or "").startswith("expected:") and v["source"][9:] > today:  # an expected issue (2.6.0)
+        return "unreleased"
     if v["release_date"] and v["release_date"] > today:
         return "unreleased"
     if not (series_monitored and v["monitored"]):
@@ -225,7 +232,7 @@ def monitor_series(kind, ref, lang, *, title=None, cover=None, query="", variant
                                    "user_id, added_at) VALUES (?,?,?,?,?,?,1,?,?,?)",
                                    (kind, ref, lang, title, cover, query, variant, user_id, time.time())).lastrowid, True
         if new:
-            top = min(baseline or 0, kinds.get(kind).max_volume)
+            top = 0 if kind in HOOKS else min(baseline or 0, kinds.get(kind).max_volume)
             con.execute("UPDATE series_volumes SET monitored = 0 WHERE series_id = ? AND has_file = 0 AND number <= ?",
                         (sid, top))
             con.executemany("INSERT OR IGNORE INTO series_volumes (series_id, number, monitored) VALUES (?,?,0)",
@@ -394,6 +401,8 @@ async def import_library(resolve_max=IMPORT_RESOLVE_MAX):
                             "WHERE kind = ? AND ref = ? AND lang = ? AND kavita_id IS NULL",
                             (k["id"], kavita_cover(k), folder, sh["kind"], ref, sh["lang"]))
             linked.add(k["id"])
+    for hook in IMPORTERS:
+        await hook()
     return left
 
 
@@ -435,6 +444,8 @@ def edition_total(lang, status, total, top):
 async def refresh_series(s):
     """Owned files and formats from Kavita, metadata and release dates. Volumes are added on evidence only: a file,
     a dated edition in this language, and the original count for the Japanese shelf of a finished series."""
+    if hook := HOOKS.get(s["kind"], {}).get("refresh"):
+        return await hook(s)
     m, k = core(), kinds.get(s["kind"])
     sh = m.shelf(s["kind"], s["lang"])
     card, names, folder, title, status, total = await metadata(s)
@@ -592,6 +603,8 @@ async def grab(s, entry, picks, user=None):
 async def search_series(s, numbers=None, user=None, entry=None):
     """Search one series now for its missing volumes (or `numbers`) and, when the profile allows it, upgrades of
     volumes below the cutoff. Learns new volumes the indexers know about."""
+    if hook := HOOKS.get(s["kind"], {}).get("search"):
+        return await hook(s, numbers, user, entry)
     m = core()
     entry = entry or await entry_for(s)
     prof, rps = profiles.profile(s["profile_id"], s["kind"]), profiles.release_profiles(True)
@@ -706,6 +719,8 @@ async def search_pass(limit=0, gap=None):
 def rss_matches(s, raws, missing, top, prof, rps):
     """(release, wanted volumes) among the latest uploads for this series: missing volumes, and volumes after the
     last known one when the series monitors new volumes. The smallest set of releases, like a search."""
+    if hook := HOOKS.get(s["kind"], {}).get("rss"):
+        return hook(s, raws, missing, top, prof, rps)
     cats = kinds.get(s["kind"]).categories
     aliases = [alias_tokens(n) for n in s["names"] if n]
     releases = [analyse(raw, aliases, categories=cats, lang=None) for raw in raws]

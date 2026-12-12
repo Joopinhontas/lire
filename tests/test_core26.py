@@ -52,8 +52,8 @@ def created(calls):
 def test_disabled_kinds_have_no_shelf_category_or_health_check(app_module, monkeypatch, tmp_path):
     main = app_module
     import system
-    assert {sh["kind"] for sh in main.shelves()} == {"manga", "comics"}
-    assert set(main.CATEGORY_KIND.values()) == {"manga", "comics"} and "books" not in main.CATEGORY_KIND
+    assert {sh["kind"] for sh in main.shelves()} == {"manga", "comics", "magazine"}  # magazines: enabled by M4
+    assert set(main.CATEGORY_KIND.values()) == {"manga", "comics", "magazine"} and "books" not in main.CATEGORY_KIND
     assert main.torrent_shelf({"category": "books", "save_path": "/data/books/X/Y"})["kind"] == "manga"
     for kind in ("manga", "comics"):
         monkeypatch.setitem(main.KINDS[kind], "local", tmp_path / kind)
@@ -67,7 +67,7 @@ def test_disabled_kinds_have_no_shelf_category_or_health_check(app_module, monke
     main.LOOPS.clear()
     assert run(system.health())["items"] == []
     enable(main, monkeypatch, "book", "audiobook")  # an optional folder, even once enabled: never an error
-    assert {sh["kind"] for sh in main.shelves()} == {"manga", "comics", "book"}  # audiobooks live in book shelves
+    assert {sh["kind"] for sh in main.shelves()} == {"manga", "comics", "book", "magazine"}  # audiobooks: book shelves
     assert run(system.health())["items"] == []
     assert main.CATEGORY_KIND["books"] == "book" and main.CATEGORY_KIND["audiobooks"] == "audiobook"
 
@@ -96,7 +96,8 @@ def test_settings_drive_the_new_kinds_and_audiobooks_follow_the_book_folders(app
         assert main.KINDS["audiobook"]["library"] == "Livres" and main.KINDS["audiobook"]["komga_library"] == "Livres"
         assert main.KINDS["magazine"]["komga"] == "/mags" and main.KINDS["magazine"]["category"] == "mags"
         assert parse.AUDIOBOOK_CATEGORIES == {3030, 3040} and main.kinds.KINDS["audiobook"].categories == {3030, 3040}
-        assert "mags" not in main.CATEGORY_KIND  # a disabled kind's category is not Lire's
+        assert main.CATEGORY_KIND["mags"] == "magazine"  # enabled since M4: its category is Lire's
+        assert "books" not in main.CATEGORY_KIND  # a disabled kind's category is not
     finally:
         conf.put({"indexers.audiobook_categories": None})
     assert parse.AUDIOBOOK_CATEGORIES == {3030}
@@ -156,10 +157,10 @@ def test_magazine_library_is_made_in_komga_too(komga_only, monkeypatch, tmp_path
 def test_kind_profiles_stay_hidden_until_their_kind_is_on(app_module, monkeypatch):
     main = app_module
     import profiles
-    assert [p["name"] for p in profiles.listed()] == ["Standard"]
+    assert [p["name"] for p in profiles.listed()] == ["Standard", "Magazine"]  # magazines: enabled since M4
     assert profiles.shown_formats() == ("cbz", "cbr", "cb7", "pdf", "epub")
     listing = as_user(main, "admin").get("/api/profiles").json()
-    assert [p["name"] for p in listing["profiles"]] == ["Standard"] and listing["formats"] == list(
+    assert [p["name"] for p in listing["profiles"]] == ["Standard", "Magazine"] and listing["formats"] == list(
         profiles.shown_formats())
     assert profiles.profile(None)["name"] == "Standard"
     assert profiles.profile(None, "book")["name"] == "Ebook" and profiles.profile(999, "magazine")["name"] == "Magazine"
@@ -167,7 +168,7 @@ def test_kind_profiles_stay_hidden_until_their_kind_is_on(app_module, monkeypatc
     audio = profiles.profile(None, "audiobook")
     assert audio["formats"] == ["m4b", "mp3"] and audio["cutoff"] == "m4b" and audio["min_mb"] == 20
     enable(main, monkeypatch, "book", "audiobook")
-    assert [p["name"] for p in profiles.listed()] == ["Standard", "Ebook", "Audiobook"]
+    assert [p["name"] for p in profiles.listed()] == ["Standard", "Ebook", "Audiobook", "Magazine"]
     assert profiles.shown_formats() == ("cbz", "cbr", "cb7", "pdf", "epub", "azw3", "mobi", "m4b", "mp3", "flac",
                                         "opus")
 
@@ -184,7 +185,7 @@ def test_disabled_kinds_have_no_page_loader_or_discover_rows(app_module, monkeyp
     main = app_module
     from fastapi import HTTPException
     with pytest.raises(HTTPException) as err:
-        run(main.load_entry("magazine", "Q219293", "", False))
+        run(main.load_entry("book", "OL27482W", "", False))  # magazines have theirs since M4 (test_magazines)
     assert err.value.status_code == 404
     enable(main, monkeypatch, "book")
     assert run(main.discover("book")) == {}  # their rows come with their milestone

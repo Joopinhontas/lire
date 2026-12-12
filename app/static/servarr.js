@@ -452,10 +452,13 @@ function monthStart(param) {
 
 const monthParam = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 
+const issueOf = (e) => e.label || `T${e.number}`; // a magazine issue reads "#130" or "03/2026" (2.6.0)
+const expectedTag = (e) => (e.expected ? ` <span class="tag srv-expected">${esc(c.t("mag.expected"))}</span>` : "");
+
 function eventLine(e) {
   return `<a class="row srv-event" href="#/series/${e.series_id}">
     <span class="row-lead" aria-hidden="true">${VSTATE()[e.state]?.icon || c.ICON.clock}</span>
-    <div class="row-main"><div class="row-title">${esc(e.title)} <span class="srv-tnum tnum">${esc(c.t("srv.volume", { n: e.number }))}</span>${langTag(e.lang)}</div>
+    <div class="row-main"><div class="row-title">${esc(e.title)} <span class="srv-tnum tnum">${esc(e.label || c.t("srv.volume", { n: e.number }))}</span>${langTag(e.lang)}${expectedTag(e)}</div>
       <div class="row-meta">${stateHtml(e.state)}</div></div>
     <div class="row-side">${esc(fmtDate(e.date, { weekday: "short", day: "numeric", month: "short" }))}</div></a>`;
 }
@@ -481,11 +484,11 @@ function monthGrid(first, events, today) {
     if (i === 35 && d.getMonth() !== first.getMonth()) break;
     const iso = isoDay(d);
     const evts = byDay.get(iso) || [];
-    const label = evts.length ? c.t("srv.cal.dayEvents", { date: fmtDate(iso), list: evts.map((e) => `${e.title} T${e.number}`).join(", ") }) : fmtDate(iso);
+    const label = evts.length ? c.t("srv.cal.dayEvents", { date: fmtDate(iso), list: evts.map((e) => `${e.title} ${issueOf(e)}${e.expected ? ` (${c.t("mag.expected")})` : ""}`).join(", ") }) : fmtDate(iso);
     cells.push(`<li class="srv-cell${d.getMonth() !== first.getMonth() ? " srv-out" : ""}${iso === today ? " srv-today" : ""}" aria-label="${esc(label)}${iso === today ? `, ${esc(c.t("srv.cal.todayMark"))}` : ""}">
       <span class="srv-daynum tnum" aria-hidden="true">${d.getDate()}</span>
       ${evts.length ? `<span class="srv-count tnum" aria-hidden="true">${evts.length}</span><ul class="srv-chips" aria-hidden="true">${evts.slice(0, 3).map((e) =>
-        `<li class="srv-chip" data-state="${e.state}">${VSTATE()[e.state]?.icon || ""}<span>${esc(e.title)} T${e.number}</span></li>`).join("")}${evts.length > 3 ? `<li class="srv-more">+${evts.length - 3}</li>` : ""}</ul>` : ""}</li>`);
+        `<li class="srv-chip" data-state="${e.state}"${e.expected ? " data-expected" : ""}>${VSTATE()[e.state]?.icon || ""}<span>${esc(e.title)} ${esc(issueOf(e))}${e.expected ? ` <em>${esc(c.t("mag.expected"))}</em>` : ""}</span></li>`).join("")}${evts.length > 3 ? `<li class="srv-more">+${evts.length - 3}</li>` : ""}</ul>` : ""}</li>`);
   }
   return `<div class="srv-month"><ol class="srv-heads" aria-hidden="true">${heads.map((h) => `<li>${esc(h)}</li>`).join("")}</ol><ol class="srv-grid">${cells.join("")}</ol></div>`;
 }

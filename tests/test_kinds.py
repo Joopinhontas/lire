@@ -13,19 +13,19 @@ import parse
 STATIC = Path(__file__).resolve().parents[1] / "app" / "static"
 
 
-def test_five_kinds_exist_only_manga_and_comics_are_enabled_and_manga_is_the_default():
+def test_five_kinds_exist_books_are_not_enabled_yet_and_manga_is_the_default():
     assert kinds.NAMES == ("manga", "comics", "book", "audiobook", "magazine")
-    assert tuple(kinds.enabled()) == ("manga", "comics")
-    assert tuple(kinds.homes()) == ("manga", "comics")
+    assert tuple(kinds.enabled()) == ("manga", "comics", "magazine")  # magazines: 2.6.0 milestone M4
+    assert tuple(kinds.homes()) == ("manga", "comics", "magazine")
     assert kinds.DEFAULT == "manga"
     assert kinds.get("nope").name == "manga" and kinds.get(None).name == "manga"
     assert kinds.get("book").name == "book"  # the registry knows a disabled kind...
     assert kinds.pick("comics") == "comics" and kinds.pick("book") == "manga"  # ...requests never reach it
-    assert kinds.pick("magazine") == "manga" and kinds.pick("audiobook") == "manga"
+    assert kinds.pick("magazine") == "magazine" and kinds.pick("audiobook") == "manga"
     assert kinds.by_source(kinds.ANILIST) == ("manga",) and kinds.by_source(kinds.QUERY) == ("comics",)
-    for name in ("comics", "manga"):
+    for name in ("comics", "manga", "magazine"):
         assert re.fullmatch(kinds.PATTERN, name)
-    for name in ("mangas", "book", "audiobook", "magazine"):
+    for name in ("mangas", "book", "audiobook"):
         assert not re.fullmatch(kinds.PATTERN, name), name
 
 

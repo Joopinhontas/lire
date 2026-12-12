@@ -171,10 +171,15 @@ async def torrent_files(only: Path | None = None):
     return held, busy
 
 
+PLANNERS: dict = {}  # kind -> planner(sh, folder, files, held) for kinds named otherwise (magazines.tidy_plan)
+
+
 def folder_plan(sh, folder: str, held, busy) -> dict:
     series_dir = sh["local"] / folder
     files = sorted(p.relative_to(series_dir).as_posix() for p in series_dir.rglob("*") if p.is_file())
-    plan = plan_folder(folder, files, {rel: held[series_dir / rel][0] for rel in files if series_dir / rel in held})
+    held_rel = {rel: held[series_dir / rel][0] for rel in files if series_dir / rel in held}
+    planner = PLANNERS.get(sh["kind"])
+    plan = planner(sh, folder, files, held_rel) if planner else plan_folder(folder, files, held_rel)
     plan.update(kind=sh["kind"], lang=sh["lang"], library=sh["library"],
                 busy=any(series_dir / rel in busy or rel.lower().endswith(PARTIAL) for rel in files))
     return plan

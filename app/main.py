@@ -34,6 +34,7 @@ import i18n
 import importer
 import kinds
 import komga
+import magazines
 import manual_import
 import monitor
 import notify
@@ -344,7 +345,8 @@ async def watchdog_pass():
 # name: (one pass, seconds between passes, seconds without a heartbeat before /healthz reports it, first delay)
 LOOP_PLAN = {"scanner": (importer.scanner_pass, 45, 900, 0), "watchdog": (watchdog_pass, 60, 1800, 30),
              "tidy": (tidy.tidy_pass, 120, 3600 * 8, 90), "anilist": (anilist.sync_pass, 600, 3600, 60),
-             "backup": (system.backup_pass, 3600, 7200, 120), **monitor.LOOP_PLAN, **connect.LOOP_PLAN}
+             "backup": (system.backup_pass, 3600, 7200, 120), **monitor.LOOP_PLAN, **connect.LOOP_PLAN,
+             **magazines.LOOP_PLAN}
 LOOPS: dict[str, dict] = {}
 
 
@@ -928,6 +930,11 @@ async def load_comics_entry(ref, query, refresh, title=""):
     return await load_comics(ref, query or title, refresh)
 
 
+async def load_magazine(ref, query, refresh, title=""):
+    """The loader of the magazine kind (kinds.py): a Wikidata item or 'm:<slug>', '<ref>:hs' for its hors-série."""
+    return await magazines.load(ref, query, refresh, title)
+
+
 async def load_entry(kind, ref, query="", refresh=False, title=""):
     """The series entry of any kind, through the loader its kind names (looked up at call time, so a test can
     replace load_series)."""
@@ -1480,7 +1487,9 @@ async def continue_reading(request: Request):
 @app.get("/api/discover")
 async def discover(kind: str = kinds.DEFAULT):
     kind = kinds.pick(kind)
-    if kinds.get(kind).source not in (kinds.QUERY, kinds.ANILIST):  # books, magazines: their own rows (2.6.0)
+    if kinds.get(kind).source == kinds.WIKIDATA:  # magazines: the free ones (their search tab has its own rows)
+        return {"free": [{k: p[k] for k in ("ref", "title", "publisher", "lang")} for p in magazines.FREE_PICKS]}
+    if kinds.get(kind).source not in (kinds.QUERY, kinds.ANILIST):  # books: their own rows (2.6.0)
         return {}
     if kinds.get(kind).source == kinds.QUERY:  # no catalogue: curated picks and the latest uploads
         picks = [{**p, "cover": f"/api/picks/cover/{p['cover']}"} for p in svc.COMICS_PICKS]
@@ -1909,7 +1918,7 @@ async def healthz():
 
 for router in (features.router, notify.router, tidy.router, wrapped.router, anilist.router, *monitor.ROUTERS,
                activity.router, conf.router, dlclients.router, system.router, connect.router,
-               manual_import.router):  # before the SPA catch-all below
+               manual_import.router, magazines.router):  # before the SPA catch-all below
     app.include_router(router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 

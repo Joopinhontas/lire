@@ -104,9 +104,9 @@ KINDS = {k.name: k for k in (
          route="#/livre/{ref}", folder=AUTHOR_TITLE, max_volume=1, enabled=False,
          formats=("m4b", "mp3", "flac", "opus"), profile="Audiobook", library=NO_LIBRARY, shares="book", dir="books",
          required=False),
-    Kind(name="magazine", source=WIKIDATA, loader="", tag="lire-m-", cache="m:",
+    Kind(name="magazine", source=WIKIDATA, loader="load_magazine", tag="lire-m-", cache="m:",
          categories=parse.MAGAZINE_CATEGORIES, search=parse.MAGAZINE_SEARCH, category="magazines",
-         route="#/magazine/{ref}", folder=TITLE, max_volume=999999, enabled=False, formats=("pdf", "cbz", "epub"),
+         route="#/magazine/{ref}", folder=TITLE, max_volume=999999, formats=("pdf", "cbz", "epub"),
          profile="Magazine", library=COMIC, dir="magazines", required=False),
 )}
 NAMES = tuple(KINDS)  # every kind, enabled or not: database columns, settings fields, tag parsing

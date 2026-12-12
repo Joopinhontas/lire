@@ -419,12 +419,13 @@ function askReason(r) {
 
 function pendingCard(r, i) {
   const lang = r.lang && r.lang !== "fr" ? `<span class="tag">${c.esc(r.lang === "ja" ? "JP" : r.lang.toUpperCase())}</span>` : "";
+  const kind = r.kind && r.kind !== "manga" ? ` <span class="tag">${c.esc(c.t(`ops.kind.${r.kind}`))}</span>` : ""; // 2.6.0
   return `
     <article class="appr" data-id="${r.id}" data-i="${i}">
       <a class="cover" href="${c.esc(seriesHref(r))}" aria-label="${c.esc(r.title)}" tabindex="-1">${r.cover ? `<img src="${c.esc(r.cover)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : `<span class="cover-fallback">${c.esc(r.title)}</span>`}</a>
       <div class="appr-body">
         <p class="appr-who"><span class="avatar" aria-hidden="true">${c.esc((r.username || "?").slice(0, 1))}</span><span>${c.esc(c.t("feat.appr.asks", { who: r.username || c.t("feat.appr.gone") }))}</span><span class="appr-when">${c.esc(c.relTime(r.created_at))}</span></p>
-        <h3><a href="${c.esc(seriesHref(r))}">${c.esc(r.title)}</a>${lang}</h3>
+        <h3><a href="${c.esc(seriesHref(r))}">${c.esc(r.title)}</a>${lang}${kind}</h3>
         <p class="appr-vols">${c.esc(r.volumes?.length ? c.humanVolumes(r.volumes) : c.tn(r.releases, "n.release"))}</p>
         <p class="appr-meta tnum">${c.esc([c.tn(r.releases, "n.torrent"), r.size ? c.fmtSize(r.size) : null].filter(Boolean).join(" · "))}</p>
         <div class="appr-actions">

@@ -201,7 +201,7 @@ class Choice(BaseModel):
     root: str = Field(max_length=20)
     path: str = Field(max_length=1000)
     target: Target | None = None
-    volume: int | None = Field(default=None, ge=0, le=999)
+    volume: int | None = Field(default=None, ge=0, le=999999)  # a magazine issue may be dated: 202603
     special: bool = False
     replace: bool = False
 
@@ -261,6 +261,9 @@ def sp_numbers(folder: str, names) -> set:
     return {int(mt.group(1)) for n in names if "/" not in n and (mt := rx.match(PurePosixPath(n).stem))}
 
 
+PLANNERS: dict = {}  # kind -> fn(plan, choice, src, target, shelf, files, taken_here, held), set by magazines.py
+
+
 async def plan(choices, held, busy) -> list[dict]:
     """One plan per choice, in order; the names given inside the batch count as taken, as in tidy.plan_folder."""
     cache, files_cache, given, out = {}, {}, {}, []
@@ -295,6 +298,9 @@ async def plan(choices, held, busy) -> list[dict]:
         p.update(target_root=root_id(sh), folder=folder, title=t["title"], series_id=t["series_id"])
         if root_id(sh) != c.root:
             p["warnings"].append("other_shelf")
+        if t["kind"] in PLANNERS:  # hook: a kind with its own file names (magazines, 2.6.0)
+            PLANNERS[t["kind"]](p, c, src, t, sh, files, taken_here, held)
+            continue
         volume, special = c.volume or None, c.special
         if not volume and not special:
             volume, special = volume_guess(src.stem, [folder, t["title"]])

@@ -4,6 +4,7 @@ import * as servarr from "./servarr.js?v=20"; // monitored series, wanted, calen
 import * as ops from "./ops.js?v=20"; // admin operations: activity, settings, system (ops.js)
 import * as nav from "./nav.js?v=20"; // the navigation, one list for every role and screen (nav.js)
 import * as kinds from "./kinds.js?v=20"; // what differs between manga, comics, ... (kinds.js)
+import * as magazines from "./magazines.js?v=20"; // magazines: their search tab and page (magazines.js)
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");
@@ -284,6 +285,7 @@ async function route() {
     if (parts[0] === "collection") return location.replace("#/manquants"); // 2.3 link: Wanted lists missing volumes
     if (parts[0] === "anilist") return await features.renderAniList(token); // hook
     if (servarr.ROUTES.includes(parts[0])) return await servarr.render(token, parts, params); // hook
+    if (parts[0] === "magazine" && parts[1] && kinds.NAMES.includes("magazine")) return await magazines.renderMagazine(token, decodeURIComponent(parts[1]), params); // hook
     const seriesKind = kinds.fromRoute(parts[0]); // a series page: "#/serie/<id>", "#/bd?q=..."
     if (seriesKind && (kinds.byQuery(seriesKind) || parts[1])) {
       return await renderSeries(token, { kind: seriesKind, ref: kinds.byQuery(seriesKind) ? null : kinds.refFromRoute(seriesKind, parts[1]) }, params);
@@ -553,6 +555,9 @@ async function renderHome(token, params) {
     input.focus();
   });
 
+  if (kinds.get(kind).source === "wikidata") { // hook: magazines fill their tab themselves
+    return magazines.wireHome(token, { input, spin, clear, results, extra, keepQuery, initial });
+  }
   if (kinds.byQuery(kind)) {
     /* Comics have no catalogue to type-ahead against: suggest from the curated picks, the indexers run on Enter. */
     const suggest = () => {
@@ -1815,6 +1820,10 @@ servarr.init({ // hook: helpers handed to servarr.js
 ops.init({ // hook: helpers handed to ops.js
   api, esc, t, tn, num, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, fmtSize, fmtSpeed, fmtEta,
   refreshBadge, spinner, ICON, AuthError, me, token: () => renderToken, errText, stateHtml, showError, poll, backLink, has,
+});
+magazines.init({ // hook: helpers handed to magazines.js
+  api, esc, t, tn, has, toast, setView, loadingLine, applyStagger, fmtSize, ICON, AuthError, token: () => renderToken,
+  errText, stateHtml, showError, backLink, main: () => main,
 });
 document.getElementById("lang").addEventListener("click", switchLang);
 document.getElementById("menu-reader").addEventListener("click", (event) => {
