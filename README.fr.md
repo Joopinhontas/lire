@@ -206,6 +206,14 @@ Les comptes à mot de passe continuent de fonctionner. Une personne connue du fo
 
 Ouvre Lire dans Safari, touche Partager puis **Sur l'écran d'accueil**. L'app tourne en plein écran, et Kavita s'ouvre dedans quand la location ci-dessus est en place.
 
+### Sur un NAS (Unraid, TrueNAS SCALE, Synology)
+
+L'image est construite pour amd64 et arm64. Quel que soit le NAS, la seule règle est que qBittorrent, Kavita et Lire voient les mêmes dossiers de mangas et de BD : `MANGA_SAVE_ROOT` et `COMICS_SAVE_ROOT` sont ces dossiers vus par qBittorrent, `KAVITA_MANGA_ROOT` et `KAVITA_COMICS_ROOT` vus par Kavita, et Lire les monte en `/library/manga` et `/library/comics` (plus `/library/manga-lang` et `/library/comics-lang` pour les autres langues). Garde `/state` sur un stockage persistant.
+
+- **Unraid** : copie [`templates/lire.xml`](templates/lire.xml) dans `/boot/config/plugins/dockerMan/templates-user/`, puis choisis-le dans Docker > Add Container. Il règle les montages, les options de durcissement du conteneur et toutes les variables, secrets masqués.
+- **TrueNAS SCALE** : installe `ghcr.io/joopinhontas/lire:latest` en application personnalisée, avec des chemins hôte pour `/state` et les dossiers de la bibliothèque, et les variables de `lire.env.example`.
+- **Synology Container Manager** : crée un projet à partir du `docker-compose.yml` de ce dépôt, avec `MANGA_DIR` et `COMICS_DIR` pointés sur tes dossiers et ton `lire.env` à côté.
+
 ## Sécurité
 
 - Sessions : cookie `__Host-` signé HMAC, `HttpOnly`, `SameSite=Lax`, révoqué à chaque changement de mot de passe.
@@ -229,7 +237,7 @@ Les tests tournent sur des noms de sorties réalistes (`tests/fixtures`). Quand 
 
 ## Feuille de route
 
-La suite se suit dans les [issues](https://github.com/Joopinhontas/lire/issues) : davantage de fixtures de sorties anglaises, support de Komga, autres clients de téléchargement, et métadonnées poussées dans Kavita. Idées et questions sont les bienvenues dans les [Discussions](https://github.com/Joopinhontas/lire/discussions).
+La suite se suit dans les [issues](https://github.com/Joopinhontas/lire/issues) : davantage de fixtures de sorties anglaises, support de Komga, d'autres langues pour l'interface, autres clients de téléchargement, et métadonnées poussées dans Kavita. Idées et questions sont les bienvenues dans les [Discussions](https://github.com/Joopinhontas/lire/discussions).
 
 Si Lire t'épargne une soirée à trier des tomes à la main, une étoile aide d'autres lecteurs à le trouver.
 

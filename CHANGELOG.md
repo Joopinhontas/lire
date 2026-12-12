@@ -20,6 +20,7 @@ Lire becomes a Sonarr and Radarr for manga and comics: series are monitored volu
 - **AniList lists**: a reader links a public AniList user name; series they are reading or planning are offered, or requested automatically when the sync is on.
 - **Year in review**: pages, volumes, series, genres and the busiest month of a reader's year, from their own reading progress.
 - English release names are understood (`v01`, `c001`, `(Digital)`, `3-in-1`), and untagged English releases are recognised as English.
+- An Unraid template (`templates/lire.xml`) and setup notes for Unraid, TrueNAS SCALE and Synology, contributed by @ryansant1503-hash in #8.
 - New variables in `lire.env.example`: `WANTED_SEARCH_HOURS`, `WANTED_SEARCH_MAX`, `RSS_SYNC_MINUTES`, `GOOGLE_BOOKS_API_KEY`, `MEMBER_APPROVAL`, `LOG_LEVEL`.
 
 ### Changed
@@ -32,6 +33,8 @@ Lire becomes a Sonarr and Radarr for manga and comics: series are monitored volu
 
 ### Fixed
 - A release named `[T01.T08]` is read as volumes 1 to 8, not as volumes 1 and 8; `Tome #05` is read as volume 5 and a trailing `[V2]` as a reupload, not as volume 2.
+- The tidy plan finds the series name after a collection prefix and drops the volume title: `100% Marvel - Punisher - 01 - Title.cbr` becomes `Punisher T01.cbr`.
+- Tab strips with more than four entries wrap instead of scrolling out of sight, and the library no longer shows a Wanted link to members who cannot open it.
 - Books that Kavita files as chapters ("Tome #01", "Series - 03 - Title") count as owned volumes instead of leaving a series at "0 of 0".
 - A guide, art book or novel is no longer attached to the series it is about, and the volume count of a homonym from another year is ignored.
 - Volumes are learned from a release name only when several releases agree, so one badly named release no longer invents missing volumes.

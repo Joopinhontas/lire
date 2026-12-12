@@ -48,7 +48,7 @@
 
   <Config Name="Pack Images" Target="PACK_IMAGES" Default="true" Mode="" Description="Pack loose images into CBZ files" Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
 
-  <Config Name="Follow Interval Hours" Target="FOLLOW_INTERVAL_HOURS" Default="12" Mode="" Description="Hours between checks for followed series" Type="Variable" Display="advanced" Required="false" Mask="false">12</Config>
+  <Config Name="Follow Interval Hours" Target="FOLLOW_INTERVAL_HOURS" Default="12" Mode="" Description="Hours between two reads of the AniList lists readers linked" Type="Variable" Display="advanced" Required="false" Mask="false">12</Config>
 
   <Config Name="Release Language" Target="RELEASE_LANG" Default="fr" Mode="" Description="Default release language: fr, en, ja, es, it or de" Type="Variable" Display="advanced" Required="false" Mask="false">fr</Config>
 
@@ -75,6 +75,7 @@
   <Config Name="Kavita Comics Library Name" Target="KAVITA_COMICS_LIBRARY" Default="Comics &amp; BD" Mode="" Description="Existing Kavita comics library name" Type="Variable" Display="always" Required="true" Mask="false">Comics &amp; BD</Config>
 
   <Config Name="Kavita Comics Root" Target="KAVITA_COMICS_ROOT" Default="/comics" Mode="" Description="Comics path as seen inside Kavita; must point to the same host folder as Lire" Type="Variable" Display="always" Required="true" Mask="false">/comics</Config>
+  <Config Name="Google Books API Key" Target="GOOGLE_BOOKS_API_KEY" Default="" Mode="" Description="Optional key for the release dates of the calendar" Type="Variable" Display="advanced" Required="false" Mask="true"/>
   <Config Name="Public URL" Target="PUBLIC_URL" Default="" Mode="" Description="Public address of Lire, used for reverse proxy detection" Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="Trusted Proxies" Target="TRUSTED_PROXIES" Default="127.0.0.0/8,172.16.0.0/12" Mode="" Description="Trusted reverse proxy IP ranges for client IP forwarding" Type="Variable" Display="advanced" Required="false" Mask="false">127.0.0.0/8,172.16.0.0/12</Config>
   <Config Name="OIDC Issuer" Target="OIDC_ISSUER" Default="" Mode="" Description="Optional OpenID Connect issuer URL" Type="Variable" Display="advanced" Required="false" Mask="false"/>

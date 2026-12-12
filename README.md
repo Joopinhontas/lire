@@ -206,6 +206,14 @@ Password accounts keep working. People known to the provider get a Lire account 
 
 Open Lire in Safari, tap Share, then **Add to Home Screen**. It runs full screen like an app, and Kavita opens inside it when the location above is set.
 
+### On a NAS (Unraid, TrueNAS SCALE, Synology)
+
+The image is built for amd64 and arm64. Whatever the NAS, the one rule is that qBittorrent, Kavita and Lire see the same manga and comics folders: `MANGA_SAVE_ROOT` and `COMICS_SAVE_ROOT` are those folders as qBittorrent sees them, `KAVITA_MANGA_ROOT` and `KAVITA_COMICS_ROOT` as Kavita sees them, and Lire mounts them at `/library/manga` and `/library/comics` (plus `/library/manga-lang` and `/library/comics-lang` for other languages). Keep `/state` on persistent storage.
+
+- **Unraid**: copy [`templates/lire.xml`](templates/lire.xml) to `/boot/config/plugins/dockerMan/templates-user/`, then pick it in Docker > Add Container. It sets the mounts, the hardened container options and every variable, secrets masked.
+- **TrueNAS SCALE**: install `ghcr.io/joopinhontas/lire:latest` as a custom app, with host paths for `/state` and the library folders, and the variables of `lire.env.example`.
+- **Synology Container Manager**: create a project from the `docker-compose.yml` of this repository, with `MANGA_DIR` and `COMICS_DIR` set to your folders and your `lire.env` next to it.
+
 ## Security
 
 - Sessions: HMAC signed `__Host-` cookie, `HttpOnly`, `SameSite=Lax`, revoked on password reset.
@@ -229,7 +237,7 @@ The test suite runs on realistic release names (`tests/fixtures`). When a title 
 
 ## Roadmap
 
-What comes next is tracked in [issues](https://github.com/Joopinhontas/lire/issues): more English release fixtures, Komga support, other download clients, and metadata pushed into Kavita. Ideas and questions are welcome in [Discussions](https://github.com/Joopinhontas/lire/discussions).
+What comes next is tracked in [issues](https://github.com/Joopinhontas/lire/issues): more English release fixtures, Komga support, more interface languages, other download clients, and metadata pushed into Kavita. Ideas and questions are welcome in [Discussions](https://github.com/Joopinhontas/lire/discussions).
 
 If Lire saves you an evening of sorting volumes by hand, a star helps other readers find it.
 
@@ -242,21 +250,3 @@ Lire is a library manager. It hosts no content, ships with no indexer and points
 [PolyForm Noncommercial 1.0.0](LICENSE). Free to use, study, modify and share for any noncommercial purpose: personal use, hobby projects, research, education, charities, public institutions. Selling it, hosting it as a paid service or using it inside a commercial product requires a separate license: open an issue to ask.
 
 This is a source-available license, not an OSI-approved open source one. That is deliberate: the project stays a gift to readers rather than raw material for someone else's paid service.
-
-## NAS installation notes
-
-### Unraid
-
-Install Lire through Community Applications using the Lire template. Configure the host paths for the manga and comics libraries to point to the same folders used by qBittorrent and Kavita. Set the required environment variables, service URLs, API keys, and admin credentials before starting the container.
-
-### TrueNAS SCALE
-
-Deploy `ghcr.io/joopinhontas/lire:latest` as a custom application or container. Configure persistent storage for `/state` and mount the manga and comics folders at `/library/manga` and `/library/comics`. Set the environment variables documented in `lire.env.example`. Ensure qBittorrent and Kavita use the same host datasets, even if their container paths differ.
-
-### Synology Container Manager
-
-Create a project or container using `ghcr.io/joopinhontas/lire:latest`. Configure persistent storage for `/state`, map the manga and comics folders to `/library/manga` and `/library/comics`, and set the required environment variables from `lire.env.example`. Ensure qBittorrent and Kavita use the same host folders, even if their container paths differ.
-
-### Shared library paths
-
-The host folders used by qBittorrent, Lire, and Kavita must refer to the same manga and comics files. Configure `MANGA_SAVE_ROOT`, `COMICS_SAVE_ROOT`, `KAVITA_MANGA_ROOT`, and `KAVITA_COMICS_ROOT` to match the paths visible inside the relevant containers. Check the existing environment variable documentation before deploying.
