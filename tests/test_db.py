@@ -242,4 +242,4 @@ def test_kind_profiles_are_added_once_and_never_over_a_profile_of_the_same_name(
     db.reset()
     with main.db() as con:  # deleted after it was made: never brought back
         assert not con.execute("SELECT 1 FROM quality_profiles WHERE name = 'Ebook'").fetchone()
-    assert [p["name"] for p in profiles.listed()] == ["Standard", "Magazine"]  # kinds not enabled: hidden
+    assert [p["name"] for p in profiles.listed()] == ["Standard", "Old Ebook", "Magazine"]  # disabled kinds: hidden

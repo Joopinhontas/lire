@@ -4,6 +4,7 @@ import * as servarr from "./servarr.js?v=20"; // monitored series, wanted, calen
 import * as ops from "./ops.js?v=20"; // admin operations: activity, settings, system (ops.js)
 import * as nav from "./nav.js?v=20"; // the navigation, one list for every role and screen (nav.js)
 import * as kinds from "./kinds.js?v=20"; // what differs between manga, comics, ... (kinds.js)
+import * as books from "./books.js?v=20"; // book and author pages, the Books search tab (books.js)
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");
@@ -284,6 +285,7 @@ async function route() {
     if (parts[0] === "collection") return location.replace("#/manquants"); // 2.3 link: Wanted lists missing volumes
     if (parts[0] === "anilist") return await features.renderAniList(token); // hook
     if (servarr.ROUTES.includes(parts[0])) return await servarr.render(token, parts, params); // hook
+    if (books.owns(parts[0])) return await books.render(token, parts, params); // hook: #/livre, #/auteur
     const seriesKind = kinds.fromRoute(parts[0]); // a series page: "#/serie/<id>", "#/bd?q=..."
     if (seriesKind && (kinds.byQuery(seriesKind) || parts[1])) {
       return await renderSeries(token, { kind: seriesKind, ref: kinds.byQuery(seriesKind) ? null : kinds.refFromRoute(seriesKind, parts[1]) }, params);
@@ -552,6 +554,7 @@ async function renderHome(token, params) {
     input.dispatchEvent(new Event("input"));
     input.focus();
   });
+  if (kinds.get(kind).source === "openlibrary") return books.home(token, { input, spin, clear, results, extra, keepQuery }); // hook
 
   if (kinds.byQuery(kind)) {
     /* Comics have no catalogue to type-ahead against: suggest from the curated picks, the indexers run on Enter. */
@@ -1811,6 +1814,11 @@ features.init({ // hook: helpers handed to features.js
 servarr.init({ // hook: helpers handed to servarr.js
   api, esc, t, tn, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, relTime, spinner, ICON, AuthError,
   me, token: () => renderToken, errText, stateHtml, showError, coverHtml, backLink, settingsTabs: ops.settingsTabs,
+});
+books.init({ // hook: helpers handed to books.js
+  api, esc, t, tn, toast, setView, loadingLine, applyStagger, fmtSize, spinner, ICON, AuthError, me, token: () => renderToken,
+  errText, stateHtml, showError, partialBanner, coverHtml, backLink, synopsisHtml, wireSynopsis, refreshBadge,
+  main: () => main, storageGet: (key) => storageGet(localStorage, key),
 });
 ops.init({ // hook: helpers handed to ops.js
   api, esc, t, tn, num, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, fmtSize, fmtSpeed, fmtEta,

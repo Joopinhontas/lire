@@ -237,7 +237,7 @@ const reqState = (status) => `<span class="status" data-tone="${REQ_TONE[status]
 
 function requestLine(r, { withTitle = false } = {}) {
   const when = r.status === "pending" ? c.relTime(r.created_at) : c.relTime(r.decided_at || r.created_at);
-  const vols = r.volumes?.length ? c.humanVolumes(r.volumes) : c.tn(r.releases, "n.release");
+  const vols = kinds.isSingle(r.kind) ? c.t("bk.ebook") : r.volumes?.length ? c.humanVolumes(r.volumes) : c.tn(r.releases, "n.release");
   return [withTitle ? r.title : null, vols, when].filter(Boolean).join(" · ");
 }
 
@@ -364,7 +364,7 @@ function reqRow(r, { who = false } = {}) {
     <div class="row feat-req-row" data-tone="${REQ_TONE[r.status] || "idle"}">
       <span class="row-lead" aria-hidden="true">${reqIcon(r.status)}</span>
       <div class="row-main">
-        <div class="row-title"><a href="${c.esc(seriesHref(r))}">${c.esc(r.title)}</a></div>
+        <div class="row-title"><a href="${c.esc(seriesHref(r))}">${c.esc(r.title)}</a><span class="tag">${c.esc(c.t(`mi.kind.${r.kind || "manga"}`))}</span></div>
         <div class="row-meta">${c.esc([who ? r.username : null, requestLine(r)].filter(Boolean).join(" · "))}</div>
         ${r.reason ? `<div class="row-meta feat-req-reason">${c.esc(c.t("feat.req.reason", { reason: r.reason }))}</div>` : ""}
       </div>
@@ -672,7 +672,7 @@ function notifText(n) {
   if (!n.body && EMPTY_BODY.has(n.kind)) return c.t(`notif.${n.kind}0`);
   return c.t(`notif.${n.kind}`, { body: n.body || "" });
 }
-const EMPTY_BODY = new Set(["imported", "failed", "blocklisted", "request_approved", "request_refused"]);
+const EMPTY_BODY = new Set(["imported", "failed", "blocklisted", "request_approved", "request_refused", "grabbed"]);
 
 function notifItem(n) {
   const tag = n.link ? "a" : "button";

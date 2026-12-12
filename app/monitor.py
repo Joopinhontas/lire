@@ -50,7 +50,7 @@ STATES = ("downloaded", "downloading", "unreleased", "unmonitored", "missing")
 
 SERIES_COLS = ("id", "kind", "ref", "lang", "title", "cover", "query", "monitored", "monitor_new", "variant",
                "profile_id", "folder", "card", "names", "status", "total", "kavita_id", "user_id", "added_at",
-               "refreshed_at", "searched_at", "last_result", "loose")
+               "refreshed_at", "searched_at", "last_result", "loose", "author_ref")
 VOLUME_COLS = ("series_id", "number", "monitored", "release_date", "has_file", "file", "fmt", "source", "grabbed_at")
 _import = {"due": 0.0}
 _rss = {"at": 0.0}
@@ -175,6 +175,11 @@ def next_release(vols, today):
     upcoming = [v for v in vols if v["release_date"] and v["release_date"] >= today and not v["has_file"]]
     v = min(upcoming, key=lambda v: v["release_date"], default=None)
     return {"number": v["number"], "date": v["release_date"]} if v else None
+
+
+def single_body(s, numbers) -> str:
+    """A notification's volumes, or nothing for a kind of one volume per work (a book is not 'volume 1')."""
+    return "" if kinds.get(s["kind"]).max_volume == 1 else fmt_volumes(numbers)
 
 
 def wanted_gaps(sid, downloading=frozenset(), today=None):
@@ -394,7 +399,8 @@ async def import_library(resolve_max=IMPORT_RESOLVE_MAX):
                             "WHERE kind = ? AND ref = ? AND lang = ? AND kavita_id IS NULL",
                             (k["id"], kavita_cover(k), folder, sh["kind"], ref, sh["lang"]))
             linked.add(k["id"])
-    return left
+    import books
+    return left + await books.scan_library()  # books are matched from their folders on disk
 
 
 # ---------- Refresh: files, metadata, release dates ----------
@@ -436,6 +442,9 @@ async def refresh_series(s):
     """Owned files and formats from Kavita, metadata and release dates. Volumes are added on evidence only: a file,
     a dated edition in this language, and the original count for the Japanese shelf of a finished series."""
     m, k = core(), kinds.get(s["kind"])
+    if k.source == kinds.OPENLIBRARY:  # a book: its file on disk and its edition's date
+        import books
+        return await books.refresh(s)
     sh = m.shelf(s["kind"], s["lang"])
     card, names, folder, title, status, total = await metadata(s)
     kavita_id, files, loose, rd = s["kavita_id"], None, s["loose"], index_reader()
@@ -533,6 +542,7 @@ def acceptable(s, releases, prof, rps, variant):
     m = core()
     dead = m.failed_hashes()
     return [r for r in m.in_lang(releases, s["lang"]) if not r.reject and r.variant == variant
+            and not getattr(r, "collection", False)  # a box set is never taken on its own (books)
             and r.info_hash not in dead and profiles.rejection(r, prof, rps) is None]
 
 
@@ -582,7 +592,7 @@ async def grab(s, entry, picks, user=None):
     owner = user or (m.get_user_by_id(s["user_id"]) if s["user_id"] else None)
     keys = {id(r): k for k, r in entry["by_key"].items()}
     wanted_keys = [keys[id(r)] for r, _ in picks if id(r) in keys]
-    if owner and features.needs_approval(owner):
+    if owner and features.needs_approval(owner) and not features.approved_before(s):
         held = features.hold(entry, wanted_keys, owner, s["lang"])
         return set(), held.get("request")
     res = await m.grab_entry(entry, wanted_keys, owner["id"] if owner else None, s["lang"])
@@ -650,7 +660,7 @@ async def search_series(s, numbers=None, user=None, entry=None):
     if grabbed or upgraded:
         log.info("wanted %s: grabbed %s, upgrading %s", s["title"], grabbed, upgraded)
         if user is None:  # an automatic search: whoever asked by hand already sees the result
-            events.tell("grabbed", s["title"], fmt_volumes(set(grabbed) | set(upgraded)), f"#/series/{s['id']}",
+            events.tell("grabbed", s["title"], single_body(s, set(grabbed) | set(upgraded)), f"#/series/{s['id']}",
                         users=[s["user_id"]], admins=True)
     return result
 
@@ -674,6 +684,10 @@ def due_for_search(limit=None):
     for s in rows:
         if not searchable(s):
             continue
+        if kinds.get(s["kind"]).source == kinds.OPENLIBRARY:
+            import books
+            if books.due_later(s):
+                continue
         vols = volume_rows(s["id"])
         wants = any(volume_state(v, True, set(), today) == "missing" for v in vols)
         if wants or s["status"] != "FINISHED":
@@ -707,8 +721,12 @@ def rss_matches(s, raws, missing, top, prof, rps):
     """(release, wanted volumes) among the latest uploads for this series: missing volumes, and volumes after the
     last known one when the series monitors new volumes. The smallest set of releases, like a search."""
     cats = kinds.get(s["kind"]).categories
-    aliases = [alias_tokens(n) for n in s["names"] if n]
-    releases = [analyse(raw, aliases, categories=cats, lang=None) for raw in raws]
+    if kinds.get(s["kind"]).source == kinds.OPENLIBRARY:  # books are read against their titles and authors
+        import books
+        releases = books.rss_releases(s, raws)
+    else:
+        aliases = [alias_tokens(n) for n in s["names"] if n]
+        releases = [analyse(raw, aliases, categories=cats, lang=None) for raw in raws]
     variant = s["variant"] or "Standard"
     ok = acceptable(s, releases, prof, rps, variant)
     wanted = {v for r in ok for v in r.volumes if v in missing or (s["monitor_new"] and v > top)}
@@ -758,7 +776,7 @@ async def rss_pass():
                 con.executemany("UPDATE series_volumes SET grabbed_at = ? WHERE series_id = ? AND number = ?",
                                 [(now, s["id"], n) for n in grabbed])
             log.info("rss %s: grabbed %s", s["title"], grabbed)
-            events.tell("grabbed", s["title"], fmt_volumes(set(grabbed)), f"#/series/{s['id']}",
+            events.tell("grabbed", s["title"], single_body(s, set(grabbed)), f"#/series/{s['id']}",
                         users=[s["user_id"]], admins=True)
 
 

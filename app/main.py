@@ -25,6 +25,8 @@ from pydantic import BaseModel, Field
 
 import activity
 import anilist
+import book_tidy
+import books
 import connect
 import db as database
 import dlclients
@@ -330,7 +332,11 @@ def series_folder(t):
     save = (t.get("save_path") or "").rstrip("/")
     root = sh["save"].rstrip("/")
     if save.startswith(root + "/"):
-        return "/".join(save[len(root) + 1:].split("/")[:kinds.get(sh["kind"]).depth])
+        parts = save[len(root) + 1:].split("/")
+        depth = kinds.get(sh["kind"]).depth
+        if depth == 2 and len(parts) > 2 and re.match(r"^\d{1,3} - ", parts[2]):  # '<Author>/<Series>/<NN> - <Title>'
+            depth = 3
+        return "/".join(parts[:depth])
     return (t.get("content_path") or t.get("name") or "").rstrip("/").split("/")[-1]
 
 
@@ -344,7 +350,8 @@ async def watchdog_pass():
 # name: (one pass, seconds between passes, seconds without a heartbeat before /healthz reports it, first delay)
 LOOP_PLAN = {"scanner": (importer.scanner_pass, 45, 900, 0), "watchdog": (watchdog_pass, 60, 1800, 30),
              "tidy": (tidy.tidy_pass, 120, 3600 * 8, 90), "anilist": (anilist.sync_pass, 600, 3600, 60),
-             "backup": (system.backup_pass, 3600, 7200, 120), **monitor.LOOP_PLAN, **connect.LOOP_PLAN}
+             "backup": (system.backup_pass, 3600, 7200, 120), **monitor.LOOP_PLAN, **connect.LOOP_PLAN,
+             **books.LOOP_PLAN}
 LOOPS: dict[str, dict] = {}
 
 
@@ -928,6 +935,11 @@ async def load_comics_entry(ref, query, refresh, title=""):
     return await load_comics(ref, query or title, refresh)
 
 
+async def load_book(ref, query, refresh, title=""):
+    """The loader of the book kind (kinds.py): an Open Library work (books.py)."""
+    return await books.load_book(ref, query, refresh, title)
+
+
 async def load_entry(kind, ref, query="", refresh=False, title=""):
     """The series entry of any kind, through the loader its kind names (looked up at call time, so a test can
     replace load_series)."""
@@ -941,6 +953,8 @@ def folder_for(entry, lang):
     """Series folder inside its language shelf: French title for French, English or romaji otherwise."""
     if kinds.get(entry["kind"]).folder == "localized" and lang != "fr":
         return svc.folder_name(entry["card"], [])
+    if entry.get("folders"):  # books: the edition title of each language names its folder
+        return entry["folders"].get(lang) or entry["folder"]
     return entry["folder"]
 
 
@@ -1222,7 +1236,8 @@ async def skip_twin_documents(torrents):
             files = await svc.qbit.files(t["hash"])
             if not files:
                 continue  # magnet still fetching its metadata: next pass
-            if twins := twin_documents(files):
+            book = kinds.get(CATEGORY_KIND.get(t.get("category"))).folder == kinds.AUTHOR_TITLE
+            if twins := (book_tidy.extra_formats(files) if book else twin_documents(files)):
                 await svc.qbit.skip_files(t["hash"], twins)
                 log.info("skipped %d PDF/EPUB copies in %s", len(twins), t.get("name"))
             await svc.qbit.add_tags([t["hash"]], PICKED_TAG)
@@ -1480,6 +1495,8 @@ async def continue_reading(request: Request):
 @app.get("/api/discover")
 async def discover(kind: str = kinds.DEFAULT):
     kind = kinds.pick(kind)
+    if kinds.get(kind).source == kinds.OPENLIBRARY:
+        return await books.discover(kind)
     if kinds.get(kind).source not in (kinds.QUERY, kinds.ANILIST):  # books, magazines: their own rows (2.6.0)
         return {}
     if kinds.get(kind).source == kinds.QUERY:  # no catalogue: curated picks and the latest uploads
@@ -1909,7 +1926,7 @@ async def healthz():
 
 for router in (features.router, notify.router, tidy.router, wrapped.router, anilist.router, *monitor.ROUTERS,
                activity.router, conf.router, dlclients.router, system.router, connect.router,
-               manual_import.router):  # before the SPA catch-all below
+               manual_import.router, *books.ROUTERS):  # before the SPA catch-all below
     app.include_router(router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 

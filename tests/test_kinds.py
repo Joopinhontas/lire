@@ -13,19 +13,19 @@ import parse
 STATIC = Path(__file__).resolve().parents[1] / "app" / "static"
 
 
-def test_five_kinds_exist_only_manga_and_comics_are_enabled_and_manga_is_the_default():
+def test_five_kinds_exist_manga_comics_and_books_are_enabled_and_manga_is_the_default():
     assert kinds.NAMES == ("manga", "comics", "book", "audiobook", "magazine")
-    assert tuple(kinds.enabled()) == ("manga", "comics")
-    assert tuple(kinds.homes()) == ("manga", "comics")
+    assert tuple(kinds.enabled()) == ("manga", "comics", "book")
+    assert tuple(kinds.homes()) == ("manga", "comics", "book")
     assert kinds.DEFAULT == "manga"
     assert kinds.get("nope").name == "manga" and kinds.get(None).name == "manga"
-    assert kinds.get("book").name == "book"  # the registry knows a disabled kind...
-    assert kinds.pick("comics") == "comics" and kinds.pick("book") == "manga"  # ...requests never reach it
+    assert kinds.get("magazine").name == "magazine"  # the registry knows a disabled kind...
+    assert kinds.pick("comics") == "comics" and kinds.pick("book") == "book"  # ...requests never reach it
     assert kinds.pick("magazine") == "manga" and kinds.pick("audiobook") == "manga"
     assert kinds.by_source(kinds.ANILIST) == ("manga",) and kinds.by_source(kinds.QUERY) == ("comics",)
-    for name in ("comics", "manga"):
+    for name in ("comics", "manga", "book"):
         assert re.fullmatch(kinds.PATTERN, name)
-    for name in ("mangas", "book", "audiobook", "magazine"):
+    for name in ("mangas", "audiobook", "magazine"):
         assert not re.fullmatch(kinds.PATTERN, name), name
 
 
@@ -133,8 +133,8 @@ def test_load_entry_goes_through_the_loader_of_the_kind(app_module, monkeypatch)
     asyncio.run(main.load_entry("comics", "asterix", "asterix gaulois", False, title="Asterix"))
     assert calls == [("series", 30002, "", True), ("comics", "asterix", "Asterix le Gaulois", False),
                      ("comics", "asterix", "asterix gaulois", False)]
-    with pytest.raises(HTTPException) as err:  # a kind without its loader yet (books until their milestone)
-        asyncio.run(main.load_entry("book", "OL27482W", "", False, title="The Hobbit"))
+    with pytest.raises(HTTPException) as err:  # a kind without its loader yet (magazines until their milestone)
+        asyncio.run(main.load_entry("magazine", "Q219293", "", False, title="MISC"))
     assert err.value.status_code == 404
 
 

@@ -16,6 +16,7 @@ from urllib.parse import urlencode
 import httpx
 
 import events
+import kinds
 import monitor
 import profiles
 import readers
@@ -51,6 +52,8 @@ async def pack_torrent(t):
     content = local_path(t, t.get("content_path"))
     series_dir = local_path(t, f"{m.torrent_shelf(t)['save'].rstrip('/')}/{m.series_folder(t)}")
     if not conf.get("media.pack_images") or content is None or series_dir is None or not content.is_dir():
+        return []
+    if kinds.get(m.torrent_shelf(t)["kind"]).folder == kinds.AUTHOR_TITLE:  # a book's cover is no comic page
         return []
     try:
         made = await asyncio.to_thread(pack_images, content, series_dir, m.series_folder(t))
@@ -164,8 +167,9 @@ async def finish_upgrades(sh, folder, hashes):
     return done
 
 
-def landed(hashes):
-    """Tell each reader whose grab just reached Kavita: one notification per reader and series."""
+def landed(hashes, link=None):
+    """Tell each reader whose grab just reached Kavita: one notification per reader and series. `link`: the page
+    of a kind whose grabs know no AniList id (books)."""
     marks = ",".join("?" * len(hashes))
     with core().db() as con:
         rows = con.execute(f"SELECT user_id, anilist_id, series, folder, volumes FROM grabs WHERE user_id IS NOT NULL "
@@ -174,8 +178,20 @@ def landed(hashes):
     for uid, aid, series, folder, vols in rows:
         found.setdefault((uid, aid, series or folder), set()).update(monitor.parse_label(vols))
     for (uid, aid, series), vols in found.items():
-        link = f"#/serie/{aid}?{urlencode({'q': series})}" if aid else f"#/bd?{urlencode({'q': series})}"
-        events.tell("imported", series, fmt_volumes(vols), link, users=[uid])
+        page = link or (f"#/serie/{aid}?{urlencode({'q': series})}" if aid else f"#/bd?{urlencode({'q': series})}")
+        events.tell("imported", series, "" if link else fmt_volumes(vols), page, users=[uid])
+
+
+def page_of(kind, torrents):
+    """The in-app page of a downloaded book (its tag names the work); None for the kinds landed() links itself."""
+    if kinds.get(kind).source != kinds.OPENLIBRARY:
+        return None
+    m = core()
+    for t in torrents:
+        parsed = kinds.parse_tag(m.series_tag(m.torrent_tags(t)) or "")
+        if parsed:
+            return kinds.get(parsed[0]).page(parsed[1])
+    return None
 
 
 async def import_folder(kind, lang, folder, torrents):
@@ -187,7 +203,8 @@ async def import_folder(kind, lang, folder, torrents):
         await pack_torrent(t)
     upgraded = []
     try:
-        if conf.get("media.rename"):  # clean names before Kavita first sees the files
+        if conf.get("media.rename") or kinds.get(kind).folder == kinds.AUTHOR_TITLE:  # clean names before Kavita
+            # first sees the files; a book is always filed (one file per work, named after its folder)
             await tidy.tidy_folder(kind, lang, folder, scan=False)
         upgraded = await finish_upgrades(sh, folder, hashes)
     except Exception as exc:  # noqa: BLE001  renaming is a nicety, never block an import
@@ -204,7 +221,7 @@ async def import_folder(kind, lang, folder, torrents):
     monitor.refresh_soon(kind, lang, folder)
     for t in torrents:
         events.emit("imported", series=folder, release=t.get("name"), info_hash=t["hash"], kind=kind, lang=lang)
-    landed(hashes)
+    landed(hashes, page_of(kind, torrents))
     for s, number in upgraded:
         events.emit("upgraded", series=s["title"], volumes=fmt_volumes({number}), kind=kind, lang=lang, ref=s["ref"],
                     admins=True, link=f"#/series/{s['id']}")

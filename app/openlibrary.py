@@ -24,7 +24,8 @@ MARC = {"fr": "fre", "en": "eng", "ja": "jpn", "es": "spa", "it": "ita", "de": "
 AUDIO = re.compile(r"\b(audio|cd|mp3|livre audio|h.rbuch|audiolibro)\b", re.I)  # physical formats of recordings
 TTL = 7 * meta.DAY
 SEARCH_TTL = meta.DAY
-WORK_FIELDS = ("key,title,author_name,author_key,first_publish_year,cover_i,edition_count,"
+WORK_FIELDS = ("key,title,author_name,author_key,first_publish_year,cover_i,edition_count,language,"
+               "series_key,series_name,series_position,"
                "editions,editions.key,editions.title,editions.language,editions.publish_date")
 
 
@@ -66,7 +67,18 @@ def search_doc(doc: dict) -> dict:
                                                                           if lang_of(x)],
             "authors": [{"ref": k, "name": n} for k, n in zip(keys, names)],
             "year": doc.get("first_publish_year"), "cover": cover_url(doc.get("cover_i")),
-            "editions": doc.get("edition_count") or 0, "languages": [x for x in (lang_of(m) for m in doc.get("language") or []) if x]}
+            "editions": doc.get("edition_count") or 0, "languages": [x for x in (lang_of(m) for m in doc.get("language") or []) if x],
+            "series": series_of(doc)}
+
+
+def series_of(doc: dict) -> dict | None:
+    """{"key", "name", "position"} of the first series Open Library files a work under (search.json fields
+    series_key, series_name, series_position), None for a standalone work. The position stays text ('1.5')."""
+    keys, names = doc.get("series_key") or [], doc.get("series_name") or []
+    if not keys or not names:
+        return None
+    position = (doc.get("series_position") or [None])[0]
+    return {"key": keys[0], "name": names[0], "position": str(position).strip() if position not in (None, "") else None}
 
 
 def author_doc(doc: dict) -> dict:
@@ -195,6 +207,32 @@ async def author_works(ref: str, limit: int = 100) -> list | None:
         data = await _get(f"/authors/{ref}/works.json", {"limit": limit}) or {}
         return [bibliography_entry(e) for e in data.get("entries") or [] if valid_work(bare(e.get("key")))]
     return await meta.remember(meta.cache_key("ol", f"/authors/{ref}/works", {"limit": limit}), meta.DAY, fetch)
+
+
+async def work_summary(ref: str, lang: str = "fr") -> dict | None:
+    """One work as search.json describes it (search_doc): the best edition in `lang`, its series and authors. None
+    when unknown or unavailable."""
+    if not valid_work(ref):
+        return None
+    params = {"q": f"key:/works/{ref}", "fields": WORK_FIELDS, "lang": lang, "limit": 1}
+
+    async def fetch():
+        data = await _get("/search.json", params) or {}
+        docs = [search_doc(d) for d in data.get("docs") or [] if bare(d.get("key")) == ref]
+        return docs[0] if docs else None
+    return await meta.remember(meta.cache_key("ol", "/search.json", params), meta.DAY, fetch)
+
+
+async def series_works(key: str, lang: str = "fr", limit: int = 40) -> list | None:
+    """The works of one Open Library series (search.json `series_key:`), in their series order when given."""
+    if not re.match(r"^OL\d{1,10}L$", str(key or "")):
+        return None
+    params = {"q": f"series_key:{key}", "fields": WORK_FIELDS, "lang": lang, "limit": limit}
+
+    async def fetch():
+        data = await _get("/search.json", params) or {}
+        return [search_doc(d) for d in data.get("docs") or [] if valid_work(bare(d.get("key")))]
+    return await meta.remember(meta.cache_key("ol", "/search.json", params), meta.DAY, fetch)
 
 
 async def author_newest(ref: str, lang: str = "fr", limit: int = 20) -> list | None:

@@ -9,7 +9,7 @@
 //   enabled: false while the kind is being built (kinds.py has the same flag): no tab, route, shelf or setting
 //           shows it; its milestone flips both. tab: false for a kind that lives on another's pages (audiobooks
 //           are a format tile of the book page) and has no search or library tab of its own; shares: the kind
-//           whose folders it uses (Settings fields of that kind)
+//           whose folders it uses (Settings fields of that kind); single: one volume per work (books)
 
 export const KINDS = {
   manga: {
@@ -24,7 +24,7 @@ export const KINDS = {
   },
   book: {
     name: "book", source: "openlibrary", type: "livres", route: "livre", api: "books", tag: "lire-b-", tagRef: "<OL…W>",
-    label: "home.books", shelf: "feat.tidy.book", enabled: false,
+    label: "home.books", shelf: "feat.tidy.book", single: true,
     home: { title: "home.bookTitle", label: "home.bookLabel", placeholder: "home.bookPlaceholder", hint: "home.bookHint" },
   },
   audiobook: {
@@ -49,6 +49,8 @@ export const TABS = LIST.filter((k) => k.tab !== false);
 /** True for a settings key of a kind that is not enabled ("media.book_save_root" while books are off). */
 export const hiddenKey = (key) => ALL.some((k) => k.enabled === false && (key.split(".")[1] || "").startsWith(`${k.name}_`));
 
+/** True for a kind of one volume per work (a book): lists say "Ebook" instead of "Volume 1". */
+export const isSingle = (name) => Boolean(KINDS[name]?.single);
 /** The kind of this name, the default one when unknown or missing. */
 export const kindOf = (name) => (NAMES.includes(name) ? name : DEFAULT);
 export const get = (name) => KINDS[kindOf(name)];

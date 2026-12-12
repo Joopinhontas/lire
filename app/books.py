@@ -1,0 +1,1035 @@
+"""Books (ebooks): the book and author pages, getting a book, following an author, the free books row and the
+scan of books already on disk.
+
+A book is a `series_monitor` row of kind 'book' (ref: the Open Library work 'OL...W', or 'gb:<id>' for a book only
+Google Books announces) with one volume, the work itself. Everything else is the shared machinery: the wanted search
+grabs it (monitor.search_series), the import pipeline files it (book_tidy), Wanted, Calendar, Activity, requests and
+history list it. What is owned is read from the disk, not from a reader: the work's folder holds a book file or not.
+
+Folders: '<Author>/<Title>/<Title>.epub', or '<Author>/<Series>/<NN> - <Title>/' for a numbered book of a series
+(kinds.folder_name, folder_for). The title is the edition title of the shelf's language when one is known.
+
+Members who need approval get requests instead of downloads: the Get button asks for the book (a request without a
+release, approved through approve()), and an author they follow turns each new book into such a request."""
+import asyncio
+import json
+import logging
+import re
+import time
+from collections import Counter
+from datetime import date
+from pathlib import Path
+
+import httpx
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+
+import direct
+import events
+import googlebooks as gb
+import gutendex
+import i18n
+import kinds
+import monitor
+import openlibrary as ol
+import parse_book as pb
+import profiles
+import releases_calendar as rc
+from i18n import tr
+from parse import LANGS, tokens
+
+router = APIRouter()
+log = logging.getLogger("lire")
+KIND = "book"
+CHECK_EVERY = 24 * 3600  # an author followed is looked at once a day
+AUTHORS_MAX = 5  # authors looked at per pass
+SCAN_MAX = 10  # book folders matched to Open Library per pass
+SCAN_RETRY = 86400  # a folder Open Library did not recognise is tried again a day later
+NO_EDITION_GAP = 7 * 86400  # a book without an edition in the shelf language is searched once a week only
+RECENT_YEARS = 5  # a new work of a followed author counts when first published this close to the follow date
+FREE_TTL = 7 * 86400
+BOOK_EXTS = tuple(f".{x}" for x in pb.EBOOK_FORMATS)
+SKIPPED_SUFFIXES = (".part", ".!qb", ".replaced", ".extra")
+COVER_SOURCES = {  # the only images the cover proxy fetches: built here from an id, never from a client URL
+    "ol": ("https://covers.openlibrary.org/b/id/{id}-M.jpg", r"\d{1,12}"),
+    "ola": ("https://covers.openlibrary.org/a/id/{id}-M.jpg", r"\d{1,12}"),
+    "gb": ("https://books.google.com/books/content?id={id}&printsec=frontcover&img=1&zoom=1", r"[A-Za-z0-9_-]{6,20}"),
+    "pg": ("https://www.gutenberg.org/cache/epub/{id}/pg{id}.cover.medium.jpg", r"\d{1,7}"),
+}
+_scan_tried: dict[str, float] = {}
+_free = {"task": None}
+
+i18n.MESSAGES.update({
+    "book_unknown": {"fr": "Livre introuvable sur Open Library.", "en": "Book not found on Open Library."},
+    "author_unknown": {"fr": "Auteur introuvable sur Open Library.", "en": "Author not found on Open Library."},
+    "books_down": {"fr": "Open Library ne répond pas pour l'instant, réessaie dans un moment.",
+                   "en": "Open Library is not answering right now, try again in a moment."},
+    "free_failed": {"fr": "Ce livre gratuit n'a pas pu être téléchargé ({err}).",
+                    "en": "This free book could not be downloaded ({err})."},
+    "free_owned": {"fr": "Ce livre est déjà dans la bibliothèque.", "en": "This book is already in the library."},
+    "no_books_folder": {"fr": "Le dossier des livres n'est pas monté : ajoute-le dans Réglages > Médias.",
+                        "en": "The books folder is not mounted: add it in Settings > Media."},
+})
+
+
+def core():
+    import main
+    return main
+
+
+def db():
+    return core().db()
+
+
+def today() -> str:
+    return rc.today()
+
+
+# ---------- Covers ----------
+
+def cover_path(url) -> str | None:
+    """Lire's own address of a known cover (the page's CSP only allows Lire's images), None for anything else."""
+    if not url:
+        return None
+    if url.startswith("/api/books/cover/"):
+        return url
+    for source, rx in (("ol", r"covers\.openlibrary\.org/b/id/(\d+)-"), ("ola", r"covers\.openlibrary\.org/a/id/(\d+)-"),
+                       ("gb", r"books\.google\.com/books/(?:content|publisher/content)\?(?:[^#]*&)?id=([A-Za-z0-9_-]+)"),
+                       ("pg", r"gutenberg\.org/cache/epub/(\d+)/")):
+        m = re.search(rx, url)
+        if m:
+            return f"/api/books/cover/{source}/{m.group(1)}"
+    return None
+
+
+@router.get("/api/books/cover/{source}/{cover_id}")
+async def book_cover(source: str, cover_id: str):
+    """A cover of Open Library, Google Books or Project Gutenberg, fetched once and kept as a thumbnail."""
+    m = core()
+    if source not in COVER_SOURCES or not re.fullmatch(COVER_SOURCES[source][1], cover_id):
+        raise HTTPException(404)
+    path = m.COVER_DIR / "books" / f"{source}-{cover_id}.jpg"
+    if not path.is_file():
+        try:
+            r = await m.svc.http.get(COVER_SOURCES[source][0].format(id=cover_id), follow_redirects=True, timeout=30)
+            r.raise_for_status()
+            thumb = m.make_thumbnail(r.content)
+        except (httpx.HTTPError, OSError, ValueError) as exc:
+            log.info("book cover %s/%s: %r", source, cover_id, exc)
+            raise HTTPException(404) from exc
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_name(path.name + ".part")
+        part.write_bytes(thumb)
+        part.replace(path)
+    return Response(path.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "public, max-age=604800"})
+
+
+# ---------- The card of a work ----------
+
+def year_of(value) -> int | None:
+    m = re.match(r"^(\d{4})", str(value or ""))
+    return int(m.group(1)) if m else None
+
+
+def title_in(card, lang) -> str:
+    return ((card or {}).get("editions") or {}).get(lang) or (card or {}).get("title") or ""
+
+
+def stored_card(ref):
+    """The card a row keeps (books only Google Books announces have no other source)."""
+    with db() as con:
+        row = con.execute("SELECT card FROM series_monitor WHERE kind = ? AND ref = ? AND card IS NOT NULL "
+                          "ORDER BY id DESC", (KIND, ref)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+async def card_for(ref, lang="fr") -> dict | None:
+    """Everything the pages show about one work: titles of each language's editions, authors with their refs,
+    series and position, year, cover, description, ISBNs. None when the work is unknown."""
+    if ref.startswith("gb:"):
+        return stored_card(ref)
+    if not ol.valid_work(ref):
+        return None
+    work, eds, summary = await asyncio.gather(ol.work(ref), ol.editions(ref), ol.work_summary(ref, lang))
+    if not work and not summary:
+        return None
+    work, summary, eds = work or {}, summary or {}, eds or {}
+    langs = (eds.get("langs") or {})
+    editions = {lg: v["title"] for lg, v in langs.items() if lg in LANGS and v.get("title")}
+    if summary.get("edition_title") and lang not in editions and lang in summary.get("edition_langs", []):
+        editions[lang] = summary["edition_title"]
+    authors = summary.get("authors") or []
+    if not authors and work.get("authors"):
+        found = await asyncio.gather(*(ol.author(a) for a in work["authors"][:3]))
+        authors = [{"ref": a["ref"], "name": a["name"]} for a in found if a]
+    series = summary.get("series")
+    title = work.get("title") or summary.get("title") or ref
+    cover = cover_path(work.get("cover") or summary.get("cover"))
+    return {"id": ref, "title": title, "english": editions.get("en"), "romaji": None, "synonyms": [],
+            "editions": editions, "isbn": {lg: v.get("isbn13") or [] for lg, v in langs.items() if lg in LANGS},
+            "authors": [a["name"] for a in authors], "author_refs": [a["ref"] for a in authors],
+            "series": series, "position": (series or {}).get("position"),
+            "year": summary.get("year") or work.get("year"), "cover": cover,
+            "description": work.get("description") or "", "subjects": work.get("subjects") or [],
+            "languages": summary.get("languages") or [], "published": {}, "format": "BOOK", "status": "FINISHED",
+            "volumes": 1, "chapters": None, "color": None, "country": None}
+
+
+async def published_date(card, lang) -> str | None:
+    """The publication date of the edition in `lang` (Google Books), 'YYYY-MM-DD' or 'YYYY-MM' or 'YYYY'."""
+    title = title_in(card, lang)
+    if not title:
+        return None
+    try:
+        found = await gb.describe(title, (card.get("authors") or [""])[0], lang)
+    except httpx.HTTPError:
+        return None
+    if not found or not found.get("published"):
+        return None
+    words = set(tokens(found.get("title") or ""))
+    if not set(tokens(title)) & words:  # another book of the author
+        return None
+    return found["published"]
+
+
+def full_date(value) -> str | None:
+    """A date the calendar can use: 'YYYY-MM-DD' only."""
+    return value if value and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value) else None
+
+
+def work_of(card, others=()) -> pb.Work:
+    titles = [(card.get("title") or "", None)] + [(t, lg) for lg, t in (card.get("editions") or {}).items()]
+    own = {" ".join(tokens(t)) for t, _ in titles}
+    return pb.Work(titles=titles, authors=card.get("authors") or [], position=card.get("position"),
+                   others=tuple(o for o in others if o and " ".join(tokens(o)) not in own))
+
+
+def search_terms(card) -> list:
+    """Indexer searches for a work: each distinct title, with the author's surname when the title is short."""
+    surname = next(iter(pb.surnames(card.get("authors") or [])), "")
+    out = []
+    for text in [card.get("title"), *(card.get("editions") or {}).values()]:
+        if not text:
+            continue
+        alias = tuple(tokens(re.split(r"\s*[:(]", text)[0]) or tokens(text))
+        term = f"{text} {surname}".strip() if pb.is_short(alias) else re.split(r"\s*[:(]", text)[0].strip() or text
+        if " ".join(tokens(term)) not in {" ".join(tokens(t)) for t in out}:
+            out.append(term)
+    return out[:3]
+
+
+def folder_for(card, lang) -> str:
+    """'<Author>/<Title>', or '<Author>/<Series>/<NN> - <Title>' for a numbered book of a series."""
+    title = title_in(card, lang)
+    base = kinds.folder_name(KIND, title, card.get("authors") or ())
+    series, position = card.get("series"), card.get("position")
+    if series and position and str(position).isdigit() and int(position) < 1000:
+        author = base.split("/")[0]
+        return f"{author}/{kinds.clean_name(series['name'], 80) or 'Series'}/{int(position):02d} - " \
+               f"{kinds.clean_name(title) or 'Untitled'}"
+    return base
+
+
+async def other_titles(card) -> list:
+    """Titles of the author's other works: a release naming one of them is not this book."""
+    refs = card.get("author_refs") or []
+    if not refs:
+        return []
+    works = await ol.author_works(refs[0], 100) or []
+    return [w["title"] for w in works if w["ref"] != card["id"]]
+
+
+async def load_book(ref, query="", refresh=False, title=""):
+    """The loader of the book kind (kinds.py): one work and the indexer releases that name it."""
+    m = core()
+    key = kinds.get(KIND).cache_key(ref)
+    hit = m.cache.get(key)
+    if hit and not refresh and time.time() - hit["at"] < m.CACHE_TTL:
+        return hit
+    card = (hit or {}).get("card") if hit and not refresh else None
+    card = card or await card_for(ref)
+    if not card:
+        raise HTTPException(404, tr("book_unknown"))
+    work = work_of(card, await other_titles(card))
+    k = kinds.get(KIND)
+    raws, failed = await m.svc.prowlarr_many(search_terms(card), k.search)
+    releases = [pb.analyse(r, work, categories=k.categories, lang=None) for r in raws]
+    folders = {lang: folder_for(card, lang) for lang in LANGS}
+    entry = {"at": time.time(), "card": card, "fr": [card["editions"]["fr"]] if card.get("editions", {}).get("fr") else [],
+             "names": list(dict.fromkeys(t for t, _ in work.titles if t)), "queries": {query} if query else set(),
+             "releases": releases, "by_key": {m.release_key(r.raw): r for r in releases},
+             "folder": folders[m.DEFAULT_LANG], "folders": folders, "kind": KIND, "tag": kinds.tag(KIND, ref),
+             "anilist_id": None, "partial": failed > 0}
+    m.cache[key] = entry
+    return entry
+
+
+# ---------- What is owned, wanted, on its way ----------
+
+def book_files(folder: Path) -> list[Path]:
+    if not folder.is_dir():
+        return []
+    return [p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in BOOK_EXTS
+            and not p.name.lower().endswith(SKIPPED_SUFFIXES) and p.stat().st_size > 0]
+
+
+def disk_file(lang, folder) -> Path | None:
+    """The book file of a work folder on a shelf, the best format first; None when there is none."""
+    if not folder:
+        return None
+    root = core().shelf(KIND, lang)["local"]
+    files = book_files(root / folder)
+    if not files:
+        return None
+    best = pb.best_format([p.name for p in files], pb.EBOOK_ORDER)
+    return next((p for p in files if p.name == best), files[0])
+
+
+def row_of(ref, lang):
+    rows = monitor.series_rows("WHERE kind = ? AND ref = ? AND lang = ?", (KIND, ref, lang))
+    return rows[0] if rows else None
+
+
+def rows_by_ref(refs, lang) -> dict:
+    refs = [r for r in refs if r]
+    if not refs:
+        return {}
+    marks = ",".join("?" * len(refs))
+    rows = monitor.series_rows(f"WHERE kind = ? AND lang = ? AND ref IN ({marks})", (KIND, lang, *refs))
+    return {s["ref"]: s for s in rows}
+
+
+def volume_of(s):
+    vols = monitor.volume_rows(s["id"]) if s else []
+    return vols[0] if vols else None
+
+
+async def downloading_refs(lang) -> set:
+    """Refs of books whose download is under way on this shelf."""
+    out = set()
+    for (tag, tlang), vols in (await monitor.downloading_map()).items():
+        parsed = kinds.parse_tag(tag)
+        if parsed and parsed[0] == KIND and tlang == lang and vols:
+            out.add(parsed[1])
+    return out
+
+
+def pending_request(user, ref, lang):
+    with db() as con:
+        row = con.execute("SELECT id FROM requests WHERE user_id = ? AND kind = ? AND ref = ? AND lang = ? "
+                          "AND status = 'pending'", (user["id"], KIND, ref, lang)).fetchone()
+    return row[0] if row else None
+
+
+def state_of(s, owned, downloading, requested, date_value, ready):
+    """One word for a format tile: owned, downloading, requested, unreleased, wanted, ready or none."""
+    if owned:
+        return "owned"
+    if downloading:
+        return "downloading"
+    if requested:
+        return "requested"
+    if date_value and full_date(date_value) and date_value > today():
+        return "unreleased"
+    if s and s["monitored"]:
+        return "wanted"
+    return "ready" if ready else "none"
+
+
+def list_state(s, downloading=frozenset()) -> str | None:
+    """The state a list shows for a work (search results, author page, series strip), from its row alone."""
+    if not s:
+        return None
+    v = volume_of(s)
+    if v and v["has_file"]:
+        return "owned"
+    if s["ref"] in downloading:
+        return "downloading"
+    if v and v["release_date"] and v["release_date"] > today():
+        return "unreleased"
+    return "wanted" if s["monitored"] else None
+
+
+def acceptable(entry, lang, prof):
+    """Releases an automatic grab may take on this shelf, best first."""
+    rps = profiles.release_profiles(True)
+    dead = core().failed_hashes()
+    ok = [r for r in core().in_lang(entry["releases"], lang) if not r.reject and not r.collection
+          and r.info_hash not in dead and profiles.rejection(r, prof, rps) is None]
+    return sorted(ok, key=lambda r: -profiles.weight(r, prof, rps))
+
+
+def release_view(m, key, r, by_hash):
+    t = by_hash.get(r.info_hash or "")
+    return {"key": key, "title": r.title, "seeders": r.seeders, "size": r.size, "format": r.fmt,
+            "formats": sorted(r.formats), "official": r.official, "collection": r.collection,
+            "state": ("done" if t.get("progress", 0) >= 1 else "downloading") if t else "available",
+            "progress": round(t.get("progress", 0), 3) if t else None}
+
+
+async def book_view(entry, lang, user):
+    m = core()
+    card, ref = entry["card"], entry["card"]["id"]
+    s = row_of(ref, lang)
+    folder = (s or {}).get("folder") or entry["folders"].get(lang) or entry["folder"]
+    found = disk_file(lang, folder)
+    v = volume_of(s)
+    owned = bool(found) or bool(v and v["has_file"])
+    downloading = ref in await downloading_refs(lang)
+    prof = profiles.profile(s["profile_id"] if s else None, KIND)
+    ok = acceptable(entry, lang, prof)
+    keys = {id(r): k for k, r in entry["by_key"].items()}
+    by_hash = {t["hash"].lower(): t for t in await m.svc.qbit.torrents()}
+    released = (v or {}).get("release_date") or card.get("published", {}).get(lang)
+    if released is None and not owned:
+        released = await published_date(card, lang)
+        if released:
+            card.setdefault("published", {})[lang] = released
+    asked = pending_request(user, ref, lang)
+    state = state_of(s, owned, downloading, asked, released, bool(ok))
+    in_shelf = m.in_lang(entry["releases"], lang)
+    others = [release_view(m, keys[id(r)], r, by_hash) for r in in_shelf if not r.reject]
+    others.sort(key=lambda x: (x["collection"], x["state"] != "available", -x["seeders"]))
+    rejected = Counter(r.reject for r in in_shelf if r.reject and r.reject != "wrong_category")
+    languages = [{"code": lg, "edition": bool((card.get("editions") or {}).get(lg)),
+                  "releases": len([r for r in m.in_lang(entry["releases"], lg) if not r.reject])} for lg in LANGS]
+    title = title_in(card, lang)
+    import features
+    return {
+        "card": card, "ref": ref, "lang": lang, "title": title, "original": card["title"] if title != card["title"] else None,
+        "languages": [x for x in languages if x["edition"] or x["releases"] or x["code"] == lang],
+        "no_edition": not (card.get("editions") or {}).get(lang) and not [r for r in in_shelf if not r.reject],
+        "ebook": {"state": state, "date": released, "file": found.name if found else (v or {}).get("file"),
+                  "best": release_view(m, keys[id(ok[0])], ok[0], by_hash) if ok else None,
+                  "monitored": bool(s and s["monitored"]), "series_id": s["id"] if s else None},
+        "can_get": not features.needs_approval(user), "request": asked,
+        "releases": others[:40], "rejected": rejected.most_common(6),
+        "found": len([r for r in in_shelf if r.reject != "wrong_category"]), "partial": entry.get("partial", False),
+        "folder": folder, "mounted": m.mounted(KIND),
+        "authors": [{"ref": r, "name": n} for r, n in zip(card.get("author_refs") or [], card.get("authors") or [])],
+        "series": card.get("series"),
+        "synopsis": card.get("description") or "",
+    }
+
+
+# ---------- Rows ----------
+
+def ensure_row(entry, lang, *, monitored, user_id=None, author_ref=None) -> dict:
+    """The book's row on a shelf, made or updated: one volume, its release date, the file on disk."""
+    card = entry["card"]
+    ref, title = card["id"], title_in(card, lang)
+    existing = row_of(ref, lang)
+    folder = (existing or {}).get("folder") or entry.get("folders", {}).get(lang) or folder_for(card, lang)
+    if monitored:
+        sid, _ = monitor.monitor_series(KIND, ref, lang, title=title, cover=card.get("cover"), query=title,
+                                        user_id=user_id)
+    elif existing:
+        sid = existing["id"]
+    else:
+        with db() as con:
+            sid = con.execute("INSERT INTO series_monitor (kind, ref, lang, title, cover, query, monitored, user_id, "
+                              "added_at) VALUES (?,?,?,?,?,?,0,?,?)", (KIND, ref, lang, title, card.get("cover"), title,
+                                                                       user_id, time.time())).lastrowid
+    names = entry.get("names") or [title]
+    with db() as con:
+        con.execute("UPDATE series_monitor SET card = ?, names = ?, folder = ?, title = ?, status = 'FINISHED', "
+                    "total = 1, monitor_new = 0, author_ref = COALESCE(author_ref, ?), "
+                    "refreshed_at = MAX(refreshed_at, ?) WHERE id = ?",
+                    (json.dumps(card), json.dumps(names), folder, title, author_ref, time.time(), sid))
+        con.execute("INSERT OR IGNORE INTO series_volumes (series_id, number, monitored) VALUES (?, 1, 1)", (sid,))
+        if monitored:
+            con.execute("UPDATE series_volumes SET monitored = 1 WHERE series_id = ?", (sid,))
+        released = full_date((card.get("published") or {}).get(lang))
+        if released:
+            con.execute("UPDATE series_volumes SET release_date = ? WHERE series_id = ?", (released, sid))
+    found = disk_file(lang, folder)
+    if found:
+        with db() as con:
+            con.execute("UPDATE series_volumes SET has_file = 1, file = ?, fmt = ? WHERE series_id = ?",
+                        (str(found), profiles.file_format(found.name), sid))
+    return monitor.one_series(sid)
+
+
+async def refresh(s):
+    """monitor.refresh_series for books: the file on disk, the card, the publication date of the edition."""
+    card = s["card"]
+    if not card or time.time() - (s["refreshed_at"] or 0) > 7 * 86400 or not card.get("editions"):
+        card = await card_for(s["ref"], s["lang"]) or card
+    if not card:
+        with db() as con:
+            con.execute("UPDATE series_monitor SET refreshed_at = ? WHERE id = ?", (time.time(), s["id"]))
+        return {"files": 0, "dates": 0}
+    date_value = full_date(await published_date(card, s["lang"]))
+    if date_value:
+        card.setdefault("published", {})[s["lang"]] = date_value
+    folder = s["folder"] or folder_for(card, s["lang"])
+    found = disk_file(s["lang"], folder)
+    with db() as con:
+        con.execute("INSERT OR IGNORE INTO series_volumes (series_id, number, monitored) VALUES (?, 1, ?)",
+                    (s["id"], int(s["monitored"])))
+        con.execute("UPDATE series_volumes SET has_file = ?, file = ?, fmt = ? WHERE series_id = ?",
+                    (int(bool(found)), str(found) if found else None,
+                     profiles.file_format(found.name) if found else None, s["id"]))
+        if date_value:
+            con.execute("UPDATE series_volumes SET release_date = ? WHERE series_id = ?", (date_value, s["id"]))
+        con.execute("UPDATE series_monitor SET card = ?, folder = ?, title = ?, status = 'FINISHED', total = 1, "
+                    "cover = COALESCE(cover, ?), refreshed_at = ? WHERE id = ?",
+                    (json.dumps(card), folder, s["title"] or title_in(card, s["lang"]), card.get("cover"),
+                     time.time(), s["id"]))
+    return {"files": int(bool(found)), "dates": int(bool(date_value))}
+
+
+def due_later(s) -> bool:
+    """True when a monitored book is left out of this search run: no edition in its language is known, and it was
+    searched less than a week ago (the translation may never come; the indexers are not asked every day)."""
+    card = s.get("card") or {}
+    if (card.get("editions") or {}).get(s["lang"]) or s["kind"] != KIND:
+        return False
+    return time.time() - (s["searched_at"] or 0) < NO_EDITION_GAP
+
+
+def rss_releases(s, raws):
+    """monitor.rss_matches for books: the latest uploads read against the work's titles and authors."""
+    card = s["card"] or {"title": s["title"], "authors": []}
+    work = work_of(card)
+    return [pb.analyse(raw, work, categories=kinds.get(KIND).categories, lang=None) for raw in raws]
+
+
+# ---------- Getting a book ----------
+
+def request_book(entry, user, lang):
+    """A member's request for a book, with no release chosen: the admin's approval makes Lire look for it."""
+    card = entry["card"]
+    ref, title = card["id"], title_in(card, lang)
+    rid = pending_request(user, ref, lang)
+    if rid:
+        return rid
+    with db() as con:
+        rid = con.execute("INSERT INTO requests (user_id, kind, ref, query, lang, title, cover, keys, volumes, size, "
+                          "created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                          (user["id"], KIND, ref, title, lang, title, card.get("cover"), "[]", "[1]", 0,
+                           time.time())).lastrowid
+    events.tell("request_created", title, user["username"], "#/approbations", admins=True)
+    return rid
+
+
+async def get_book(entry, lang, user, key=None):
+    """The Get button: a chosen release now, else the book is wanted and searched at once (a book not out yet is
+    kept for its release day). Members who need approval get a request instead."""
+    m = core()
+    import features
+    if features.needs_approval(user):
+        if key:
+            features.hold(entry, [key], user, lang)
+        else:
+            request_book(entry, user, lang)
+        return
+    if not m.mounted(KIND):
+        raise HTTPException(409, tr("no_books_folder"))
+    s = ensure_row(entry, lang, monitored=True, user_id=user["id"])
+    if key:
+        res = await m.grab_entry(entry, [key], user["id"], lang)
+        if res["added"] or res["skipped"]:
+            with db() as con:
+                con.execute("UPDATE series_volumes SET grabbed_at = ? WHERE series_id = ?", (time.time(), s["id"]))
+        elif res["errors"]:
+            raise HTTPException(409, res["errors"][0]["error"])
+        return
+    v = volume_of(s)
+    if v and (v["has_file"] or (v["release_date"] and v["release_date"] > today())):
+        return
+    await monitor.search_series(s, numbers={1}, user=user, entry=entry)
+
+
+async def approve(r, approver):
+    """An approved request without a release: the book becomes wanted for the member and is searched now."""
+    entry = await load_book(r["ref"], r["query"] or "", False, title=r["title"] or "")
+    s = ensure_row(entry, r["lang"], monitored=True, user_id=r["user_id"])
+    with db() as con:  # approved from now on: this search and the later ones grab for the member, who is told
+        con.execute("UPDATE requests SET status = 'approved', decided_at = ?, decided_by = ? WHERE id = ?",
+                    (time.time(), approver["id"], r["id"]))
+    try:
+        result = await monitor.search_series(s, numbers={1}, entry=entry)
+    except httpx.HTTPError as exc:
+        log.warning("approved book %s: search failed (%r), left to the wanted search", r["title"], exc)
+        result = {"grabbed": []}
+    titles = [r["title"]] if result.get("grabbed") else []
+    return {"added": titles, "skipped": [], "moved": 0, "errors": [], "folder": s["folder"], "wanted": not titles}
+
+
+class BookAction(BaseModel):
+    lang: str = Field(default="", max_length=8)
+    key: str = Field(default="", max_length=40)
+
+
+async def entry_or_down(ref, refresh=False, query=""):
+    m = core()
+    if not (ol.valid_work(ref) or re.fullmatch(r"gb:[A-Za-z0-9_-]{6,20}", ref)):
+        raise HTTPException(404, tr("book_unknown"))
+    try:
+        return await load_book(ref, query, refresh)
+    except m.svc.ProwlarrDown:
+        raise
+    except httpx.HTTPError as exc:
+        raise m.ServiceDown("search_down", exc) from exc
+
+
+@router.get("/api/books/search")
+async def search(q: str, lang: str = ""):
+    """Works for a title or an author's name, with an 'Authors' row; each work says whether it is owned or wanted."""
+    m = core()
+    q, lang = q.strip()[:120], m.pick_lang(lang)
+    if len(q) < 2:
+        return {"works": [], "authors": []}
+    works, authors = await asyncio.gather(ol.search_works(q, lang, 24), ol.search_authors(q, 6))
+    if works is None and authors is None:
+        raise HTTPException(503, tr("books_down"))
+    works = [w for w in works or [] if not pb.is_side_book(w["title"])]
+    rows = rows_by_ref([w["ref"] for w in works], lang)
+    busy = await downloading_refs(lang)
+    words = set(tokens(q))
+    shown_authors = [a for a in authors or [] if a["works"] and set(tokens(a["name"])) & words][:4]
+    return {"lang": lang, "works": [{
+        "ref": w["ref"], "title": (w["edition_title"] if lang in w.get("edition_langs", []) else None) or w["title"],
+        "original": w["title"], "authors": [a["name"] if isinstance(a, dict) else a for a in w["authors"]],
+        "year": w["year"], "cover": cover_path(w["cover"]),
+        "series": w.get("series"), "in_lang": lang in (w.get("languages") or []),
+        "state": list_state(rows.get(w["ref"]), busy)} for w in works],
+        "authors": [{"ref": a["ref"], "name": a["name"], "works": a["works"], "top": a.get("top_work"),
+                     "photo": None} for a in shown_authors]}
+
+
+@router.get("/api/books/free")
+async def free(lang: str = ""):
+    """The free books row: Project Gutenberg's most read public domain books in the shelf's language (Gutendex is
+    slow: the first visit starts the fetch and answers 'loading', the row fills on a later visit)."""
+    m = core()
+    lang = m.pick_lang(lang)
+    key = f"free:{lang}"
+    import meta
+    hit = meta.cached(meta.cache_key("lire", "/free-books", {"lang": lang}), FREE_TTL)
+    if hit is not None:
+        found = hit[0] if isinstance(hit, tuple) else hit
+        return {"lang": lang, "books": [free_view(b) for b in found or []][:24], "loading": False}
+    task = _free.get(key)
+    if task is None or task.done():
+        _free[key] = asyncio.create_task(fetch_free(lang))
+    return {"lang": lang, "books": [], "loading": True}
+
+
+async def fetch_free(lang):
+    import meta
+
+    async def produce():
+        found = await gutendex.popular(lang)
+        return found
+    try:
+        await meta.remember(meta.cache_key("lire", "/free-books", {"lang": lang}), FREE_TTL, produce)
+    except Exception as exc:  # noqa: BLE001  the row stays empty for a while
+        log.info("free books %s: %r", lang, exc)
+
+
+def free_view(b):
+    authors = b.get("authors") or []
+    folder = kinds.folder_name(KIND, b["title"], authors)
+    return {"id": b["id"], "title": b["title"], "authors": authors, "cover": cover_path(b.get("cover")),
+            "owned": any(book_files(core().shelf(KIND, lg)["local"] / folder) for lg in (b.get("langs") or [])[:1])}
+
+
+class FreeGet(BaseModel):
+    lang: str = Field(default="", max_length=8)
+
+
+@router.post("/api/books/free/{gid}/get")
+async def get_free(gid: int, body: FreeGet, request: Request):
+    """Download a free book straight into the library: '<Author>/<Title>/<Title>.epub', then each reader scans it."""
+    m = core()
+    lang = m.pick_lang(body.lang)
+    if not m.mounted(KIND):
+        raise HTTPException(409, tr("no_books_folder"))
+    found = await gutendex.by_ids([gid])
+    if not found:
+        raise HTTPException(404, tr("book_unknown"))
+    b = found[0]
+    lang = next((lg for lg in b.get("langs") or [] if lg in LANGS), lang)
+    sh = m.shelf(KIND, lang)
+    folder = kinds.folder_name(KIND, b["title"], b.get("authors") or ())
+    dest = sh["local"] / folder / f"{folder.split('/')[-1]}.epub"
+    if book_files(dest.parent):
+        raise HTTPException(409, tr("free_owned"))
+    try:
+        await direct.download(b["epub"], dest)
+    except direct.Refused as exc:
+        raise HTTPException(502, tr("free_failed", err=exc.code)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, tr("free_failed", err=exc.__class__.__name__)) from exc
+    await m.ensure_library(sh)
+    import readers
+    for rd in readers.configured():
+        try:
+            await rd.scan_folder(f"{rd.root(sh)}/{folder}")
+        except httpx.HTTPError as exc:
+            log.warning("%s scan of %s: %s", rd.name, folder, exc)
+    events.emit("imported", series=b["title"], release=f"Project Gutenberg #{gid}", kind=KIND, lang=lang,
+                user_id=request.state.user["id"], users=[request.state.user["id"]], link="#/?type=livres",
+                free=True)
+    return {"ok": True, "folder": folder, "file": dest.name}
+
+
+@router.get("/api/books/author/{ref}")
+async def author_page(ref: str, request: Request, lang: str = ""):
+    """An author's bibliography, newest first, with owned states; the works without an edition in the shelf's
+    language come last, said so."""
+    m = core()
+    lang = m.pick_lang(lang)
+    if not ol.valid_author(ref):
+        raise HTTPException(404, tr("author_unknown"))
+    person, newest, works = await asyncio.gather(ol.author(ref), ol.author_newest(ref, lang, 60), ol.author_works(ref, 100))
+    if person is None and newest is None:
+        raise HTTPException(503 if works is None else 404, tr("books_down" if works is None else "author_unknown"))
+    in_lang = {w["ref"]: w for w in newest or [] if not pb.is_side_book(w["title"])}
+    rest = [w for w in works or [] if w["ref"] not in in_lang and not pb.is_side_book(w["title"])]
+    rows = rows_by_ref([*in_lang, *(w["ref"] for w in rest)], lang)
+    busy = await downloading_refs(lang)
+    items = [{"ref": w["ref"], "title": (w["edition_title"] if lang in w.get("edition_langs", []) else None) or w["title"],
+              "original": w["title"], "year": w["year"], "cover": cover_path(w["cover"]), "series": w.get("series"),
+              "in_lang": True, "state": list_state(rows.get(w["ref"]), busy)} for w in in_lang.values()]
+    items.sort(key=lambda x: -(x["year"] or 0))
+    items += [{"ref": w["ref"], "title": w["title"], "original": w["title"], "year": w["year"],
+               "cover": cover_path(w["cover"]), "series": None, "in_lang": False,
+               "state": list_state(rows.get(w["ref"]), busy)} for w in sorted(rest, key=lambda w: -(w["year"] or 0))]
+    with db() as con:
+        row = con.execute("SELECT id, ebook, audiobook, since, user_id FROM author_follows WHERE ref = ? AND lang = ?",
+                          (ref, lang)).fetchone()
+    person = person or {"ref": ref, "name": "", "bio": "", "photo": None}
+    import features
+    return {"author": {**person, "photo": cover_path(person.get("photo"))}, "lang": lang, "works": items[:120],
+            "follow": {"id": row[0], "ebook": bool(row[1]), "audiobook": bool(row[2]), "since": row[3]} if row else None,
+            "audiobooks": kinds.KINDS["audiobook"].enabled, "can_get": not features.needs_approval(request.state.user)}
+
+
+class AuthorFollow(BaseModel):
+    lang: str = Field(default="", max_length=8)
+    ebook: bool = True
+    audiobook: bool = False
+
+
+@router.post("/api/books/author/{ref}/follow")
+async def follow_author(ref: str, body: AuthorFollow, request: Request):
+    """Follow an author: their books from today on are fetched (members: requested). What is out today is the
+    baseline and is never fetched by the follow."""
+    m = core()
+    lang = m.pick_lang(body.lang)
+    if not ol.valid_author(ref):
+        raise HTTPException(404, tr("author_unknown"))
+    person, newest = await asyncio.gather(ol.author(ref), ol.author_newest(ref, lang, 100))
+    if person is None and newest is None:
+        raise HTTPException(503, tr("books_down"))
+    known = [w["ref"] for w in newest or []]
+    audiobook = body.audiobook and kinds.KINDS["audiobook"].enabled
+    with db() as con:
+        con.execute("INSERT INTO author_follows (ref, name, photo, lang, ebook, audiobook, since, user_id, created_at, "
+                    "last_check, last_result) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(ref, lang) DO UPDATE SET "
+                    "ebook = excluded.ebook, audiobook = excluded.audiobook",
+                    (ref, (person or {}).get("name"), cover_path((person or {}).get("photo")), lang, int(body.ebook),
+                     int(audiobook), today(), request.state.user["id"], time.time(), time.time(),
+                     json.dumps({"known": known, "at": time.time(), "new": []})))
+    return {"follow": {"ebook": body.ebook, "audiobook": audiobook, "since": today()}}
+
+
+@router.delete("/api/books/author/{ref}/follow")
+async def unfollow_author(ref: str, request: Request, lang: str = ""):
+    with db() as con:
+        con.execute("DELETE FROM author_follows WHERE ref = ? AND lang = ?", (ref, core().pick_lang(lang)))
+    return {"follow": None}
+
+
+@router.get("/api/books/{ref}")
+async def book_page(ref: str, request: Request, lang: str = "", refresh: bool = False):
+    m = core()
+    entry = await entry_or_down(ref, refresh)
+    return await book_view(entry, m.pick_lang(lang), request.state.user)
+
+
+@router.post("/api/books/{ref}/get")
+async def get(ref: str, body: BookAction, request: Request):
+    m = core()
+    lang = m.pick_lang(body.lang)
+    entry = await entry_or_down(ref)
+    if body.key and body.key not in entry["by_key"]:
+        raise HTTPException(409, tr("reload_page"))
+    await get_book(entry, lang, request.state.user, body.key or None)
+    return await book_view(entry, lang, request.state.user)
+
+
+@router.post("/api/books/{ref}/stop")
+async def stop(ref: str, body: BookAction, request: Request):
+    m = core()
+    lang = m.pick_lang(body.lang)
+    if not monitor.can_edit(request.state.user):
+        raise HTTPException(403, tr("follow_needs_trust"))
+    with db() as con:
+        con.execute("UPDATE series_monitor SET monitored = 0 WHERE kind = ? AND ref = ? AND lang = ?", (KIND, ref, lang))
+    return await book_view(await entry_or_down(ref), lang, request.state.user)
+
+
+@router.get("/api/books/{ref}/series")
+async def series_strip(ref: str, lang: str = ""):
+    """The other books of the work's series, in order, with their states."""
+    m = core()
+    lang = m.pick_lang(lang)
+    entry = await entry_or_down(ref)
+    series = entry["card"].get("series")
+    if not series:
+        return {"series": None, "books": []}
+    found = await ol.series_works(series["key"], lang) or []
+
+    def position(w):
+        p = (w.get("series") or {}).get("position")
+        try:
+            return float(p)
+        except (TypeError, ValueError):
+            return 9999.0
+    found = sorted((w for w in found if not pb.is_side_book(w["title"])), key=lambda w: (position(w), w["year"] or 0))
+    rows = rows_by_ref([w["ref"] for w in found], lang)
+    busy = await downloading_refs(lang)
+    books = [{"ref": w["ref"], "title": (w["edition_title"] if lang in w.get("edition_langs", []) else None) or w["title"],
+              "position": (w.get("series") or {}).get("position"), "year": w["year"], "cover": cover_path(w["cover"]),
+              "in_lang": lang in (w.get("languages") or []), "state": list_state(rows.get(w["ref"]), busy),
+              "current": w["ref"] == ref} for w in found]
+    return {"series": series, "books": books,
+            "missing": [b["ref"] for b in books if b["in_lang"] and b["state"] is None]}
+
+
+@router.post("/api/books/{ref}/series/get")
+async def series_get(ref: str, body: BookAction, request: Request):
+    """'Get the missing ones': every book of the series with an edition in the shelf's language and no state yet
+    becomes wanted (members: requested). The wanted search fetches them one after the other."""
+    m = core()
+    lang = m.pick_lang(body.lang)
+    strip = await series_strip(ref, lang)
+    import features
+    user, done = request.state.user, []
+    for other in strip.get("missing", [])[:20]:
+        try:
+            entry = await load_book(other, "", False)
+        except (HTTPException, httpx.HTTPError) as exc:
+            log.info("series get %s: %r", other, exc)
+            continue
+        if features.needs_approval(user):
+            request_book(entry, user, lang)
+        else:
+            ensure_row(entry, lang, monitored=True, user_id=user["id"])
+        done.append(other)
+    if done and not features.needs_approval(user):
+        wake = m.LOOPS.get("monitor_search", {}).get("wake")
+        if wake:
+            wake.set()
+    return {"wanted": done}
+
+
+# ---------- Following authors ----------
+
+def follow_rows(where="", params=()):
+    cols = ("id", "ref", "name", "photo", "lang", "ebook", "audiobook", "since", "user_id", "created_at", "last_check",
+            "last_result")
+    with db() as con:
+        rows = con.execute(f"SELECT {', '.join(cols)} FROM author_follows {where}", params).fetchall()
+    out = []
+    for row in rows:
+        f = dict(zip(cols, row))
+        f["last_result"] = json.loads(f["last_result"]) if f["last_result"] else {}
+        out.append(f)
+    return out
+
+
+def same_title(a, b) -> bool:
+    return " ".join(tokens(a or "")) == " ".join(tokens(b or ""))
+
+
+async def new_books(f) -> list | None:
+    """Books of a followed author that are new since the follow: works that got an edition in the follow's language
+    after it (a translation that was not out yet included), and dated books Google Books announces. Summaries, box
+    sets and collections are left out. None when Open Library cannot be reached."""
+    known = set((f["last_result"] or {}).get("known") or [])
+    works = await ol.author_newest(f["ref"], f["lang"], 40)
+    if works is None:
+        return None
+    since_year = year_of(f["since"]) or date.today().year
+    found = [{"ref": w["ref"], "title": (w["edition_title"] if f["lang"] in w.get("edition_langs", []) else None)
+              or w["title"], "year": w["year"], "cover": w["cover"], "source": "ol"}
+             for w in works if w["ref"] not in known and not pb.is_side_book(w["title"])
+             and (w["year"] is None or w["year"] >= since_year - RECENT_YEARS)]
+    titles = [w["title"] for w in works] + [w["edition_title"] for w in works if w.get("edition_title")]
+    try:
+        announced = await gb.newest_by_author(f["name"] or "", f["lang"]) if f["name"] else []
+    except httpx.HTTPError:
+        announced = []
+    for v in announced or []:
+        ref = f"gb:{v['id']}"
+        if ref in known or not v["published"] or v["published"] < f["since"] or pb.is_side_book(v["title"]):
+            continue
+        if not any(same_title(v["title"], t) for t in titles) and not any(same_title(v["title"], x["title"]) for x in found):
+            if any(pb.surnames([f["name"]]) & set(tokens(a)) for a in v["authors"] or []):
+                found.append({"ref": ref, "title": v["title"], "year": year_of(v["published"]), "cover": v["cover"],
+                              "source": "gb", "published": v["published"], "authors": v["authors"],
+                              "isbn": v.get("isbn13"), "description": v.get("description") or ""})
+    return found
+
+
+def gb_card(item, f) -> dict:
+    return {"id": item["ref"], "title": item["title"], "english": None, "romaji": None, "synonyms": [],
+            "editions": {f["lang"]: item["title"]}, "isbn": {f["lang"]: [item["isbn"]] if item.get("isbn") else []},
+            "authors": item.get("authors") or [f["name"]], "author_refs": [f["ref"]], "series": None, "position": None,
+            "year": item.get("year"), "cover": cover_path(item.get("cover")), "description": item.get("description", ""),
+            "subjects": [], "languages": [f["lang"]], "published": {f["lang"]: item.get("published")},
+            "format": "BOOK", "status": "FINISHED", "volumes": 1, "chapters": None, "color": None, "country": None}
+
+
+async def announce(f, item, user):
+    """One new book of a followed author: wanted (or requested, for a member who needs approval), and told."""
+    import features
+    if item["source"] == "gb":
+        card = gb_card(item, f)
+        entry = {"card": card, "names": [card["title"]], "folders": {f["lang"]: folder_for(card, f["lang"])}}
+    else:
+        card = await card_for(item["ref"], f["lang"])
+        if not card:
+            return False
+        entry = {"card": card, "names": list(dict.fromkeys([card["title"], *card["editions"].values()])),
+                 "folders": {f["lang"]: folder_for(card, f["lang"])}}
+        date_value = await published_date(card, f["lang"])
+        if date_value:
+            card.setdefault("published", {})[f["lang"]] = date_value
+    title = title_in(card, f["lang"])
+    link = kinds.get(KIND).page(card["id"])
+    if f["ebook"]:
+        if user and features.needs_approval(user):
+            request_book(entry, user, f["lang"])
+        else:
+            ensure_row(entry, f["lang"], monitored=True, user_id=f["user_id"], author_ref=f["ref"])
+    events.emit("book_announced", series=title, kind=KIND, ref=card["id"], lang=f["lang"], link=link,
+                users=[f["user_id"]], author=f["name"])
+    return True
+
+
+async def check_author(f):
+    m = core()
+    found = await new_books(f)
+    if found is None:
+        return None
+    user = m.get_user_by_id(f["user_id"]) if f["user_id"] else None
+    told = []
+    for item in found:
+        try:
+            if await announce(f, item, user):
+                told.append(item["title"])
+        except (HTTPException, httpx.HTTPError) as exc:
+            log.info("author %s: %s not added (%r)", f["name"], item["title"], exc)
+    known = list(dict.fromkeys([*((f["last_result"] or {}).get("known") or []), *(i["ref"] for i in found)]))
+    with db() as con:
+        con.execute("UPDATE author_follows SET last_check = ?, last_result = ? WHERE id = ?",
+                    (time.time(), json.dumps({"known": known[-2000:], "at": time.time(), "new": told}), f["id"]))
+    if told:
+        log.info("author %s: %d new book(s): %s", f["name"], len(told), ", ".join(told))
+    return told
+
+
+async def authors_pass():
+    """Supervised loop: each followed author once a day, a few per pass."""
+    if not kinds.KINDS[KIND].enabled:
+        return
+    for f in follow_rows("WHERE last_check < ? ORDER BY last_check LIMIT ?", (time.time() - CHECK_EVERY, AUTHORS_MAX)):
+        try:
+            await check_author(f)
+        except Exception as exc:  # noqa: BLE001  one author must not stop the others
+            log.warning("author %s: %r", f["name"], exc)
+            with db() as con:
+                con.execute("UPDATE author_follows SET last_check = ? WHERE id = ?", (time.time(), f["id"]))
+
+
+LOOP_PLAN = {"authors": (authors_pass, 3600, 3 * 86400, 900)}
+
+
+# ---------- Books already on disk ----------
+
+def work_folders(root: Path) -> list[str]:
+    """Work folders of a books shelf: '<Author>/<Title>', and '<Author>/<Series>/<NN> - <Title>' inside a series."""
+    out = []
+    if not root.is_dir():
+        return out
+    for author in sorted(p for p in root.iterdir() if p.is_dir() and not p.name.startswith(".")):
+        for title in sorted(p for p in author.iterdir() if p.is_dir() and not p.name.startswith(".")):
+            numbered = [p for p in title.iterdir() if p.is_dir() and re.match(r"^\d{1,3} - ", p.name)]
+            if numbered and not any(p.is_file() and p.suffix.lower() in BOOK_EXTS for p in title.iterdir()):
+                out += [f"{author.name}/{title.name}/{p.name}" for p in sorted(numbered)]
+            else:
+                out.append(f"{author.name}/{title.name}")
+    return out
+
+
+async def match_folder(folder, lang) -> str | None:
+    """The Open Library work of a book folder, when one of its titles and its author's surname agree."""
+    parts = folder.split("/")
+    author, title = parts[0], re.sub(r"^\d{1,3} - ", "", parts[-1])
+    found = await ol.search_works(f"{title} {author}" if author != "Unknown" else title, lang, 5)
+    if found is None:
+        raise httpx.ConnectError("Open Library")
+    for w in found:
+        work = pb.Work(titles=[(w["title"], None), *([(w["edition_title"], lang)] if w.get("edition_title") else [])],
+                       authors=[a["name"] for a in w["authors"]])
+        alias, _, _ = pb.match_title(title, work)
+        names = {t for a in w["authors"] for t in tokens(a["name"])}
+        if alias and (author == "Unknown" or set(tokens(author)) & names):
+            return w["ref"]
+    return None
+
+
+async def scan_library(limit=SCAN_MAX) -> int:
+    """Book folders on disk that no row knows become rows (unmonitored, owned), once Open Library names them. Returns
+    how many are left for a later pass."""
+    m = core()
+    if not kinds.KINDS[KIND].enabled:
+        return 0
+    left, resolved = 0, 0
+    for lang in LANGS:
+        root = m.shelf(KIND, lang)["local"]
+        with db() as con:
+            known = {r[0] for r in con.execute("SELECT folder FROM series_monitor WHERE kind = ? AND lang = ? AND "
+                                               "folder IS NOT NULL", (KIND, lang))}
+        for folder in work_folders(Path(root)):
+            if folder in known or not book_files(Path(root) / folder):
+                continue
+            if time.time() - _scan_tried.get(f"{lang}:{folder}", 0) < SCAN_RETRY:
+                continue
+            if resolved >= limit:
+                left += 1
+                continue
+            resolved += 1
+            _scan_tried[f"{lang}:{folder}"] = time.time()
+            try:
+                ref = await match_folder(folder, lang)
+            except httpx.HTTPError:
+                left += 1
+                continue
+            if not ref or row_of(ref, lang):
+                continue
+            card = await card_for(ref, lang)
+            if not card:
+                continue
+            ensure_row({"card": card, "names": [card["title"], *card["editions"].values()], "folders": {lang: folder}},
+                       lang, monitored=False)
+    return left
+
+
+async def discover(kind):
+    """The books tab's own rows: the free books (loaded apart, Gutendex is slow) and what is new in the library."""
+    with db() as con:
+        rows = con.execute("SELECT s.ref, s.title, s.cover, s.lang FROM series_monitor s JOIN series_volumes v ON "
+                           "v.series_id = s.id WHERE s.kind = ? AND v.has_file = 1 ORDER BY s.id DESC LIMIT 20",
+                           (kind,)).fetchall()
+    return {"books": True, "recent": [{"ref": r[0], "title": r[1], "cover": r[2], "lang": r[3]} for r in rows]}
+
+
+ROUTERS = [router]
