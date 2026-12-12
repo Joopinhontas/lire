@@ -52,3 +52,15 @@ async def by_ids(ids: list) -> list | None:
         data = await meta.get_json(API, params, timeout=TIMEOUT) or {}
         return [x for x in (book(b) for b in data.get("results") or []) if x]
     return await meta.remember(meta.cache_key("gutendex", "/books", params), TTL, fetch)
+
+
+async def popular(lang: str) -> list | None:
+    """The most read free books in one language (Gutendex sorts by downloads by default): the free books row."""
+    if lang not in LANGS:
+        return []
+    params = {"languages": lang, "mime_type": "application/epub"}
+
+    async def fetch():
+        data = await meta.get_json(API, params, timeout=TIMEOUT) or {}
+        return [x for x in (book(b) for b in data.get("results") or []) if x][:32]
+    return await meta.remember(meta.cache_key("gutendex", "/books", params), TTL, fetch)

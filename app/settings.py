@@ -62,6 +62,11 @@ FIELDS = {
     "media.book_library": ("media", "KAVITA_BOOKS_LIBRARY", "str", "Books", None),
     "media.book_komga_root": ("media", "KOMGA_BOOKS_ROOT", "path", "", None),
     "media.book_komga_library": ("media", "KOMGA_BOOKS_LIBRARY", "str", "", None),
+    "media.abs_url": ("media", "ABS_URL", "url", "", None),  # Audiobookshelf: audiobooks are listened to there
+    "media.abs_key": ("media", "ABS_API_KEY", "secret", "", None),
+    "media.abs_library": ("media", "ABS_LIBRARY", "str", "Audiobooks", None),
+    "media.abs_root": ("media", "ABS_BOOKS_ROOT", "path", "", None),  # empty: the Kavita books folder
+    "media.abs_public_url": ("media", "ABS_PUBLIC_URL", "url", "", None),  # the address browsers open; empty: abs_url
     "media.magazine_save_root": ("media", "MAGAZINES_SAVE_ROOT", "path", "/data/magazines", None),
     "media.magazine_kavita_root": ("media", "KAVITA_MAGAZINES_ROOT", "path", "/magazines", None),
     "media.magazine_library": ("media", "KAVITA_MAGAZINES_LIBRARY", "str", "Magazines", None),
@@ -234,6 +239,14 @@ def apply():
         komga.komga.client.base_url = f"{komga.KOMGA_URL}/api"
         komga.komga.libraries.clear()
         komga._web.update(at=0.0, base=None)
+    import abs as audiobookshelf
+    before = (audiobookshelf.ABS_URL, audiobookshelf.ABS_KEY, audiobookshelf.ABS_LIBRARY)
+    audiobookshelf.ABS_URL, audiobookshelf.ABS_KEY = values["media.abs_url"], values["media.abs_key"]
+    audiobookshelf.ABS_LIBRARY = values["media.abs_library"] or "Audiobooks"
+    audiobookshelf.ABS_ROOT = values["media.abs_root"]
+    audiobookshelf.ABS_PUBLIC_URL = values["media.abs_public_url"].rstrip("/")
+    if before != (audiobookshelf.ABS_URL, audiobookshelf.ABS_KEY, audiobookshelf.ABS_LIBRARY):
+        audiobookshelf.client.forget()
     m.STALL_AFTER = values["download.stall_hours"] * 3600
     m.FAILED_TTL = values["download.blocklist_days"] * 86400
     for kind in kinds.NAMES:  # a kind sharing another's folders (audiobooks) takes that kind's fields
@@ -348,6 +361,14 @@ async def test_service(service: str, url: str, user: str, secret: str) -> dict:
                 return {"ok": False, "detail": "key_refused"}
             r.raise_for_status()
             return {"ok": True, "detail": "connected"}
+        if service == "audiobookshelf":
+            import abs as audiobookshelf
+            found = await audiobookshelf.client.probe(url, secret)
+            if found["state"] == "ok":
+                return {"ok": True, "detail": "version", "version": found.get("version")}
+            if found["state"] == "key_refused":
+                return {"ok": False, "detail": "key_refused"}
+            return {"ok": False, "detail": "unreachable", "error": found.get("error", "")}
     except (httpx.HTTPError, ValueError) as exc:
         return {"ok": False, "detail": "unreachable", "error": exc.__class__.__name__}
     raise HTTPException(404)
@@ -356,7 +377,8 @@ async def test_service(service: str, url: str, user: str, secret: str) -> dict:
 PROBE_KEYS = {"prowlarr": ("indexers.prowlarr_url", None, "indexers.prowlarr_key"),
               "qbittorrent": ("download.qbit_url", "download.qbit_user", "download.qbit_password"),
               "kavita": ("media.kavita_url", None, "media.kavita_key"),
-              "komga": ("media.komga_url", "media.komga_user", "media.komga_key")}
+              "komga": ("media.komga_url", "media.komga_user", "media.komga_key"),
+              "audiobookshelf": ("media.abs_url", None, "media.abs_key")}
 
 
 @router.post("/api/admin/settings/test/{service}")

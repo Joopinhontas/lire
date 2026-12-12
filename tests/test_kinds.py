@@ -13,19 +13,19 @@ import parse
 STATIC = Path(__file__).resolve().parents[1] / "app" / "static"
 
 
-def test_five_kinds_exist_only_manga_and_comics_are_enabled_and_manga_is_the_default():
+def test_five_kinds_exist_manga_comics_books_and_audiobooks_are_enabled_and_manga_is_the_default():
     assert kinds.NAMES == ("manga", "comics", "book", "audiobook", "magazine")
-    assert tuple(kinds.enabled()) == ("manga", "comics")
-    assert tuple(kinds.homes()) == ("manga", "comics")
+    assert tuple(kinds.enabled()) == ("manga", "comics", "book", "audiobook")
+    assert tuple(kinds.homes()) == ("manga", "comics", "book")  # audiobooks live in the books folders
     assert kinds.DEFAULT == "manga"
     assert kinds.get("nope").name == "manga" and kinds.get(None).name == "manga"
-    assert kinds.get("book").name == "book"  # the registry knows a disabled kind...
-    assert kinds.pick("comics") == "comics" and kinds.pick("book") == "manga"  # ...requests never reach it
-    assert kinds.pick("magazine") == "manga" and kinds.pick("audiobook") == "manga"
+    assert kinds.get("magazine").name == "magazine"  # the registry knows a disabled kind...
+    assert kinds.pick("comics") == "comics" and kinds.pick("book") == "book"  # ...requests never reach it
+    assert kinds.pick("magazine") == "manga" and kinds.pick("audiobook") == "audiobook"
     assert kinds.by_source(kinds.ANILIST) == ("manga",) and kinds.by_source(kinds.QUERY) == ("comics",)
-    for name in ("comics", "manga"):
+    for name in ("comics", "manga", "book", "audiobook"):
         assert re.fullmatch(kinds.PATTERN, name)
-    for name in ("mangas", "book", "audiobook", "magazine"):
+    for name in ("mangas", "magazine"):
         assert not re.fullmatch(kinds.PATTERN, name), name
 
 
@@ -133,8 +133,8 @@ def test_load_entry_goes_through_the_loader_of_the_kind(app_module, monkeypatch)
     asyncio.run(main.load_entry("comics", "asterix", "asterix gaulois", False, title="Asterix"))
     assert calls == [("series", 30002, "", True), ("comics", "asterix", "Asterix le Gaulois", False),
                      ("comics", "asterix", "asterix gaulois", False)]
-    with pytest.raises(HTTPException) as err:  # a kind without its loader yet (books until their milestone)
-        asyncio.run(main.load_entry("book", "OL27482W", "", False, title="The Hobbit"))
+    with pytest.raises(HTTPException) as err:  # a kind without its loader yet (magazines until their milestone)
+        asyncio.run(main.load_entry("magazine", "Q219293", "", False, title="MISC"))
     assert err.value.status_code == 404
 
 
@@ -154,9 +154,20 @@ def test_every_i18n_key_named_by_the_interface_registry_exists():
     src = (STATIC / "kinds.js").read_text(encoding="utf-8")
     keys = set(re.findall(r'(?:label|shelf|title|hint|placeholder|field|\w+Key): "([\w.]+)"', src))
     assert {"home.books", "feat.tidy.magazine", "home.bookHint", "home.magTitle"} <= keys
-    strings = "".join((STATIC / f).read_text(encoding="utf-8") for f in ("i18n.js", "ops-i18n.js", "manual-import-i18n.js"))
+    strings = "".join((STATIC / f).read_text(encoding="utf-8") for f in ("i18n.js", "ops-i18n.js", "manual-import-i18n.js",
+                                                                            "books-i18n.js"))
     for key in sorted(keys):
         assert strings.count(f'"{key}":') == 2, key  # French and English
     for k in kinds.KINDS.values():
         for key in (f"mi.kind.{k.name}", f"ops.kind.{k.name}", f"ops.tag.{k.tag}x"):
             assert strings.count(f'"{key}":') == 2, key
+
+
+def test_audiobooks_are_offered_only_once_audiobookshelf_is_set_up(monkeypatch):
+    import importlib
+    client = importlib.import_module("abs")
+    monkeypatch.setattr(client, "ABS_URL", "")
+    assert "audiobook" in kinds.enabled() and "audiobook" not in kinds.shown()
+    monkeypatch.setattr(client, "ABS_URL", "http://abs.test")
+    monkeypatch.setattr(client, "ABS_KEY", "k")
+    assert kinds.shown() == ("manga", "comics", "book", "audiobook")

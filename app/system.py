@@ -108,6 +108,12 @@ async def probe(name: str) -> dict:
             import readers
             rd = readers.get(name)
             return await rd.probe() if rd.configured else {"state": "off"}
+        if name == "audiobookshelf":
+            import abs as audiobookshelf
+            found = await audiobookshelf.client.probe()
+            if found["state"] == "ok":  # how its single sign-on finds the accounts Lire made (by email)
+                found["match"] = (await audiobookshelf.client.auth_settings()).get("authOpenIDMatchExistingBy")
+            return found
     except (httpx.HTTPError, ValueError) as exc:
         return {"state": "down", "error": exc.__class__.__name__}
     return {"state": "down"}
@@ -127,7 +133,9 @@ async def probe_clients(clients) -> dict:
 async def services(fresh=False):
     if fresh or not _probes["data"] or time.time() - _probes["at"] > 30:
         import readers
-        names = ("prowlarr", "downloads", *(readers.names() or ["kavita"]))
+        import abs as audiobookshelf
+        names = ("prowlarr", "downloads", *(readers.names() or ["kavita"]),
+                 *(["audiobookshelf"] if audiobookshelf.client.configured else []))
         results = await asyncio.gather(*(probe(n) for n in names))
         _probes.update(at=time.time(), data=dict(zip(names, results)))
     return _probes["data"]
@@ -175,6 +183,8 @@ async def health(fresh: bool = False):
             out.append({"level": "error", "code": "service_down", "params": {"service": name, "err": s.get("error", "")}})
         elif s["state"] == "key_refused":
             out.append({"level": "error", "code": "key_refused", "params": {"service": name}})
+        if name == "audiobookshelf" and s["state"] == "ok" and m.OIDC_ISSUER and s.get("match") != "email":
+            out.append({"level": "warning", "code": "abs_match", "params": {"service": name}})
         for issue in s.get("issues", []):
             out.append({"level": "warning" if issue["type"] != "error" else "error", "code": "prowlarr_issue",
                         "params": {"message": issue["message"]}})

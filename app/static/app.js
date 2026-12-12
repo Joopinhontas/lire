@@ -4,6 +4,7 @@ import * as servarr from "./servarr.js?v=20"; // monitored series, wanted, calen
 import * as ops from "./ops.js?v=20"; // admin operations: activity, settings, system (ops.js)
 import * as nav from "./nav.js?v=20"; // the navigation, one list for every role and screen (nav.js)
 import * as kinds from "./kinds.js?v=20"; // what differs between manga, comics, ... (kinds.js)
+import * as books from "./books.js?v=20"; // book and author pages, the Books search tab (books.js)
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");
@@ -37,6 +38,7 @@ const ICON = {
   folder: svg('<path d="M3.5 6.5a1 1 0 0 1 1-1H9l2 2h8.5a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z"/>'),
   fileX: svg('<path d="M14 3.5H6.5a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V8z"/><path d="M14 3.5V8h4.5M10 12l4 4m0-4-4 4"/>'),
   user: svg('<circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5c.9-3.3 3.6-5 7-5s6.1 1.7 7 5"/>'),
+  headphones: svg('<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3.5" y="14" width="4" height="6" rx="1.2"/><rect x="16.5" y="14" width="4" height="6" rx="1.2"/>'),
 };
 
 class AuthError extends Error {}
@@ -284,6 +286,7 @@ async function route() {
     if (parts[0] === "collection") return location.replace("#/manquants"); // 2.3 link: Wanted lists missing volumes
     if (parts[0] === "anilist") return await features.renderAniList(token); // hook
     if (servarr.ROUTES.includes(parts[0])) return await servarr.render(token, parts, params); // hook
+    if (books.owns(parts[0])) return await books.render(token, parts, params); // hook: #/livre, #/auteur
     const seriesKind = kinds.fromRoute(parts[0]); // a series page: "#/serie/<id>", "#/bd?q=..."
     if (seriesKind && (kinds.byQuery(seriesKind) || parts[1])) {
       return await renderSeries(token, { kind: seriesKind, ref: kinds.byQuery(seriesKind) ? null : kinds.refFromRoute(seriesKind, parts[1]) }, params);
@@ -552,6 +555,7 @@ async function renderHome(token, params) {
     input.dispatchEvent(new Event("input"));
     input.focus();
   });
+  if (kinds.get(kind).source === "openlibrary") return books.home(token, { input, spin, clear, results, extra, keepQuery }); // hook
 
   if (kinds.byQuery(kind)) {
     /* Comics have no catalogue to type-ahead against: suggest from the curated picks, the indexers run on Enter. */
@@ -1472,6 +1476,7 @@ async function openDetails(id, kind = kinds.DEFAULT) {
             <div class="detail-actions">
               ${p.read_url ? `<a class="btn btn-primary" href="${esc(p.read_url)}">${ICON.book} ${esc(action)}</a>` : ""}
               <a class="btn btn-secondary" href="${esc(d.url)}">${ICON.open} ${esc(t("detail.kavita"))}</a>
+              ${d.listen ? `<a class="btn btn-secondary" href="${esc(d.listen.url)}" target="_blank" rel="noopener">${ICON.headphones} ${esc(t("bk.listenAudio"))}</a>` : ""}
               ${p.status !== "new" ? `<button class="btn btn-quiet" type="button" data-reset>${esc(t("progress.resetShort"))}</button>` : ""}
             </div>
           </div>
@@ -1532,7 +1537,26 @@ function confirmDialog({ title, body, confirm, danger = false }) {
   });
 }
 
+/** A Continue card of an audiobook being listened to: the time left, opens its Audiobookshelf page. Progress is
+ * Audiobookshelf's: no remove button here. */
+function listenCard(s, i) {
+  const left = s.seconds_left ? t("bk.listenLeft", { time: listenTime(s.seconds_left) }) : t("bk.audiobook");
+  const label = `${t("bk.audiobook")} · ${left}`;
+  return `<div class="continue-item" data-i="${i}"><a class="resume" href="${esc(s.url)}" target="_blank" rel="noopener" aria-label="${esc(t("bk.listen"))} ${esc(s.name)}, ${esc(label)}">
+    <div class="cover"><img src="${esc(s.cover)}" alt="" loading="lazy" decoding="async"></div>
+    <span class="resume-body"><strong>${esc(s.name)}</strong><span class="resume-kind">${ICON.headphones}<span>${esc(label)}</span></span>
+      <span class="cover-progress" aria-hidden="true"><span data-p="${(s.ratio || 0).toFixed(3)}"></span></span>
+      <span class="resume-go">${esc(t("bk.listen"))}${ICON.arrow}</span></span></a></div>`;
+}
+
+function listenTime(seconds) {
+  const h = Math.floor(seconds / 3600);
+  const m = Math.round((seconds % 3600) / 60);
+  return h ? t("bk.hours", { h, m: String(m).padStart(2, "0") }) : t("bk.minutes", { m: Math.max(1, m) });
+}
+
 function continueCard(s, i) {
+  if (s.listen) return listenCard(s, i);
   const pct = s.pages ? Math.min(1, s.read / s.pages) : 0;
   const label = progressLabel(s.progress);
   const body = `<div class="cover"><img src="${esc(s.cover)}" alt="" loading="lazy" decoding="async"></div>
@@ -1585,7 +1609,10 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
       <div class="banner banner-live" id="lib-importing" role="status" hidden></div>
       <div id="lib" class="lib-grid">${loadingLine()}</div>
     </div>`, { nav: "library" });
-  features.libraryShown(token); // hook: reading stats, filters
+  features.libraryShown(token, kind); // hook: reading stats (of this kind), filters
+  const kindSeg = main.querySelector(".lib-bar .seg"); // many kinds on a phone: the current one in view, a fade says there are more
+  kindSeg.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  kindSeg.classList.toggle("seg-more", kindSeg.scrollWidth > kindSeg.clientWidth + 1);
   Promise.all([linkKavitaFromSession(), linkKomgaFromSession()]).then(() => {
     const note = main.querySelector("#lib-link");
     const komga = me.reader?.name === "komga";
@@ -1603,13 +1630,13 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
   let signature = null;
 
   function draw() {
-    hint.textContent = data.series.length ? `${tn(data.series.length, "n.series")} · ${t(manage ? "lib.manageHint" : "lib.hint")}` : "";
+    hint.textContent = data.series.length ? `${tn(data.series.length, kinds.libKey(kind, "count"))} · ${t(kinds.libKey(kind, manage ? "manageHint" : "hint"))}` : "";
     tools.innerHTML = data.can_delete && data.series.length
       ? `<button class="btn${manage ? " btn-on" : ""}" type="button" id="manage" aria-pressed="${manage}">${manage ? ICON.check : ICON.trash} <span class="btn-label">${esc(t(manage ? "lib.doneManaging" : "lib.manage"))}</span></button>`
       : "";
     box.innerHTML = data.series.length
       ? `<div class="covers stagger">${data.series.map((s, i) => libraryCard(s, i, { manage })).join("")}</div>`
-      : stateHtml({ title: t("lib.empty"), body: t("lib.emptyHint"), actions: `<a class="btn btn-secondary" href="#/chercher">${ICON.search} ${esc(t("dl.search"))}</a>` });
+      : stateHtml({ title: t(kinds.libKey(kind, "empty")), body: t(kinds.libKey(kind, "emptyHint")), actions: `<a class="btn btn-secondary" href="#/chercher">${ICON.search} ${esc(t("dl.search"))}</a>` });
     applyStagger(box);
     features.libraryDrawn({ box, data }); // hook: filters and search
     tools.querySelector("#manage")?.addEventListener("click", () => { manage = !manage; draw(); });
@@ -1630,7 +1657,7 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
     lib.series.forEach((s) => { s.kind = kind; });
     const importing = dls.groups.filter((g) => g.status === "importing" && g.kind === kind).map((g) => g.folder);
     notice.hidden = !importing.length;
-    notice.innerHTML = importing.length ? `${spinner}<p>${esc(t("lib.importing", { names: importing.join(", ") }))}</p>` : "";
+    notice.innerHTML = importing.length ? `${spinner}<p>${esc(t(kinds.libKey(kind, "importing"), { names: importing.join(", ") }))}</p>` : "";
     const next = lib.series.map((s) => `${s.id}:${s.read}:${s.cover}`).join("|");
     data = lib;
     if (next !== signature && !(manage && signature)) {
@@ -1648,7 +1675,7 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
     if (!btn) return;
     const id = btn.dataset.delete;
     const name = btn.dataset.name;
-    const ok = await confirmDialog({ title: t("lib.deleteTitle", { name }), body: t("lib.deleteBody"), confirm: t("common.delete"), danger: true });
+    const ok = await confirmDialog({ title: t("lib.deleteTitle", { name }), body: t(kinds.libKey(kind, "deleteBody")), confirm: t("common.delete"), danger: true });
     if (!ok) return;
     btn.disabled = true;
     btn.innerHTML = spinner;
@@ -1811,6 +1838,11 @@ features.init({ // hook: helpers handed to features.js
 servarr.init({ // hook: helpers handed to servarr.js
   api, esc, t, tn, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, relTime, spinner, ICON, AuthError,
   me, token: () => renderToken, errText, stateHtml, showError, coverHtml, backLink, settingsTabs: ops.settingsTabs,
+});
+books.init({ // hook: helpers handed to books.js
+  api, esc, t, tn, toast, setView, loadingLine, applyStagger, fmtSize, spinner, ICON, AuthError, me, token: () => renderToken,
+  errText, stateHtml, showError, partialBanner, coverHtml, backLink, synopsisHtml, wireSynopsis, refreshBadge,
+  main: () => main, storageGet: (key) => storageGet(localStorage, key),
 });
 ops.init({ // hook: helpers handed to ops.js
   api, esc, t, tn, num, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, fmtSize, fmtSpeed, fmtEta,

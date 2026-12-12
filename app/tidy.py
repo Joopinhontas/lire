@@ -35,6 +35,7 @@ from parse import EXTRAS, _strip_meta, alias_tokens, fold, parse_volumes, tokens
 from pydantic import BaseModel, Field
 
 import events
+import kinds
 import monitor
 import settings as conf
 
@@ -174,7 +175,12 @@ async def torrent_files(only: Path | None = None):
 def folder_plan(sh, folder: str, held, busy) -> dict:
     series_dir = sh["local"] / folder
     files = sorted(p.relative_to(series_dir).as_posix() for p in series_dir.rglob("*") if p.is_file())
-    plan = plan_folder(folder, files, {rel: held[series_dir / rel][0] for rel in files if series_dir / rel in held})
+    hashes = {rel: held[series_dir / rel][0] for rel in files if series_dir / rel in held}
+    if kinds.get(sh["kind"]).folder == kinds.AUTHOR_TITLE:  # a book: one file per work (book_tidy.py)
+        import book_tidy
+        plan = book_tidy.plan_book(folder, files, hashes, book_tidy.formats_for(sh["kind"], sh["lang"], folder))
+    else:
+        plan = plan_folder(folder, files, hashes)
     plan.update(kind=sh["kind"], lang=sh["lang"], library=sh["library"],
                 busy=any(series_dir / rel in busy or rel.lower().endswith(PARTIAL) for rel in files))
     return plan
@@ -185,6 +191,10 @@ async def library_plan():
     plans = []
     for sh in core().shelves():
         if sh["local"].is_dir():
+            if kinds.get(sh["kind"]).folder == kinds.AUTHOR_TITLE:  # '<Author>/<Title>' work folders
+                import books
+                plans += [folder_plan(sh, f, held, busy) for f in books.work_folders(sh["local"])]
+                continue
             for d in sorted(p for p in sh["local"].iterdir() if p.is_dir() and not p.name.startswith(".")):
                 plans.append(folder_plan(sh, d.name, held, busy))
     return plans, held
@@ -220,6 +230,7 @@ async def move(series_dir: Path, mv, held) -> str | None:
         return "exists"
     hit = held.get(src)
     if hit is None:
+        dst.parent.mkdir(parents=True, exist_ok=True)  # an audiobook's disc folder ('CD1/') lifted into its work
         rename_on_disk(src, dst)  # checked free just above
         return None
     info_hash, inside, save = hit

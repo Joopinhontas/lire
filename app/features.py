@@ -106,7 +106,9 @@ def cover_url(s):
 
 
 @router.get("/api/stats")
-async def stats(request: Request):
+async def stats(request: Request, kind: str = ""):
+    """Reading figures of one kind's library tab (all kinds without `kind`): volumes read this month, pages,
+    series finished, the series furthest along."""
     user = request.state.user
     rd = reader_of(user)
     if not user["reader_key"]:
@@ -115,6 +117,9 @@ async def stats(request: Request):
         data = await overview(user)
     except httpx.HTTPError:
         return {"available": False, "reason": f"{rd.name}_down"}
+    if kind in kinds.enabled():
+        data = {"series": [it for it in data["series"] if it[1]["kind"] == kind],
+                "touched": [it for it in data["touched"] if it[1]["kind"] == kind]}
     month = time.strftime("%Y-%m", time.gmtime())
     reading = []
     for s, _, _, st in data["touched"]:
@@ -293,17 +298,34 @@ def pending_request(rid):
     return rows[0]
 
 
+def approved_before(s) -> bool:
+    """True when an admin approved what this member asked for this series: its automatic grabs need no new request
+    (a book requested without a release is searched for the member until found)."""
+    if not s.get("user_id"):
+        return False
+    with db() as con:
+        return con.execute("SELECT 1 FROM requests WHERE user_id = ? AND kind = ? AND ref = ? AND lang = ? AND "
+                           "status = 'approved'", (s["user_id"], s["kind"], s["ref"], s["lang"])).fetchone() is not None
+
+
 @router.post("/api/admin/requests/{rid}/approve")
 async def approve_request(rid: int, request: Request):
     """Run the normal grab for the member, with the releases they picked."""
     m, r = core(), pending_request(rid)
-    try:
-        entry = await m.load_entry(r["kind"], r["ref"], r["query"] or "", False, title=r["ref"])
-    except httpx.HTTPError as exc:
-        raise m.ServiceDown("search_down", exc) from exc
-    res = await m.grab_entry(entry, r["keys"], r["user_id"], m.pick_lang(r["lang"]))
-    if not res["added"] and not res["skipped"]:
-        raise HTTPException(409, tr("request_failed"))
+    if not r["keys"] and kinds.get(r["kind"]).source == kinds.OPENLIBRARY:  # a book asked for without a release:
+        import books  # it becomes wanted for the member and is searched now
+        try:
+            res = await books.approve(r, request.state.user)
+        except httpx.HTTPError as exc:
+            raise m.ServiceDown("search_down", exc) from exc
+    else:
+        try:
+            entry = await m.load_entry(r["kind"], r["ref"], r["query"] or "", False, title=r["ref"])
+        except httpx.HTTPError as exc:
+            raise m.ServiceDown("search_down", exc) from exc
+        res = await m.grab_entry(entry, r["keys"], r["user_id"], m.pick_lang(r["lang"]))
+        if not res["added"] and not res["skipped"]:
+            raise HTTPException(409, tr("request_failed"))
     with db() as con:
         con.execute("UPDATE requests SET status = 'approved', decided_at = ?, decided_by = ?, result = ? WHERE id = ?",
                     (time.time(), request.state.user["id"], json.dumps(res), rid))

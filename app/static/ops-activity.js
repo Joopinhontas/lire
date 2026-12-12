@@ -1,5 +1,10 @@
 // Activity: Queue (live view of every download client, with the actions each one can do), History (filtered, paged), Blocklist.
 import { h, ICON, badge, busy, fmtDate, fromNow, formDialog, page, params, setParams, tabs } from "./ops-core.js?v=20";
+import * as kinds from "./kinds.js?v=20";
+
+/** The volumes tag of a row; a book (one volume per work) shows its kind instead of "V1". */
+const volTag = (kind, v) => (kinds.isSingle(kind) ? `<span class="tag">${h.esc(h.t(`mi.kind.${kind}`))}</span>`
+  : v ? `<span class="tag">${h.esc(h.t("ops.vols", { v }))}</span>` : "");
 
 const STATE = {
   downloading: [ICON.get, "live"], importing: [ICON.books, "live"], moving: [ICON.books, "live"],
@@ -42,7 +47,7 @@ function queueInfo(i) {
     i.user ? `<span>${h.esc(i.user)}</span>` : "",
     i.client ? `<span>${h.esc(i.client)}${i.protocol === "usenet" ? ` · ${h.esc(h.t("ops.cl.proto.usenet"))}` : ""}</span>` : "",
   ].filter(Boolean).join("");
-  return `<div class="row-title">${h.esc(i.series)}${i.volumes ? `<span class="tag">${h.esc(h.t("ops.vols", { v: i.volumes }))}</span>` : ""}${i.lang && i.lang !== "fr" ? `<span class="tag">${h.esc(i.lang.toUpperCase())}</span>` : ""}</div>
+  return `<div class="row-title">${h.esc(i.series)}${volTag(i.kind, i.volumes)}${i.lang && i.lang !== "fr" ? `<span class="tag">${h.esc(i.lang.toUpperCase())}</span>` : ""}</div>
     <div class="row-meta">${meta}</div>
     <div class="rel-raw" title="${h.esc(i.name)}">${h.esc(i.name)}</div>`;
 }
@@ -180,6 +185,7 @@ const EVENT_ICON = {
   grabbed: [ICON.get, "live"], imported: [ICON.books, "done"], renamed: [ICON.edit, "idle"], failed: [ICON.alert, "bad"],
   blocklisted: [ICON.block, "bad"], upgraded: [ICON.arrowUp, "live"], deleted: [ICON.trash, "idle"],
   removed: [ICON.x, "idle"], request_approved: [ICON.shield, "done"], request_refused: [ICON.x, "idle"],
+  book_announced: [ICON.books, "live"],
 };
 
 function eventDetails(e) {
@@ -203,7 +209,7 @@ function historyRow(e) {
   return `<div class="row ops-h" data-tone="${tone}">
     <span class="row-lead" aria-hidden="true">${icon}</span>
     <div class="row-main">
-      <div class="row-title">${h.esc(e.series || e.release || "?")}${e.volumes ? `<span class="tag">${h.esc(h.t("ops.vols", { v: e.volumes }))}</span>` : ""}</div>
+      <div class="row-title">${h.esc(e.series || e.release || "?")}${volTag(e.kind, e.volumes)}</div>
       <div class="row-meta">${badge(icon, h.t(`ops.ev.${e.event}`), tone)}<span>${h.esc(e.username || h.t("ops.h.system"))}</span>${extra ? `<span>${h.esc(extra)}</span>` : ""}</div>
       ${e.release && e.release !== e.series ? `<div class="rel-raw" title="${h.esc(e.release)}">${h.esc(e.release)}</div>` : ""}
     </div>

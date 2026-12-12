@@ -52,8 +52,9 @@ def profiles():
 
 
 def listed():
-    """The profiles pages show and series can pick: those of a kind that is not enabled yet stay hidden."""
-    on = kinds.enabled()
+    """The profiles pages show and series can pick: those of a kind that is not offered yet (not enabled, or its
+    service not set up) stay hidden."""
+    on = kinds.shown()
     return [p for p in profiles() if not p["kind"] or p["kind"] in on]
 
 
@@ -69,7 +70,7 @@ def profile(pid, kind=None):
 def shown_formats():
     """Formats the profile forms offer: those of the enabled kinds, in FORMATS order (manga and comics alone:
     the five of 2.5)."""
-    wanted = {f for name in kinds.enabled() for f in kinds.get(name).formats}
+    wanted = {f for name in kinds.shown() for f in kinds.get(name).formats}
     return tuple(f for f in FORMATS if f in wanted)
 
 

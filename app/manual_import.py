@@ -27,6 +27,7 @@ from parse import LANG_TAGS, LANG_WORDS, LANGS, NOISE, STOP_TOKENS, VARIANTS, _s
     match_series, parse_volumes, tokens
 from pydantic import BaseModel, Field
 
+import book_tidy
 import events
 import kinds
 import monitor
@@ -37,6 +38,16 @@ router = APIRouter()
 MAX_ITEMS = 500  # files listed at once
 MAX_APPLY = 200  # files imported in one go
 BAD_FOLDER = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+BOOK_FILES = {f".{x}" for x in book_tidy.pb.EBOOK_FORMATS}  # a books shelf also takes mobi and azw3
+
+
+def is_books(kind) -> bool:
+    """Books: '<Author>/<Title>' folders and one file per work named after it (book_tidy.py)."""
+    return kinds.get(kind).folder == kinds.AUTHOR_TITLE
+
+
+def files_of(sh) -> set:
+    return ARCHIVES | BOOK_FILES if is_books(sh["kind"]) else ARCHIVES
 
 
 def core():
@@ -78,8 +89,14 @@ def inside(sh, rel: str) -> Path:
     return path
 
 
-def clean_folder(name: str) -> str:
-    """A series folder name typed by the admin: one level, no hidden or special name."""
+def clean_folder(name: str, depth: int = 1) -> str:
+    """A series folder name typed by the admin: one level (up to three for a book: '<Author>/<Title>'), no hidden
+    or special name."""
+    if depth > 1 and "/" in (name or ""):
+        parts = [p for p in name.split("/") if p.strip(" .")]
+        if not 1 < len(parts) <= depth:
+            raise HTTPException(400, tr("mi_bad_folder"))
+        return "/".join(clean_folder(p) for p in parts)
     name = re.sub(r"\s+", " ", name or "").strip(" .")
     if not name or BAD_FOLDER.search(name) or name in (".", "..") or len(name) > 120:
         raise HTTPException(400, tr("mi_bad_folder"))
@@ -152,6 +169,9 @@ def guess(sh, rel: str, series, known_rules) -> dict:
     """Lire's best guess for one file, as an editable choice, and where it comes from."""
     path = PurePosixPath(rel)
     top = path.parts[0] if len(path.parts) > 1 else None
+    if is_books(sh["kind"]):  # a book's folder is '<Author>/<Title>' (or a series' '<NN> - <Title>' in it)
+        top = next((f for f in book_folders(sh) if rel.startswith(f + "/")), None) or (
+            "/".join(path.parts[:2]) if len(path.parts) > 2 else None)
     same = [s for s in series if s["kind"] == sh["kind"] and s["lang"] == sh["lang"]]
     target, why, found = None, None, None
     rule = known_rules.get(release_key(path.name)) or (
@@ -171,11 +191,11 @@ def guess(sh, rel: str, series, known_rules) -> dict:
             if aliases and match_series(path.stem, aliases)[0]:
                 found, target, why = s, {"series_id": s["id"]}, "name"
                 break
-    if target is None and top and not release_like(top):
+    if target is None and top and not release_like(top.split("/")[-1]):
         target, why = {"folder": top, "kind": sh["kind"], "lang": sh["lang"]}, "folder"
     title = (found or {}).get("title") or (target or {}).get("folder") or title_guess(path.stem)
     names = names_of(found) if found else [n for n in [(target or {}).get("folder"), title] if n]
-    volume, special = volume_guess(path.stem, names)
+    volume, special = (1, False) if is_books(sh["kind"]) else volume_guess(path.stem, names)
     variant = "Standard"
     if found:
         aliases = [a for a in (alias_tokens(n) for n in names_of(found)) if a]
@@ -220,7 +240,8 @@ async def resolve_target(t: Target, sh, cache) -> dict:
                 folder = (await monitor.metadata(s))[2]
             except (httpx.HTTPError, KeyError, ValueError):
                 folder = m.svc.folder_name({"id": s["ref"], "english": s["title"] or s["ref"]}, [])
-        out = {"kind": s["kind"], "lang": s["lang"], "folder": clean_folder(folder), "title": s["title"] or folder,
+        out = {"kind": s["kind"], "lang": s["lang"], "folder": clean_folder(folder, 3 if is_books(s["kind"]) else 1),
+               "title": s["title"] or folder,
                "series_id": s["id"], "ref": s["ref"], "card": None}
     elif t.anilist_id:
         lang = t.lang if t.lang in LANGS else sh["lang"]
@@ -242,7 +263,7 @@ async def resolve_target(t: Target, sh, cache) -> dict:
     else:
         kind = t.kind if t.kind in kinds.enabled() else sh["kind"]
         lang = t.lang if t.lang in LANGS else sh["lang"]
-        folder = clean_folder(t.folder)
+        folder = clean_folder(t.folder, 3 if is_books(kind) else 1)
         rows = monitor.series_rows("WHERE kind = ? AND lang = ? AND folder = ?", (kind, lang, folder))
         out = {"kind": kind, "lang": lang, "folder": folder, "title": rows[0]["title"] if rows else folder,
                "series_id": rows[0]["id"] if rows else None, "ref": rows[0]["ref"] if rows else None, "card": None}
@@ -271,7 +292,7 @@ async def plan(choices, held, busy) -> list[dict]:
              "title": None, "volume": None, "special": False, "replace": False, "warnings": [], "owned": [],
              "blocked": None, "clean": False, "torrent": src in held}
         out.append(p)
-        if not src.is_file() or src.suffix.lower() not in ARCHIVES:
+        if not src.is_file() or src.suffix.lower() not in files_of(src_sh) | ARCHIVES:
             p["blocked"] = "not_book"
             continue
         if src in busy or src.name.lower().endswith(tidy.PARTIAL):
@@ -295,6 +316,38 @@ async def plan(choices, held, busy) -> list[dict]:
         p.update(target_root=root_id(sh), folder=folder, title=t["title"], series_id=t["series_id"])
         if root_id(sh) != c.root:
             p["warnings"].append("other_shelf")
+        if ext not in (BOOK_FILES if is_books(t["kind"]) else ARCHIVES):  # an azw3 into a manga folder, a cbz to books
+            p["blocked"] = "not_book"
+            continue
+        if is_books(t["kind"]):  # one file per work, named after its folder; a second one gets '+2'
+            here = src.relative_to(folder_dir).as_posix() if folder_dir in src.parents else None
+            owned = sorted(f for f in files if "/" not in f and book_tidy.is_book(f) and f != here)
+            p.update(volume=1, special=False, owned=owned)
+            if owned and c.replace:
+                p["replace"] = True
+            elif owned:
+                p["warnings"].append("owned")
+            name = f"{folder.split('/')[-1]}{ext}"
+            taken = (set(files) - (set(owned) if p["replace"] else set())) | taken_here
+            stem = name[: -len(ext)]
+            for n in range(1, 1000):
+                target = name if n == 1 else f"{stem}+{n}{ext}"
+                if target == here:
+                    p["clean"] = True
+                    break
+                if target not in taken:
+                    break
+            if n > 1:
+                p["warnings"].append("duplicate")
+            taken_here.add(target)
+            p["to"] = f"{folder}/{target}"
+            hit = held.get(src)
+            if hit and not p["clean"]:
+                try:
+                    (sh["local"] / folder / target).relative_to(hit[2])
+                except ValueError:
+                    p["blocked"] = "torrent_elsewhere"
+            continue
         volume, special = c.volume or None, c.special
         if not volume and not special:
             volume, special = volume_guess(src.stem, [folder, t["title"]])
@@ -362,6 +415,9 @@ def pending(held) -> list[tuple]:
         root = sh["local"]
         if not root.is_dir():
             continue
+        if is_books(sh["kind"]):
+            out += pending_books(sh, held)
+            continue
         for entry in sorted(root.iterdir()):
             if entry.name.startswith("."):
                 continue
@@ -376,6 +432,28 @@ def pending(held) -> list[tuple]:
     return out
 
 
+def book_folders(sh) -> list[str]:
+    import books
+    return books.work_folders(sh["local"])
+
+
+def pending_books(sh, held) -> list[tuple]:
+    """A books shelf: book files lying at its root or in an author's folder, and what book_tidy leaves unmapped."""
+    root, out = sh["local"], []
+    for p in sorted(root.iterdir()):
+        if p.is_file() and p.suffix.lower() in BOOK_FILES:
+            out.append((sh, p.name, "loose"))
+        elif p.is_dir() and not p.name.startswith("."):
+            out += [(sh, f"{p.name}/{f.name}", "loose") for f in sorted(p.iterdir())
+                    if f.is_file() and f.suffix.lower() in BOOK_FILES]
+    for folder in book_folders(sh):
+        work = root / folder
+        files = sorted(f.relative_to(work).as_posix() for f in work.rglob("*") if f.is_file())
+        for rel in book_tidy.plan_book(folder, files)["unmapped"]:
+            out.append((sh, f"{folder}/{rel}", "download" if work / rel in held else "unmapped"))
+    return out[:MAX_ITEMS]
+
+
 def browse(sh, rel) -> tuple[list, list]:
     """Sub-folders of a folder, and every book under it (as many as MAX_ITEMS); at the shelf root only the books
     lying directly in it, not the whole library."""
@@ -385,7 +463,7 @@ def browse(sh, rel) -> tuple[list, list]:
     dirs = sorted(d.name for d in folder.iterdir() if d.is_dir() and not d.name.startswith("."))
     books = []
     for p in sorted(folder.rglob("*") if folder != sh["local"] else folder.iterdir()):
-        if p.is_file() and p.suffix.lower() in ARCHIVES and not any(x.startswith(".") for x in p.relative_to(folder).parts):
+        if p.is_file() and p.suffix.lower() in files_of(sh) and not any(x.startswith(".") for x in p.relative_to(folder).parts):
             books.append(p.relative_to(sh["local"]).as_posix())
             if len(books) >= MAX_ITEMS:
                 break

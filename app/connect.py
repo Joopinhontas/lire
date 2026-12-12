@@ -67,8 +67,9 @@ READER_PROVIDERS = {"ntfy": ("topic", "token"), "discord": ("webhook",)}  # the 
 READER_MAX = 3
 PUSHOVER_URL = "https://api.pushover.net/1/messages.json"
 
-EVENTS = (*conf.EVENTS, "request_created", "health_issue", "health_restored")  # what a connection can pick
-READER_EVENTS = ("imported", "request_approved", "request_refused")
+EVENTS = (*conf.EVENTS, "request_created", "health_issue", "health_restored", "book_announced")  # what a
+# connection can pick
+READER_EVENTS = ("imported", "request_approved", "request_refused", "book_announced")
 DEFAULT_EVENTS = ("grabbed", "imported", "upgraded", "failed", "request_created", "health_issue", "health_restored")
 
 DISCORD_RE = re.compile(r"^https://(?:\w+\.)?discord(?:app)?\.com/api/webhooks/\d+/[\w-]+$")
@@ -153,6 +154,7 @@ TEXT = {
     "fr": {"grabbed": "Téléchargement lancé", "imported": "Ajouté à la bibliothèque", "upgraded": "Tome amélioré",
            "renamed": "Fichiers renommés", "failed": "Téléchargement bloqué", "blocklisted": "Source mise de côté",
            "deleted": "Série supprimée", "removed": "Téléchargement retiré", "request_created": "Nouvelle demande",
+           "book_announced": "Nouveau livre d'un auteur suivi",
            "request_approved": "Demande acceptée", "request_refused": "Demande refusée",
            "health_issue": "Problème détecté", "health_restored": "Problème résolu", "test": "Test de Lire",
            "test_body": "Si tu lis ceci, la connexion « {name} » fonctionne.",
@@ -167,6 +169,7 @@ TEXT = {
     "en": {"grabbed": "Download started", "imported": "Added to the library", "upgraded": "Volume upgraded",
            "renamed": "Files renamed", "failed": "Download stuck", "blocklisted": "Source set aside",
            "deleted": "Series deleted", "removed": "Download removed", "request_created": "New request",
+           "book_announced": "New book by a followed author",
            "request_approved": "Request approved", "request_refused": "Request refused",
            "health_issue": "Problem found", "health_restored": "Problem solved", "test": "Lire test",
            "test_body": "If you can read this, the \"{name}\" connection works.",

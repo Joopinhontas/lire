@@ -4,6 +4,7 @@
 // (profiles are a tab of Settings).
 // Strings live in servarr-i18n.js.
 import { lang } from "./i18n.js?v=20";
+import * as kinds from "./kinds.js?v=20";
 
 let c = null; // helpers from app.js: api, esc, t, toast, setView, ...
 
@@ -409,7 +410,7 @@ async function renderWanted(token, kind) {
     ${groups.length ? `<div class="list srv-wanted">${groups.map((g) => {
       const line = kind === "cutoff"
         ? c.t("srv.wanted.cutoffLine", { vols: c.humanVolumes(g.numbers), formats: [...g.formats].join(", "), cutoff: g.cutoff.toUpperCase() }) + (g.upgrades ? "" : ` · ${c.t("srv.wanted.upgradesOff")}`)
-        : c.humanVolumes(g.numbers);
+        : kinds.isSingle(g.kind) ? c.t(kinds.singleLabel(g.kind)) : c.humanVolumes(g.numbers);
       const when = g.searched_at ? c.t("srv.lastSearch", { ago: c.relTime(g.searched_at) }) : c.t("srv.neverSearched");
       return `<div class="row" data-tone="${kind === "cutoff" ? "idle" : "bad"}">
         <span class="row-lead" aria-hidden="true">${kind === "cutoff" ? ICON.upgrade : c.ICON.alert}</span>
@@ -455,7 +456,7 @@ const monthParam = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStar
 function eventLine(e) {
   return `<a class="row srv-event" href="#/series/${e.series_id}">
     <span class="row-lead" aria-hidden="true">${VSTATE()[e.state]?.icon || c.ICON.clock}</span>
-    <div class="row-main"><div class="row-title">${esc(e.title)} <span class="srv-tnum tnum">${esc(c.t("srv.volume", { n: e.number }))}</span>${langTag(e.lang)}</div>
+    <div class="row-main"><div class="row-title">${esc(e.title)} <span class="srv-tnum tnum">${esc(kinds.isSingle(e.kind) ? c.t(kinds.singleLabel(e.kind)) : c.t("srv.volume", { n: e.number }))}</span>${langTag(e.lang)}</div>
       <div class="row-meta">${stateHtml(e.state)}</div></div>
     <div class="row-side">${esc(fmtDate(e.date, { weekday: "short", day: "numeric", month: "short" }))}</div></a>`;
 }

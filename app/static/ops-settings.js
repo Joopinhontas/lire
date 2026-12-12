@@ -13,7 +13,8 @@ const SECTIONS = [
     ["komga", ["media.komga_url", "media.komga_key", "media.komga_user", "media.komga_password", "media.manga_komga_root",
       "media.comics_komga_root", "media.manga_komga_library", "media.comics_komga_library", "media.book_komga_root",
       "media.book_komga_library", "media.magazine_komga_root", "media.magazine_komga_library"], "komga"],
-    ["readers", ["media.default_reader"]]]],
+    ["readers", ["media.default_reader"]],
+    ["abs", ["media.abs_url", "media.abs_key"], "audiobookshelf", ["media.abs_public_url", "media.abs_library", "media.abs_root"]]]],
   ["indexers", "indexeurs", [["prowlarr", ["indexers.prowlarr_url", "indexers.prowlarr_key"], "prowlarr"],
     ["categories", ["indexers.search_categories", "indexers.manga_categories", "indexers.comics_categories",
       "indexers.book_categories", "indexers.book_search_categories", "indexers.audiobook_categories",
@@ -31,7 +32,8 @@ const SECTIONS = [
   ["ui", "interface", [["display", ["ui.language", "ui.date_format", "ui.first_day"]]]],
 ];
 const TEST_KEYS = { kavita: ["media.kavita_url", null, "media.kavita_key"], komga: ["media.komga_url", "media.komga_user", "media.komga_key"],
-  prowlarr: ["indexers.prowlarr_url", null, "indexers.prowlarr_key"] };
+  prowlarr: ["indexers.prowlarr_url", null, "indexers.prowlarr_key"],
+  audiobookshelf: ["media.abs_url", null, "media.abs_key"] };
 const LIRE_TAGS = ["lire", ...kinds.LIST.map((k) => `${k.tag}${k.tagRef}`), "lire-lang-<xx>", "lire-scanned", "lire-stalled"];
 
 const label = (key) => h.t(`ops.set.${key}`);
@@ -133,7 +135,7 @@ export async function render(token, parts) {
   const byKey = Object.fromEntries(data.fields.map((f) => [f.key, f]));
   let html = `<p class="page-sub ops-sec-hint">${h.esc(h.t(`ops.sec.${section}.hint`))}</p>`;
   const fieldsets = [];
-  for (const [group, keys, service] of groups) {
+  for (const [group, keys, service, advanced = []] of groups) {
     if (group === "clients") { html += '<div class="ops-clients" id="ops-clients"></div>'; continue; }
     // Fields of a kind still being built (books, magazines) are hidden, and a group left without fields with them.
     const list = (typeof keys === "string" ? data.fields.filter((f) => f.key.startsWith(keys)) : keys.map((k) => byKey[k]))
@@ -150,7 +152,10 @@ export async function render(token, parts) {
     if (group === "books") extra = booksHelp(byKey["lists.google_books_key"]?.set);
     if (group === "extra") extra = `<ul class="ops-routes">${LIRE_TAGS.map((tag) => `<li><code>${h.esc(tag)}</code><span>${h.esc(h.t(`ops.tag.${tag.replace(/<.*>/, "x")}`))}</span></li>`).join("")}</ul>`;
     const test = service ? `<div class="ops-row-btns"><button class="btn btn-secondary btn-small" type="button" data-test="${service}">${ICON.play2}<span>${h.esc(h.t("ops.test"))}</span></button><span class="ops-test" id="ops-test-${service}" role="status"></span></div>` : "";
-    fieldsets.push(`<fieldset class="ops-group"><legend>${h.esc(h.t(`ops.grp.${group}`))}</legend>${after ? "" : extra}${list.map(fieldHtml).join("")}${after ? extra : ""}${test}</fieldset>`);
+    // Advanced fields: folded under the main ones (defaults that work), open by itself when one is set.
+    const more = advanced.map((k) => byKey[k]).filter(Boolean);
+    const folded = more.length ? `<details class="more ops-advanced"${more.some((f) => f.source !== "default") ? " open" : ""}><summary><span>${h.esc(h.t("ops.advanced"))}</span></summary>${more.map(fieldHtml).join("")}</details>` : "";
+    fieldsets.push(`<fieldset class="ops-group"><legend>${h.esc(h.t(`ops.grp.${group}`))}</legend>${after ? "" : extra}${list.map(fieldHtml).join("")}${folded}${after ? extra : ""}${test}</fieldset>`);
   }
   const hasFields = groups.some(([g, keys]) => typeof keys === "string" || keys.length);
   html += `<form class="ops-form" id="ops-form" novalidate>${fieldsets.join("")}

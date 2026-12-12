@@ -23,8 +23,11 @@ from PIL import Image
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import abs as audiobookshelf
 import activity
 import anilist
+import book_tidy
+import books
 import connect
 import db as database
 import dlclients
@@ -141,7 +144,7 @@ def get_user_by_id(uid: int):
     """The account, with its key in each reader and the reader it reads in (`reader`, `reader_key`)."""
     with db() as con:
         row = con.execute("SELECT id, username, role, session_version, kavita_key, oidc_sub, komga_key, reader, "
-                          "sso_email, komga_twin FROM users WHERE id = ?", (uid,)).fetchone()
+                          "sso_email, komga_twin, abs_id FROM users WHERE id = ?", (uid,)).fetchone()
     if not row:
         return None
     admin = row[2] == "admin"
@@ -150,7 +153,8 @@ def get_user_by_id(uid: int):
     reader = readers.resolve(row[7])
     return {"id": row[0], "username": row[1], "role": row[2], "version": row[3], "kavita_key": kavita_key,
             "komga_key": komga_key, "sso": bool(row[5]), "reader": reader, "reader_choice": row[7],
-            "reader_key": komga_key if reader == "komga" else kavita_key, "sso_email": row[8], "komga_twin": row[9]}
+            "reader_key": komga_key if reader == "komga" else kavita_key, "sso_email": row[8], "komga_twin": row[9],
+            "abs_id": row[10]}
 
 
 def reader_down(rd, exc=None):
@@ -254,6 +258,9 @@ def shelf(kind, lang=DEFAULT_LANG):
     their own library in each reader, since Kavita merges same-named series inside a library ('kavita'/'library'
     are the folder and library name in Kavita, 'komga'/'komga_library' in Komga)."""
     base = KINDS.get(kind, KINDS[kinds.DEFAULT])
+    home = kinds.get(kind).home
+    if home != kind:  # audiobooks: always the books folder on disk, whatever changed it
+        base = {**base, "local": KINDS[home]["local"]}
     if lang == DEFAULT_LANG:
         return {**base, "kind": kind, "lang": lang}
     label = LANG_LABEL.get(lang, lang.upper())
@@ -330,7 +337,11 @@ def series_folder(t):
     save = (t.get("save_path") or "").rstrip("/")
     root = sh["save"].rstrip("/")
     if save.startswith(root + "/"):
-        return "/".join(save[len(root) + 1:].split("/")[:kinds.get(sh["kind"]).depth])
+        parts = save[len(root) + 1:].split("/")
+        depth = kinds.get(sh["kind"]).depth
+        if depth == 2 and len(parts) > 2 and re.match(r"^\d{1,3} - ", parts[2]):  # '<Author>/<Series>/<NN> - <Title>'
+            depth = 3
+        return "/".join(parts[:depth])
     return (t.get("content_path") or t.get("name") or "").rstrip("/").split("/")[-1]
 
 
@@ -344,7 +355,8 @@ async def watchdog_pass():
 # name: (one pass, seconds between passes, seconds without a heartbeat before /healthz reports it, first delay)
 LOOP_PLAN = {"scanner": (importer.scanner_pass, 45, 900, 0), "watchdog": (watchdog_pass, 60, 1800, 30),
              "tidy": (tidy.tidy_pass, 120, 3600 * 8, 90), "anilist": (anilist.sync_pass, 600, 3600, 60),
-             "backup": (system.backup_pass, 3600, 7200, 120), **monitor.LOOP_PLAN, **connect.LOOP_PLAN}
+             "backup": (system.backup_pass, 3600, 7200, 120), **monitor.LOOP_PLAN, **connect.LOOP_PLAN,
+             **books.LOOP_PLAN}
 LOOPS: dict[str, dict] = {}
 
 
@@ -752,6 +764,7 @@ async def oidc_callback(request: Request, code: str = "", state: str = "", error
     with db() as con:
         con.execute("UPDATE users SET sso_email = ? WHERE id = ?", (email or None, row[0]))
     await komga_twin(row[0], row[2], email)
+    await audiobookshelf.twin(row[0], row[2], email)  # only a provider-verified email makes one
     first, then = await after_sign_in()
     response = RedirectResponse(first, status_code=303)
     secure = is_https(request)
@@ -928,6 +941,16 @@ async def load_comics_entry(ref, query, refresh, title=""):
     return await load_comics(ref, query or title, refresh)
 
 
+async def load_book(ref, query, refresh, title=""):
+    """The loader of the book kind (kinds.py): an Open Library work (books.py)."""
+    return await books.load_book(ref, query, refresh, title)
+
+
+async def load_audiobook(ref, query, refresh, title=""):
+    """The loader of the audiobook kind: the same work, searched among audiobook releases (books.py)."""
+    return await books.load_book(ref, query, refresh, title, kind="audiobook")
+
+
 async def load_entry(kind, ref, query="", refresh=False, title=""):
     """The series entry of any kind, through the loader its kind names (looked up at call time, so a test can
     replace load_series)."""
@@ -941,6 +964,8 @@ def folder_for(entry, lang):
     """Series folder inside its language shelf: French title for French, English or romaji otherwise."""
     if kinds.get(entry["kind"]).folder == "localized" and lang != "fr":
         return svc.folder_name(entry["card"], [])
+    if entry.get("folders"):  # books: the edition title of each language names its folder
+        return entry["folders"].get(lang) or entry["folder"]
     return entry["folder"]
 
 
@@ -1095,8 +1120,12 @@ async def add_release(entry, r, user_id, lang=DEFAULT_LANG, override=False):
     save = f"{target['save']}/{folder}"
     kind, payload = await svc.fetch_torrent(r.raw["downloadUrl"])
     extra = conf.get("download.extra_tags").strip(" ,")
+    # An audiobook lands straight in its work folder (no release folder) when that folder is still empty: nothing
+    # there can be written over. Otherwise its release folder is lifted on import (book_tidy).
+    work = target["local"] / folder
+    flatten = kinds.get(entry["kind"]).flatten and not (work.is_dir() and any(work.iterdir()))
     await svc.qbit.add(kind, payload, save, f"lire,{entry['tag']},lire-lang-{lang}{',' + extra if extra else ''}",
-                       category=target["category"], info_hash=r.info_hash, release=r.title)
+                       category=target["category"], info_hash=r.info_hash, release=r.title, flatten=flatten)
     if r.info_hash and conf.get("download.top_priority"):
         try:
             await svc.qbit.top_priority([r.info_hash])
@@ -1142,12 +1171,16 @@ async def grab_comics(slug: str, body: Grab, request: Request):
 async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG, override=False):
     target = shelf(entry["kind"], lang)
     rd = readers.index()
-    try:
-        library = await ensure_library(target)
-    except httpx.HTTPError as exc:
-        raise reader_down(rd, exc) from exc
-    if library is None:
-        raise HTTPException(409, tr("no_library", reader=rd.label, library=rd.lib_name(target), folder=rd.root(target)))
+    if kinds.get(entry["kind"]).library == kinds.NO_LIBRARY:  # audiobooks: their folder is enough, Audiobookshelf
+        if not mounted(entry["kind"]):  # gets its library at import time
+            raise HTTPException(409, tr("no_books_folder"))
+    else:
+        try:
+            library = await ensure_library(target)
+        except httpx.HTTPError as exc:
+            raise reader_down(rd, exc) from exc
+        if library is None:
+            raise HTTPException(409, tr("no_library", reader=rd.label, library=rd.lib_name(target), folder=rd.root(target)))
     folder = folder_for(entry, lang)
     save = f"{target['save']}/{folder}"
     torrents = await svc.qbit.torrents()
@@ -1222,7 +1255,8 @@ async def skip_twin_documents(torrents):
             files = await svc.qbit.files(t["hash"])
             if not files:
                 continue  # magnet still fetching its metadata: next pass
-            if twins := twin_documents(files):
+            book = kinds.get(CATEGORY_KIND.get(t.get("category"))).folder == kinds.AUTHOR_TITLE
+            if twins := (book_tidy.extra_formats(files) if book else twin_documents(files)):
                 await svc.qbit.skip_files(t["hash"], twins)
                 log.info("skipped %d PDF/EPUB copies in %s", len(twins), t.get("name"))
             await svc.qbit.add_tags([t["hash"]], PICKED_TAG)
@@ -1447,11 +1481,22 @@ async def library(request: Request, kind: str = kinds.DEFAULT):
 
 @app.get("/api/continue")
 async def continue_reading(request: Request):
-    """The reader's own "On deck" for this person, each card opening the reader at the right page."""
+    """What this person is in the middle of: the reader's own "On deck", each card opening the reader at the right
+    page, mixed with the audiobooks they are listening to in Audiobookshelf (most recent first)."""
     user = request.state.user
+    reading = await reading_deck(user)
+    try:
+        heard = await books.listening_cards(user)
+    except httpx.HTTPError as exc:  # listening is a bonus: the reading cards still show
+        log.info("audiobookshelf progress: %r", exc)
+        heard = []
+    return {"series": books.mix_deck(reading, heard)}
+
+
+async def reading_deck(user) -> list:
     key, rd = user["reader_key"], readers.for_user(user)
     if not key:
-        return {"series": []}
+        return []
     try:
         deck = await rd.on_deck(key)
         libs = {}
@@ -1473,13 +1518,15 @@ async def continue_reading(request: Request):
         out.append({"id": s["id"], "name": s["name"], "kind": sh["kind"], "lib": s["libraryId"],
                     "lang": None if sh["lang"] == DEFAULT_LANG else sh["lang"],
                     "pages": s.get("pages", 0), "read": s.get("pagesRead", 0), "cover": readers.cover_url(s),
-                    "progress": progress_view(s, state, web)})
-    return {"series": out}
+                    "progress": progress_view(s, state, web), "at": s.get("latestReadDate")})
+    return out
 
 
 @app.get("/api/discover")
 async def discover(kind: str = kinds.DEFAULT):
     kind = kinds.pick(kind)
+    if kinds.get(kind).source == kinds.OPENLIBRARY:
+        return await books.discover(kind)
     if kinds.get(kind).source not in (kinds.QUERY, kinds.ANILIST):  # books, magazines: their own rows (2.6.0)
         return {}
     if kinds.get(kind).source == kinds.QUERY:  # no catalogue: curated picks and the latest uploads
@@ -1600,9 +1647,11 @@ async def library_details(series_id: str, request: Request, kind: str = kinds.DE
     synopsis, synopsis_lang, pending = localized_synopsis(info, i18n.lang.get())
     info = {**info, "synopsis": synopsis, "synopsis_lang": synopsis_lang, "translating": pending}
     info.pop("synopsis_en", None)
+    listen = await books.listen_link(series, rd) if kind == "book" else None  # its audiobook, when there is one
     return {**info, "id": series["id"], "name": series["name"], "pages": series.get("pages", 0),
             "cover": readers.cover_url(series), "url": f"{web}{rd.series_path(lib, series['id'])}",
-            "reader": {"name": rd.name, "label": rd.label}, "progress": progress_view(series, state, web)}
+            "reader": {"name": rd.name, "label": rd.label}, "progress": progress_view(series, state, web),
+            "listen": listen}
 
 
 def _within(path: str, base: str) -> bool:
@@ -1766,6 +1815,11 @@ async def delete_user(uid: int, request: Request):
                 await rd.delete_user(user["username"])
         except httpx.HTTPError as exc:
             log.warning("%s account removal %s: %r", rd.name, user["username"], exc)
+    if user["abs_id"] and audiobookshelf.client.configured:  # only the twin Lire made, never an account found there
+        try:
+            await audiobookshelf.client.delete_user(user["abs_id"])
+        except httpx.HTTPError as exc:
+            log.warning("audiobookshelf account removal %s: %r", user["username"], exc)
     if svc.pocket.enabled:
         try:
             await svc.pocket.remove(user["username"])
@@ -1909,7 +1963,7 @@ async def healthz():
 
 for router in (features.router, notify.router, tidy.router, wrapped.router, anilist.router, *monitor.ROUTERS,
                activity.router, conf.router, dlclients.router, system.router, connect.router,
-               manual_import.router):  # before the SPA catch-all below
+               manual_import.router, *books.ROUTERS):  # before the SPA catch-all below
     app.include_router(router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 

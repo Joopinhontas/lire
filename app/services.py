@@ -268,9 +268,11 @@ def match_aliases(card, fr, query):
     return out
 
 
-async def prowlarr_search(term):
+async def prowlarr_search(term, categories=None):
+    """One indexer search; `categories` (a kind's search set) replaces the shared PROWLARR_CATEGORIES."""
     params = [("query", term), ("type", "search"), ("limit", "100")]
-    params += [("categories", c.strip()) for c in PROWLARR_CATEGORIES.split(",") if c.strip()]
+    cats = [str(c) for c in sorted(categories)] if categories else PROWLARR_CATEGORIES.split(",")
+    params += [("categories", c.strip()) for c in cats if c.strip()]
     r = await http.get(f"{PROWLARR_URL}/api/v1/search", params=params, headers={"X-Api-Key": PROWLARR_KEY},
                        timeout=90)
     r.raise_for_status()
@@ -289,10 +291,12 @@ class ProwlarrDown(httpx.HTTPError):
 QbitDown = ClientDown  # historical name: a download client is unreachable, refuses the login or a request fails
 
 
-async def prowlarr_many(terms):
+async def prowlarr_many(terms, categories=None):
     """(releases, failed): merged results of one search per term and how many of those searches failed.
-    Raises ProwlarrDown when none went through, so an outage is never mistaken for 'no result'."""
-    results = await asyncio.gather(*(prowlarr_search(t) for t in terms), return_exceptions=True)
+    Raises ProwlarrDown when none went through, so an outage is never mistaken for 'no result'. `categories`: the
+    kind's own search categories (books), else the shared ones."""
+    results = await asyncio.gather(*(prowlarr_search(t) if categories is None else prowlarr_search(t, categories)
+                                     for t in terms), return_exceptions=True)
     errors = [res for res in results if isinstance(res, Exception)]
     if errors and len(errors) == len(results):
         raise ProwlarrDown(errors[0].__class__.__name__) from errors[0]
