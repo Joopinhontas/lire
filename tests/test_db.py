@@ -55,7 +55,7 @@ def test_a_2_3_0_database_opens_keeps_everything_and_migrates_once(tmp_path, mon
     assert berserk["monitored"] and berserk["variant"] == "Perfect" and berserk["user_id"] == 2 and berserk["query"] == "berserk"
     assert [(v["number"], v["monitored"]) for v in monitor.volume_rows(berserk["id"])] == [(1, 0), (2, 0), (3, 0)]
     assert blacksad["kind"] == "comics" and blacksad["monitored"] and not monitor.volume_rows(blacksad["id"])
-    assert len(after["quality_profiles"]) == 1 and not after["notifications"]
+    assert len(after["quality_profiles"]) == 1 and not after["notifications"] and after["connections"] == []
 
     db.reset()  # a second start (or a restore of the same file): nothing changes
     with main.db() as con:
@@ -75,3 +75,22 @@ def test_restoring_an_older_backup_brings_it_up_to_date(tmp_path, monkeypatch):
     assert [s["title"] for s in monitor.series_rows("ORDER BY title")] == ["Berserk", "Blacksad"]  # tables are back
     with main.db() as con:
         assert con.execute("SELECT COUNT(*) FROM history").fetchone()[0] == 3
+
+
+def test_a_2_4_2_database_gains_the_connections_table_in_place(tmp_path, monkeypatch):
+    main = fresh_app(monkeypatch, tmp_path)
+    import db
+    with main.db() as con:  # what 2.4.2 left: everything but the connections table
+        con.execute("DROP TABLE connections")
+        con.execute("INSERT INTO settings (key, value, updated_at) VALUES ('connect.grabbed', 'false', 0)")
+        before = dump(con)
+    db.reset()
+    with main.db() as con:
+        after = dump(con)
+        assert after["connections"] == [] and {k: v for k, v in after.items() if k != "connections"} == before
+        con.execute("INSERT INTO connections (kind, name, created_at) VALUES ('ntfy', 'phone', 1)")
+        kept = dump(con)
+    db.reset()  # a second start changes nothing
+    with main.db() as con:
+        assert dump(con) == kept
+        assert [r[1] for r in con.execute("PRAGMA table_info(connections)")][:4] == ["id", "user_id", "kind", "name"]

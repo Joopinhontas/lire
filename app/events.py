@@ -4,13 +4,15 @@ Every module calls `emit()` when a release is grabbed, imported, renamed, upgrad
 and when a request is made, approved or refused. emit() writes the event to the history (Activity > History) and
 puts a notification in the inbox of the readers it concerns; admins get it too when the caller asks and the event is
 switched on in Settings > Notifications. `tell()` is the notification half alone, for news that is no history event
-(a summary of what an automatic search grabbed, a new request).
+(a summary of what an automatic search grabbed, a new request). Both hand the event to connect.py too, which sends
+it to the connections (Discord, ntfy, email...) that picked it, in the background.
 
 Neither ever raises: the history and the bell must not break the action they describe."""
 import json
 import logging
 import time
 
+import connect
 import notify
 import settings as conf
 
@@ -33,6 +35,7 @@ def tell(kind: str, title: str, body: str = "", link: str = "", *, users=(), adm
             notify.notify(uid, kind, title or "", body or "", link)
     except Exception as exc:  # noqa: BLE001
         log.warning("notification %s: %r", kind, exc)
+    connect.from_tell(kind, title, body, link, users, admins)
 
 
 def emit(event: str, *, users=(), admins=False, link="", series=None, volumes=None, release=None, info_hash=None,
@@ -50,6 +53,8 @@ def emit(event: str, *, users=(), admins=False, link="", series=None, volumes=No
                                  tuple(row.values())).lastrowid
     except Exception as exc:  # noqa: BLE001
         log.warning("history %s: %r", event, exc)
+    connect.publish(event, series=series, volumes=volumes, release=release, link=link, kind=kind, lang=lang,
+                    **details)
     if users or admins:
         tell(event, series or release or "", volumes or "", link, users=users, admins=admins)
     return row_id

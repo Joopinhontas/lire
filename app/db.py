@@ -68,6 +68,10 @@ CREATE TABLE IF NOT EXISTS release_profiles (
 CREATE TABLE IF NOT EXISTS release_dates (key TEXT PRIMARY KEY, data TEXT, fetched_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS ical_tokens (
     user_id INTEGER PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS connections (
+    id INTEGER PRIMARY KEY, user_id INTEGER, kind TEXT NOT NULL, name TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1, events TEXT NOT NULL DEFAULT '[]', config TEXT NOT NULL DEFAULT '{}',
+    lang TEXT, created_at REAL NOT NULL, last_at REAL, last_ok INTEGER, last_detail TEXT);
 """
 HISTORY = """
 CREATE TABLE history (

@@ -144,7 +144,8 @@ def test_runtime_options_live_in_settings_with_env_defaults(ops, monkeypatch):
                                         "general.member_approval": False}).json()["fields"]}
     assert conf.get("indexers.search_max") == 5 and conf.get("lists.google_books_key") == "g-secret"
     assert "g-secret" not in str(fields["lists.google_books_key"])
-    assert set(k for k in fields if k.startswith("connect.")) == {f"connect.{e}" for e in conf.ADMIN_NEWS}
+    assert set(k for k in fields if k.startswith("connect.")) == {f"connect.{e}" for e in conf.ADMIN_NEWS} | {
+        "connect.readers", "connect.reader_ntfy_server"}  # the bell switches, and what readers may connect
     with main.db() as con:
         member = dict(zip(("id", "role", "trusted"), con.execute("SELECT id, role, trusted FROM users WHERE username = 'ami'").fetchone()))
     assert not features.needs_approval(member)

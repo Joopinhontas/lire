@@ -65,6 +65,8 @@ FIELDS = {
     "lists.anilist_sync_hours": ("lists", "FOLLOW_INTERVAL_HOURS", "float", 12.0, None),
     "lists.google_books_key": ("lists", "GOOGLE_BOOKS_API_KEY", "secret", "", None),
     **{f"connect.{e}": ("connect", None, "bool", True, None) for e in ADMIN_NEWS},
+    "connect.readers": ("connect", None, "bool", True, None),  # readers may add their own ntfy topic or Discord webhook
+    "connect.reader_ntfy_server": ("connect", "READER_NTFY_SERVER", "url", "https://ntfy.sh", None),
     "general.member_approval": ("general", "MEMBER_APPROVAL", "bool", True, None),
     "general.log_level": ("general", "LOG_LEVEL", "choice", "INFO", LOG_LEVELS),
     "general.backup_every_hours": ("general", None, "float", 24.0, None),
@@ -206,6 +208,8 @@ def apply():
     logging.getLogger("lire").setLevel(values["general.log_level"])
     secrets = [values[k] for k, f in FIELDS.items() if f[2] == "secret"]
     secrets += [os.environ.get("OIDC_CLIENT_SECRET", ""), os.environ.get("POCKET_ID_API_KEY", "")]
+    import connect
+    secrets += connect.secret_values()  # bot tokens and webhook addresses of the connections
     m.redact.pattern = m.RedactSecrets(secrets).pattern
 
 

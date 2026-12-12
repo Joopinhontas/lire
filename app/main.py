@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 
 import activity
 import anilist
+import connect
 import db as database
 import events
 import features
@@ -273,7 +274,7 @@ async def watchdog_pass():
 # name: (one pass, seconds between passes, seconds without a heartbeat before /healthz reports it, first delay)
 LOOP_PLAN = {"scanner": (importer.scanner_pass, 45, 900, 0), "watchdog": (watchdog_pass, 60, 1800, 30),
              "tidy": (tidy.tidy_pass, 120, 3600 * 8, 90), "anilist": (anilist.sync_pass, 600, 3600, 60),
-             "backup": (system.backup_pass, 3600, 7200, 120), **monitor.LOOP_PLAN}
+             "backup": (system.backup_pass, 3600, 7200, 120), **monitor.LOOP_PLAN, **connect.LOOP_PLAN}
 LOOPS: dict[str, dict] = {}
 
 
@@ -1521,6 +1522,7 @@ async def delete_user(uid: int, request: Request):
     with db() as con:
         con.execute("DELETE FROM users WHERE id = ?", (uid,))
         con.execute("DELETE FROM notifications WHERE user_id = ?", (uid,))
+        con.execute("DELETE FROM connections WHERE user_id = ?", (uid,))
     return {"ok": True}
 
 
@@ -1649,7 +1651,7 @@ async def healthz():
 
 
 for router in (features.router, notify.router, tidy.router, wrapped.router, anilist.router, *monitor.ROUTERS,
-               activity.router, conf.router, system.router):  # before the SPA catch-all below
+               activity.router, conf.router, system.router, connect.router):  # before the SPA catch-all below
     app.include_router(router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
