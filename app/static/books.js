@@ -309,9 +309,10 @@ function factsOf(data) {
 
 /** The format tiles: the ebook, then the audiobook once Audiobookshelf is set up. One primary button per page:
  * the audiobook's action is secondary when the ebook tile already shows the primary one. */
-function formatTiles(data) {
+function formatTiles(data, ebookNote = "") {
   const ebook = tileParts(data.ebook, data, "ebook");
   const audio = data.audiobook ? tileParts(data.audiobook, data, "audiobook") : null;
+  ebook.note = data.ebook.state === "owned" ? "" : ebookNote; // nothing to look for once the ebook is here
   return `<div class="bk-tiles" data-formats>
     ${tileHtml("ebook", data.ebook, ebook, true)}
     ${audio ? tileHtml("audiobook", data.audiobook, audio, !ebook.primary) : ""}
@@ -324,8 +325,10 @@ function tileParts(e, data, format) {
   const out = { primary: null, quiet: "", hint: "", link: null };
   const listenFacts = format === "audiobook" ? [e.narrator ? c.t("bk.narrator", { name: e.narrator }) : "", e.minutes ? duration(e.minutes) : ""].filter(Boolean).join(" · ") : "";
   if (e.state === "owned") {
+    // A book in several tracks reads "4 pistes, MP3", not the name of its first file; a single file keeps its name.
+    const tracks = e.files > 1 ? [c.tn(e.files, "bk.nTracks"), ...(e.formats || [])].join(", ") : "";
     out.hint = format === "audiobook"
-      ? [listenFacts, e.files > 1 ? c.tn(e.files, "bk.nFiles") : e.file ? c.t("bk.file", { file: e.file }) : ""].filter(Boolean).join(" · ")
+      ? [listenFacts, tracks || (e.file ? c.t("bk.file", { file: e.file }) : "")].filter(Boolean).join(" · ")
       : e.file ? c.t("bk.file", { file: e.file }) : "";
     if (format === "audiobook" && e.listen) out.link = { href: e.listen, icon: c.ICON.headphones, label: c.t("bk.listen") };
     else if (format === "audiobook") out.hint = [out.hint, c.t("bk.listenSoon")].filter(Boolean).join(" · ");
@@ -362,6 +365,7 @@ function tileHtml(format, e, parts, main) {
       <div class="bk-tile-head"><span class="bk-tile-icon" aria-hidden="true">${icon}</span><h3>${esc(c.t(format === "audiobook" ? "bk.audiobook" : "bk.ebook"))}</h3></div>
       ${stateLine(e.state, e.date)}
       ${parts.hint ? `<p class="hint bk-tile-hint">${esc(parts.hint)}</p>` : ""}
+      ${parts.note ? `<p class="hint bk-tile-hint bk-rejected">${esc(parts.note)}</p>` : ""}
       ${primary || parts.quiet ? `<div class="bk-tile-actions">${primary}${parts.quiet}</div>` : ""}
     </div>`;
 }
@@ -397,6 +401,8 @@ function drawBook(token, data) {
   const noEdition = data.no_edition ? `
     <div class="banner bk-noedition" role="status">${c.ICON.alert}<p><strong>${esc(c.t("bk.noEdition", { adj: c.t(`bk.langAdj.${data.lang}`) }))}</strong><br>${esc(c.t("bk.noEditionHint"))}</p></div>` : "";
   const rejected = data.rejected.map(([code, n]) => `${c.t(`reject.${code}`)} (${n})`).join(", ");
+  // The ebook search found nothing usable: its tile says why, not a line under every format.
+  const noSource = !data.releases.length && rejected ? `${c.t("bk.noSource")} ${c.t("bk.rejected", { list: rejected })}` : "";
   const ambient = card.cover ? `<div class="ambient" aria-hidden="true"><img src="${esc(card.cover)}" alt=""></div>` : "";
   c.setView(`
     <div class="page bk-page">
@@ -421,7 +427,7 @@ function drawBook(token, data) {
           ${langs}
           <section class="block" aria-labelledby="h-bk-formats">
             <h2 class="block-title" id="h-bk-formats">${esc(c.t("bk.formats"))}</h2>
-            ${formatTiles(data)}
+            ${formatTiles(data, noSource)}
           </section>
           <section class="block bk-series" id="bk-series" aria-labelledby="h-bk-series" hidden></section>
           ${data.releases.length ? `
@@ -429,7 +435,7 @@ function drawBook(token, data) {
               <summary><span>${esc(c.t("bk.others"))} <span class="hint">(${data.releases.length})</span></span>${c.ICON.chevron}</summary>
               <p class="note">${esc(c.t("bk.othersHint"))}${rejected ? ` ${esc(c.t("bk.rejected", { list: rejected }))}` : ""}</p>
               <div class="list">${releaseRows(data)}</div>
-            </details>` : rejected ? `<p class="hint bk-rejected">${esc(c.t("bk.noSource"))} ${esc(c.t("bk.rejected", { list: rejected }))}</p>` : ""}
+            </details>` : ""}
           ${data.audiobook?.releases?.length ? `
             <details class="more">
               <summary><span>${esc(c.t("bk.othersAudio"))} <span class="hint">(${data.audiobook.releases.length})</span></span>${c.ICON.chevron}</summary>

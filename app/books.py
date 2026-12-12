@@ -436,7 +436,7 @@ async def format_view(entry, lang, user, by_hash, released=None):
 
 async def audio_tile(entry, lang, user, by_hash, released):
     """The audiobook tile: the ebook tile's fields, plus the narrator and length Audible gives, how many audio
-    files are owned, and the Audiobookshelf page to listen when the work is there."""
+    files (tracks) are owned and in which formats, and the Audiobookshelf page to listen when the work is there."""
     m = core()
     tile, others, in_shelf, folder = await format_view(entry, lang, user, by_hash, released)
     files = book_files(m.shelf(AUDIO, lang)["local"] / folder, AUDIO) if folder else []
@@ -449,7 +449,7 @@ async def audio_tile(entry, lang, user, by_hash, released):
             item = None
         listen = audiobookshelf.client.item_url(item["id"]) if item else None
     heard = await audible_of(entry["card"], lang)
-    tile.update(files=len(files), listen=listen, narrator=(heard or {}).get("narrator") or None,
+    tile.update(files=len(files), formats=sorted({p.suffix.lstrip(".").upper() for p in files}), listen=listen, narrator=(heard or {}).get("narrator") or None,
                 minutes=(heard or {}).get("minutes") or None,
                 releases=others[:20], found=len([r for r in in_shelf if r.reject != "wrong_category"]))
     return tile

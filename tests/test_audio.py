@@ -91,7 +91,12 @@ def test_audiobook_tile_get_owned_then_listen_in_audiobookshelf(bk, monkeypatch)
         "overrideDefaults": False, "asin": "B0TEST1234"})]
     page = admin.get("/api/books/OL1W?lang=fr").json()
     assert page["audiobook"]["listen"] == f"https://listen.example/item/{item['id']}"
-    assert page["audiobook"]["files"] == 1
+    assert page["audiobook"]["files"] == 1 and page["audiobook"]["formats"] == ["M4B"]
+    for n in (1, 2, 3):  # a book in tracks: the tile counts them ("3 tracks, MP3, M4B" on the page)
+        (work / f"CD1/{n:02d}.mp3").parent.mkdir(exist_ok=True)
+        (work / f"CD1/{n:02d}.mp3").write_bytes(b"ID3" + b"x" * 64)
+    audio = admin.get("/api/books/OL1W?lang=fr").json()["audiobook"]
+    assert audio["files"] == 4 and audio["formats"] == ["M4B", "MP3"]
 
 
 def test_an_epub_only_folder_is_not_an_audiobookshelf_item(bk, monkeypatch):
