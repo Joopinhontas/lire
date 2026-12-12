@@ -408,11 +408,16 @@ def public(host):
     return resolver
 
 
-def client_for(routes):
+def transport_for(routes, seen=None):
+    """A network made of `routes` (keyed by the address as written): requests arrive pinned to an IP, the name in
+    their Host header and TLS server name; `seen` collects (ip, host header, sni) for each."""
     def handler(request):
-        answer = routes[str(request.url)]
+        host = request.headers["host"]
+        if seen is not None:
+            seen.append((request.url.host, host, request.extensions.get("sni_hostname")))
+        answer = routes[str(request.url.copy_with(host=host.split(":")[0]))]
         return answer() if callable(answer) else answer
-    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return httpx.MockTransport(handler)
 
 
 EPUB = b"PK\x03\x04" + b"x" * 100
@@ -448,8 +453,7 @@ def test_free_book_downloads_refuse_what_breaks_a_rule(tmp_path, start, routes, 
     dest = tmp_path / "A" / "B" / "B.epub"
 
     async def go():
-        async with client_for(routes) as client:
-            await direct.download(start, dest, client=client, resolver=public(None), max_bytes=2 * 2**20)
+        await direct.download(start, dest, transport=transport_for(routes), resolver=public(None), max_bytes=2 * 2**20)
     with pytest.raises(direct.Refused) as err:
         run(go())
     assert err.value.code == code
@@ -463,11 +467,14 @@ def test_free_book_download_follows_public_redirects_and_never_overwrites(tmp_pa
               httpx.Response(302, headers={"location": "https://files.example.org/cache/17989.epub"}),
               "https://files.example.org/cache/17989.epub": httpx.Response(200, content=EPUB)}
 
+    seen = []
+
     async def go(target):
-        async with client_for(routes) as client:
-            return await direct.download("https://www.gutenberg.org/ebooks/17989.epub3.images", target, client=client,
-                                         resolver=public(None))
+        return await direct.download("https://www.gutenberg.org/ebooks/17989.epub3.images", target,
+                                     transport=transport_for(routes, seen), resolver=public(None))
     assert run(go(dest)) == dest and dest.read_bytes() == EPUB
+    assert seen == [("152.19.134.47", "www.gutenberg.org", "www.gutenberg.org"),  # each hop to its checked address
+                    ("93.184.216.34", "files.example.org", "files.example.org")]
     dest.write_bytes(b"mine")
     with pytest.raises(direct.Refused) as err:
         run(go(dest))
@@ -475,6 +482,29 @@ def test_free_book_download_follows_public_redirects_and_never_overwrites(tmp_pa
     with pytest.raises(direct.Refused) as err:
         run(go(tmp_path / "x.exe"))
     assert err.value.code == "extension"
+
+
+def test_free_book_download_connects_to_the_address_it_checked(tmp_path):
+    """DNS rebinding: the name resolves to a public address for the check, then to a private one. The connection
+    goes to the checked address, resolved once; a host nobody checked never gets a connection."""
+    import direct
+    answers = [["93.184.216.34"], ["127.0.0.1"]]
+    asked = []
+
+    async def rebinding(name):
+        asked.append(name)
+        return answers[min(len(asked), 2) - 1]
+    seen = []
+    routes = {"https://files.example.org/a.epub": httpx.Response(200, content=EPUB)}
+    dest = tmp_path / "A" / "A.epub"
+    assert run(direct.download("https://files.example.org/a.epub", dest, transport=transport_for(routes, seen),
+                               resolver=rebinding)) == dest
+    assert asked == ["files.example.org"] and seen == [("93.184.216.34", "files.example.org", "files.example.org")]
+
+    pinned = direct.PinnedTransport(transport_for(routes))
+    with pytest.raises(direct.Refused) as err:
+        run(pinned.handle_async_request(httpx.Request("GET", "https://files.example.org/a.epub")))
+    assert err.value.code == "private_address"
 
 
 def test_get_a_free_book_files_it_under_author_and_title(bk, monkeypatch):
@@ -490,8 +520,7 @@ def test_get_a_free_book_files_it_under_author_and_title(bk, monkeypatch):
 
     async def download(url, dest, **kw):
         routes = {url: httpx.Response(200, content=EPUB)}
-        async with client_for(routes) as client:
-            return await real(url, dest, client=client, resolver=public(None))
+        return await real(url, dest, transport=transport_for(routes), resolver=public(None))
 
     async def nothing(*a, **k):
         return 3
