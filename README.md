@@ -177,6 +177,23 @@ Nothing to configure: a reader opens **My AniList** in the account menu and give
 
 **Settings > General** creates an API key. Sent in the `X-Api-Key` header, it opens a documented subset of the API (series, wanted, calendar, queue, history, system status) to your scripts and dashboards; the list of endpoints is shown next to the key. The key is stored hashed and can be revoked at any time.
 
+### Notifications (Discord, Telegram, ntfy, email...)
+
+**Settings > Notifications** holds the connections, like Sonarr's Connect: Discord, Telegram, ntfy, Gotify, Pushover, Slack, email (SMTP) and a generic webhook. Each one picks its events (grabbed, imported, upgraded, renamed, download stuck, source set aside, series deleted, download removed, request created, approved or refused, health problem and its end) and has a **Test** button. Messages are short, in the interface language set in Settings (French by default), with the series, the volumes and a link to Lire when `PUBLIC_URL` is set. They leave in the background: a 10 s timeout, three tries (15 s then 90 s apart) when the service does not answer, then a warning in **System > Events**; an import never waits for them. Secrets (tokens, webhook addresses, SMTP password) are write-only.
+
+A reader may also get their own news (request approved or refused, requested volumes arrived) on their own ntfy topic or Discord webhook, from **My notifications** in the account menu. The ntfy server is the one set in Settings (`READER_NTFY_SERVER`, https://ntfy.sh by default) and this option can be switched off.
+
+The generic webhook receives a JSON `POST` (with `Authorization: Bearer <token>` when a token is set):
+
+```json
+{"app": "lire", "version": "2.4.2", "event": "grabbed", "title": "Download started",
+ "message": "Berserk, volumes 7-9\nBerserk T07-09 [CBZ]", "url": "https://lire.example.org/#/activite",
+ "at": "2026-12-12T09:49:04Z", "series": "Berserk", "volumes": "7-9", "release": "Berserk T07-09 [CBZ]",
+ "details": {"kind": "manga", "lang": "fr"}}
+```
+
+`event` is one of `grabbed`, `imported`, `upgraded`, `renamed`, `failed`, `blocklisted`, `deleted`, `removed`, `request_created`, `request_approved`, `request_refused`, `health_issue`, `health_restored` or `test`; `url` is `null` without `PUBLIC_URL`.
+
 ### More than one language
 
 French is the default, but a series can be fetched in English, Japanese (raw), Spanish, Italian or German too. Lire reads language tags in release titles; for indexers whose releases carry no tag, declare their language with `INDEXER_LANGS=5:en` (Prowlarr indexer ids) or `CATEGORY_LANGS` (category ids). Non-default languages go to `manga-lang/<code>` next to your manga folder: mount it in Kavita (and Komga) as `/manga-lang` (and `comics-lang` as `/comics-lang`) and Lire creates "Mangas EN", "Mangas JP"… in each reader on first use and opens them to every account.

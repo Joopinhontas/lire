@@ -97,6 +97,9 @@ MESSAGES = {
     "no_such_backup": {"fr": "Sauvegarde introuvable.", "en": "Backup not found."},
     "bad_backup": {"fr": "Ce fichier n'est pas une sauvegarde de Lire lisible : rien n'a été restauré.",
                    "en": "This file is not a readable Lire backup: nothing was restored."},
+    "readers_connections_off": {"fr": "Les notifications personnelles sont désactivées par l'administrateur.",
+                                "en": "Personal notifications are turned off by the admin."},
+    "too_many_connections": {"fr": "{n} connexions au plus par compte.", "en": "At most {n} connections per account."},
     "api_key_route": {"fr": "Cette adresse n'est pas ouverte à la clé d'API.",
                       "en": "This endpoint is not open to the API key."},
 }

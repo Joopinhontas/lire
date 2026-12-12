@@ -177,6 +177,23 @@ Rien à configurer : un lecteur ouvre **Ma liste AniList** dans le menu du compt
 
 **Réglages > Général** crée une clé d'API. Envoyée dans l'en-tête `X-Api-Key`, elle ouvre une partie documentée de l'API (séries, manquants, calendrier, file d'attente, historique, état du système) à tes scripts et tableaux de bord ; la liste des points d'accès est affichée à côté de la clé. Seule son empreinte est conservée et elle se révoque à tout moment.
 
+### Notifications (Discord, Telegram, ntfy, e-mail...)
+
+**Réglages > Notifications** regroupe les connexions, comme le Connect de Sonarr : Discord, Telegram, ntfy, Gotify, Pushover, Slack, e-mail (SMTP) et un webhook générique. Chacune choisit ses événements (téléchargement lancé, importé, amélioré, renommé, téléchargement bloqué, source mise de côté, série supprimée, téléchargement retiré, demande créée, acceptée ou refusée, problème de santé et sa fin) et a un bouton **Tester**. Les messages sont courts, dans la langue d'interface réglée (français par défaut), avec la série, les tomes et un lien vers Lire quand `PUBLIC_URL` est renseignée. Ils partent en arrière-plan : délai de 10 s, trois essais (à 15 s puis 90 s d'écart) si le service ne répond pas, puis un avertissement dans **Système > Événements** ; un import ne les attend jamais. Les secrets (jetons, adresses de webhook, mot de passe SMTP) sont en écriture seule.
+
+Un lecteur peut aussi recevoir ses propres nouvelles (demande acceptée ou refusée, tomes demandés arrivés) sur son sujet ntfy ou son webhook Discord, depuis **Mes notifications** dans le menu du compte. Le serveur ntfy est celui des réglages (`READER_NTFY_SERVER`, https://ntfy.sh par défaut) et l'option peut être coupée.
+
+Le webhook générique reçoit un JSON en `POST` (avec `Authorization: Bearer <jeton>` si un jeton est renseigné) :
+
+```json
+{"app": "lire", "version": "2.4.2", "event": "grabbed", "title": "Téléchargement lancé",
+ "message": "Berserk, tomes 7-9\nBerserk T07-09 [CBZ]", "url": "https://lire.example.org/#/activite",
+ "at": "2026-12-12T09:49:04Z", "series": "Berserk", "volumes": "7-9", "release": "Berserk T07-09 [CBZ]",
+ "details": {"kind": "manga", "lang": "fr"}}
+```
+
+`event` vaut `grabbed`, `imported`, `upgraded`, `renamed`, `failed`, `blocklisted`, `deleted`, `removed`, `request_created`, `request_approved`, `request_refused`, `health_issue`, `health_restored` ou `test` ; `url` vaut `null` sans `PUBLIC_URL`.
+
 ### Plusieurs langues
 
 Le français est la langue par défaut, mais une série peut aussi être récupérée en anglais, japonais (raw), espagnol, italien ou allemand. Lire lit les tags de langue dans les titres ; pour les indexeurs dont les sorties n'en ont pas, déclare leur langue avec `INDEXER_LANGS=5:en` (ids d'indexeurs Prowlarr) ou `CATEGORY_LANGS` (ids de catégories). Les autres langues vont dans `manga-lang/<code>` à côté de ton dossier manga : monte-le dans Kavita (et Komga) en `/manga-lang` (et `comics-lang` en `/comics-lang`), Lire crée « Mangas EN », « Mangas JP »… dans chaque liseuse à la première utilisation et les ouvre à tous les comptes.
