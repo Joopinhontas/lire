@@ -138,7 +138,7 @@ def cover_path(url) -> str | None:
 @router.get("/api/books/cover/{source}/{cover_id}")
 async def book_cover(source: str, cover_id: str):
     """A cover of Open Library, Google Books, Project Gutenberg or archive.org (LibriVox), fetched once and kept as a
-    thumbnail."""
+    WebP thumbnail (make_thumbnail), sent as such."""
     m = core()
     if source not in COVER_SOURCES or not re.fullmatch(COVER_SOURCES[source][1], cover_id):
         raise HTTPException(404)
@@ -155,7 +155,7 @@ async def book_cover(source: str, cover_id: str):
         part = path.with_name(path.name + ".part")
         part.write_bytes(thumb)
         part.replace(path)
-    return Response(path.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "public, max-age=604800"})
+    return Response(path.read_bytes(), media_type="image/webp", headers={"Cache-Control": "public, max-age=604800"})
 
 
 # ---------- The card of a work ----------
@@ -1294,7 +1294,7 @@ async def listen_cover(item_id: str):
         part = path.with_name(path.name + ".part")
         part.write_bytes(thumb)
         part.replace(path)
-    return Response(path.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+    return Response(path.read_bytes(), media_type="image/webp", headers={"Cache-Control": "private, max-age=86400"})
 
 
 # ---------- Free audiobooks (LibriVox) ----------

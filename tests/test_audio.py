@@ -243,7 +243,7 @@ def test_continue_mixes_reading_and_listening_most_recent_first(sso, monkeypatch
     assert heard["listen"] and heard["seconds_left"] == 5400 and heard["ratio"] == 0.25
     assert heard["url"] == f"https://listen.example/item/{item['id']}"
     assert heard["cover"] == f"/api/books/listen/cover/{item['id']}"
-    assert c.get(heard["cover"]).headers["content-type"] == "image/jpeg"
+    assert c.get(heard["cover"]).headers["content-type"] == "image/webp"
     fake.down = True  # Audiobookshelf down: the reading cards still show
     from importlib import import_module
     import_module("abs")._cache.clear()

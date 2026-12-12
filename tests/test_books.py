@@ -555,6 +555,26 @@ def test_cover_proxy_only_fetches_known_sources(bk):
     assert books.cover_path("https://evil.example.org/x.jpg") is None
 
 
+def test_a_book_cover_is_sent_as_the_webp_it_is(bk, monkeypatch):
+    main, books, *_ = bk
+    import io
+
+    from PIL import Image
+    art = io.BytesIO()
+    Image.new("RGB", (60, 90), (200, 40, 40)).save(art, "JPEG")
+
+    async def get(url, **k):
+        assert url == "https://covers.openlibrary.org/b/id/240727-M.jpg"
+        return httpx.Response(200, content=art.getvalue(), request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(main.svc.http, "get", get)
+    admin = as_user(main, "admin")
+    for _ in range(2):  # fetched, then from the kept thumbnail
+        res = admin.get("/api/books/cover/ol/240727")
+        assert res.status_code == 200 and res.headers["content-type"] == "image/webp"
+        assert res.content[:4] == b"RIFF" and res.content[8:12] == b"WEBP"
+
+
 # ---------- An old database ----------
 
 def test_a_2_5_0_database_opens_with_books_on(tmp_path, monkeypatch):
