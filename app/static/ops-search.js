@@ -1,6 +1,7 @@
 // Interactive (manual) search: every release the indexers return for a series or one volume, the reasons a
 // release would be skipped in plain words, and a grab per row (forcing a skipped one needs an explicit OK).
 import { h, ICON, busy, fmtDate, fromNow, page, params, setParams } from "./ops-core.js?v=20";
+import * as kinds from "./kinds.js?v=20";
 
 const SORTS = { seeders: (r) => -r.seeders, size: (r) => -r.size, age: (r) => -(Date.parse(r.published || "") || 0), title: (r) => r.title.toLowerCase() };
 
@@ -27,8 +28,8 @@ function relRow(r, data) {
 
 export async function render(token) {
   const p = params();
-  const q = { kind: p.get("kind") === "comics" ? "comics" : "manga", ref: p.get("ref") || "", q: p.get("q") || "", lang: p.get("rlang") || "", volume: Number(p.get("volume")) || 0 };
-  const seriesHref = q.kind === "comics" ? `#/bd?${new URLSearchParams({ q: q.q || q.ref, rlang: q.lang })}` : `#/serie/${q.ref}?${new URLSearchParams({ q: q.q, rlang: q.lang })}`;
+  const q = { kind: kinds.kindOf(p.get("kind")), ref: p.get("ref") || "", q: p.get("q") || "", lang: p.get("rlang") || "", volume: Number(p.get("volume")) || 0 };
+  const seriesHref = kinds.seriesHref(q.kind, q.ref, { q: q.q, rlang: q.lang }, q.ref);
   const box = page({ title: h.t("ops.r.title"), nav: "series", back: h.backLink(seriesHref), cls: "ops-manual" });
   const sub = document.getElementById("ops-sub");
   let data = null;

@@ -32,6 +32,7 @@ import events
 import features
 import i18n
 import importer
+import kinds
 import komga
 import manual_import
 import monitor
@@ -43,7 +44,7 @@ import wrapped
 import settings as conf
 import system
 from i18n import tr
-from parse import COMICS_CATEGORIES, DEFAULT_LANG, LANGS, alias_tokens, analyse, fmt_volumes, tokens
+from parse import DEFAULT_LANG, LANGS, alias_tokens, analyse, fmt_volumes, tokens
 from plan import build_plan, default_variant, variants_summary
 
 log = logging.getLogger("lire")
@@ -214,12 +215,12 @@ def throttled(bucket: dict, key: str, limit: int, window: float) -> bool:
     return len(hits) >= limit
 
 
-KINDS = {
+KINDS = {  # the shelf folders and library names of each kind of kinds.py (what else differs lives there)
     "manga": {"save": svc.MANGA_SAVE_ROOT, "kavita": svc.KAVITA_MANGA_ROOT, "local": LIBRARY_DIR,
-              "category": "manga", "library": svc.KAVITA_LIBRARY,
+              "category": kinds.KINDS["manga"].category, "library": svc.KAVITA_LIBRARY,
               "komga": svc.KAVITA_MANGA_ROOT, "komga_library": svc.KAVITA_LIBRARY},
     "comics": {"save": svc.COMICS_SAVE_ROOT, "kavita": svc.KAVITA_COMICS_ROOT, "local": COMICS_DIR,
-               "category": "comics", "library": svc.KAVITA_COMICS_LIBRARY,
+               "category": kinds.KINDS["comics"].category, "library": svc.KAVITA_COMICS_LIBRARY,
                "komga": svc.KAVITA_COMICS_ROOT, "komga_library": svc.KAVITA_COMICS_LIBRARY},
 }  # the komga keys follow the Kavita ones unless Settings give Komga its own folders and names (settings.apply)
 CATEGORY_KIND = {k["category"]: name for name, k in KINDS.items()}
@@ -234,7 +235,7 @@ def shelf(kind, lang=DEFAULT_LANG):
     """Where one kind of book in one language lives. Other languages get sibling '<root>-lang/<code>' folders and
     their own library in each reader, since Kavita merges same-named series inside a library ('kavita'/'library'
     are the folder and library name in Kavita, 'komga'/'komga_library' in Komga)."""
-    base = KINDS.get(kind, KINDS["manga"])
+    base = KINDS.get(kind, KINDS[kinds.DEFAULT])
     if lang == DEFAULT_LANG:
         return {**base, "kind": kind, "lang": lang}
     label = LANG_LABEL.get(lang, lang.upper())
@@ -258,7 +259,7 @@ def torrent_lang(t):
 
 
 def torrent_shelf(t):
-    return shelf(CATEGORY_KIND.get(t.get("category"), "manga"), torrent_lang(t))
+    return shelf(CATEGORY_KIND.get(t.get("category"), kinds.DEFAULT), torrent_lang(t))
 
 
 async def ensure_library(sh):
@@ -849,10 +850,15 @@ async def load_series(anilist_id: int, query: str, refresh: bool):
     releases = [analyse(r, aliases, lang=None, loose=loose, authors=authors, complete=complete) for r in raws]
     entry = {"at": time.time(), "card": card, "fr": fr, "names": names, "queries": queries,
              "releases": releases, "by_key": {release_key(r.raw): r for r in releases},
-             "folder": svc.folder_name(card, fr), "kind": "manga", "tag": f"lire-{anilist_id}",
+             "folder": svc.folder_name(card, fr), "kind": "manga", "tag": kinds.tag("manga", anilist_id),
              "anilist_id": anilist_id, "synopsis_fr": synopsis_fr, "partial": failed > 0}
     cache[anilist_id] = entry
     return entry
+
+
+async def load_manga(ref, query, refresh, title=""):
+    """The loader of the manga kind (kinds.py): an AniList id and the words it was found by, if any."""
+    return await load_series(int(ref), query, refresh)
 
 
 def comics_slug(query: str) -> str:
@@ -860,13 +866,13 @@ def comics_slug(query: str) -> str:
 
 
 async def load_comics(slug: str, query: str, refresh: bool):
-    key = f"c:{slug}"
+    key = kinds.KINDS["comics"].cache_key(slug)
     hit = cache.get(key)
     if hit and not refresh and time.time() - hit["at"] < CACHE_TTL:
         return hit
     title = query.strip() or (hit or {}).get("card", {}).get("title") or slug.replace("-", " ")
     raws, _ = await svc.prowlarr_many([title])
-    releases = [analyse(r, [alias_tokens(title)], categories=COMICS_CATEGORIES, lang=None) for r in raws]
+    releases = [analyse(r, [alias_tokens(title)], categories=kinds.KINDS["comics"].categories, lang=None) for r in raws]
     display = " ".join(w if w.isupper() else w[:1].upper() + w[1:] for w in title.split())
     card = {"id": slug, "title": display, "romaji": None, "english": None, "synonyms": [], "format": "COMIC",
             "status": None, "volumes": None, "chapters": None, "year": None, "cover": None, "color": None,
@@ -874,14 +880,25 @@ async def load_comics(slug: str, query: str, refresh: bool):
     entry = {"at": time.time(), "card": card, "fr": [], "names": [title], "queries": {title},
              "releases": releases, "by_key": {release_key(r.raw): r for r in releases},
              "folder": svc.folder_name({"id": slug, "english": display}, []), "kind": "comics",
-             "tag": f"lire-c-{slug}", "anilist_id": None}
+             "tag": kinds.tag("comics", slug), "anilist_id": None}
     cache[key] = entry
     return entry
 
 
+async def load_comics_entry(ref, query, refresh, title=""):
+    """The loader of the comics kind (kinds.py): the slug, and the words searched (else the title)."""
+    return await load_comics(ref, query or title, refresh)
+
+
+async def load_entry(kind, ref, query="", refresh=False, title=""):
+    """The series entry of any kind, through the loader its kind names (looked up at call time, so a test can
+    replace load_series)."""
+    return await globals()[kinds.get(kind).loader](ref, query, refresh, title)
+
+
 def folder_for(entry, lang):
     """Series folder inside its language shelf: French title for French, English or romaji otherwise."""
-    if entry["kind"] == "manga" and lang != "fr":
+    if kinds.get(entry["kind"]).folder == "localized" and lang != "fr":
         return svc.folder_name(entry["card"], [])
     return entry["folder"]
 
@@ -906,7 +923,7 @@ async def ownership(entry, lang=DEFAULT_LANG):
     sh, rd = shelf(entry["kind"], lang), readers.index()
     try:
         if await rd.library(rd.lib_name(sh)):
-            owned, kseries = await rd.owned_volumes(entry["names"], rd.lib_name(sh), entry["kind"] == "comics")
+            owned, kseries = await rd.owned_volumes(entry["names"], rd.lib_name(sh), kinds.get(entry["kind"]).albums)
         else:
             owned, kseries = set(), {}
     except httpx.HTTPError as exc:
@@ -968,7 +985,7 @@ async def reader_links(entry, lang, kseries, user):
     links = kseries
     if kseries and rd is not readers.index():
         try:
-            _, links = await rd.owned_volumes(entry["names"], rd.lib_name(sh), entry["kind"] == "comics")
+            _, links = await rd.owned_volumes(entry["names"], rd.lib_name(sh), kinds.get(entry["kind"]).albums)
         except httpx.HTTPError as exc:
             log.warning("%s: %s", rd.name, exc)
             links = {}
@@ -1021,7 +1038,7 @@ async def series_view(entry, variant, lang="", user=None):
         "kavita": [{"id": sid, "name": name, "url": f"{web}{rd.series_path(lib, sid)}"}
                    for sid, name in links.items()],  # links into the person's reader (named "kavita" before 2.5)
         "kavita_same_app": web.startswith("/"), "reader": {"name": rd.name, "label": rd.label}, "kind": entry["kind"],
-        "slug": entry["card"]["id"] if entry["kind"] == "comics" else None,
+        "slug": entry["card"]["id"] if kinds.get(entry["kind"]).source == kinds.QUERY else None,
     }
 
 
@@ -1137,7 +1154,7 @@ def torrent_tags(t) -> set:
 
 
 def series_tag(tags):
-    return next((x for x in sorted(tags) if (x.startswith("lire-") and x[5:].isdigit()) or x.startswith("lire-c-")), None)
+    return next((x for x in sorted(tags) if kinds.parse_tag(x)), None)
 
 
 PICKED_TAG = "lire-picked"
@@ -1173,14 +1190,14 @@ async def skip_twin_documents(torrents):
 
 
 async def entry_for_tag(tag):
-    if tag.startswith("lire-c-"):
-        slug = tag[len("lire-c-"):]
+    kind, ref = kinds.parse_tag(tag)
+    title = ""
+    if kinds.get(kind).source == kinds.QUERY:  # searched again by the title of its last grab
         with db() as con:
             row = con.execute("SELECT series FROM grabs WHERE folder IS NOT NULL AND anilist_id IS NULL "
                               "AND series IS NOT NULL ORDER BY id DESC").fetchall()
-        title = next((r[0] for r in row if comics_slug(r[0]) == slug), slug.replace("-", " "))
-        return await load_comics(slug, title, refresh=True)
-    return await load_series(int(tag[len("lire-"):]), "", refresh=True)
+        title = next((r[0] for r in row if comics_slug(r[0]) == ref), ref.replace("-", " "))
+    return await load_entry(kind, ref, title, refresh=True)
 
 
 async def replace_source(info_hash: str, torrents: list | None = None, user_id=None) -> dict:
@@ -1357,12 +1374,12 @@ def progress_view(s, state, web):
 
 
 @app.get("/api/library")
-async def library(request: Request, kind: str = "manga"):
+async def library(request: Request, kind: str = kinds.DEFAULT):
     """Every series of one kind, all languages together, as the reader this person reads in lists them; each card
     knows its library and language."""
     user, key = request.state.user, request.state.user["reader_key"]
     rd = readers.for_user(user)
-    kind = kind if kind in KINDS else "manga"
+    kind = kinds.pick(kind)
     items = []
     try:
         web = await rd.web_base()
@@ -1420,11 +1437,11 @@ async def continue_reading(request: Request):
 
 
 @app.get("/api/discover")
-async def discover(kind: str = "manga"):
-    if kind == "comics":
+async def discover(kind: str = kinds.DEFAULT):
+    if kinds.get(kind).source == kinds.QUERY:  # no catalogue: curated picks and the latest uploads
         picks = [{**p, "cover": f"/api/picks/cover/{p['cover']}"} for p in svc.COMICS_PICKS]
         try:
-            news = await svc.latest_releases(COMICS_CATEGORIES)
+            news = await svc.latest_releases(kinds.get(kind).categories)
         except httpx.HTTPError as exc:
             log.warning("latest releases: %s", exc)
             return {"picks": picks, "news": [], "news_error": "prowlarr_down"}
@@ -1522,7 +1539,7 @@ def user_reader(request: Request, series_id: str):
 
 
 @app.get("/api/library/{series_id}/details")
-async def library_details(series_id: str, request: Request, kind: str = "manga"):
+async def library_details(series_id: str, request: Request, kind: str = kinds.DEFAULT):
     rd, key = user_reader(request, series_id)
     try:
         series = await rd.series(series_id, key)
@@ -1533,7 +1550,7 @@ async def library_details(series_id: str, request: Request, kind: str = "manga")
         web = await rd.web_base()
     except httpx.HTTPError as exc:
         raise reader_down(rd, exc) from exc
-    info = await series_details(series) if kind == "manga" else {
+    info = await series_details(series) if kind in kinds.by_source(kinds.ANILIST) else {
         "title": series["name"], "synopsis": "", "synopsis_lang": "fr", "authors": [], "year": None,
         "status": None, "volumes": None, "anilist_id": None}
     synopsis, synopsis_lang, pending = localized_synopsis(info, i18n.lang.get())
@@ -1550,9 +1567,9 @@ def _within(path: str, base: str) -> bool:
 
 
 @app.delete("/api/admin/library/{series_id}")
-async def delete_series(series_id: str, request: Request, kind: str = "manga", lang: str = ""):
+async def delete_series(series_id: str, request: Request, kind: str = kinds.DEFAULT, lang: str = ""):
     """Delete a series from the disk (its torrents too); the id is the one the admin's reader showed."""
-    paths = shelf(kind if kind in KINDS else "manga", pick_lang(lang))
+    paths = shelf(kinds.pick(kind), pick_lang(lang))
     rd, _ = user_reader(request, series_id)
     try:
         target = await rd.series(series_id)

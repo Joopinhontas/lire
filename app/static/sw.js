@@ -16,6 +16,7 @@ const SHELL = [
   "/static/ops-i18n.js?v=20",
   "/static/servarr-i18n.js?v=20",
   "/static/nav.js?v=20",
+  "/static/kinds.js?v=20",
   "/static/ops-activity.js?v=20",
   "/static/ops-search.js?v=20",
   "/static/ops-settings.js?v=20",

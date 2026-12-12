@@ -2,6 +2,7 @@
 // comes from (saved here, environment, default); secrets are write-only ("set" / "not set").
 import { h, ICON, badge, busy, fmtDate, page, tabs, ui } from "./ops-core.js?v=20";
 import * as connections from "./ops-connect.js?v=20";
+import * as kinds from "./kinds.js?v=20";
 
 const SECTIONS = [
   ["media", "gestion-medias", [["naming", ["media.rename", "media.pack_images"]],
@@ -25,7 +26,7 @@ const SECTIONS = [
 ];
 const TEST_KEYS = { kavita: ["media.kavita_url", null, "media.kavita_key"], komga: ["media.komga_url", "media.komga_user", "media.komga_key"],
   prowlarr: ["indexers.prowlarr_url", null, "indexers.prowlarr_key"] };
-const LIRE_TAGS =["lire", "lire-<id>", "lire-c-<bd>", "lire-lang-<xx>", "lire-scanned", "lire-stalled"];
+const LIRE_TAGS = ["lire", ...kinds.LIST.map((k) => `${k.tag}${k.tagRef}`), "lire-lang-<xx>", "lire-scanned", "lire-stalled"];
 
 const label = (key) => h.t(`ops.set.${key}`);
 const help = (key) => (h.has(`ops.set.${key}.help`) ? h.t(`ops.set.${key}.help`) : "");
@@ -227,7 +228,7 @@ async function apiKey(btn, box) {
 
 /* ---------- Download clients: any number, each with its own form; passwords and keys are write-only ---------- */
 
-const SHELF_KEYS = ["manga", "comics"];
+const SHELF_KEYS = kinds.NAMES;
 const URL_EXAMPLE = { qbittorrent: "http://qbittorrent:8080", transmission: "http://transmission:9091", deluge: "http://deluge:8112",
   rtorrent: "http://rutorrent:8080/RPC2", sabnzbd: "http://sabnzbd:8080", nzbget: "http://nzbget:6789" };
 const CAPS = ["pause", "recheck", "queue", "move", "rename", "skip_files", "delete_files"];

@@ -25,12 +25,12 @@ from urllib.parse import quote
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from i18n import tr
-from parse import (COMICS_CATEGORIES, EXTRAS, MANGA_CATEGORIES, alias_tokens, analyse, fmt_volumes, match_series,
-                   tokens)
+from parse import EXTRAS, alias_tokens, analyse, fmt_volumes, match_series, tokens
 from plan import build_plan, plausible_cap
 from pydantic import BaseModel, Field
 
 import events
+import kinds
 import profiles
 import releases_calendar as rc
 import settings as conf
@@ -127,11 +127,11 @@ def parse_label(label):
 
 
 def series_key(s):
-    return f"lire-{s['ref']}" if s["kind"] == "manga" else f"lire-c-{s['ref']}"
+    return kinds.tag(s["kind"], s["ref"])
 
 
 def searchable(s):
-    return s["kind"] == "comics" or s["ref"].isdigit()
+    return kinds.get(s["kind"]).named(s["ref"])
 
 
 async def downloading_map(torrents=None):
@@ -193,10 +193,18 @@ def wanted_gaps(sid, downloading=frozenset(), today=None):
     return out
 
 
+def volume_cap(sid):
+    """The highest volume number the series' kind allows."""
+    with db() as con:
+        row = con.execute("SELECT kind FROM series_monitor WHERE id = ?", (sid,)).fetchone()
+    return kinds.get(row[0] if row else None).max_volume
+
+
 def add_volumes(sid, numbers, monitored):
+    cap = volume_cap(sid)
     with db() as con:
         con.executemany("INSERT OR IGNORE INTO series_volumes (series_id, number, monitored) VALUES (?,?,?)",
-                        [(sid, n, int(monitored)) for n in numbers if 1 <= n <= 400])
+                        [(sid, n, int(monitored)) for n in numbers if 1 <= n <= cap])
 
 
 # ---------- Following a series, library import ----------
@@ -217,7 +225,7 @@ def monitor_series(kind, ref, lang, *, title=None, cover=None, query="", variant
                                    "user_id, added_at) VALUES (?,?,?,?,?,?,1,?,?,?)",
                                    (kind, ref, lang, title, cover, query, variant, user_id, time.time())).lastrowid, True
         if new:
-            top = min(baseline or 0, 400)
+            top = min(baseline or 0, kinds.get(kind).max_volume)
             con.execute("UPDATE series_volumes SET monitored = 0 WHERE series_id = ? AND has_file = 0 AND number <= ?",
                         (sid, top))
             con.executemany("INSERT OR IGNORE INTO series_volumes (series_id, number, monitored) VALUES (?,?,0)",
@@ -238,7 +246,7 @@ def follow_state(kind, ref, lang):
 
 
 class FollowIn(BaseModel):
-    kind: str = Field(pattern="^(manga|comics)$")
+    kind: str = Field(pattern=kinds.PATTERN)
     ref: str = Field(min_length=1, max_length=80)
     query: str = Field(default="", max_length=120)
     lang: str = Field(default="", max_length=8)
@@ -253,7 +261,7 @@ async def follow(body: FollowIn, request: Request):
     if not can_edit(request.state.user):
         raise HTTPException(403, tr("follow_needs_trust"))
     lang = m.pick_lang(body.lang)
-    entry = m.cache.get(int(body.ref) if body.kind == "manga" and body.ref.isdigit() else f"c:{body.ref}")
+    entry = m.cache.get(kinds.get(body.kind).cache_key(body.ref))
     if not entry:
         raise HTTPException(409, tr("reload_series"))
     owned, downloading, _, _ = await m.ownership(entry, lang)
@@ -362,7 +370,7 @@ async def import_library(resolve_max=IMPORT_RESOLVE_MAX):
                                                                          sh["lang"], folder)).rowcount
             if hit:
                 continue
-            if sh["kind"] == "comics":
+            if kinds.get(sh["kind"]).source == kinds.QUERY:  # named by its folder: nothing to match
                 ref = m.svc.slug(k["name"]) or f"k{k['id']}"
             elif resolved >= resolve_max:
                 left += 1
@@ -396,7 +404,7 @@ def best_file(paths, prof):
 async def metadata(s):
     """(card, names, folder, title, status, total) for a series, without touching the indexers."""
     m = core()
-    if s["kind"] == "manga" and s["ref"].isdigit():
+    if kinds.get(s["kind"]).source == kinds.ANILIST and s["ref"].isdigit():
         card = await m.svc.series_card(int(s["ref"]))
         fr, _ = await m.svc.french_titles(card)
         names = m.svc.match_aliases(card, fr, s["query"] or "")
@@ -422,7 +430,7 @@ def edition_total(lang, status, total, top):
 async def refresh_series(s):
     """Owned files and formats from Kavita, metadata and release dates. Volumes are added on evidence only: a file,
     a dated edition in this language, and the original count for the Japanese shelf of a finished series."""
-    m = core()
+    m, k = core(), kinds.get(s["kind"])
     sh = m.shelf(s["kind"], s["lang"])
     card, names, folder, title, status, total = await metadata(s)
     kavita_id, files, loose, rd = s["kavita_id"], None, s["loose"], index_reader()
@@ -431,8 +439,8 @@ async def refresh_series(s):
         _, found = await rd.owned_volumes(names, rd.lib_name(sh))
         kavita_id = next(iter(found), None)
     if kavita_id:
-        files, loose = m.svc.volume_files(await rd.volumes(kavita_id), s["kind"] == "comics")
-    if s["kind"] == "manga" and status == "FINISHED" and not total:
+        files, loose = m.svc.volume_files(await rd.volumes(kavita_id), k.albums)
+    if k.source == kinds.ANILIST and status == "FINISHED" and not total:
         total, _ = await rc.mangaupdates_total((card or {}).get("romaji") or title, (card or {}).get("year"))
     dates = await rc.google_books(title, [alias_tokens(n) for n in names], s["lang"], s["variant"] or "Standard")
     prof = profiles.profile(s["profile_id"])
@@ -502,20 +510,18 @@ async def refresh_pass():
 # ---------- Search: Wanted > Missing and Cutoff Unmet ----------
 
 async def entry_for(s):
-    m = core()
-    if s["kind"] == "comics":
-        return await m.load_comics(s["ref"], s["query"] or s["title"] or s["ref"], refresh=True)
-    return await m.load_series(int(s["ref"]), s["query"] or "", refresh=True)
+    return await core().load_entry(s["kind"], s["ref"], s["query"] or "", refresh=True,
+                                     title=s["title"] or s["ref"])
 
 
 def mini_entry(s, releases):
     """A series entry made of a few releases (RSS hits), enough for main.grab_entry and features.hold."""
-    m = core()
+    m, anilist = core(), kinds.get(s["kind"]).source == kinds.ANILIST
     card = s["card"] or {"id": s["ref"], "title": s["title"], "english": s["title"], "romaji": None}
-    return {"at": time.time(), "card": card, "fr": [s["title"]] if s["lang"] == "fr" and s["kind"] == "manga" else [],
+    return {"at": time.time(), "card": card, "fr": [s["title"]] if s["lang"] == "fr" and anilist else [],
             "names": s["names"], "queries": {s["query"] or s["title"]}, "releases": releases,
             "by_key": {m.release_key(r.raw): r for r in releases}, "folder": s["folder"] or s["title"],
-            "kind": s["kind"], "tag": series_key(s), "anilist_id": int(s["ref"]) if s["kind"] == "manga" else None}
+            "kind": s["kind"], "tag": series_key(s), "anilist_id": int(s["ref"]) if anilist else None}
 
 
 def acceptable(s, releases, prof, rps, variant):
@@ -648,11 +654,15 @@ def due_for_search(limit=None):
     """Monitored series to search, oldest search first: those with wanted volumes, and continuing ones (their next
     volume may already be out). Series whose last download failed come first."""
     cutoff = time.time() - conf.get("indexers.search_hours") * 3600
-    with db() as con:  # a grab the watchdog set aside makes its series due right away
-        con.execute("""UPDATE series_monitor SET searched_at = 0 WHERE monitored = 1 AND id IN (
-            SELECT s.id FROM series_monitor s JOIN grabs g ON (s.kind = 'manga' AND g.anilist_id = CAST(s.ref AS INTEGER))
-            OR (s.kind = 'comics' AND g.anilist_id IS NULL AND g.folder = s.folder)
-            JOIN failed f ON f.info_hash = g.info_hash WHERE f.created_at > s.searched_at)""")
+    anilist = kinds.by_source(kinds.ANILIST)
+    marks, others = ",".join("?" * len(anilist)), ",".join("?" * (len(kinds.NAMES) - len(anilist)))
+    with db() as con:  # a grab the watchdog set aside makes its series due right away (grabs know AniList ids only)
+        con.execute(f"""UPDATE series_monitor SET searched_at = 0 WHERE monitored = 1 AND id IN (
+            SELECT s.id FROM series_monitor s
+            JOIN grabs g ON (s.kind IN ({marks}) AND g.anilist_id = CAST(s.ref AS INTEGER))
+            OR (s.kind IN ({others}) AND g.anilist_id IS NULL AND g.folder = s.folder)
+            JOIN failed f ON f.info_hash = g.info_hash WHERE f.created_at > s.searched_at)""",
+                    (*anilist, *(k for k in kinds.NAMES if k not in anilist)))
     rows = series_rows("WHERE monitored = 1 AND searched_at < ? ORDER BY searched_at", (cutoff,))
     today = rc.today()
     out = []
@@ -691,7 +701,7 @@ async def search_pass(limit=0, gap=None):
 def rss_matches(s, raws, missing, top, prof, rps):
     """(release, wanted volumes) among the latest uploads for this series: missing volumes, and volumes after the
     last known one when the series monitors new volumes. The smallest set of releases, like a search."""
-    cats = COMICS_CATEGORIES if s["kind"] == "comics" else MANGA_CATEGORIES
+    cats = kinds.get(s["kind"]).categories
     aliases = [alias_tokens(n) for n in s["names"] if n]
     releases = [analyse(raw, aliases, categories=cats, lang=None) for raw in raws]
     variant = s["variant"] or "Standard"
@@ -772,8 +782,9 @@ def can_edit(user):
 def series_view(s, vols, downloading, today):
     prof = profiles.profile(s["profile_id"])
     c = counts(s, vols, downloading, prof, today)
-    link = (f"#/serie/{s['ref']}?q={quote(s['query'] or '')}&rlang={s['lang']}" if s["kind"] == "manga" and s["ref"].isdigit()
-            else f"#/bd?q={quote(s['query'] or s['title'] or '')}&rlang={s['lang']}" if s["kind"] == "comics" else None)
+    k = kinds.KINDS.get(s["kind"])
+    link = (f"{k.page(s['ref'])}?q={quote(k.search_words(s['query'], s['title']))}&rlang={s['lang']}"
+            if k and k.named(s["ref"]) else None)
     return {"id": s["id"], "kind": s["kind"], "ref": s["ref"], "lang": s["lang"], "title": s["title"] or s["ref"],
             "cover": cover_of(s), "monitored": s["monitored"], "monitor_new": s["monitor_new"],
             "variant": s["variant"] or "Standard", "profile": {"id": prof["id"], "name": prof["name"]},

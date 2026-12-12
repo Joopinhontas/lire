@@ -2,6 +2,8 @@
 // replacing a stuck download, install hint and offline banner. app.js hands over its helpers through init()
 // and calls the hooks below; nothing here touches app.js internals directly.
 
+import * as kinds from "./kinds.js?v=20";
+
 let c = null; // helpers from app.js: api, esc, t, tn, toast, ...
 
 const svg = (path, extra = "") => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"${extra}>${path}</svg>`;
@@ -100,7 +102,7 @@ async function loadStats(token) {
   }
   const figure = (value, label) => `<div class="read-fig"><dt>${c.esc(label)}</dt><dd class="tnum">${c.esc(c.num(value))}</dd></div>`;
   const top = s.top ? `
-    <button class="read-top" type="button" data-open="${s.top.id}" data-kind="manga" aria-label="${c.esc(`${c.t("feat.stats.top")} : ${s.top.name}`)}">
+    <button class="read-top" type="button" data-open="${s.top.id}" data-kind="${kinds.DEFAULT}" aria-label="${c.esc(`${c.t("feat.stats.top")} : ${s.top.name}`)}">
       <span class="cover"><img src="${c.esc(s.top.cover)}" alt="" loading="lazy" decoding="async"></span>
       <span class="read-top-text"><b>${c.esc(s.top.name)}</b>
         <span>${c.esc([c.t("feat.stats.top"), s.top.volume ? c.t("feat.stats.topVolume", { v: s.top.volume, pct: s.top.pct }) : c.t("feat.stats.topPct", { pct: s.top.pct })].join(" · "))}</span>
@@ -370,9 +372,7 @@ function reqRow(r, { who = false } = {}) {
     </div>`;
 }
 
-const seriesHref = (r) => (r.kind === "comics"
-  ? `#/bd?${new URLSearchParams({ q: r.query || r.title, rlang: r.lang })}`
-  : `#/serie/${r.ref}?${new URLSearchParams({ q: r.query || "", rlang: r.lang })}`);
+const seriesHref = (r) => kinds.seriesHref(r.kind, r.ref, { q: r.query || "", rlang: r.lang }, r.title);
 
 /* ---------- Approvals (admin) ---------- */
 
@@ -510,7 +510,7 @@ export async function renderApprovals(token) {
 
 /* ---------- Tidy the library (admin) ---------- */
 
-const shelfLabel = (p) => `${c.t(p.kind === "comics" ? "feat.tidy.comics" : "feat.tidy.manga")}${p.lang && p.lang !== "fr" ? ` ${p.lang === "ja" ? "JP" : p.lang.toUpperCase()}` : ""}`;
+const shelfLabel = (p) => `${c.t(kinds.get(p.kind).shelf)}${p.lang && p.lang !== "fr" ? ` ${p.lang === "ja" ? "JP" : p.lang.toUpperCase()}` : ""}`;
 
 function tidyCard(p) {
   const dup = p.moves.filter((m) => m.duplicate).length;

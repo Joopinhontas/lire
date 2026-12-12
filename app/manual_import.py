@@ -28,6 +28,7 @@ from parse import LANG_TAGS, LANG_WORDS, LANGS, NOISE, STOP_TOKENS, VARIANTS, _s
 from pydantic import BaseModel, Field
 
 import events
+import kinds
 import monitor
 import readers
 import tidy
@@ -462,8 +463,9 @@ def remember(choice: Choice, p, t):
     parent = PurePosixPath(choice.path).parent
     if len(parent.parts) > 1:  # a release folder inside a series folder names the release too
         keys.add(release_key(parent.name))
-    rows = [(k, t["kind"], t["lang"], t["series_id"], int(t["ref"]) if t["ref"] and t["kind"] == "manga"
-             and str(t["ref"]).isdigit() else None, t["folder"], t["title"], time.time()) for k in keys if k]
+    anilist = kinds.get(t["kind"]).source == kinds.ANILIST and str(t["ref"] or "").isdigit()
+    rows = [(k, t["kind"], t["lang"], t["series_id"], int(t["ref"]) if anilist else None, t["folder"], t["title"],
+             time.time()) for k in keys if k]
     with core().db() as con:
         con.executemany("INSERT OR REPLACE INTO import_rules (key, kind, lang, series_id, anilist_id, folder, title, "
                         "created_at) VALUES (?,?,?,?,?,?,?,?)", rows)

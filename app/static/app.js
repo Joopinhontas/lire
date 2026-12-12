@@ -3,6 +3,7 @@ import * as features from "./features.js?v=20"; // reader features (features.js)
 import * as servarr from "./servarr.js?v=20"; // monitored series, wanted, calendar, profiles (servarr.js)
 import * as ops from "./ops.js?v=20"; // admin operations: activity, settings, system (ops.js)
 import * as nav from "./nav.js?v=20"; // the navigation, one list for every role and screen (nav.js)
+import * as kinds from "./kinds.js?v=20"; // what differs between manga, comics, ... (kinds.js)
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");
@@ -283,15 +284,17 @@ async function route() {
     if (parts[0] === "collection") return location.replace("#/manquants"); // 2.3 link: Wanted lists missing volumes
     if (parts[0] === "anilist") return await features.renderAniList(token); // hook
     if (servarr.ROUTES.includes(parts[0])) return await servarr.render(token, parts, params); // hook
-    if (parts[0] === "serie" && parts[1]) return await renderSeries(token, Number(parts[1]), params);
-    if (parts[0] === "bd") return await renderSeries(token, null, params);
+    const seriesKind = kinds.fromRoute(parts[0]); // a series page: "#/serie/<id>", "#/bd?q=..."
+    if (seriesKind && (kinds.byQuery(seriesKind) || parts[1])) {
+      return await renderSeries(token, { kind: seriesKind, ref: kinds.byQuery(seriesKind) ? null : Number(parts[1]) }, params);
+    }
     if (parts[0] === "telechargements") return await renderDownloads(token);
     if (parts[0] === "chercher") return await renderHome(token, params);
     if (parts[0] === "comptes" && me.role === "admin") return await renderAccounts(token);
-    return await renderLibrary(token, { kind: params.get("type") === "bd" ? "comics" : "manga" });
+    return await renderLibrary(token, { kind: kinds.fromType(params.get("type")) });
   } catch (err) {
     if (err instanceof AuthError || token !== renderToken) return;
-    const series = parts[0] === "serie" || parts[0] === "bd";
+    const series = Boolean(kinds.fromRoute(parts[0]));
     setView(`<div class="page">${series ? backLink() : ""}${errorState(err)}</div>`, { nav: series ? "series" : lastNav });
     main.querySelector("[data-retry]")?.addEventListener("click", route);
   }
@@ -501,36 +504,36 @@ function resultCard(card, query) {
 
 /* ---------- Home / search: mode and query live in the URL only (#/chercher?type=bd&q=...) ---------- */
 
-const bdHash = (q) => `#/bd?${new URLSearchParams({ q })}`;
+const queryHash = (kind, q) => `${kinds.seriesRoute(kind)}?${new URLSearchParams({ q })}`; // a kind named by its words
 const fold = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
-function homeHash(isBd, q) {
+function homeHash(kind, q) {
   const qs = new URLSearchParams();
-  if (isBd) qs.set("type", "bd");
+  if (kinds.get(kind).type) qs.set("type", kinds.get(kind).type);
   if (q) qs.set("q", q);
   const s = qs.toString();
   return `#/chercher${s ? `?${s}` : ""}`;
 }
 
 async function renderHome(token, params) {
-  const isBd = params.get("type") === "bd";
+  const kind = kinds.fromType(params.get("type"));
+  const words = kinds.get(kind).home; // the strings of this kind's search page
   const initial = params.get("q") || "";
   setView(`
     <div class="page">
       <section class="search-hero" aria-labelledby="home-title">
-        <h1 class="page-title" id="home-title">${esc(t(isBd ? "home.bdTitle" : "home.mangaTitle"))}</h1>
+        <h1 class="page-title" id="home-title">${esc(t(words.title))}</h1>
         <nav class="seg" aria-label="${esc(t("home.kind"))}">
-          <a href="${homeHash(false, "")}"${isBd ? "" : ' aria-current="page"'}>${esc(t("home.mangas"))}</a>
-          <a href="${homeHash(true, "")}"${isBd ? ' aria-current="page"' : ""}>${esc(t("home.comics"))}</a>
+          ${kinds.LIST.map((k) => `<a href="${homeHash(k.name, "")}"${k.name === kind ? ' aria-current="page"' : ""}>${esc(t(k.label))}</a>`).join("\n          ")}
         </nav>
         <form class="search-box" role="search">
           ${ICON.search}
-          <label class="visually-hidden" for="q">${esc(t(isBd ? "home.bdLabel" : "home.mangaLabel"))}</label>
-          <input class="input" id="q" type="search" placeholder="${esc(t(isBd ? "home.bdPlaceholder" : "home.mangaPlaceholder"))}" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" value="${esc(initial)}">
+          <label class="visually-hidden" for="q">${esc(t(words.label))}</label>
+          <input class="input" id="q" type="search" placeholder="${esc(t(words.placeholder))}" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" value="${esc(initial)}">
           <span class="spinner" id="q-spin" hidden aria-hidden="true"></span>
           <button class="btn btn-icon btn-quiet clear" type="button" id="q-clear" aria-label="${esc(t("home.clear"))}" ${initial ? "" : "hidden"}>${ICON.x}</button>
         </form>
-        <p class="hint">${esc(t(isBd ? "home.bdHint" : "home.mangaHint"))}</p>
+        <p class="hint">${esc(t(words.hint))}</p>
       </section>
       <div id="results" aria-live="polite"></div>
       <div id="home-extra"></div>
@@ -541,7 +544,7 @@ async function renderHome(token, params) {
   const clear = main.querySelector("#q-clear");
   const results = main.querySelector("#results");
   const extra = main.querySelector("#home-extra");
-  const keepQuery = (q) => history.replaceState(history.state, "", homeHash(isBd, q.trim()));
+  const keepQuery = (q) => history.replaceState(history.state, "", homeHash(kind, q.trim()));
   let picks = [];
 
   clear.addEventListener("click", () => {
@@ -550,7 +553,7 @@ async function renderHome(token, params) {
     input.focus();
   });
 
-  if (isBd) {
+  if (kinds.byQuery(kind)) {
     /* Comics have no catalogue to type-ahead against: suggest from the curated picks, the indexers run on Enter. */
     const suggest = () => {
       const q = input.value.trim();
@@ -560,17 +563,17 @@ async function renderHome(token, params) {
       const f = fold(q);
       const hits = picks.filter((p) => fold(p.title).includes(f) || fold(p.authors).includes(f)).slice(0, 4);
       results.innerHTML = `<div class="suggest">
-        <a href="${esc(bdHash(q))}"><span class="go">${ICON.search}</span><span><strong>${esc(t("home.suggestGo", { q }))}</strong></span></a>
-        ${hits.map((p) => `<a href="${esc(bdHash(p.query))}"><img src="${esc(p.cover)}" alt="" loading="lazy"><span><strong>${esc(p.title)}</strong><small>${esc(p.authors)}</small></span></a>`).join("")}
+        <a href="${esc(queryHash(kind, q))}"><span class="go">${ICON.search}</span><span><strong>${esc(t("home.suggestGo", { q }))}</strong></span></a>
+        ${hits.map((p) => `<a href="${esc(queryHash(kind, p.query))}"><img src="${esc(p.cover)}" alt="" loading="lazy"><span><strong>${esc(p.title)}</strong><small>${esc(p.authors)}</small></span></a>`).join("")}
       </div>`;
     };
     input.addEventListener("input", suggest);
     main.querySelector("form").addEventListener("submit", (event) => {
       event.preventDefault();
       const q = input.value.trim();
-      if (q.length >= 2) location.hash = bdHash(q);
+      if (q.length >= 2) location.hash = queryHash(kind, q);
     });
-    picks = await loadHomeExtra(token, extra, true);
+    picks = await loadHomeExtra(token, extra, kind);
     if (token === renderToken && input.value.trim()) suggest();
     return;
   }
@@ -623,24 +626,24 @@ async function renderHome(token, params) {
   });
 
   if (initial.trim().length >= 2) runSearch(initial);
-  loadHomeExtra(token, extra);
+  loadHomeExtra(token, extra, kind);
 }
 
 const isActive = (g) => g.status !== "done";
 
-function pickCard(p) {
+function pickCard(p, kind) {
   return `
-    <a class="cover-link" href="${esc(bdHash(p.query))}">
+    <a class="cover-link" href="${esc(queryHash(kind, p.query))}">
       <div class="cover"><img src="${esc(p.cover)}" alt="" loading="lazy" decoding="async"></div>
       <div class="cover-title">${esc(p.title)}</div>
       <div class="cover-meta">${esc(p.authors)}</div>
     </a>`;
 }
 
-function newsRow(n) {
+function newsRow(n, kind) {
   const when = n.date ? relTime(Date.parse(n.date) / 1000) : "";
   return `
-    <a class="row" href="${esc(bdHash(n.title))}">
+    <a class="row" href="${esc(queryHash(kind, n.title))}">
       <span class="row-lead" aria-hidden="true">${ICON.book}</span>
       <div class="row-main">
         <div class="row-title">${esc(n.title)}</div>
@@ -651,9 +654,10 @@ function newsRow(n) {
 }
 
 /** Downloads on the way and discovery rails. Returns the comics picks (for the type-ahead). */
-async function loadHomeExtra(token, container, isBd = false) {
+async function loadHomeExtra(token, container, kind = kinds.DEFAULT) {
   container.innerHTML = `<div class="section">${loadingLine()}</div>`;
-  const [downloads, found] = await Promise.allSettled([api("/api/downloads"), api(`/api/discover?kind=${isBd ? "comics" : "manga"}`)]);
+  const byQuery = kinds.byQuery(kind); // curated picks and latest uploads, else the AniList rails
+  const [downloads, found] = await Promise.allSettled([api("/api/downloads"), api(`/api/discover?kind=${kind}`)]);
   if (token !== renderToken) return [];
   let html = "";
   const active = downloads.status === "fulfilled" ? downloads.value.groups.filter(isActive) : [];
@@ -665,16 +669,16 @@ async function loadHomeExtra(token, container, isBd = false) {
   if (found.status === "rejected") {
     if (found.reason instanceof AuthError) return [];
     html += `<section class="section" id="home-disc-error"></section>`;
-  } else if (isBd) {
+  } else if (byQuery) {
     const { picks, news } = found.value;
     html += partialBanner(found.value);
     html += `<section class="section" aria-labelledby="h-picks">
       <div class="section-head"><h2 id="h-picks">${esc(t("disc.picks"))}</h2></div>
-      <div class="rail">${picks.map(pickCard).join("")}</div></section>`;
+      <div class="rail">${picks.map((p) => pickCard(p, kind)).join("")}</div></section>`;
     if (news.length) {
       html += `<section class="section" aria-labelledby="h-news">
         <div class="section-head"><h2 id="h-news">${esc(t("disc.news"))}</h2></div>
-        <div class="list">${news.slice(0, 6).map(newsRow).join("")}</div></section>`;
+        <div class="list">${news.slice(0, 6).map((n) => newsRow(n, kind)).join("")}</div></section>`;
     }
   } else {
     html += partialBanner(found.value);
@@ -690,7 +694,7 @@ async function loadHomeExtra(token, container, isBd = false) {
   const errBox = container.querySelector("#home-disc-error");
   if (errBox) {
     showError(errBox, found.reason.code ? found.reason : Object.assign(found.reason, { code: "discover" }),
-      () => loadHomeExtra(token, container, isBd), { compact: true });
+      () => loadHomeExtra(token, container, kind), { compact: true });
   }
   const list = container.querySelector("#home-dl");
   if (list) {
@@ -704,7 +708,7 @@ async function loadHomeExtra(token, container, isBd = false) {
     });
   }
   applyStagger(container);
-  return found.status === "fulfilled" && isBd ? found.value.picks : [];
+  return found.status === "fulfilled" && byQuery ? found.value.picks : [];
 }
 
 /* ---------- Series ---------- */
@@ -788,13 +792,14 @@ function applyStagger(root) {
   root.querySelectorAll("[data-p]").forEach((el) => el.style.setProperty("--p", el.dataset.p));
 }
 
-function seriesUrl(id, qs) {
-  return id === null ? `/api/comics?${qs}` : `/api/series/${id}?${qs}`;
+/** sp, a series page: { kind, ref }, ref null for a kind named by its search words (they are in ?q=). */
+function seriesUrl(sp, qs) {
+  return `${kinds.seriesApi(sp.kind, sp.ref)}?${qs}`;
 }
 
 const SERIES_TIMEOUT = 90000;
 
-async function renderSeries(token, id, params) {
+async function renderSeries(token, sp, params) {
   const query = params.get("q") || "";
   const variant = params.get("edition") || "";
   const refresh = params.get("refresh") === "1";
@@ -855,7 +860,7 @@ async function renderSeries(token, id, params) {
     if (variant) qs.set("variant", variant);
     if (refresh) qs.set("refresh", "true");
     if (rlang) qs.set("rlang", rlang);
-    data = await api(seriesUrl(id, qs), { signal: controller.signal });
+    data = await api(seriesUrl(sp, qs), { signal: controller.signal });
   } catch (err) {
     if (controller.signal.aborted) {
       if (controller.signal.reason === "timeout") throw new ApiError("", 0, "timeout");
@@ -868,11 +873,11 @@ async function renderSeries(token, id, params) {
     if (inflight === controller) inflight = null;
   }
   if (token !== renderToken) return;
-  drawSeries(token, id, query, data);
+  drawSeries(token, sp, query, data);
 }
 
-function seriesHash(id) {
-  return id === null ? "#/bd" : `#/serie/${id}`;
+function seriesHash(sp) {
+  return kinds.seriesRoute(sp.kind, sp.ref);
 }
 
 function synopsisHtml(text, textLang, translating) {
@@ -918,7 +923,7 @@ function followTranslation(token, root, fetcher) {
 const squash = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 
 /** Real progress on the shelf while tomes are on the way; redraw from the server once they land. */
-function watchSeriesDownloads(token, id, query, data, qsFor) {
+function watchSeriesDownloads(token, sp, query, data, qsFor) {
   const releases = [...data.plan.picks, ...data.others].filter((r) => r.state === "downloading");
   if (!data.counts.downloading && !releases.length) return;
   const box = main.querySelector("#live-progress");
@@ -930,8 +935,8 @@ function watchSeriesDownloads(token, id, query, data, qsFor) {
     if (!g || g.progress >= 1) {
       box.hidden = false;
       box.innerHTML = `<p class="status" data-tone="live">${spinner}${esc(t("series.liveDone"))}</p>`;
-      const fresh = await api(seriesUrl(id, qsFor()));
-      if (token === renderToken) drawSeries(token, id, query, fresh);
+      const fresh = await api(seriesUrl(sp, qsFor()));
+      if (token === renderToken) drawSeries(token, sp, query, fresh);
       return null;
     }
     const byName = new Map(g.items.map((i) => [squash(i.name), i.progress]));
@@ -958,7 +963,7 @@ function watchSeriesDownloads(token, id, query, data, qsFor) {
   tick().then((next) => { if (next && token === renderToken) poll(token, next, tick); }).catch(() => poll(token, 15000, tick));
 }
 
-function drawSeries(token, id, query, data) {
+function drawSeries(token, sp, query, data) {
   const card = data.card;
   const title = data.fr[0] || card.title;
   const subtitle = [card.romaji, card.english].filter((x) => x && x !== title)[0] || "";
@@ -1042,15 +1047,15 @@ function drawSeries(token, id, query, data) {
   wireSynopsis(main);
   features.seriesDrawn(token, data); // hook: request status, "ask" button for members
   ops.seriesDrawn(token, data, query); // hook: interactive search link
-  if (data.translating) followTranslation(token, main, () => api(seriesUrl(id, qsFor())));
-  watchSeriesDownloads(token, id, query, data, qsFor);
+  if (data.translating) followTranslation(token, main, () => api(seriesUrl(sp, qsFor())));
+  watchSeriesDownloads(token, sp, query, data, qsFor);
 
   main.querySelectorAll("[data-edition]").forEach((btn) => btn.addEventListener("click", () => {
-    location.hash = `${seriesHash(id)}?${new URLSearchParams({ q: query, rlang: data.lang, edition: btn.dataset.edition })}`;
+    location.hash = `${seriesHash(sp)}?${new URLSearchParams({ q: query, rlang: data.lang, edition: btn.dataset.edition })}`;
   }));
   main.querySelectorAll("[data-rlang]").forEach((btn) => btn.addEventListener("click", () => {
     storageSet(localStorage, "lire:rlang", btn.dataset.rlang);
-    location.hash = `${seriesHash(id)}?${new URLSearchParams({ q: query, rlang: btn.dataset.rlang })}`;
+    location.hash = `${seriesHash(sp)}?${new URLSearchParams({ q: query, rlang: btn.dataset.rlang })}`;
   }));
   const followBtn = main.querySelector("[data-follow]");
   followBtn.addEventListener("click", async () => {
@@ -1081,7 +1086,7 @@ function drawSeries(token, id, query, data) {
   main.querySelector("[data-refresh]").addEventListener("click", () => {
     const qs = new URLSearchParams({ q: query, rlang: data.lang, refresh: "1" });
     if (data.variant !== "Standard") qs.set("edition", data.variant);
-    location.hash = `${seriesHash(id)}?${qs}`;
+    location.hash = `${seriesHash(sp)}?${qs}`;
   });
 
   const form = main.querySelector("#grab-form");
@@ -1117,7 +1122,7 @@ function drawSeries(token, id, query, data) {
     go.disabled = true;
     go.innerHTML = `${spinner} ${esc(t("series.sending"))}`;
     try {
-      const res = await api(id === null ? `/api/comics/${data.slug}/grab` : `/api/series/${id}/grab`, { method: "POST", body: { keys, lang: data.lang } });
+      const res = await api(kinds.grabApi(sp.kind, data.slug ?? sp.ref), { method: "POST", body: { keys, lang: data.lang } });
       features.grabbed(res); // hook: request held for approval
       const bits = [];
       if (res.added.length) bits.push(tn(res.added.length, "n.started"));
@@ -1126,8 +1131,8 @@ function drawSeries(token, id, query, data) {
       if (bits.length) toast(`${bits.join(", ")}.`);
       for (const e of res.errors) toast(t("grab.error", { title: e.title || t("grab.unknown"), error: e.error }), true);
       refreshBadge();
-      const fresh = await api(seriesUrl(id, qsFor()));
-      if (token === renderToken) drawSeries(token, id, query, fresh);
+      const fresh = await api(seriesUrl(sp, qsFor()));
+      if (token === renderToken) drawSeries(token, sp, query, fresh);
     } catch (err) {
       if (err instanceof AuthError) return;
       const info = errorInfo(err);
@@ -1338,9 +1343,9 @@ function libraryCard(s, i, { manage = false } = {}) {
     ${pct > 0 && !done ? `<div class="cover-progress" aria-hidden="true"><span data-p="${pct.toFixed(3)}"></span></div>` : ""}
     <div class="cover-meta">${done ? ICON.check : ""}${esc(progressLabel(s.progress))}</div>`;
   if (manage) {
-    return `<div class="cover-link managed" data-i="${Math.min(i, 24)}">${inner}<button class="cover-delete" type="button" data-delete="${s.id}" data-kind="${esc(s.kind || "manga")}" data-lang="${esc(s.lang || "")}" data-name="${esc(s.name)}" aria-label="${esc(t("lib.deleteLabel", { name: s.name }))}">${ICON.trash}</button></div>`;
+    return `<div class="cover-link managed" data-i="${Math.min(i, 24)}">${inner}<button class="cover-delete" type="button" data-delete="${s.id}" data-kind="${esc(s.kind || kinds.DEFAULT)}" data-lang="${esc(s.lang || "")}" data-name="${esc(s.name)}" aria-label="${esc(t("lib.deleteLabel", { name: s.name }))}">${ICON.trash}</button></div>`;
   }
-  return `<button class="cover-link cover-button" type="button" data-i="${Math.min(i, 24)}" data-open="${s.id}" data-kind="${esc(s.kind || "manga")}">${inner}</button>`;
+  return `<button class="cover-link cover-button" type="button" data-i="${Math.min(i, 24)}" data-open="${s.id}" data-kind="${esc(s.kind || kinds.DEFAULT)}">${inner}</button>`;
 }
 
 function volumeName(v) {
@@ -1432,7 +1437,7 @@ async function loadVolumes(id, box) {
 
 let dialogSeq = 0;
 
-async function openDetails(id, kind = "manga") {
+async function openDetails(id, kind = kinds.DEFAULT) {
   const token = renderToken;
   const titleId = `dlg-${++dialogSeq}`;
   const dialog = document.createElement("dialog");
@@ -1499,7 +1504,7 @@ async function openDetails(id, kind = "manga") {
 
 document.addEventListener("click", (event) => {
   const card = event.target.closest("[data-open]");
-  if (card) openDetails(card.dataset.open, card.dataset.kind || "manga");
+  if (card) openDetails(card.dataset.open, card.dataset.kind || kinds.DEFAULT);
 });
 
 function confirmDialog({ title, body, confirm, danger = false }) {
@@ -1569,10 +1574,9 @@ async function loadContinue(token, box) {
   } catch { /* reading progress is a bonus, the library below reports its own errors */ }
 }
 
-async function renderLibrary(token, { manage = false, kind = "manga" } = {}) {
+async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {}) {
   const tabs = `<nav class="seg" aria-label="${esc(t("home.kind"))}">
-    <a href="#/"${kind === "manga" ? ' aria-current="page"' : ""}>${esc(t("home.mangas"))}</a>
-    <a href="#/?type=bd"${kind === "comics" ? ' aria-current="page"' : ""}>${esc(t("home.comics"))}</a></nav>`;
+    ${kinds.LIST.map((k) => `<a href="#/${k.type ? `?type=${k.type}` : ""}"${k.name === kind ? ' aria-current="page"' : ""}>${esc(t(k.label))}</a>`).join("\n    ")}</nav>`;
   setView(`<div class="page">
       <section class="section continue" id="lib-continue" aria-labelledby="h-continue" hidden></section>
       <div class="page-head"><div><h1 class="page-title">${esc(t("lib.title"))}</h1><p class="page-sub" id="lib-hint"></p></div></div>
@@ -1649,7 +1653,7 @@ async function renderLibrary(token, { manage = false, kind = "manga" } = {}) {
     btn.disabled = true;
     btn.innerHTML = spinner;
     try {
-      const res = await api(`/api/admin/library/${id}?${new URLSearchParams({ kind: btn.dataset.kind || "manga", lang: btn.dataset.lang || "" })}`, { method: "DELETE" });
+      const res = await api(`/api/admin/library/${id}?${new URLSearchParams({ kind: btn.dataset.kind || kinds.DEFAULT, lang: btn.dataset.lang || "" })}`, { method: "DELETE" });
       toast(res.freed ? t("lib.deletedFreed", { name: res.name, size: fmtSize(res.freed) }) : t("lib.deleted", { name: res.name }));
       data.series = data.series.filter((s) => String(s.id) !== id);
       draw();

@@ -13,6 +13,7 @@ from i18n import tr
 from pydantic import BaseModel, Field
 
 import events
+import kinds
 import settings as conf
 
 router = APIRouter()
@@ -145,11 +146,12 @@ async def resume(request: Request):
     finished.sort(key=lambda it: it[3]["last"], reverse=True)
     out = []
     for s, sh, lib, st in finished[:12]:
-        info = await m.series_details(s) if sh["kind"] == "manga" else {}
+        anilist = kinds.get(sh["kind"]).source == kinds.ANILIST  # else no status: done when nothing is left
+        info = await m.series_details(s) if anilist else {}
         owned = st["owned"]
         horizon = max([info.get("volumes") or 0, *owned])
         missing = sorted(set(range(1, horizon + 1)) - owned)
-        if not st["next"] and not missing and (info.get("status") == "FINISHED" or sh["kind"] == "comics"):
+        if not st["next"] and not missing and (info.get("status") == "FINISHED" or not anilist):
             continue  # everything read and nothing left to get
         params = {"q": info.get("title") or s["name"], "rlang": sh["lang"]}
         complete = (f"#/serie/{info['anilist_id']}?{urlencode(params)}" if info.get("anilist_id")
@@ -210,8 +212,7 @@ def hold(entry, keys, user, lang):
     if not picked:
         raise HTTPException(400, tr("unknown_release"))
     kind, card = entry["kind"], entry["card"]
-    ref = str(card["id"]) if kind == "comics" else str(entry["anilist_id"])
-    query = card["title"] if kind == "comics" else next(iter(sorted(entry["queries"])), "")
+    ref, query = kinds.entry_ref(entry), kinds.entry_query(entry)
     title = entry["fr"][0] if entry["fr"] and lang == "fr" else card["title"]
     with db() as con:
         old = con.execute("SELECT id, keys FROM requests WHERE user_id = ? AND kind = ? AND ref = ? AND lang = ? "
@@ -280,7 +281,7 @@ async def admin_requests():
 def series_link(r):
     """In-app route of a request's series sheet."""
     params = urlencode({"q": r["query"] or r["title"] or "", "rlang": r["lang"]})
-    return f"#/serie/{r['ref']}?{params}" if r["kind"] == "manga" else f"#/bd?{params}"
+    return f"{kinds.get(r['kind']).page(r['ref'])}?{params}"
 
 
 def pending_request(rid):
@@ -297,8 +298,7 @@ async def approve_request(rid: int, request: Request):
     """Run the normal grab for the member, with the releases they picked."""
     m, r = core(), pending_request(rid)
     try:
-        entry = (await m.load_series(int(r["ref"]), r["query"] or "", False) if r["kind"] == "manga"
-                 else await m.load_comics(r["ref"], r["query"] or r["ref"], False))
+        entry = await m.load_entry(r["kind"], r["ref"], r["query"] or "", False, title=r["ref"])
     except httpx.HTTPError as exc:
         raise m.ServiceDown("search_down", exc) from exc
     res = await m.grab_entry(entry, r["keys"], r["user_id"], m.pick_lang(r["lang"]))

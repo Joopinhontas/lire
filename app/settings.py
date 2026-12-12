@@ -16,6 +16,7 @@ import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+import kinds
 from i18n import tr
 
 router = APIRouter()
@@ -214,7 +215,7 @@ def apply():
         komga._web.update(at=0.0, base=None)
     m.STALL_AFTER = values["download.stall_hours"] * 3600
     m.FAILED_TTL = values["download.blocklist_days"] * 86400
-    for kind in ("manga", "comics"):
+    for kind in kinds.NAMES:
         m.KINDS[kind].update(save=values[f"media.{kind}_save_root"], kavita=values[f"media.{kind}_kavita_root"],
                              library=values[f"media.{kind}_library"], category=values[f"download.{kind}_category"],
                              komga=values[f"media.{kind}_komga_root"] or values[f"media.{kind}_kavita_root"],

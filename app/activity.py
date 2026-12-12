@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 import events
+import kinds
 import settings as conf
 from i18n import tr
 
@@ -291,20 +292,20 @@ def release_reasons(r, lang, dead, by_hash, ctx):
 
 
 async def entry_for(kind: str, ref: str, q: str, refresh: bool):
-    m = core()
-    if kind == "comics":
-        return await m.load_comics(m.comics_slug(q or ref), q or ref, refresh)
-    if not ref.isdigit():
+    m, k = core(), kinds.get(kind)
+    if k.source == kinds.QUERY:  # the series is its search words: their slug names it
+        return await m.load_entry(kind, m.comics_slug(q or ref), q, refresh, title=ref)
+    if not k.named(ref):
         raise HTTPException(400, tr("reload_series"))
-    return await m.load_series(int(ref), q, refresh)
+    return await m.load_entry(kind, ref, q, refresh)
 
 
 @router.get("/api/releases")
-async def releases(request: Request, kind: str = "manga", ref: str = "", q: str = "", lang: str = "",
+async def releases(request: Request, kind: str = kinds.DEFAULT, ref: str = "", q: str = "", lang: str = "",
                    volume: int = 0, refresh: bool = False):
     """Every release the indexers returned for a series, with parsed volumes and why each would be skipped."""
     m = core()
-    kind = kind if kind in m.KINDS else "manga"
+    kind = kinds.pick(kind)
     lang = m.pick_lang(lang)
     try:
         entry = await entry_for(kind, ref.strip()[:80], q.strip()[:120], refresh)
@@ -334,8 +335,7 @@ async def releases(request: Request, kind: str = "manga", ref: str = "", q: str 
     user = request.state.user
     import features
     card = entry["card"]
-    return {"kind": kind, "ref": str(card["id"]) if kind == "comics" else str(entry["anilist_id"]),
-            "query": card["title"] if kind == "comics" else next(iter(sorted(entry["queries"])), ""),
+    return {"kind": kind, "ref": kinds.entry_ref(entry), "query": kinds.entry_query(entry),
             "title": entry["fr"][0] if entry["fr"] and lang == "fr" else card["title"], "cover": card.get("cover"),
             "lang": lang, "volume": volume or None, "partial": entry.get("partial", False),
             "volumes": sorted({v for r in entry["releases"] if not r.reject for v in r.volumes if v >= 1}),
@@ -344,7 +344,7 @@ async def releases(request: Request, kind: str = "manga", ref: str = "", q: str 
 
 
 class ManualGrab(BaseModel):
-    kind: str = Field(pattern="^(manga|comics)$")
+    kind: str = Field(pattern=kinds.PATTERN)
     ref: str = Field(min_length=1, max_length=80)
     keys: list[str] = Field(min_length=1, max_length=20)
     lang: str = Field(default="", max_length=8)
@@ -357,7 +357,7 @@ async def manual_grab(body: ManualGrab, request: Request):
     members' grabs become requests waiting for approval."""
     import features
     m, user, lang = core(), request.state.user, core().pick_lang(body.lang)
-    entry = m.cache.get(f"c:{body.ref}" if body.kind == "comics" else int(body.ref) if body.ref.isdigit() else None)
+    entry = m.cache.get(kinds.get(body.kind).cache_key(body.ref))
     if not entry:
         raise HTTPException(409, tr("reload_series"))
     if features.needs_approval(user):

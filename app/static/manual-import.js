@@ -4,6 +4,7 @@
 // Strings live in manual-import-i18n.js.
 import { h, ICON, badge, busy, page, params } from "./ops-core.js?v=20";
 import { activityTabs } from "./ops-activity.js?v=20";
+import * as kinds from "./kinds.js?v=20";
 
 const SRC = { unmapped: ICON.alert, download: ICON.get, loose: ICON.books, browse: ICON.books };
 let state = null; // { data, items, mode, root, path }
@@ -12,7 +13,7 @@ const esc = (v) => h.esc(v);
 const langLabel = (l) => (l === "ja" ? "JP" : String(l || "").toUpperCase());
 const shelfName = (id) => {
   const [kind, lang] = String(id || "").split(":");
-  return h.t("mi.shelfOf", { kind: h.t(`mi.kind.${kind === "comics" ? "comics" : "manga"}`), lang: langLabel(lang) });
+  return h.t("mi.shelfOf", { kind: h.t(`mi.kind.${kinds.kindOf(kind)}`), lang: langLabel(lang) });
 };
 const keyOf = (it) => `${it.root}|${it.path}`;
 const choiceBody = (it) => ({ root: it.root, path: it.path, target: it.choice.target, volume: it.choice.volume || null,
@@ -273,10 +274,10 @@ function editDialog(items, bulk) {
       const kind = draft.shelf.split(":")[0];
       const [known, ani] = await Promise.all([
         h.api(`/api/admin/manual-import/series?${new URLSearchParams({ q })}`).catch(() => ({ series: [] })),
-        kind === "manga" ? h.api(`/api/search?${new URLSearchParams({ q })}`).catch(() => ({ results: [] })) : { results: [] },
+        kinds.isAniList(kind) ? h.api(`/api/search?${new URLSearchParams({ q })}`).catch(() => ({ results: [] })) : { results: [] },
       ]);
       if (mine !== findSeq || !dialog.open) return;
-      const knownIds = new Set(known.series.filter((s) => s.kind === "manga").map((s) => s.ref));
+      const knownIds = new Set(known.series.filter((s) => kinds.isAniList(s.kind)).map((s) => s.ref));
       const opt = (attrs, title, sub) => `<button type="button" class="mi-opt" ${attrs}><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}</button>`;
       const rows = [];
       if (known.series.length) rows.push(`<p class="mi-group">${esc(h.t("mi.dlg.known"))}</p>`, ...known.series.slice(0, 8).map((s) =>

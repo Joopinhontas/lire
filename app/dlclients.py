@@ -31,12 +31,13 @@ import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+import kinds
 from i18n import tr
 
 log = logging.getLogger("lire")
 UA = {"User-Agent": "lire/1.0 (+https://github.com/Joopinhontas/lire)"}
 TORRENT, USENET = "torrent", "usenet"
-SHELVES = ("manga", "comics")
+SHELVES = kinds.NAMES  # each has its own category and save folder columns in download_clients
 INFINITE_ETA = 8640000  # qBittorrent's "unknown"
 DONE_UP = "stoppedUP"  # a usenet job that finished: nothing to seed
 USENET_FAILED = "failedDL"  # a usenet job the client gave up on (the watchdog replaces it at once)
@@ -76,7 +77,7 @@ class Config:
     secret: str = ""
     enabled: bool = True
     priority: int = 1
-    categories: dict = field(default_factory=lambda: {"manga": "manga", "comics": "comics"})
+    categories: dict = field(default_factory=lambda: {k.name: k.category for k in kinds.KINDS.values()})
     roots: dict = field(default_factory=lambda: {"manga": "/data/manga", "comics": "/data/comics"})
 
 
@@ -970,7 +971,7 @@ class Downloads:
     def __init__(self, store: ItemStore | None = None):
         self.clients: list[Client] = []
         self.roots = {"manga": "/data/manga", "comics": "/data/comics"}  # Lire's reference save folders
-        self.categories = {"manga": "manga", "comics": "comics"}  # Lire's category of each shelf
+        self.categories = {k.name: k.category for k in kinds.KINDS.values()}  # Lire's category of each shelf
         self.store = store
         self.where: dict[str, tuple[Client, str]] = {}
         self.loader = None  # called once before first use when nothing configured the clients yet
@@ -1081,7 +1082,7 @@ class Downloads:
         protocol = USENET if kind == "nzb" else TORRENT
         client = self.pick(protocol)
         c = client.cfg
-        shelf = next((k for k, cat in self.categories.items() if cat == category), "manga")
+        shelf = next((k for k, cat in self.categories.items() if cat == category), kinds.DEFAULT)
         remote = await client.add(kind, payload, swap_root(save_path, self.roots, c.roots), tags,
                                   c.categories.get(shelf) or category, name=release)
         if remote and self.store and not client.native_tags:

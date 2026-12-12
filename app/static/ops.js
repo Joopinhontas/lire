@@ -7,6 +7,7 @@ import * as settingsPage from "./ops-settings.js?v=20";
 import * as systemPage from "./ops-system.js?v=20";
 import * as connectPage from "./ops-connect.js?v=20";
 import * as manualImport from "./manual-import.js?v=20";
+import * as kinds from "./kinds.js?v=20";
 
 export { fmtDate, ui }; // for other pages: dates in the chosen format, first day of the week
 export const settingsTabs = settingsPage.settingsTabs;
@@ -30,7 +31,7 @@ export function render(token, parts, params) {
 export function seriesDrawn(token, data, query) {
   const actions = document.querySelector(".series-actions");
   if (!actions || actions.querySelector("[data-manual]")) return;
-  const qs = new URLSearchParams({ kind: data.kind, ref: data.kind === "comics" ? data.slug : data.card.id, q: query || "", rlang: data.lang });
+  const qs = new URLSearchParams({ kind: data.kind, ref: kinds.byQuery(data.kind) ? data.slug : data.card.id, q: query || "", rlang: data.lang });
   actions.querySelector("[data-refresh]")?.insertAdjacentHTML("beforebegin",
     `<a class="btn btn-quiet" href="#/manuel?${h.esc(qs)}" data-manual>${ICON.search} ${h.esc(h.t("ops.r.open"))}</a>`);
 }
