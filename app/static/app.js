@@ -90,9 +90,10 @@ function runs(nums) {
   return out;
 }
 
-function humanVolumes(nums, withWord = true) {
+function humanVolumes(nums, withWord = true, kind = "", ref = "") {
   const list = [...new Set(nums.filter((n) => n >= 0))];
   if (!list.length) return "";
+  if (kinds.LABELERS[kind]) return list.sort((a, b) => a - b).map((n) => kinds.volumeLabel(kind, n, ref)).join(", "); // "#130, #132"
   const and = t("common.and");
   const parts = runs(list).map(([a, b]) => (a === b ? `${a}` : b === a + 1 ? `${a} ${and} ${b}` : `${a} ${t("common.to")} ${b}`));
   const text = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} ${and} ${parts[parts.length - 1]}` : parts[0];

@@ -2,11 +2,16 @@
 // app/magazines.py. One obvious path: type the name, pick the magazine, Follow. What Lire inferred (numbering,
 // cadence, language) can be corrected under Advanced; a free magazine can be added by its feed address.
 import { lang as uiLang } from "./i18n.js?v=20";
+import * as kinds from "./kinds.js?v=20";
 
 let c; // helpers handed by app.js (init)
 
 export function init(helpers) {
   c = helpers;
+  // Every list that shows a volume number (series, wanted, activity, queue, approvals) reads an issue as
+  // "#130", "03/2026" or "Hors-série 24", the same as the calendar, never "T202603".
+  kinds.LABELERS.magazine = (n, ref) => (n >= 100000 ? `${String(n % 100).padStart(2, "0")}/${Math.floor(n / 100)}`
+    : ref.endsWith(":hs") ? c.t("mag.hsN", { n }) : `#${n}`);
 }
 
 const esc = (v) => c.esc(v);

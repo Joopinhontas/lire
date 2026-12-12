@@ -47,7 +47,7 @@ export async function render(token) {
     }
     if (token !== h.token()) return;
     sub.hidden = false;
-    sub.textContent = [data.title, q.volume ? h.t("ops.r.volume", { n: q.volume }) : h.t("ops.r.allVolumes"), (data.lang || "fr").toUpperCase()].join(" · ");
+    sub.textContent = [data.title, q.volume ? (kinds.volumeLabel(q.kind, q.volume, q.ref) ?? h.t("ops.r.volume", { n: q.volume })) : h.t("ops.r.allVolumes"), (data.lang || "fr").toUpperCase()].join(" · ");
     draw();
   }
 
@@ -62,7 +62,7 @@ export async function render(token) {
       ${data.partial ? `<div class="banner banner-warn" role="status">${ICON.alert}<p>${h.esc(h.t("err.partialSources"))}</p></div>` : ""}
       ${data.approval ? `<div class="banner" role="note">${ICON.shield}<p>${h.esc(h.t("ops.r.approvalHint"))}</p></div>` : ""}
       <div class="ops-bar ops-bar-wrap">
-        ${data.volumes.length ? `<div class="seg ops-vols" role="group" aria-label="${h.esc(h.t("ops.r.volumeFilter"))}">${vol(0, h.t("ops.r.allVolumes"))}${data.volumes.map((n) => vol(n, `T${n}`)).join("")}</div>` : ""}
+        ${data.volumes.length ? `<div class="seg ops-vols" role="group" aria-label="${h.esc(h.t("ops.r.volumeFilter"))}">${vol(0, h.t("ops.r.allVolumes"))}${data.volumes.map((n) => vol(n, kinds.volumeLabel(q.kind, n, q.ref) ?? `T${n}`)).join("")}</div>` : ""}
       </div>
       <div class="ops-bar">
         <div class="chips" role="group" aria-label="${h.esc(h.t("ops.r.showLabel"))}">${chip("all", h.t("ops.r.showAll"), data.releases.length)}${chip("ok", h.t("ops.r.showOk"), ok)}${chip("skipped", h.t("ops.r.showSkipped"), data.releases.length - ok)}</div>
@@ -92,7 +92,7 @@ export async function render(token) {
     if (forceBtn && !await h.confirmDialog({ title: h.t("ops.r.forceTitle"), body: h.t("ops.r.forceBody", { title: r.title, reasons: r.reasons.map(reasonText).join(", ") }), confirm: h.t("ops.r.force"), danger: true })) return;
     const res = await busy(btn, () => h.api("/api/releases/grab", { method: "POST", body: { kind: data.kind, ref: data.ref, keys: [r.key], lang: data.lang, override: Boolean(forceBtn) } }));
     if (!res) return;
-    if (res.request) h.toast(h.t("feat.req.sent", { vols: res.request.label ? h.humanVolumes(res.request.volumes) : "" }));
+    if (res.request) h.toast(h.t("feat.req.sent", { vols: res.request.label ? h.humanVolumes(res.request.volumes, true, res.request.kind, res.request.ref) : "" }));
     else if (res.added?.length) h.toast(h.t("ops.r.grabbed", { title: r.title }));
     else if (res.skipped?.length) h.toast(h.t("ops.r.already"));
     for (const e of res.errors || []) h.toast(h.t("grab.error", { title: e.title || r.title, error: e.error }), true);

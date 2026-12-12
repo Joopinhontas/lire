@@ -4,6 +4,7 @@
 // (profiles are a tab of Settings).
 // Strings live in servarr-i18n.js.
 import { lang } from "./i18n.js?v=20";
+import * as kinds from "./kinds.js?v=20";
 
 let c = null; // helpers from app.js: api, esc, t, toast, setView, ...
 
@@ -66,10 +67,10 @@ function fail(token, err, retry) {
 }
 
 /** Toast describing what a search did. */
-function reportSearch(name, res) {
+function reportSearch(name, res, s = {}) {
   const r = res.result;
-  if (r.grabbed.length) c.toast(c.t("srv.res.grabbed", { name, vols: c.humanVolumes(r.grabbed) }));
-  else if (r.upgraded.length) c.toast(c.t("srv.res.upgraded", { name, vols: c.humanVolumes(r.upgraded) }));
+  if (r.grabbed.length) c.toast(c.t("srv.res.grabbed", { name, vols: c.humanVolumes(r.grabbed, true, s.kind, s.ref) }));
+  else if (r.upgraded.length) c.toast(c.t("srv.res.upgraded", { name, vols: c.humanVolumes(r.upgraded, true, s.kind, s.ref) }));
   else if (r.requested) c.toast(c.t("srv.res.requested", { name }));
   else if (r.review.length) c.toast(c.t("srv.res.review", { name }));
   else c.toast(c.t("srv.res.nothing", { name }));
@@ -236,19 +237,28 @@ async function renderIndex(token, params) {
 
 /* ---------- Series detail ---------- */
 
+/** A volume's name in this series: "Tome 12", or a magazine issue "#130" / "03/2026" / "Hors-série 24" (2.6.0). */
+const volName = (data, n) => kinds.volumeLabel(data.kind, n, data.ref) ?? c.t("srv.volume", { n });
+/** The few characters on a volume's spine: "12", "#130", "03/26", "HS 24". */
+const volShort = (data, n) => {
+  const label = kinds.volumeLabel(data.kind, n, data.ref);
+  if (label === null) return String(n);
+  return n >= 100000 ? label.replace(/\/\d\d(\d\d)$/, "/$1") : data.ref.endsWith(":hs") ? `HS ${n}` : label;
+};
+
 function volRow(v, data) {
-  const name = c.t("srv.volume", { n: v.number });
+  const name = volName(data, v.number);
   const tags = [v.format ? `<span class="tag">${esc(v.format.toUpperCase())}</span>` : "",
     v.cutoff_unmet ? `<span class="tag state">${ICON.upgrade}${esc(c.t("srv.cutoffUnmet"))}</span>` : "",
     v.upgrading ? `<span class="tag state">${c.ICON.down}${esc(c.t("srv.upgrading"))}</span>` : ""].join("");
   const canSearch = data.searchable && v.state !== "downloaded" && v.state !== "downloading" && v.state !== "unreleased";
   return `<li class="srv-vol" data-state="${v.state}">
-    <span class="srv-vol-n tnum" aria-hidden="true">${v.number}</span>
+    <span class="srv-vol-n tnum" aria-hidden="true">${esc(volShort(data, v.number))}</span>
     <div class="srv-vol-main"><strong class="visually-hidden">${esc(name)}</strong>${stateHtml(v.state)}
       <span class="srv-vol-meta">${v.date ? `<span>${c.ICON.clock}${esc(fmtDate(v.date))}</span>` : ""}${tags}${v.file ? `<span class="srv-file" title="${esc(v.file)}">${esc(v.file)}</span>` : ""}</span></div>
     <div class="srv-vol-actions">
-      ${canSearch ? `<button class="btn btn-icon btn-quiet" type="button" data-vsearch="${v.number}" aria-label="${esc(c.t("srv.searchVolume", { n: v.number }))}">${c.ICON.search}</button>` : ""}
-      ${data.can_edit ? `<button class="btn btn-icon btn-quiet srv-vmon" type="button" data-vmon="${v.number}" aria-pressed="${v.monitored}" aria-label="${esc(c.t("srv.monitorVolume", { n: v.number }))}">${v.monitored ? c.ICON.bell : ICON.bellOff}</button>` : ""}
+      ${canSearch ? `<button class="btn btn-icon btn-quiet" type="button" data-vsearch="${v.number}" aria-label="${esc(kinds.LABELERS[data.kind] ? c.t("mag.searchIssue", { issue: name }) : c.t("srv.searchVolume", { n: v.number }))}">${c.ICON.search}</button>` : ""}
+      ${data.can_edit ? `<button class="btn btn-icon btn-quiet srv-vmon" type="button" data-vmon="${v.number}" aria-pressed="${v.monitored}" aria-label="${esc(kinds.LABELERS[data.kind] ? c.t("mag.monitorIssue", { issue: name }) : c.t("srv.monitorVolume", { n: v.number }))}">${v.monitored ? c.ICON.bell : ICON.bellOff}</button>` : ""}
     </div></li>`;
 }
 
@@ -306,7 +316,7 @@ function drawDetail(token, id, data) {
           </form>
         </details>` : ""}
         <section class="block" aria-labelledby="h-srv-vols">
-          <div class="srv-vols-head"><h2 class="block-title" id="h-srv-vols">${esc(c.t("srv.volumes"))} <small>${cnt.total}</small></h2>
+          <div class="srv-vols-head"><h2 class="block-title" id="h-srv-vols">${esc(c.t(kinds.LABELERS[data.kind] ? "mag.issues" : "srv.volumes"))} <small>${cnt.total}</small></h2>
             ${data.can_edit && data.volumes.length ? `<div class="srv-vols-tools"><button class="btn btn-quiet btn-small" type="button" data-all="1">${c.ICON.bell} ${esc(c.t("srv.monitorAll"))}</button><button class="btn btn-quiet btn-small" type="button" data-all="0">${ICON.bellOff} ${esc(c.t("srv.monitorNone"))}</button></div>` : ""}</div>
           ${data.volumes.length ? `<ol class="srv-vols">${data.volumes.map((v) => volRow(v, data)).join("")}</ol>`
             : c.stateHtml({ title: data.loose ? c.tn(data.loose, "srv.n.loose") : c.t("srv.noVolumes"), body: c.t(data.loose ? "srv.looseHint" : "srv.noVolumesHint"), compact: true })}
@@ -327,7 +337,7 @@ function drawDetail(token, id, data) {
     const btn = e.currentTarget;
     btn.innerHTML = `${c.spinner} ${esc(c.t("srv.searching"))}`;
     const res = await c.api(`/api/servarr/series/${id}/search`, { method: "POST", body: {} });
-    reportSearch(data.title, res);
+    reportSearch(data.title, res, data);
     redraw(res.series);
   }));
   box.querySelector("#srv-monitor")?.addEventListener("click", (e) => busy(e.currentTarget, async () => {
@@ -365,7 +375,7 @@ function drawDetail(token, id, data) {
       find.innerHTML = c.spinner;
       busy(find, async () => {
         const res = await c.api(`/api/servarr/series/${id}/search`, { method: "POST", body: { numbers: [n] } });
-        reportSearch(`${data.title} T${n}`, res);
+        reportSearch(`${data.title} ${kinds.volumeLabel(data.kind, n, data.ref) ?? `T${n}`}`, res, data);
         redraw(res.series);
       });
     }
@@ -408,8 +418,8 @@ async function renderWanted(token, kind) {
     </div>
     ${groups.length ? `<div class="list srv-wanted">${groups.map((g) => {
       const line = kind === "cutoff"
-        ? c.t("srv.wanted.cutoffLine", { vols: c.humanVolumes(g.numbers), formats: [...g.formats].join(", "), cutoff: g.cutoff.toUpperCase() }) + (g.upgrades ? "" : ` · ${c.t("srv.wanted.upgradesOff")}`)
-        : c.humanVolumes(g.numbers);
+        ? c.t("srv.wanted.cutoffLine", { vols: c.humanVolumes(g.numbers, true, g.kind, g.ref), formats: [...g.formats].join(", "), cutoff: g.cutoff.toUpperCase() }) + (g.upgrades ? "" : ` · ${c.t("srv.wanted.upgradesOff")}`)
+        : c.humanVolumes(g.numbers, true, g.kind, g.ref);
       const when = g.searched_at ? c.t("srv.lastSearch", { ago: c.relTime(g.searched_at) }) : c.t("srv.neverSearched");
       return `<div class="row" data-tone="${kind === "cutoff" ? "idle" : "bad"}">
         <span class="row-lead" aria-hidden="true">${kind === "cutoff" ? ICON.upgrade : c.ICON.alert}</span>
@@ -417,7 +427,7 @@ async function renderWanted(token, kind) {
           <div class="row-title"><a href="#/series/${g.series_id}">${esc(g.title)}</a>${langTag(g.lang)}</div>
           <div class="row-meta"><span>${esc(line)}</span><span class="hint">${esc(g.searchable ? when : c.t("srv.unmatched"))}</span></div>
         </div>
-        <div class="row-actions">${g.searchable ? `<button class="btn btn-secondary btn-small" type="button" data-search="${g.series_id}" data-numbers="${g.numbers.join(",")}" data-name="${esc(g.title)}">${c.ICON.search} ${esc(c.t("srv.searchMissing"))}</button>` : ""}</div>
+        <div class="row-actions">${g.searchable ? `<button class="btn btn-secondary btn-small" type="button" data-search="${g.series_id}" data-numbers="${g.numbers.join(",")}" data-name="${esc(g.title)}" data-kind="${esc(g.kind)}" data-ref="${esc(g.ref || "")}">${c.ICON.search} ${esc(c.t("srv.searchMissing"))}</button>` : ""}</div>
       </div>`;
     }).join("")}</div>` : empty}`;
   box.querySelector("#srv-all")?.addEventListener("click", async (e) => {
@@ -432,7 +442,7 @@ async function renderWanted(token, kind) {
     b.innerHTML = `${c.spinner} ${esc(c.t("srv.searching"))}`;
     try {
       const res = await c.api(`/api/servarr/series/${b.dataset.search}/search`, { method: "POST", body: { numbers: b.dataset.numbers.split(",").map(Number) } });
-      reportSearch(b.dataset.name, res);
+      reportSearch(b.dataset.name, res, { kind: b.dataset.kind, ref: b.dataset.ref });
       if (token === c.token()) renderWanted(token, kind);
     } catch (err) {
       if (!(err instanceof c.AuthError)) c.toast(c.errText(err), true);

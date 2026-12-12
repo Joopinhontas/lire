@@ -25,7 +25,7 @@ from urllib.parse import quote
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from i18n import tr
-from parse import EXTRAS, alias_tokens, analyse, fmt_volumes, match_series, tokens
+from parse import EXTRAS, alias_tokens, analyse, match_series, tokens
 from plan import build_plan, plausible_cap
 from pydantic import BaseModel, Field
 
@@ -663,7 +663,8 @@ async def search_series(s, numbers=None, user=None, entry=None):
     if grabbed or upgraded:
         log.info("wanted %s: grabbed %s, upgrading %s", s["title"], grabbed, upgraded)
         if user is None:  # an automatic search: whoever asked by hand already sees the result
-            events.tell("grabbed", s["title"], fmt_volumes(set(grabbed) | set(upgraded)), f"#/series/{s['id']}",
+            events.tell("grabbed", s["title"], kinds.volumes_text(s["kind"], set(grabbed) | set(upgraded), s["ref"],
+                                                                s["lang"]), f"#/series/{s['id']}",
                         users=[s["user_id"]], admins=True)
     return result
 
@@ -773,7 +774,8 @@ async def rss_pass():
                 con.executemany("UPDATE series_volumes SET grabbed_at = ? WHERE series_id = ? AND number = ?",
                                 [(now, s["id"], n) for n in grabbed])
             log.info("rss %s: grabbed %s", s["title"], grabbed)
-            events.tell("grabbed", s["title"], fmt_volumes(set(grabbed)), f"#/series/{s['id']}",
+            events.tell("grabbed", s["title"], kinds.volumes_text(s["kind"], set(grabbed), s["ref"], s["lang"]),
+                        f"#/series/{s['id']}",
                         users=[s["user_id"]], admins=True)
 
 
@@ -959,7 +961,8 @@ async def wanted(kind: str = "missing"):
             else:
                 hit = state == "missing"
             if hit:
-                rows.append({"series_id": s["id"], "title": s["title"] or s["ref"], "kind": s["kind"], "lang": s["lang"],
+                rows.append({"series_id": s["id"], "title": s["title"] or s["ref"], "kind": s["kind"], "ref": s["ref"],
+                             "lang": s["lang"],
                              "cover": cover_of(s), "number": v["number"], "date": v["release_date"], "format": v["fmt"],
                              "cutoff": prof["cutoff"], "profile": prof["name"], "upgrades": prof["upgrades"],
                              "searchable": searchable(s), "searched_at": s["searched_at"] or None})

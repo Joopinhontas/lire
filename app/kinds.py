@@ -141,6 +141,19 @@ def by_source(source) -> tuple:
     return tuple(k.name for k in KINDS.values() if k.source == source)
 
 
+LABELERS: dict = {}  # kind -> fn(number, ref, lang) -> str, for kinds whose volumes are not "T12" (magazines.py)
+
+
+def volumes_text(kind, vols, ref="", lang="fr") -> str:
+    """Volumes as people read them: '1-3, 5' for a manga, '#130, #132' or '03/2026' for a magazine. `vols` is a set
+    of numbers or the stored '1-3, 5' text (history and grabs keep that form, it is parsed back)."""
+    text = vols if isinstance(vols, str) else parse.fmt_volumes(set(vols or ()))
+    fn = LABELERS.get(kind)
+    if not fn or not text:
+        return text or ""
+    return re.sub(r"\d+", lambda m: fn(int(m.group()), str(ref or ""), lang or "fr"), text)
+
+
 def tag(kind, ref) -> str:
     """The tag naming a series on its downloads."""
     return f"{get(kind).tag}{ref}"

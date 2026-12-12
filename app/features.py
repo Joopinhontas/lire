@@ -317,7 +317,8 @@ def request_event(event, r, decider, **details):
     volumes = core().fmt_volumes(set(r["volumes"] or []))
     events.emit(event, series=r["title"], volumes=volumes, user_id=decider, kind=r["kind"], ref=r["ref"], lang=r["lang"],
                 member=r["username"], **details)
-    events.tell(event, r["title"], (details.get("reason") or "") if "reason" in details else volumes, series_link(r),
+    events.tell(event, r["title"], (details.get("reason") or "") if "reason" in details
+                else kinds.volumes_text(r["kind"], volumes, r["ref"], r["lang"]), series_link(r),
                 users=[r["user_id"]])
 
 

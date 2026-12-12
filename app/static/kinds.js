@@ -49,6 +49,14 @@ export const TABS = LIST.filter((k) => k.tab !== false);
 /** True for a settings key of a kind that is not enabled ("media.book_save_root" while books are off). */
 export const hiddenKey = (key) => ALL.some((k) => k.enabled === false && (key.split(".")[1] || "").startsWith(`${k.name}_`));
 
+/** kind -> fn(number, ref) -> label, for kinds whose volumes are not "T12": magazines.js adds "#130", "03/2026". */
+export const LABELERS = {};
+/** One volume as people read it in this kind, or null when the kind uses the usual "T12" / "Tome 12". */
+export const volumeLabel = (kind, n, ref = "") => (LABELERS[kind] ? LABELERS[kind](Number(n), String(ref || "")) : null);
+/** A stored "1-3, 5" volumes text relabelled for this kind ("#130-#132"), or null for the usual kinds. */
+export const volumesLabel = (kind, text, ref = "") => (LABELERS[kind] && text != null && text !== ""
+  ? String(text).replace(/\d+/g, (n) => LABELERS[kind](Number(n), String(ref || ""))) : null);
+
 /** The kind of this name, the default one when unknown or missing. */
 export const kindOf = (name) => (NAMES.includes(name) ? name : DEFAULT);
 export const get = (name) => KINDS[kindOf(name)];

@@ -100,10 +100,18 @@ def series_name(card, hs=False) -> str:
     return kinds.clean_name(parse_mag.track_title(card["title"], hs, card.get("lang") or "fr")) or "Magazine"
 
 
-def label(card, key) -> str:
-    """'#130', or '03/2026' for a dated issue."""
+def label(card, key, hs=False) -> str:
+    """'#130', '03/2026' for a dated issue, 'Hors-série 24' ('Special 24') for the hors-série track."""
+    if hs:
+        return f"{'Hors-série' if ((card or {}).get('lang') or 'fr') == 'fr' else 'Special'} {key}"
     info = parse_mag.issue_label((card or {}).get("numbering"), key)
     return f"{info['month']:02d}/{info['year']}" if info["kind"] == parse_mag.DATE else f"#{key}"
+
+
+def number_label(n, ref, lang) -> str:
+    """kinds.LABELERS hook: an issue number alone; a YYYYMM key reads as a month."""
+    numbering = parse_mag.DATE if n >= 100000 else parse_mag.NUMBER
+    return label({"numbering": numbering, "lang": lang}, n, ref.endswith(HS))
 
 
 # ---------- Identity ----------
@@ -498,7 +506,7 @@ async def search(s, numbers=None, user=None, entry_=None):
             {"title": r.title, "volumes": sorted(new)} for r, new in review][:5], "missing": sorted(missing - set(grabbed)),
             "requested": bool(request), "error": None}
         if grabbed and user is None:
-            events.tell("grabbed", s["title"], ", ".join(label(s["card"], k) for k in grabbed), page_link(s),
+            events.tell("grabbed", s["title"], ", ".join(label(s["card"], k, s["ref"].endswith(HS)) for k in grabbed), page_link(s),
                         users=[s["user_id"]], admins=True)
     with db() as con:
         con.execute("UPDATE series_monitor SET searched_at = ?, last_result = ? WHERE id = ?",
@@ -1154,7 +1162,7 @@ async def fetch_logo(url) -> bytes:
 
 def calendar_label(s, v) -> dict:
     """releases_calendar.LABELS hook: how an issue reads in the calendar, and whether it is only expected."""
-    return {"label": label(s["card"], v["number"]), "expected": str(v["source"] or "").startswith("expected:")}
+    return {"label": label(s["card"], v["number"], s["ref"].endswith(HS)), "expected": str(v["source"] or "").startswith("expected:")}
 
 
 LOOP_PLAN = {"magazine_feeds": (feeds_pass, 600, 7200, 120)}
@@ -1162,4 +1170,5 @@ monitor.HOOKS[KIND] = {"refresh": refresh, "search": search, "rss": rss_matches}
 monitor.IMPORTERS.append(import_folders)
 tidy.PLANNERS[KIND] = tidy_plan
 rc.LABELS[KIND] = calendar_label
+kinds.LABELERS[KIND] = number_label
 manual_import.PLANNERS[KIND] = manual_plan

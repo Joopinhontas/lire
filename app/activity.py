@@ -103,10 +103,13 @@ async def blocklist():
         con.execute("DELETE FROM failed WHERE created_at <= ?", (time.time() - ttl,))
         rows = con.execute("""SELECT f.info_hash, f.release, f.created_at,
                               (SELECT g.series FROM grabs g WHERE g.info_hash = f.info_hash ORDER BY g.id DESC LIMIT 1),
-                              (SELECT g.volumes FROM grabs g WHERE g.info_hash = f.info_hash ORDER BY g.id DESC LIMIT 1)
+                              (SELECT g.volumes FROM grabs g WHERE g.info_hash = f.info_hash ORDER BY g.id DESC LIMIT 1),
+                              (SELECT h.kind FROM history h WHERE h.info_hash = f.info_hash ORDER BY h.id DESC LIMIT 1),
+                              (SELECT h.ref FROM history h WHERE h.info_hash = f.info_hash ORDER BY h.id DESC LIMIT 1)
                               FROM failed f ORDER BY f.created_at DESC""").fetchall()
     return {"days": ttl / 86400, "items": [{"hash": h, "release": r, "created_at": at, "expires_at": at + ttl,
-                                            "series": s, "volumes": v} for h, r, at, s, v in rows]}
+                                            "series": s, "volumes": v, "kind": k, "ref": ref}
+                                           for h, r, at, s, v, k, ref in rows]}
 
 
 def check_hash(info_hash: str) -> str:
@@ -326,7 +329,7 @@ async def releases(request: Request, kind: str = kinds.DEFAULT, ref: str = "", q
             continue
         raw = r.raw
         rows.append({"key": keys[id(r)], "title": r.title, "indexer": raw.get("indexer"), "volumes": sorted(r.volumes),
-                     "label": m.fmt_volumes(r.volumes), "size": r.size, "seeders": r.seeders,
+                     "label": kinds.volumes_text(kind, r.volumes, ref, lang), "size": r.size, "seeders": r.seeders,
                      "leechers": int(raw.get("leechers") or 0), "published": raw.get("publishDate"),
                      "format": r.fmt, "edition": r.variant, "official": r.official, "unofficial": r.unofficial,
                      "langs": sorted(r.langs), "protocol": r.protocol,
