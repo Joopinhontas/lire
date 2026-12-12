@@ -24,7 +24,7 @@ export async function render(token) {
   const p = params();
   const root = p.get("racine") || "";
   const path = p.get("chemin") || "";
-  const box = page({ title: h.t("mi.title"), sub: esc(h.t("mi.hint")), tabsHtml: activityTabs("manual"), nav: "manualimport", cls: "mi" });
+  const box = page({ title: h.t("mi.title"), sub: esc(h.t("mi.hint")), tabsHtml: activityTabs("manual"), nav: "activity", cls: "mi" });
   const query = root ? `?${new URLSearchParams({ root, path })}` : "";
   const data = await h.api(`/api/admin/manual-import${query}`);
   if (token !== h.token()) return;

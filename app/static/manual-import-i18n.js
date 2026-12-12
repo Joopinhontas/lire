@@ -3,7 +3,6 @@
 
 export default {
   fr: {
-    "nav.manualImport": "Import manuel",
     "mi.title": "Import manuel",
     "mi.hint": "Les fichiers que Lire n'a pas su ranger seul. Vérifie la série et le tome, puis importe\u00a0: rien n'est écrasé ni supprimé, les torrents continuent de partager.",
     "mi.tab": "Import manuel",
@@ -120,7 +119,6 @@ export default {
     "books.calLink": "Ajouter une clé",
   },
   en: {
-    "nav.manualImport": "Manual import",
     "mi.title": "Manual import",
     "mi.hint": "Files Lire could not place by itself. Check the series and volume, then import: nothing is overwritten or deleted, torrents keep seeding.",
     "mi.tab": "Manual import",

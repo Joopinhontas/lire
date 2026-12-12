@@ -6,7 +6,6 @@ import { ICON } from "./ops-core.js?v=20";
 
 // `tab` keeps an entry in the phone tab bar (four at most, the rest goes under "Plus"); `badge` names the count
 // it carries: "dl" downloads in progress, "req" requests waiting for an admin.
-const IMPORT_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5M4 13l2.5-7h11l2.5 7M4 13h4.5l1 2h5l1-2H20M12 5v6m0 0-2.5-2.5M12 11l2.5-2.5"/></svg>';
 const NAV = [
   { id: "library", href: "#/", label: "nav.library", icon: ICON.books, tab: true },
   { id: "home", href: "#/chercher", label: "nav.search", icon: ICON.search, tab: true },
@@ -14,7 +13,6 @@ const NAV = [
   { id: "calendar", href: "#/calendrier", label: "nav.calendar", icon: ICON.calendar, admin: true },
   { id: "activity", href: "#/activite", label: "nav.activity", icon: ICON.activity, tab: true, badge: "dl", admin: true },
   { id: "wanted", href: "#/manquants", label: "nav.wanted", icon: ICON.alert, admin: true },
-  { id: "manualimport", href: "#/import-manuel", label: "nav.manualImport", icon: IMPORT_ICON, admin: true },
   { id: "downloads", href: "#/telechargements", label: "nav.requests", icon: ICON.get, tab: true, badge: "dl", member: true },
   { id: "approvals", href: "#/approbations", label: "feat.appr.nav", icon: ICON.shield, badge: "req", admin: true },
   { id: "settings", href: "#/reglages", label: "nav.settings", icon: ICON.settings, admin: true },
