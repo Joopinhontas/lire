@@ -307,7 +307,8 @@ main:focus { outline: none; }
   position: relative;
 }
 .chip::after { content: ""; position: absolute; inset: -2px 0; } /* 44px hit area */
-.chip[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.chip[aria-pressed="true"], .chip[aria-current="page"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+a.chip { text-decoration: none; }
 
 /* ---------- Inputs ---------- */
 .field { display: grid; gap: var(--s-2); }

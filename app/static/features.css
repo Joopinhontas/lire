@@ -191,7 +191,6 @@ a.menu-item { text-decoration: none; }
 }
 /* ---------- Library entry points: year in review (December, January) and completing the collection ---------- */
 .feat-links { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-4); margin: calc(-1 * var(--s-3)) 0 var(--s-6); }
-.feat-links > .btn svg { width: 18px; height: 18px; }
 .wr-teaser {
   flex: 1 1 100%; display: grid; grid-template-columns: auto 1fr auto; gap: var(--s-4); align-items: center;
   padding: var(--s-4) var(--s-5); border-radius: var(--r-l); text-decoration: none; color: var(--ink);

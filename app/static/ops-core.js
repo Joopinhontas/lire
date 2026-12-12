@@ -77,8 +77,9 @@ export function fmtDuration(seconds) {
 
 /** Tab strip of links (the .seg component), current one marked with aria-current. */
 export function tabs(label, items, current) {
-  return `<nav class="seg ops-tabs" aria-label="${h.esc(label)}">${items.map(([id, href, text, count]) =>
-    `<a href="${h.esc(href)}"${id === current ? ' aria-current="page"' : ""}>${h.esc(text)}${count != null ? `<small>${h.esc(String(count))}</small>` : ""}</a>`).join("")}</nav>`;
+  const many = items.length > 4; // the segmented control is for 2 to 4 choices; more wrap as chips
+  return `<nav class="${many ? "chips" : "seg"} ops-tabs" aria-label="${h.esc(label)}">${items.map(([id, href, text, count]) =>
+    `<a${many ? ' class="chip"' : ""} href="${h.esc(href)}"${id === current ? ' aria-current="page"' : ""}>${h.esc(text)}${count != null ? `<small>${h.esc(String(count))}</small>` : ""}</a>`).join("")}</nav>`;
 }
 
 /** Page skeleton: title, optional subtitle and tabs, then a body box. */

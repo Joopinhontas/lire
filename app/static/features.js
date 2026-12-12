@@ -16,7 +16,6 @@ const ICON = {
   share: svg('<path d="M12 3v12M8 7l4-4 4 4M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/>'),
   offline: svg('<path d="M3 3l18 18M8.5 16.5a5 5 0 0 1 7 0M5 12.5a10 10 0 0 1 4.2-2.4M12 9a10 10 0 0 1 7 3.5M2 8.8A15 15 0 0 1 6.4 6M10 4.1A15 15 0 0 1 22 8.8"/><circle cx="12" cy="20" r="0.6" fill="currentColor"/>'),
   shield: svg('<path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/><path d="m9 12 2 2 4-4"/>'),
-  gaps: svg('<path d="M4 4h3v16H4zM9 4h3v16H9zM16 4h4v16h-4z"/><path d="M14 8v8" stroke-dasharray="2 2.5"/>'),
   eyeOff: svg('<path d="M3 3l18 18M10.6 6.1A9.6 9.6 0 0 1 12 6c5 0 8.5 4.5 9.5 6a15 15 0 0 1-3 3.6M6.6 7.6A15 15 0 0 0 2.5 12c1 1.5 4.5 6 9.5 6a9 9 0 0 0 4-.9M9.9 9.9a3 3 0 0 0 4.2 4.2"/>'),
   eye: svg('<path d="M2.5 12c1-1.5 4.5-6 9.5-6s8.5 4.5 9.5 6c-1 1.5-4.5 6-9.5 6s-8.5-4.5-9.5-6z"/><circle cx="12" cy="12" r="3"/>'),
 };
@@ -74,19 +73,18 @@ export function libraryShown(token) {
   loadStats(token);
 }
 
-/** Library entry points: the year in review in December and January, the missing volumes always. */
+/** Library entry point: the year in review, in December and January only (Wanted lives in the navigation). */
 function libraryLinks() {
   const now = new Date();
   const month = now.getMonth() + 1;
   const year = month === 1 ? now.getFullYear() - 1 : now.getFullYear();
-  const wrapped = month === 12 || month === 1 ? `
+  if (month !== 12 && month !== 1) return "";
+  return `<div class="feat-links">
     <a class="wr-teaser" href="#/bilan?y=${year}">
       <span class="wr-teaser-year tnum" aria-hidden="true">${year}</span>
       <span class="wr-teaser-text"><strong>${c.esc(c.t("wr.teaser.title", { year }))}</strong><span>${c.esc(c.t("wr.teaser.body"))}</span></span>
       ${c.ICON.arrow}
-    </a>` : "";
-  return `<div class="feat-links">${wrapped}
-    <a class="btn btn-quiet btn-small" href="#/manquants">${ICON.gaps}<span>${c.esc(c.t("nav.wanted"))}</span></a></div>`;
+    </a></div>`;
 }
 
 async function loadStats(token) {
