@@ -72,6 +72,9 @@ CREATE TABLE IF NOT EXISTS connections (
     id INTEGER PRIMARY KEY, user_id INTEGER, kind TEXT NOT NULL, name TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1, events TEXT NOT NULL DEFAULT '[]', config TEXT NOT NULL DEFAULT '{}',
     lang TEXT, created_at REAL NOT NULL, last_at REAL, last_ok INTEGER, last_detail TEXT);
+CREATE TABLE IF NOT EXISTS import_rules (
+    key TEXT PRIMARY KEY, kind TEXT NOT NULL, lang TEXT NOT NULL, series_id INTEGER, anilist_id INTEGER,
+    folder TEXT NOT NULL, title TEXT, created_at REAL NOT NULL);
 """
 HISTORY = """
 CREATE TABLE history (

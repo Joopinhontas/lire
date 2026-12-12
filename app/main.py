@@ -32,6 +32,7 @@ import features
 import i18n
 import importer
 import komga
+import manual_import
 import monitor
 import notify
 import readers
@@ -1825,7 +1826,8 @@ async def healthz():
 
 
 for router in (features.router, notify.router, tidy.router, wrapped.router, anilist.router, *monitor.ROUTERS,
-               activity.router, conf.router, system.router, connect.router):  # before the SPA catch-all below
+               activity.router, conf.router, system.router, connect.router,
+               manual_import.router):  # before the SPA catch-all below
     app.include_router(router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 

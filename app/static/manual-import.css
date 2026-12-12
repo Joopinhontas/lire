@@ -1,0 +1,80 @@
+/*
+  Manual import (manual-import.js) and the Google Books key help of Settings > Lists.
+  Built from the app.css tokens and components; every state keeps an icon and a word next to the colour.
+*/
+
+.mi-bar { margin-top: var(--s-4); }
+.mi-shelf { display: flex; align-items: center; gap: var(--s-3); font-size: var(--fs-3); color: var(--ink-2); font-weight: 600; }
+.mi-shelf .input { min-height: 44px; width: auto; max-width: 100%; }
+
+.mi-crumbs { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2) var(--s-4); margin-bottom: var(--s-4); }
+.mi-crumbs ol { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: var(--fs-3); }
+.mi-crumbs li { display: inline-flex; align-items: center; gap: 4px; }
+.mi-crumbs li + li::before { content: "/"; color: var(--ink-3); }
+.mi-crumbs a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 6px; color: var(--ink-2); overflow-wrap: anywhere; }
+.mi-crumbs a[aria-current="page"] { color: var(--ink); font-weight: 680; text-decoration: none; }
+.mi-dirs { margin-bottom: var(--s-5); }
+.mi-dirs .block-title { margin-bottom: var(--s-3); }
+
+.mi-head { display: flex; justify-content: flex-start; margin-bottom: var(--s-2); }
+.mi-all { margin: 0; }
+.mi-all small { font-variant-numeric: tabular-nums; }
+
+.mi-row { grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; }
+.mi-pick { display: grid; place-items: center; width: 44px; height: 44px; margin-top: -10px; cursor: pointer; }
+.mi-pick input { width: 22px; height: 22px; margin: 0; accent-color: var(--signal-fill); }
+.mi-name { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: var(--fs-3); color: var(--ink); overflow-wrap: anywhere; line-height: 1.35; }
+.mi-guess { display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--s-2); }
+.mi-series { font-weight: 700; font-size: var(--fs-4); }
+.mi-to { font-size: var(--fs-3); color: var(--ink-2); overflow-wrap: anywhere; }
+.mi-to b { color: var(--ink); font-weight: 650; }
+.mi-warn { display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--s-4); }
+.mi-warn:empty { display: none; }
+.mi-warn .hint { flex-basis: 100%; }
+
+.mi-bulk {
+  position: sticky; z-index: var(--z-sticky); bottom: calc(var(--dock-h) + var(--s-3)); margin-top: var(--s-5);
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--line-strong); border-radius: var(--r-l); background: var(--bg-raised);
+  box-shadow: 0 12px 32px oklch(0 0 0 / 0.45);
+}
+.mi-bulk > span { margin-right: auto; font-weight: 650; }
+.mi-bulk[hidden] { display: none; }
+
+.mi-report ul { margin: var(--s-2) 0 0; padding-left: var(--s-5); display: grid; gap: 4px; font-size: var(--fs-3); }
+
+/* Edit dialog */
+.mi-dialog { width: min(640px, calc(100% - 24px)); }
+.mi-label { font-size: var(--fs-3); color: var(--ink-2); font-weight: 600; }
+.mi-current { margin: 0; }
+.mi-results { display: grid; gap: 4px; max-height: 300px; overflow-y: auto; overscroll-behavior: contain; }
+.mi-results:empty { display: none; }
+.mi-group { margin: var(--s-2) 0 0; color: var(--ink-3); font-size: var(--fs-2); font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; }
+.mi-opt {
+  display: grid; gap: 2px; min-height: 48px; padding: var(--s-2) var(--s-3); text-align: left; cursor: pointer;
+  border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface); color: var(--ink); font: inherit;
+}
+.mi-opt:hover { background: var(--surface-2); }
+.mi-opt small { color: var(--ink-3); font-size: var(--fs-2); }
+.mi-opt[aria-pressed="true"] { border-color: var(--signal-line); background: var(--signal-soft); }
+.mi-opt[aria-pressed="true"] b::before { content: "✓ "; color: var(--signal); }
+.mi-vol { display: grid; gap: var(--s-3); }
+.mi-vol .input { max-width: 160px; }
+.mi-vol .ops-check { margin: 0; }
+.mi-preview { display: grid; gap: var(--s-2); padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg-raised); }
+.mi-preview h3 { font-size: var(--fs-3); color: var(--ink-3); font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; margin: 0; }
+.mi-preview .mi-to { margin: 0; }
+
+/* Settings > Lists: how to get a Google Books key */
+.ops-books { margin-top: var(--s-2); }
+.ops-steps { margin: var(--s-3) 0 0; padding-left: var(--s-6); display: grid; gap: var(--s-2); font-size: var(--fs-3); color: var(--ink-2); max-width: 72ch; }
+.ops-steps a { color: var(--ink); font-weight: 650; overflow-wrap: anywhere; }
+.ops-books .note a { color: var(--ink-2); }
+#ops-test-books { display: grid; gap: 4px; }
+
+@media (max-width: 699px) {
+  .mi-row { grid-template-columns: auto minmax(0, 1fr); }
+  .mi-row .row-actions { grid-column: 2; justify-content: flex-start; }
+  .mi-bulk { bottom: calc(var(--dock-h) + var(--s-2)); padding: var(--s-2) var(--s-3); }
+  .mi-bulk > span { flex-basis: 100%; }
+}

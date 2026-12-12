@@ -165,6 +165,9 @@ def put(values: dict):
                 con.execute("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?,?,?)",
                             (key, value, time.time()))
     apply()
+    if "lists.google_books_key" in values:  # new key: release dates are read again now, not hours later
+        import releases_calendar
+        releases_calendar.key_changed()
 
 
 def put_raw(key: str, value):

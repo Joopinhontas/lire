@@ -519,7 +519,8 @@ function tidyCard(p) {
   const moves = p.moves.map((m) => `
     <li class="tidy-move"><span class="tidy-from">${c.esc(m.from)}</span>
       <span class="tidy-to"><span aria-hidden="true">→ </span><span class="visually-hidden">${c.esc(c.t("feat.tidy.becomes"))} </span><b>${c.esc(m.to)}</b>${m.duplicate ? ` <span class="tag">${c.esc(c.t("feat.tidy.dupTag"))}</span>` : ""}${m.torrent ? ` <span class="tag">${c.esc(c.t("feat.tidy.seedTag"))}</span>` : ""}</span></li>`).join("");
-  const left = p.unmapped.length ? `<p class="tidy-sub">${c.esc(c.t("feat.tidy.leftTitle"))}</p><ul class="tidy-moves">${p.unmapped.map((u) => `<li class="tidy-move"><span class="tidy-from">${c.esc(u)}</span></li>`).join("")}</ul>` : "";
+  const assign = `#/import-manuel?${new URLSearchParams({ racine: `${p.kind}:${p.lang}`, chemin: p.folder })}`; // manual-import.js
+  const left = p.unmapped.length ? `<p class="tidy-sub">${c.esc(c.t("feat.tidy.leftTitle"))} <a href="${c.esc(assign)}">${c.esc(c.t("mi.tidyLink"))}</a></p><ul class="tidy-moves">${p.unmapped.map((u) => `<li class="tidy-move"><span class="tidy-from">${c.esc(u)}</span></li>`).join("")}</ul>` : "";
   return `
     <details class="tidy-series">
       <summary><span class="tidy-name">${c.esc(p.folder)}</span><span class="tag">${c.esc(shelfLabel(p))}</span>${p.busy ? `<span class="tag">${c.esc(c.t("feat.tidy.busy"))}</span>` : ""}<span class="tidy-facts tnum">${c.esc(facts)}</span></summary>

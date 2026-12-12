@@ -124,7 +124,7 @@ flowchart LR
 | [qBittorrent](https://www.qbittorrent.org/) | Download client, Web UI enabled |
 | [Kavita](https://www.kavitareader.com/) 0.8+ and/or [Komga](https://komga.org/) 1.x | Library and reader: one library for manga, optionally one for comics |
 | [Ollama](https://ollama.com/) (optional) | Translates synopses that exist in only one language |
-| Google Books API key (optional) | Release dates for the calendar: requests without a key are often refused |
+| Google Books API key (optional) | Release dates for the calendar: requests without a key are refused. The key is free: in the [Google Cloud console](https://console.cloud.google.com/) create a project, enable "Books API" (APIs & Services > Library), then Credentials > Create credentials > API key, restricted to the Books API. Paste it in Settings > Lists and press "Test the key" |
 
 qBittorrent, the reader(s) and Lire must see the same folders: qBittorrent writes to them, Kavita and Komga read them, Lire mounts them to delete series cleanly.
 
@@ -172,6 +172,10 @@ Connections and secrets live in `lire.env`; [`lire.env.example`](lire.env.exampl
 ### AniList
 
 Nothing to configure: a reader opens **My AniList** in the account menu and gives a public AniList user name. Lire shows what they are reading or planning that is not in the library yet, and can request it automatically (for members, through the approval queue).
+
+### Manual import
+
+When Lire cannot read a file name (no volume number, chapters, a release folder at the root of a shelf), the file stays where it is and shows up in **Activity > Manual import** (also in the navigation, and linked from the tidy plan). Each file comes with Lire's guess: series, volume or special, shelf, edition. Correct it (a series Lire knows, one found on AniList, or a new folder), check the name it will get and what is in the way, then import one file or a whole selection; for a selection the volume numbers are read from each name. A name already taken gives a `+2` duplicate; a volume already owned is only replaced when you tick it, and the old file is set aside with the `.replaced` suffix, never deleted. Files a torrent holds move through qBittorrent so they keep seeding (a move out of the torrent's folder is refused). Reading progress is kept, Kavita rescans, the history records the import, and the series chosen for a release name is remembered for the next one. **Browse a folder** lists every book of any folder of your shelves, and nothing outside them.
 
 ### API key
 

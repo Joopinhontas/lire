@@ -41,6 +41,13 @@ MESSAGES = {
                   "en": "This single sign-on identity is already linked to another account."},
     "path_refused": {"fr": "Chemin refusé.", "en": "Path refused."},
     "tidy_running": {"fr": "Le rangement est déjà en cours.", "en": "Tidying is already running."},
+    "mi_bad_folder": {"fr": "Nom de dossier refusé : un seul niveau, sans / \\ : * ? \" < > |.",
+                      "en": "Folder name refused: one level, without / \\ : * ? \" < > |."},
+    "mi_too_many": {"fr": "Pas plus de {n} fichiers à la fois.", "en": "No more than {n} files at once."},
+    "mi_qbit_down": {"fr": "qBittorrent ne répond pas : sans lui, Lire ne sait pas quels fichiers un torrent partage "
+                           "encore. Rien n'a bougé.",
+                     "en": "qBittorrent is not answering: without it Lire cannot tell which files a torrent still "
+                           "seeds. Nothing moved."},
     "bad_username": {"fr": "Identifiant : lettres minuscules, chiffres, point, tiret ou souligné (2 à 31 caractères).",
                      "en": "Username: lowercase letters, digits, dot, dash or underscore (2 to 31 characters)."},
     "user_exists": {"fr": "« {name} » existe déjà.", "en": "\"{name}\" already exists."},

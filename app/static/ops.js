@@ -6,11 +6,13 @@ import * as search from "./ops-search.js?v=20";
 import * as settingsPage from "./ops-settings.js?v=20";
 import * as systemPage from "./ops-system.js?v=20";
 import * as connectPage from "./ops-connect.js?v=20";
+import * as manualImport from "./manual-import.js?v=20";
 
 export { fmtDate, ui }; // for other pages: dates in the chosen format, first day of the week
 export const settingsTabs = settingsPage.settingsTabs;
 
-const ROUTES = { activite: activity, manuel: search, reglages: settingsPage, systeme: systemPage, alertes: connectPage };
+const ROUTES = { activite: activity, manuel: search, reglages: settingsPage, systeme: systemPage, alertes: connectPage,
+  "import-manuel": manualImport };
 const OPEN = ["manuel", "alertes"]; // open to every reader: the interactive search, one's own notifications
 export function init(helpers) {
   Object.assign(h, helpers);

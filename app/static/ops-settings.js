@@ -86,6 +86,22 @@ async function apiKeyHtml() {
       <p class="note"><a href="/api/docs/openapi.json" target="_blank" rel="noopener">openapi.json</a></p></details></div>`;
 }
 
+/** Settings > Lists > Release dates: how to get a Google Books key, and a test through the server (the key never
+ * comes back to the page). */
+const booksHelp = (set) => `<div class="ops-row-btns"><button class="btn btn-secondary btn-small" type="button" data-books-test>${ICON.play2}<span>${h.esc(h.t("books.test"))}</span></button><span class="ops-test" id="ops-test-books" role="status"></span></div>
+  <details class="more ops-books"${set ? "" : " open"}><summary><span>${h.esc(h.t("books.steps"))}</span></summary>
+  <ol class="ops-steps">
+    <li>${h.esc(h.t("books.step1"))} <a href="https://console.cloud.google.com/" target="_blank" rel="noopener noreferrer">console.cloud.google.com</a></li>
+    ${["books.step2", "books.step3", "books.step4", "books.step5", "books.step6"].map((k) => `<li>${h.esc(h.t(k))}</li>`).join("")}
+  </ol>
+  <p class="note">${h.esc(h.t("books.free"))} <a href="https://docs.cloud.google.com/docs/authentication/api-keys" target="_blank" rel="noopener noreferrer">${h.esc(h.t("books.doc"))}</a></p></details>`;
+
+function booksResult(res) {
+  const text = h.t(`books.r.${res.detail}`, { n: res.found ?? 0, status: res.status ?? "", err: res.error || "" });
+  const why = res.message ? `<p class="hint">${h.esc(h.t("books.r.reason", { message: res.message }))}</p>` : "";
+  return `${badge(res.ok ? ICON.check : ICON.alert, text, res.ok ? "done" : "bad")}${why}`;
+}
+
 const pageLink = (href, key) => `<p class="ops-link"><a class="btn btn-quiet btn-small" href="${href}">${ICON.next}<span>${h.esc(h.t(key))}</span></a></p>`;
 
 /** The tab strip of Settings; profiles are a page of their own (servarr.js) listed with the sections. */
@@ -111,9 +127,10 @@ export async function render(token, parts) {
     if (group === "shelves") extra = shelvesHtml(data.shelves, data.readers);
     if (group === "apikey") extra = await apiKeyHtml();
     if (group === "connections") extra = connections.adminHtml();
-    const after = group === "naming" || group === "anilist"; // links to the pages these options drive
+    const after = group === "naming" || group === "anilist" || group === "books"; // links and help below the fields
     if (group === "naming") extra = pageLink("#/ranger", "ops.set.tidyPlan");
     if (group === "anilist") extra = pageLink("#/anilist", "ops.set.anilistLink");
+    if (group === "books") extra = booksHelp(byKey["lists.google_books_key"]?.set);
     if (group === "extra") extra = `<ul class="ops-routes">${LIRE_TAGS.map((tag) => `<li><code>${h.esc(tag)}</code><span>${h.esc(h.t(`ops.tag.${tag.replace(/<.*>/, "x")}`))}</span></li>`).join("")}</ul>`;
     const test = service ? `<div class="ops-row-btns"><button class="btn btn-secondary btn-small" type="button" data-test="${service}">${ICON.play2}<span>${h.esc(h.t("ops.test"))}</span></button><span class="ops-test" id="ops-test-${service}" role="status"></span></div>` : "";
     fieldsets.push(`<fieldset class="ops-group"><legend>${h.esc(h.t(`ops.grp.${group}`))}</legend>${after ? "" : extra}${list.map(fieldHtml).join("")}${after ? extra : ""}${test}</fieldset>`);
@@ -146,7 +163,7 @@ export async function render(token, parts) {
     if (!Object.keys(values).length) return h.toast(h.t("ops.nothingChanged"));
     const btn = form.querySelector('[type="submit"]');
     if (await busy(btn, () => h.api("/api/admin/settings", { method: "PUT", body: { values } }))) {
-      h.toast(h.t("ops.saved"));
+      h.toast("lists.google_books_key" in values ? `${h.t("ops.saved")} ${h.t("books.saved")}` : h.t("ops.saved"));
       if (values["ui.date_format"] || values["ui.first_day"] || values["ui.language"] !== undefined) Object.assign(ui, await h.api("/api/ui-settings"));
       render(token, parts);
     }
@@ -155,6 +172,17 @@ export async function render(token, parts) {
     const reset = event.target.closest("[data-reset]");
     const test = event.target.closest("[data-test]");
     const key = event.target.closest("[data-key]");
+    const books = event.target.closest("[data-books-test]");
+    if (books) {
+      const out = box.querySelector("#ops-test-books");
+      out.innerHTML = "";
+      const typed = form.elements["lists.google_books_key"]?.value || "";
+      const res = await busy(books, () => h.api("/api/admin/books/test", { method: "POST", body: { key: typed } }));
+      if (res) {
+        out.innerHTML = booksResult(res);
+        out.scrollIntoView({ block: "center", behavior: "smooth" });
+      }
+    }
     if (reset && await busy(reset, () => h.api(`/api/admin/settings/${encodeURIComponent(reset.dataset.reset)}`, { method: "DELETE" }))) {
       h.toast(h.t("ops.resetDone", { field: label(reset.dataset.reset) }));
       render(token, parts);

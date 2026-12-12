@@ -129,3 +129,19 @@ def test_a_2_4_2_database_gains_the_connections_table_in_place(tmp_path, monkeyp
     with main.db() as con:
         assert dump(con) == kept
         assert [r[1] for r in con.execute("PRAGMA table_info(connections)")][:4] == ["id", "user_id", "kind", "name"]
+
+
+def test_manual_import_rules_table_is_added_once(tmp_path, monkeypatch):
+    old = sqlite3.connect(tmp_path / "lire.db")
+    old.executescript(V230)
+    old.close()
+    main = fresh_app(monkeypatch, tmp_path)
+    import db
+    with main.db() as con:
+        con.execute("INSERT INTO import_rules (key, kind, lang, folder, created_at) VALUES ('hana saga', 'manga', 'fr', "
+                    "'Hana Saga', 1)")
+    db.reset()
+    with main.db() as con:  # a second start keeps the rule
+        assert con.execute("SELECT key, folder FROM import_rules").fetchall() == [("hana saga", "Hana Saga")]
+        cols = [r[1] for r in con.execute("PRAGMA table_info(import_rules)")]
+    assert cols == ["key", "kind", "lang", "series_id", "anilist_id", "folder", "title", "created_at"]
