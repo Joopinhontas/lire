@@ -1606,13 +1606,13 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
   let signature = null;
 
   function draw() {
-    hint.textContent = data.series.length ? `${tn(data.series.length, "n.series")} · ${t(manage ? "lib.manageHint" : "lib.hint")}` : "";
+    hint.textContent = data.series.length ? `${tn(data.series.length, kinds.libKey(kind, "count"))} · ${t(kinds.libKey(kind, manage ? "manageHint" : "hint"))}` : "";
     tools.innerHTML = data.can_delete && data.series.length
       ? `<button class="btn${manage ? " btn-on" : ""}" type="button" id="manage" aria-pressed="${manage}">${manage ? ICON.check : ICON.trash} <span class="btn-label">${esc(t(manage ? "lib.doneManaging" : "lib.manage"))}</span></button>`
       : "";
     box.innerHTML = data.series.length
       ? `<div class="covers stagger">${data.series.map((s, i) => libraryCard(s, i, { manage })).join("")}</div>`
-      : stateHtml({ title: t("lib.empty"), body: t("lib.emptyHint"), actions: `<a class="btn btn-secondary" href="#/chercher">${ICON.search} ${esc(t("dl.search"))}</a>` });
+      : stateHtml({ title: t(kinds.libKey(kind, "empty")), body: t(kinds.libKey(kind, "emptyHint")), actions: `<a class="btn btn-secondary" href="#/chercher">${ICON.search} ${esc(t("dl.search"))}</a>` });
     applyStagger(box);
     features.libraryDrawn({ box, data }); // hook: filters and search
     tools.querySelector("#manage")?.addEventListener("click", () => { manage = !manage; draw(); });
@@ -1633,7 +1633,7 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
     lib.series.forEach((s) => { s.kind = kind; });
     const importing = dls.groups.filter((g) => g.status === "importing" && g.kind === kind).map((g) => g.folder);
     notice.hidden = !importing.length;
-    notice.innerHTML = importing.length ? `${spinner}<p>${esc(t("lib.importing", { names: importing.join(", ") }))}</p>` : "";
+    notice.innerHTML = importing.length ? `${spinner}<p>${esc(t(kinds.libKey(kind, "importing"), { names: importing.join(", ") }))}</p>` : "";
     const next = lib.series.map((s) => `${s.id}:${s.read}:${s.cover}`).join("|");
     data = lib;
     if (next !== signature && !(manage && signature)) {
@@ -1651,7 +1651,7 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
     if (!btn) return;
     const id = btn.dataset.delete;
     const name = btn.dataset.name;
-    const ok = await confirmDialog({ title: t("lib.deleteTitle", { name }), body: t("lib.deleteBody"), confirm: t("common.delete"), danger: true });
+    const ok = await confirmDialog({ title: t("lib.deleteTitle", { name }), body: t(kinds.libKey(kind, "deleteBody")), confirm: t("common.delete"), danger: true });
     if (!ok) return;
     btn.disabled = true;
     btn.innerHTML = spinner;

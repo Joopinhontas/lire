@@ -10,6 +10,7 @@
 //           shows it; its milestone flips both. tab: false for a kind that lives on another's pages (audiobooks
 //           are a format tile of the book page) and has no search or library tab of its own; shares: the kind
 //           whose folders it uses (Settings fields of that kind); single: one volume per work (books)
+//   lib:    the library page's words for this kind (count, hint, empty...), each falling back to the shared one
 
 export const KINDS = {
   manga: {
@@ -25,6 +26,8 @@ export const KINDS = {
   book: {
     name: "book", source: "openlibrary", type: "livres", route: "livre", api: "books", tag: "lire-b-", tagRef: "<OL…W>",
     label: "home.books", shelf: "feat.tidy.book", single: true,
+    lib: { count: "bk.nWorks", hint: "bk.lib.hint", manageHint: "bk.lib.manageHint", empty: "bk.lib.empty",
+      emptyHint: "bk.lib.emptyHint", importing: "bk.lib.importing", deleteBody: "bk.lib.deleteBody" },
     home: { title: "home.bookTitle", label: "home.bookLabel", placeholder: "home.bookPlaceholder", hint: "home.bookHint" },
   },
   audiobook: {
@@ -49,6 +52,10 @@ export const TABS = LIST.filter((k) => k.tab !== false);
 /** True for a settings key of a kind that is not enabled ("media.book_save_root" while books are off). */
 export const hiddenKey = (key) => ALL.some((k) => k.enabled === false && (key.split(".")[1] || "").startsWith(`${k.name}_`));
 
+const LIB = { count: "n.series", hint: "lib.hint", manageHint: "lib.manageHint", empty: "lib.empty",
+  emptyHint: "lib.emptyHint", importing: "lib.importing", deleteBody: "lib.deleteBody" };
+/** The i18n key of one library page text for a kind: its own ("bk.lib.hint"), else the shared one ("lib.hint"). */
+export const libKey = (name, key) => get(name).lib?.[key] || LIB[key];
 /** True for a kind of one volume per work (a book): lists say "Ebook" instead of "Volume 1". */
 export const isSingle = (name) => Boolean(KINDS[name]?.single);
 /** The kind of this name, the default one when unknown or missing. */
