@@ -85,9 +85,9 @@ def test_progress_is_the_page_on_screen_and_a_finished_book_counts_whole(komga_o
     fake.set_progress("UADMIN", "B1", completed=True, date="2026-02-01T10:00:00Z")
     fake.set_progress("UADMIN", "B2", page=30, date="2026-02-03T10:00:00Z")
     s = run(komga.komga.series("S1"))
-    assert s["pages"] == 860 and s["pagesRead"] == 230 and s["reader"] == "komga"
+    assert s["pages"] == 860 and s["pagesRead"] == 229 and s["reader"] == "komga"  # page 30 on screen: 29 read
     state = run(komga.komga.reading_state(s, "LIBM"))
-    assert state == {"volume": 2, "page": 30, "pages": 210, "path": "/book/B2/read"}
+    assert state == {"volume": 2, "page": 29, "pages": 210, "path": "/book/B2/read"}
 
 
 def test_nothing_read_opens_the_first_volume_and_epub_uses_its_reader(komga_only):
@@ -102,9 +102,10 @@ def test_save_progress_marks_the_end_as_read(komga_only):
     import komga
     _, fake = komga_only
     run(komga.komga.save_progress(ADMIN_KEY, "S1", "LIBM", "B1", "B1", 0))
-    assert fake.progress[("UADMIN", "B1")]["page"] == 1  # Komga pages start at 1
+    assert fake.progress[("UADMIN", "B1")]["page"] == 1  # nothing read yet: Komga's first page is 1
     run(komga.komga.save_progress(ADMIN_KEY, "S1", "LIBM", "B1", "B1", 120))
-    assert fake.progress[("UADMIN", "B1")]["page"] == 120
+    assert fake.progress[("UADMIN", "B1")]["page"] == 121
+    assert run(komga.komga.volumes("S1"))[1]["pagesRead"] == 120  # read back as it was written
     run(komga.komga.save_progress(ADMIN_KEY, "S1", "LIBM", "B1", "B1", 200))
     assert fake.progress[("UADMIN", "B1")]["completed"] is True
     run(komga.komga.mark_unread("S1", ADMIN_KEY))
@@ -212,7 +213,7 @@ def test_open_at_a_page_and_mark_unread(komga_only):
     second = next(v for v in vols if v["number"] == 2)
     out = c.post("/api/library/S1/open", json={"volumeId": second["volumeId"], "page": 15}, headers=CSRF).json()
     assert out["url"] == f"{BASE}/book/B2/read?page=15"
-    assert fake.progress[(fake.keys[key], "B2")]["page"] == 14
+    assert fake.progress[(fake.keys[key], "B2")]["page"] == 15  # the page the reader opens on
     assert c.delete("/api/library/S1/progress", headers=CSRF).json() == {"ok": True}
     assert not fake.progress
     assert c.get("/api/library/bad.id/volumes").status_code == 404
@@ -228,9 +229,9 @@ def test_stats_and_year_in_review_read_komga(komga_only):
     fake.set_progress(fake.keys[key], "B1", completed=True, date=f"{year}-02-01T10:00:00Z")
     fake.set_progress(fake.keys[key], "B2", page=10, date=f"{year}-02-02T10:00:00Z")
     stats = c.get("/api/stats").json()
-    assert stats["available"] and stats["pages"] == 210 and stats["reading"] == 1
+    assert stats["available"] and stats["pages"] == 209 and stats["reading"] == 1
     wrapped = c.get(f"/api/wrapped?year={year}").json()
-    assert wrapped["available"] and wrapped["pages"] == 210 and wrapped["volumes"] == 1
+    assert wrapped["available"] and wrapped["pages"] == 209 and wrapped["volumes"] == 1
     assert [g["name"] for g in wrapped["genres"]] == ["Action", "Dark Fantasy"]
     nobody, _ = member(main, "nobody")
     assert nobody.get("/api/stats").json() == {"available": False, "reason": "no_komga"}

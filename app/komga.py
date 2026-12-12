@@ -23,6 +23,7 @@ import os
 import re
 import secrets
 import time
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from pathlib import PurePosixPath
 from urllib.parse import quote
 
@@ -60,10 +61,11 @@ def is_special(rest):
 
 
 def chapter_of(book):
-    """One Komga book as a Kavita chapter (its progress included)."""
+    """One Komga book as a Kavita chapter (its progress included). Komga keeps the page on screen (from 1), Kavita
+    the pages read before it (from 0): page 40 on screen is 39 read, in both."""
     media, progress = book.get("media") or {}, book.get("readProgress") or {}
     pages = media.get("pagesCount") or 0
-    read = (pages if progress.get("completed") else progress.get("page") or 0) if progress else 0
+    read = (pages if progress.get("completed") else max(0, (progress.get("page") or 1) - 1)) if progress else 0
     return {"id": book["id"], "pages": pages, "pagesRead": min(read, pages) if pages else read,
             "files": [{"filePath": book.get("url") or ""}], "lastReadingProgressUtc": progress.get("readDate") or "",
             "title": book.get("name"), "profile": media.get("mediaProfile"),
@@ -132,7 +134,10 @@ class Komga:
     name, label = "komga", "Komga"
 
     def __init__(self):
-        self.client = httpx.AsyncClient(base_url=f"{KOMGA_URL}/api", timeout=30, headers=UA)
+        # No cookie jar: Komga answers a password sign-in with a session cookie, and a kept cookie would carry one
+        # account's session into the next call made for another (a key, Lire's admin).
+        self.client = httpx.AsyncClient(base_url=f"{KOMGA_URL}/api", timeout=30, headers=UA,
+                                        cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])))
         self.libraries: dict[str, str] = {}
 
     @property
@@ -289,10 +294,11 @@ class Komga:
         return self.book_path(chapter, page + 1)
 
     async def save_progress(self, api_key, series_id, library_id, volume_id, chapter_id, page):
-        """`page` counts pages read, like Kavita's; Komga keeps the page on screen and marks the end as read."""
+        """`page` counts pages read, like Kavita's (from 0); Komga keeps the page on screen (from 1) and marks a
+        book read to the end as completed."""
         book = (await self.request("GET", f"/v1/books/{chapter_id}", api_key)).json()
         total = (book.get("media") or {}).get("pagesCount") or 0
-        body = {"completed": True} if total and page >= total else {"page": max(1, page)}
+        body = {"completed": True} if total and page >= total else {"page": max(1, page + 1)}
         await self.request("PATCH", f"/v1/books/{chapter_id}/read-progress", api_key, json=body)
 
     async def mark_unread(self, series_id, api_key):
