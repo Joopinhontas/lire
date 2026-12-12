@@ -148,6 +148,9 @@ def rules() -> dict:
     return {r[0]: dict(zip(("key", "kind", "lang", "series_id", "anilist_id", "folder", "title"), r)) for r in rows}
 
 
+GUESSERS: dict = {}  # kind -> fn(stem, series or None, title, shelf, all series) -> (number or None, series found)
+
+
 def guess(sh, rel: str, series, known_rules) -> dict:
     """Lire's best guess for one file, as an editable choice, and where it comes from."""
     path = PurePosixPath(rel)
@@ -176,6 +179,12 @@ def guess(sh, rel: str, series, known_rules) -> dict:
     title = (found or {}).get("title") or (target or {}).get("folder") or title_guess(path.stem)
     names = names_of(found) if found else [n for n in [(target or {}).get("folder"), title] if n]
     volume, special = volume_guess(path.stem, names)
+    kind = (found or {}).get("kind") or (target or {}).get("kind") or sh["kind"]
+    if kind in GUESSERS:  # hook: a kind with its own issue numbers reads them its way (magazines, 2.6.0)
+        volume, mine = GUESSERS[kind](path.stem, found, title, sh, series)
+        special = False
+        if mine and not found:
+            found, target, why, title = mine, {"series_id": mine["id"]}, "name", mine["title"] or title
     variant = "Standard"
     if found:
         aliases = [a for a in (alias_tokens(n) for n in names_of(found)) if a]

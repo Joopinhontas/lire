@@ -78,7 +78,7 @@ function guessHtml(it) {
   const bits = [];
   if (it.choice.target) bits.push(`<span class="mi-series">${esc(p.title || it.label || h.t("mi.noSeries"))}</span>`);
   else if (it.guess.title) bits.push(`<span class="hint">${esc(it.guess.title)} ?</span>`); // only a search hint
-  if (p.volume) bits.push(`<span class="tag">${esc(h.t("mi.volume", { n: p.volume }))}</span>`);
+  if (p.volume) bits.push(`<span class="tag">${esc(p.label || h.t("mi.volume", { n: p.volume }))}</span>`); // a magazine: "#130"
   if (p.special) bits.push(`<span class="tag">${esc(h.t("mi.special"))}</span>`);
   if (p.target_root) bits.push(`<span class="tag">${esc(shelfName(p.target_root))}</span>`);
   if (it.guess.variant && it.guess.variant !== "Standard") bits.push(`<span class="tag">${esc(h.t("mi.edition", { name: it.guess.variant }))}</span>`);

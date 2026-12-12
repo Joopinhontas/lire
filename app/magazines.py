@@ -630,6 +630,24 @@ async def feed_series(s, force=False, limit=feeds.PER_PASS) -> list:
     return fetched
 
 
+def manual_guess(stem, found, title, sh, series=()):
+    """manual_import.GUESSERS hook: (issue, series) a loose file's name gives, read by the magazine parser: the
+    magazine whose title starts the name (its hors-série row for a hors-série), then its issue."""
+    if not found:
+        for s in series:
+            if s["kind"] == KIND and s["lang"] == sh["lang"] and not s["ref"].endswith(HS) and s.get("card") and \
+                    parse_mag.match_title(stem, [alias_tokens(a) for a in aliases_of(s["card"])])[0]:
+                found = s
+                break
+    card = (found or {}).get("card") or {"title": title, "numbering": None, "lang": sh["lang"]}
+    got = issue_from_name(stem, card, [alias_tokens(a) for a in aliases_of(card)], series_name(card, True))
+    if not got:
+        return None, found
+    if got[0] and found and not found["ref"].endswith(HS):  # a hors-série: its own row
+        found = next((s for s in series if s["ref"] == found["ref"] + HS and s["lang"] == found["lang"]), found)
+    return got[1], found
+
+
 def manual_plan(p, choice, src, t, sh, files, taken_here, held) -> None:
     """manual_import.PLANNERS hook: a file sent to a magazine takes its issue name, '<Title> #130 (2026-03).pdf', in
     the main track or the hors-série one; the issue is the one given, else what the file name says."""
@@ -647,7 +665,7 @@ def manual_plan(p, choice, src, t, sh, files, taken_here, held) -> None:
     if not key:
         p["blocked"] = "no_volume"
         return
-    p.update(volume=key, special=False)
+    p.update(volume=key, special=False, label=label(card, key, hs))
     existing = scan(sh, folder, card)
     day = None
     for r in same:
@@ -1172,3 +1190,4 @@ tidy.PLANNERS[KIND] = tidy_plan
 rc.LABELS[KIND] = calendar_label
 kinds.LABELERS[KIND] = number_label
 manual_import.PLANNERS[KIND] = manual_plan
+manual_import.GUESSERS[KIND] = manual_guess

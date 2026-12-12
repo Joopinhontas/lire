@@ -418,3 +418,22 @@ def test_manual_import_names_a_loose_file_as_an_issue(mags, monkeypatch):
     assert plan[2]["blocked"] == "no_volume"  # no issue in the name and none given: the admin says which
     report = admin.post("/api/admin/manual-import", json={"items": items[:1]}, headers=CSRF).json()
     assert report["moved"] == 1 and (sh["local"] / plan[0]["to"]).is_file()
+
+
+def test_issue_numbers_read_the_same_everywhere(mags):
+    main, monitor, magazines, *_ = mags
+    import kinds
+    import manual_import
+    assert kinds.volumes_text("magazine", {130, 132, 133}, "Q1") == "#130, #132-#133"
+    assert kinds.volumes_text("magazine", "202603", "m:revue") == "03/2026"
+    assert kinds.volumes_text("magazine", {24}, "Q1:hs") == "Hors-série 24"
+    assert kinds.volumes_text("magazine", {24}, "m:x:hs", "en") == "Special 24"
+    assert kinds.volumes_text("manga", {1, 2, 3, 5}) == "1-3, 5"  # the other kinds are untouched
+    admin = as_user(main, "admin")
+    admin.get("/api/magazines/Q1", params={"q": "Byte Notes"})
+    admin.post("/api/magazines/Q1/follow", json={"lang": "fr"}, headers=CSRF)
+    s = monitor.series_rows("WHERE ref = 'Q1'")[0]
+    sh = main.shelf("magazine", "fr")
+    # the manual import suggestion reads a magazine name with the magazine parser, not the manga one
+    g = manual_import.guess(sh, "Byte.Notes.N137.Mai.2025.FRENCH.pdf", monitor.series_rows(), {})
+    assert g["volume"] == 137 and g["target"] == {"series_id": s["id"]}
