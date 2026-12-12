@@ -585,7 +585,7 @@ main { overflow-x: clip; }
 .series-actions { display: grid; gap: var(--s-2); }
 .series-actions .btn { width: 100%; justify-content: flex-start; padding-left: 18px; }
 .series-head { display: grid; gap: var(--s-3); }
-.series-title { font-size: clamp(2.25rem, 1.5rem + 3vw, 4rem); font-weight: 860; font-stretch: 115%; letter-spacing: -0.035em; line-height: 0.98; overflow-wrap: anywhere; }
+.series-title { font-size: clamp(2.25rem, 1.5rem + 3vw, 4rem); font-weight: 860; font-stretch: 115%; letter-spacing: -0.035em; line-height: 0.98; overflow-wrap: break-word; -webkit-hyphens: auto; hyphens: auto; }
 .series-sub { color: var(--ink-2); font-size: var(--fs-5); }
 .facts { display: flex; flex-wrap: wrap; gap: 6px 0; color: var(--ink-2); font-size: var(--fs-3); }
 .facts span { display: inline-flex; align-items: center; }
@@ -836,7 +836,7 @@ body.has-actionbar { --toast-lift: 96px; }
   .series-actions .follow-hint { flex-basis: 100%; }
   .series > article > :not(.series-head) { grid-column: 1 / -1; min-width: 0; }
   .series > article > .block, .series > article > form > .block { margin-top: var(--s-4); }
-  .series-title { font-size: clamp(1.75rem, 1.2rem + 3vw, 3rem); }
+  .series-title { font-size: clamp(1.5rem, 1rem + 3vw, 3rem); font-stretch: 100%; }
 }
 @media (max-width: 699px) {
   .page { padding-top: var(--s-5); }

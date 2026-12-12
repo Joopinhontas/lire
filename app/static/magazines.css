@@ -8,7 +8,7 @@
 .mag-cover img { width: 78%; height: 78%; object-fit: contain; }
 .mag-mast {
   padding: 14px; text-align: center; font-weight: 860; font-stretch: 118%; letter-spacing: -0.02em; line-height: 0.95;
-  font-size: clamp(1.1rem, 0.8rem + 1.4vw, 2rem); color: var(--ink); overflow-wrap: anywhere;
+  font-size: clamp(1.1rem, 0.8rem + 1.4vw, 2rem); color: var(--ink); overflow-wrap: break-word; -webkit-hyphens: auto; hyphens: auto;
   border-top: 6px solid var(--ink); border-bottom: 2px solid var(--ink); padding-block: 10px;
 }
 .mag-card .mag-mast { font-size: 1.05rem; }
@@ -55,3 +55,4 @@
 /* The quiet links between a magazine page and its hors-série page (a link, never a second main button). */
 .mag-link { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 4px; }
 .mag-link:hover { text-decoration-color: var(--ink); }
+@media (max-width: 699px) { .mag-mast { font-stretch: 100%; } }
