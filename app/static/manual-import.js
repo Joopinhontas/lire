@@ -78,7 +78,8 @@ function guessHtml(it) {
   const bits = [];
   if (it.choice.target) bits.push(`<span class="mi-series">${esc(p.title || it.label || h.t("mi.noSeries"))}</span>`);
   else if (it.guess.title) bits.push(`<span class="hint">${esc(it.guess.title)} ?</span>`); // only a search hint
-  if (p.volume) bits.push(`<span class="tag">${esc(p.label || h.t("mi.volume", { n: p.volume }))}</span>`); // a magazine: "#130"
+  const single = kinds.isSingle((p.target_root || "").split(":")[0]); // a book is one file: no "Volume 1"
+  if (p.volume && !single) bits.push(`<span class="tag">${esc(p.label || h.t("mi.volume", { n: p.volume }))}</span>`); // a magazine: "#130"
   if (p.special) bits.push(`<span class="tag">${esc(h.t("mi.special"))}</span>`);
   if (p.target_root) bits.push(`<span class="tag">${esc(shelfName(p.target_root))}</span>`);
   if (it.guess.variant && it.guess.variant !== "Standard") bits.push(`<span class="tag">${esc(h.t("mi.edition", { name: it.guess.variant }))}</span>`);
@@ -230,10 +231,27 @@ function editDialog(items, bulk) {
     let seq = 0;
     let preview = null;
 
+    // The number field speaks the shelf's kind: "Volume number" for manga and comics, "Issue number" for a
+    // magazine (no special box: a hors-série is its own track), nothing for a book (one file per work).
+    const volumeUi = () => {
+      if (bulk) return;
+      const kind = draft.shelf.split(":")[0];
+      const single = kinds.isSingle(kind);
+      const issue = Boolean(kinds.LABELERS[kind]);
+      $("#mi-volume").closest(".field").hidden = single;
+      $("#mi-special").closest("label").hidden = single || issue;
+      $("label[for='mi-volume']").textContent = h.t(issue ? "mi.dlg.issue" : "mi.dlg.volume");
+      $("#mi-volume-hint").textContent = h.t(issue ? "mi.dlg.issueHint" : "mi.dlg.volumeHint");
+      if (single || issue) {
+        draft.special = false;
+        $("#mi-special").checked = false;
+      }
+    };
     const showCurrent = () => {
       $("#mi-current").innerHTML = draft.target ? `${badge(ICON.check, draft.label || "?", "done")}` : badge(ICON.alert, h.t("mi.noSeries"), "bad");
       $("#mi-shelf").disabled = draft.locked;
       $("#mi-shelf-hint").hidden = !draft.locked;
+      volumeUi();
     };
     const choice = () => {
       const target = draft.target && !draft.target.series_id ? { ...draft.target, kind: draft.shelf.split(":")[0], lang: draft.shelf.split(":")[1] } : draft.target;
@@ -303,7 +321,7 @@ function editDialog(items, bulk) {
       else if (o.dataset.aid) pickTarget({ anilist_id: Number(o.dataset.aid), title: o.dataset.label }, o.dataset.label, false);
       else pickTarget({ folder: o.dataset.folder }, o.dataset.folder, false);
     });
-    $("#mi-shelf").addEventListener("change", (e) => { draft.shelf = e.target.value; refreshPreview(); });
+    $("#mi-shelf").addEventListener("change", (e) => { draft.shelf = e.target.value; volumeUi(); refreshPreview(); });
     if (!bulk) {
       $("#mi-volume").addEventListener("input", (e) => { draft.volume = Number(e.target.value) || null; clearTimeout(timer); timer = setTimeout(refreshPreview, 250); });
       $("#mi-special").addEventListener("change", (e) => { draft.special = e.target.checked; refreshPreview(); });
