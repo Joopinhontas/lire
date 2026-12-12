@@ -5,9 +5,11 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-globalThis.navigator = { language: "fr", languages: ["fr"] };
-globalThis.localStorage = { getItem: () => null, setItem: () => {} };
-globalThis.document = { documentElement: {}, querySelectorAll: () => [] };
+// Node 21+ has a read-only global navigator: define the browser globals rather than assign them.
+const stub = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+stub("navigator", { language: "fr", languages: ["fr"] });
+stub("localStorage", { getItem: () => null, setItem: () => {} });
+stub("document", { documentElement: {}, querySelectorAll: () => [] });
 const dir = join(dirname(fileURLToPath(import.meta.url)), "..", "app", "static");
 const { KEYS } = await import(join(dir, "i18n.js"));
 const fr = new Set(KEYS.fr), en = new Set(KEYS.en);
