@@ -37,9 +37,9 @@ export function issueText(numbering, key) {
 }
 
 /** The one line: "38 issues found, #92 to #140, about every 2 months, in French". */
-function summaryLine(s, numbering) {
+function summaryLine(s, numbering, noun = "mag.n.issue") {
   if (!s || !s.count) return "";
-  const parts = [c.t("mag.found", { issues: c.tn(s.count, "mag.n.issue") })];
+  const parts = [c.t("mag.found", { issues: c.tn(s.count, noun) })];
   if (s.count > 1) {
     parts.push(numbering === "date"
       ? c.t("mag.rangeDate", { a: monthText(s.first), b: monthText(s.last) })
@@ -234,7 +234,7 @@ function issuesHtml(data) {
   const numbering = data.card.numbering;
   if (!data.years.length) return c.stateHtml({ title: c.t("mag.none"), body: c.t(data.source === "free" ? "mag.noneFree" : "mag.noneHint") });
   return data.years.map((y) => `<section class="mag-year" aria-label="${esc(y.year ? String(y.year) : c.t("mag.undated"))}">
-      <h3 class="mag-year-title">${esc(y.year ? String(y.year) : c.t("mag.undated"))} <small>${esc(c.tn(y.issues.length, "mag.n.issue"))}</small></h3>
+      <h3 class="mag-year-title">${esc(y.year ? String(y.year) : c.t("mag.undated"))} <small>${esc(c.tn(y.issues.length, data.parent ? "mag.n.hs" : "mag.n.issue"))}</small></h3>
       ${shelf(numbering, y.issues, y.year ? String(y.year) : c.t("mag.undated"))}</section>`).join("")
     + legend(data.years.flatMap((y) => y.issues));
 }
@@ -283,18 +283,23 @@ export async function renderMagazine(token, ref, params) {
 
 function draw(token, ref, q, data) {
   const card = data.card;
-  const facts = [card.publisher, card.cadence_days ? cadenceText(card.cadence_days) : "", c.t(`mag.numbering.${card.numbering === "date" ? "date" : "number"}`)].filter(Boolean);
+  const facts = [card.publisher, card.cadence_days ? cadenceText(card.cadence_days) : "", c.t(`mag.numbering.${card.numbering === "date" ? "date" : "number"}`)].filter(Boolean).map(esc); // HTML
   const source = data.source === "free" ? c.t("mag.src.free") : c.t("mag.src.indexers");
   const follow = data.follow;
-  const backWhat = [data.back.count ? c.tn(data.back.count, "mag.n.issue") : "",
-    data.back.hs ? c.t("mag.plusHs", { hs: c.tn(data.back.hs, "mag.n.hs") }) : ""].filter(Boolean).join(", ");
-  const back = data.back.count || data.back.hs // "Récupérer les anciens (21 numéros, plus 2 hors-série) · 1,1 Go"
-    ? `<button class="btn btn-secondary" type="button" data-back-issues>${c.ICON.down} <span>${esc(c.t("mag.back", { issues: backWhat }))}${data.back.size ? ` · ${esc(c.fmtSize(data.back.size))}` : ""}</span></button>`
+  const parent = data.parent; // the hors-série page: its magazine
+  // "Récupérer les anciens (21 numéros) · 1,1 Go": this page's track only, the hors-série have their own page.
+  const back = data.back.count
+    ? `<button class="btn btn-secondary" type="button" data-back-issues>${c.ICON.down} <span>${esc(c.t("mag.back", { issues: c.tn(data.back.count, parent ? "mag.n.hs" : "mag.n.issue") }))}${data.back.size ? ` · ${esc(c.fmtSize(data.back.size))}` : ""}</span></button>`
     : "";
-  const line = summaryLine(data.summary, card.numbering);
+  if (parent) facts.unshift(`<a class="mag-link" href="${esc(pageHash(parent.ref, q, data.lang))}">${esc(c.t("mag.hsOf", { title: parent.title }))}</a>`);
+  if (data.hs_link) { // a quiet link to the hors-série page, never a second main button
+    const hs = c.tn(data.hs_link.count, "mag.n.hs");
+    facts.push(`<a class="mag-link" href="${esc(pageHash(data.hs_link.ref, q, data.lang))}" aria-label="${esc(c.t("mag.hsLinkLabel", { hs }))}">${esc(hs)}</a>`);
+  }
+  const line = summaryLine(data.summary, card.numbering, parent ? "mag.n.hs" : "mag.n.issue");
   c.setView(`
     <div class="page">
-      ${c.backLink("#/chercher?type=magazines")}
+      ${c.backLink(parent ? pageHash(parent.ref, q, data.lang) : "#/chercher?type=magazines")}
       <div class="series mag-page">
         <aside class="series-cover">
           ${coverBox(card.title, card.logo)}
@@ -307,7 +312,7 @@ function draw(token, ref, q, data) {
         <article>
           <header class="series-head">
             <h1 class="series-title">${esc(card.title)}</h1>
-            <p class="facts">${facts.map((f) => `<span>${esc(f)}</span>`).join("")}<span class="tag">${esc(source)}</span></p>
+            <p class="facts">${facts.map((f) => `<span>${f}</span>`).join("")}<span class="tag">${esc(source)}</span></p>
           </header>
           ${card.about ? `<p class="series-sub">${esc(c.t(card.about))}</p>` : ""}
           ${line ? `<p class="mag-summary">${c.ICON.check}<span>${esc(line)}</span></p>` : ""}
@@ -317,10 +322,7 @@ function draw(token, ref, q, data) {
             <h2 class="block-title" id="h-issues">${esc(c.t("mag.issues"))}</h2>
             ${issuesHtml(data)}
           </section>
-          ${data.hs ? `<section class="block" aria-labelledby="h-hs">
-            <h2 class="block-title" id="h-hs">${esc(data.hs.title)} <small>${esc(c.tn(data.hs.issues.length, "mag.n.issue"))}</small></h2>
-            ${shelf("number", data.hs.issues, data.hs.title)}</section>` : ""}
-          ${advancedHtml(data)}
+          ${parent ? "" : advancedHtml(data)}
         </article>
       </div>
     </div>`, { nav: "series" });
@@ -349,7 +351,7 @@ function draw(token, ref, q, data) {
     btn.disabled = true;
     try {
       const res = await c.api(`/api/magazines/${enc(ref)}/back`, { method: "POST", body: { lang: data.lang } });
-      c.toast(c.t(res.request ? "mag.askedToast" : "mag.backToast"));
+      c.toast(c.t(res.request ? "mag.askedToast" : parent ? "mag.hsBackToast" : "mag.backToast"));
       reload();
     } catch (err) {
       btn.disabled = false;

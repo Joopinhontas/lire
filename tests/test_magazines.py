@@ -104,8 +104,13 @@ def test_the_page_says_it_in_one_line_and_draws_the_issues_by_year(mags):
     assert states[140] == "planned" and states[135] == "missing" and 12 not in states  # a hole; the sibling's N°12 is not ours
     assert [y["year"] for y in page["years"]][:3] == [2026, 2025, 2024] and page["years"][-1]["year"] is None
     assert page["expected"]["key"] == 141 and page["expected"]["date"] == "2026-03-03" and states[141] == "expected"
-    assert page["hs"]["title"] == "Byte Notes Hors-série" and [i["key"] for i in page["hs"]["issues"]] == [25]
-    assert (page["back"]["count"], page["back"]["hs"]) == (20, 1) and page["back"]["size"] > 0  # counted apart
+    assert page["hs_link"] == {"ref": "Q1:hs", "count": 1} and page["parent"] is None  # a link, not a second button
+    assert page["back"]["count"] == 20 and page["back"]["size"] > 0 and "hs" not in page["back"]  # this track only
+    hs = admin.get("/api/magazines/Q1:hs").json()  # the hors-série have their own page
+    assert hs["ref"] == "Q1:hs" and hs["card"]["title"] == "Byte Notes Hors-série" and hs["card"]["numbering"] == "number"
+    assert hs["parent"] == {"ref": "Q1", "title": "Byte Notes"} and hs["hs_link"] is None and hs["expected"] is None
+    assert issues_of(hs) == {25: "planned"} and hs["years"][0]["issues"][0]["label"] == "Hors-série 25"
+    assert hs["back"]["count"] == 1 and 0 < hs["back"]["size"] < page["back"]["size"]
     with main.db() as con:
         assert con.execute("SELECT COUNT(*) FROM series_monitor").fetchone()[0] == 0  # looking saves nothing
 
@@ -130,6 +135,27 @@ def test_following_takes_new_issues_only_and_expects_the_next_one(mags):
     evts = rc.events("2026-03-01", "2026-03-31")
     assert [(e["label"], e["expected"], e["state"]) for e in evts] == [("#141", True, "unreleased")]
     assert "SUMMARY:Byte Notes #141" in rc.ics(evts)
+
+
+def test_back_issues_are_fetched_one_track_at_a_time(mags, monkeypatch):
+    """'Get back issues' on the magazine page takes its numbered issues only; the hors-série page has its own."""
+    main, monitor, magazines, *_ = mags
+    searched = []
+
+    async def search(s):
+        searched.append(s["ref"])
+    monkeypatch.setattr(magazines, "search", search)
+    admin = as_user(main, "admin")
+    admin.get("/api/magazines/Q1", params={"q": "Byte Notes"})
+    res = admin.post("/api/magazines/Q1/back", json={"lang": "fr"}, headers=CSRF).json()
+    assert res["back"] is True  # not followed yet: followed with the back issues of this track
+    main_row = monitor.series_rows("WHERE ref = 'Q1'")[0]
+    hs_row = monitor.series_rows("WHERE ref = 'Q1:hs'")[0]
+    wanted = lambda row: {v["number"] for v in monitor.volume_rows(row["id"]) if v["monitored"]}  # noqa: E731
+    assert {130, 140} <= wanted(main_row) and wanted(hs_row) == set()  # the hors-série stay put
+    assert admin.post("/api/magazines/Q1:hs/back", json={"lang": "fr"}, headers=CSRF).json() == {"back": True}
+    assert wanted(hs_row) == {25} and searched == ["Q1:hs"]
+    assert admin.get("/api/magazines/Q1:hs").json()["follow"]["monitored"]
 
 
 def test_a_member_waiting_on_approval_cannot_follow(mags, monkeypatch):
@@ -211,7 +237,7 @@ def test_refresh_reads_the_folder_and_tidy_names_issues_for_the_readers(mags):
     run(monitor.refresh_series(hs))
     assert {v["number"] for v in monitor.volume_rows(hs["id"]) if v["has_file"]} == {25}
     page = admin.get("/api/magazines/Q1").json()
-    assert issues_of(page)[139] == "owned" and page["hs"]["issues"][0]["state"] == "owned"
+    assert issues_of(page)[139] == "owned" and issues_of(admin.get("/api/magazines/Q1:hs").json())[25] == "owned"
 
 
 def test_a_folder_found_on_disk_becomes_an_unfollowed_magazine(mags):
@@ -275,7 +301,7 @@ def test_a_free_magazine_fetches_its_whole_back_catalogue_once(mags, monkeypatch
     admin = as_user(main, "admin")
     page = admin.get("/api/magazines/m:paged-out").json()
     assert page["source"] == "free" and not searched  # never the indexers
-    assert page["back"] == {"count": 3, "hs": 0, "size": 3000} and set(issues_of(page).values()) <= {"planned", "expected"}
+    assert page["back"] == {"count": 3, "size": 3000} and set(issues_of(page).values()) <= {"planned", "expected"}
     assert page["feed"] == "https://pagedout.institute/rss.xml"  # admins see the address
     res = admin.post("/api/magazines/m:paged-out/follow", json={}, headers=CSRF).json()
     assert res["back"] is True and kicked  # free: everything, fetched right away

@@ -772,11 +772,12 @@ async def import_folders():
 # ---------- The page ----------
 
 def page_link(s) -> str:
-    return f"#/magazine/{base_ref(s['ref'])}?rlang={s['lang']}"
+    """The page of a row: the magazine's, or for the hors-série row its own page ('<ref>:hs')."""
+    return f"#/magazine/{s['ref']}?rlang={s['lang']}"
 
 
-def issue_view(card, key, state, day=None, size=None):
-    return {"key": key, "label": label(card, key), "state": state, "date": day, "size": size}
+def issue_view(card, key, state, day=None, size=None, hs=False):
+    return {"key": key, "label": label(card, key, hs), "state": state, "date": day, "size": size}
 
 
 def gaps(keys, numbering) -> list:
@@ -810,7 +811,11 @@ def by_year(card, issues):
 
 
 async def view(ref, lang, query, user, refresh=False) -> dict:
+    """A magazine's page, or with '<ref>:hs' the page of its hors-série: each track has its own issues, its own
+    'get back issues' (count and size) and links to the other one."""
     m = core()
+    hs_page = ref.endswith(HS)
+    ref = base_ref(ref)
     e = await load(ref, query, refresh)
     card, info = e["card"], e["mag"]
     lang = m.pick_lang(lang or card.get("lang") or "fr")
@@ -839,7 +844,7 @@ async def view(ref, lang, query, user, refresh=False) -> dict:
             v = vols.get(key)
             day = dates.get(key) or (v or {}).get("release_date")
             if key in holes:  # a hole takes the date of the issue before it, for its year
-                issues.append({**issue_view(card, key, "missing", last_day), "hole": True})
+                issues.append({**issue_view(card, key, "missing", last_day, hs=hs), "hole": True})
                 continue
             last_day = day or last_day
             if key in owned:
@@ -854,42 +859,48 @@ async def view(ref, lang, query, user, refresh=False) -> dict:
                 state = "dead"
             else:
                 state = "missing"
-            issues.append(issue_view(card, key, state, day, (free_issues.get(key) or {}).get("size")))
+            issues.append(issue_view(card, key, state, day, (free_issues.get(key) or {}).get("size"), hs))
         tracks.append({"issues": issues, "picks": picks, "size": size, "row": row})
     main_t, hs_t = tracks
-    back = [i for i in main_t["issues"] if i["state"] in ("planned",)]
-    if info.get("feed") is not None:
+    page_t, row = (hs_t, hs_row) if hs_page else (main_t, s)
+    # hors-série are numbered on their own and come out when they come out
+    tcard = {**card, "numbering": parse_mag.NUMBER, "cadence_days": None} if hs_page else card
+    numbering = tcard.get("numbering") or parse_mag.NUMBER
+    back = [i for i in page_t["issues"] if i["state"] == "planned"]  # this track only: the other has its own page
+    if info.get("feed") is not None and not hs_page:
         sizes = [i["size"] for i in back if i["size"]]
         back_size = round(sum(sizes) / len(sizes) * len(back)) if sizes else 0
     else:
-        back_size = main_t["size"] + hs_t["size"]
-    known = [i for i in main_t["issues"] if i["state"] != "expected"]
-    expected = next((i for i in main_t["issues"] if i["state"] == "expected"), None)
-    if not expected and card.get("cadence_days"):
+        back_size = page_t["size"]
+    known = [i for i in page_t["issues"] if i["state"] != "expected"]
+    expected = next((i for i in page_t["issues"] if i["state"] == "expected"), None)
+    if not expected and card.get("cadence_days") and not hs_page:  # hors-série come out when they come out
         dated = {i["key"]: i["date"] for i in known if i["date"] and not i.get("hole")}
-        nxt = parse_mag.next_issue(dated, card.get("numbering") or parse_mag.NUMBER, card["cadence_days"])
+        nxt = parse_mag.next_issue(dated, numbering, card["cadence_days"])
         if nxt and nxt["key"] not in {i["key"] for i in known}:
             expected = issue_view(card, nxt["key"], "expected", nxt["date"])
-    summary = parse_mag.summary({i["key"]: i["date"] for i in known if not i.get("hole")}, card.get("numbering") or parse_mag.NUMBER,
-                                card.get("cadence_days"), card.get("lang") or lang)
-    summary.update(first_label=label(card, summary["first"]) if summary["first"] is not None else None,
-                   last_label=label(card, summary["last"]) if summary["last"] is not None else None)
+    summary = parse_mag.summary({i["key"]: i["date"] for i in known if not i.get("hole")}, numbering,
+                                None if hs_page else card.get("cadence_days"), card.get("lang") or lang)
+    summary.update(first_label=label(card, summary["first"], hs_page) if summary["first"] is not None else None,
+                   last_label=label(card, summary["last"], hs_page) if summary["last"] is not None else None)
     import readers
     rd = readers.for_user(user)
     return {
-        "ref": ref, "kind": KIND, "lang": lang, "card": {**{k: card.get(k) for k in (
-            "title", "publisher", "issn", "website", "lang", "numbering", "cadence_days")},
+        "ref": ref + HS if hs_page else ref, "kind": KIND, "lang": lang, "card": {
+            **{k: tcard.get(k) for k in ("publisher", "issn", "website", "lang", "numbering", "cadence_days")},
+            "title": series_name(card, True) if hs_page else card.get("title"),
             "logo": f"/api/magazines/{ref}/logo" if card.get("logo") else None, "about": card.get("about")},
-        "source": "free" if info.get("feed") is not None else "indexers",
-        "feed": (card.get("feed") or {}).get("url") if user and user["role"] == "admin" else None,
-        "feed_error": (s or {}).get("card", {}).get("feed_error") if s and s.get("card") else None,
-        "cadence_source": info.get("cadence_source"), "summary": summary,
-        "years": by_year(card, known + ([expected] if expected else [])), "expected": expected,
-        "hs": {"title": series_name(card, True), "issues": hs_t["issues"]} if hs_t["issues"] else None,
-        "follow": {"id": s["id"], "monitored": s["monitored"]} if s and s["monitored"] else None,
-        "series_id": s["id"] if s else None,
-        "back": {"count": len(back), "hs": len([i for i in hs_t["issues"] if i["state"] == "planned"]),
-                 "size": back_size},  # one button fetches both; the label counts them apart, as the page shows them
+        "source": "free" if info.get("feed") is not None and not hs_page else "indexers",
+        "feed": (card.get("feed") or {}).get("url") if user and user["role"] == "admin" and not hs_page else None,
+        "feed_error": (s or {}).get("card", {}).get("feed_error") if s and s.get("card") and not hs_page else None,
+        "cadence_source": None if hs_page else info.get("cadence_source"), "summary": summary,
+        "years": by_year(tcard, known + ([expected] if expected else [])), "expected": expected,
+        # the main page links to the hors-série page (a quiet link, not a second button), and back
+        "hs_link": {"ref": ref + HS, "count": len(hs_t["issues"])} if hs_t["issues"] and not hs_page else None,
+        "parent": {"ref": ref, "title": card.get("title")} if hs_page else None,
+        "follow": {"id": row["id"], "monitored": row["monitored"]} if row and row["monitored"] else None,
+        "series_id": row["id"] if row else None,
+        "back": {"count": len(back), "size": back_size},  # this page's track only
         "found": len([r for r in e["releases"] if r.reject != "wrong_category"]),
         "can_edit": monitor.can_edit(user) if user else False, "folder": folder, "shelf": sh["library"],
         "reader": {"name": rd.name, "label": rd.label},
@@ -960,7 +971,7 @@ async def find(q: str, request: Request, lang: str = ""):
 async def magazine(ref: str, request: Request, q: str = "", rlang: str = "", refresh: bool = False):
     m = core()
     try:
-        return await view(base_ref(ref), rlang, q.strip()[:120], request.state.user, refresh)
+        return await view(ref, rlang, q.strip()[:120], request.state.user, refresh)
     except m.svc.ProwlarrDown:
         raise
     except feeds.Refused as exc:
@@ -981,6 +992,7 @@ async def follow(ref: str, body: FollowIn, request: Request):
     user = request.state.user
     if not monitor.can_edit(user):
         raise HTTPException(403, tr("follow_needs_trust"))
+    hs_page = ref.endswith(HS)  # followed from the hors-série page: its back issues are the hors-série ones
     ref = base_ref(ref)
     e = entry_or_409(ref)
     m = core()
@@ -988,20 +1000,24 @@ async def follow(ref: str, body: FollowIn, request: Request):
     lang = m.pick_lang(body.lang or card.get("lang") or "fr")
     free = info.get("feed") is not None
     back = free if body.back is None else body.back
+    main_back, hs_back = (False, back) if hs_page else (back, False)
     sid = save_row(card, lang, monitored=True, user_id=user["id"], query=body.query)
     issues = known_issue_dates(info)
-    add_issues(sid, issues, back, "feed" if free else None)
-    if back:
+    add_issues(sid, issues, main_back, "feed" if free else None)
+    if main_back:
         with db() as con:
             con.execute("UPDATE series_volumes SET monitored = 1 WHERE series_id = ? AND has_file = 0", (sid,))
     hs_e = m.cache.get(kinds.get(KIND).cache_key(ref + HS))
     if hs_e and hs_e["releases"]:
         hid = save_row(card, lang, hs=True, monitored=True, user_id=user["id"], query=body.query)
-        add_issues(hid, {k: None for r in hs_e["releases"] for k in r.volumes}, back)
+        add_issues(hid, {k: None for r in hs_e["releases"] for k in r.volumes}, hs_back)
+        if hs_back:
+            with db() as con:
+                con.execute("UPDATE series_volumes SET monitored = 1 WHERE series_id = ? AND has_file = 0", (hid,))
     s = monitor.one_series(sid)
     if free:
         record_items(s, info["feed"], True)
-        if back:
+        if main_back:
             with db() as con:
                 con.execute("UPDATE series_volumes SET monitored = 1 WHERE series_id = ? AND has_file = 0", (sid,))
     await refresh(monitor.one_series(sid))
@@ -1028,34 +1044,34 @@ async def unfollow(ref: str, body: LangIn, request: Request):
 
 @router.post("/api/magazines/{ref}/back")
 async def back_issues(ref: str, body: LangIn, request: Request):
-    """'Get back issues': every known issue the shelf lacks. A member waiting on approval asks for them instead."""
+    """'Get back issues' of one track: every known issue of the magazine ('<ref>') or of its hors-série
+    ('<ref>:hs') the shelf lacks, never the other track's. A member waiting on approval asks for them instead."""
     import features
     m = core()
     user = request.state.user
+    track = ref  # '<ref>' or '<ref>:hs'
     ref = base_ref(ref)
     e = entry_or_409(ref)
     lang = m.pick_lang(body.lang or e["card"].get("lang") or "fr")
-    free = e["mag"].get("feed") is not None
+    free = e["mag"].get("feed") is not None and track == ref
     if features.needs_approval(user) and user["role"] != "admin":
         if free:
             raise HTTPException(403, tr("follow_needs_trust"))
-        picks, _, _, _ = plan([r for r in e["releases"] if lang in r.langs])
-        keys = {id(r): k for k, r in e["by_key"].items()}
-        return features.hold(e, [keys[id(r)] for r, _ in picks if id(r) in keys], user, lang) or {"request": None}
-    rows_now = rows(ref, lang)
+        te = entry_or_409(track)
+        picks, _, _, _ = plan([r for r in te["releases"] if lang in r.langs])
+        keys = {id(r): k for k, r in te["by_key"].items()}
+        return features.hold(te, [keys[id(r)] for r, _ in picks if id(r) in keys], user, lang) or {"request": None}
+    rows_now = rows(track, lang)
     if not rows_now or not rows_now[0]["monitored"]:
-        return await follow(ref, FollowIn(lang=lang, back=True), request)
+        return await follow(track, FollowIn(lang=lang, back=True), request)
     with db() as con:
         con.execute("UPDATE series_volumes SET monitored = 1 WHERE has_file = 0 AND (source IS NULL OR source NOT LIKE "
-                    "'expected:%') AND series_id IN (SELECT id FROM series_monitor WHERE kind = ? AND ref IN (?, ?) "
-                    "AND lang = ?)", (KIND, ref, ref + HS, lang))
-        con.execute("UPDATE series_monitor SET searched_at = 0 WHERE kind = ? AND ref IN (?, ?) AND lang = ?",
-                    (KIND, ref, ref + HS, lang))
+                    "'expected:%') AND series_id = ?", (rows_now[0]["id"],))
+        con.execute("UPDATE series_monitor SET searched_at = 0 WHERE id = ?", (rows_now[0]["id"],))
     if free:
         kick(rows_now[0]["id"])
     else:
-        for s in rows(ref, lang) + rows(ref + HS, lang):
-            asyncio.get_running_loop().create_task(_search_quietly(s))
+        asyncio.get_running_loop().create_task(_search_quietly(monitor.one_series(rows_now[0]["id"])))
     return {"back": True}
 
 

@@ -52,3 +52,6 @@
 .mag-feed-url code { overflow-wrap: anywhere; }
 .srv-expected { background: transparent; border: 1px dashed var(--line-strong); }
 .mag-page .legend i[data-state="owned"]::after { background: var(--paper-ink); mask: var(--ico-check) center / contain no-repeat; -webkit-mask: var(--ico-check) center / contain no-repeat; }
+/* The quiet links between a magazine page and its hors-série page (a link, never a second main button). */
+.mag-link { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 4px; }
+.mag-link:hover { text-decoration-color: var(--ink); }
