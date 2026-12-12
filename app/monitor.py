@@ -304,6 +304,25 @@ def kavita_cover(s):
     return f"/api/cover/{s['id']}?v={quote(s.get('coverImage') or 'none')}"
 
 
+def forget_lost_series(sh, kavita_ids, linked):
+    """Kavita series that vanished (a tidy merged them, or their files left): a series listed from the library only
+    goes with it; one someone follows or asked for is unlinked, to be linked again by its folder."""
+    with db() as con:
+        rows = con.execute("SELECT id, kavita_id, monitored, user_id FROM series_monitor WHERE kind = ? AND lang = ? "
+                           "AND kavita_id IS NOT NULL", (sh["kind"], sh["lang"])).fetchall()
+        for sid, kid, monitored, user_id in rows:
+            if kid in kavita_ids:
+                continue
+            linked.discard(kid)
+            kept = monitored or user_id is not None or con.execute(
+                "SELECT 1 FROM upgrades WHERE series_id = ?", (sid,)).fetchone()
+            if kept:
+                con.execute("UPDATE series_monitor SET kavita_id = NULL WHERE id = ?", (sid,))
+            else:
+                con.execute("DELETE FROM series_volumes WHERE series_id = ?", (sid,))
+                con.execute("DELETE FROM series_monitor WHERE id = ?", (sid,))
+
+
 async def import_library(resolve_max=IMPORT_RESOLVE_MAX):
     """Every series of the Kavita libraries Lire manages becomes a (unmonitored) series here. Manga are matched to
     AniList a few per pass; those without a match stay listed but are never searched. Returns how many are left."""
@@ -316,7 +335,10 @@ async def import_library(resolve_max=IMPORT_RESOLVE_MAX):
         if not lib:
             continue
         root = sh["kavita"].rstrip("/") + "/"
-        for k in await m.svc.kavita.recent_series(limit=1000, library_id=lib):
+        listed = await m.svc.kavita.recent_series(limit=1000, library_id=lib)
+        if len(listed) < 1000:  # shortcut: a library past 1000 series is never pruned, page the listing then
+            forget_lost_series(sh, {k["id"] for k in listed}, linked)
+        for k in listed:
             if k["id"] in linked:
                 continue
             folder = (k.get("folderPath") or "").removeprefix(root).split("/")[0] or k["name"]
@@ -426,7 +448,9 @@ async def refresh_series(s):
 
 
 def refresh_soon(kind, lang, folder, delay=300):
-    """A download of this series was just imported: refresh it once Kavita has had a few minutes to index it."""
+    """A download of this series was just imported or tidied: refresh it, and read the library listing again (Kavita
+    may have merged or replaced series), once Kavita has had a few minutes to index it."""
+    _import["due"] = min(_import["due"], time.time() + delay)
     with db() as con:
         con.execute("UPDATE series_monitor SET refreshed_at = ? WHERE kind = ? AND lang = ? AND folder = ?",
                     (time.time() - REFRESH_EVERY + delay, kind, lang, folder))

@@ -107,10 +107,14 @@ def lib(tmp_path, monkeypatch):
     return main, tidy, root, qb
 
 
-def test_apply_moves_torrent_files_through_qbittorrent_and_never_overwrites(lib):
+def test_apply_moves_torrent_files_through_qbittorrent_and_never_overwrites(lib, monkeypatch):
     main, tidy, root, qb = lib
+    import monitor
+    soon = []
+    monkeypatch.setattr(monitor, "refresh_soon", lambda *a: soon.append(a))
     plans, held = asyncio.run(tidy.library_plan())
     report = asyncio.run(tidy.run(plans, held))
+    assert soon == [("manga", "fr", "One Piece")]  # its volumes are read again once Kavita has rescanned
     assert sorted(qb["renamed"]) == [("h1", f"{PACK}/One.Piece.T01.cbz", "One Piece T01.cbz"),
                                      ("h1", f"{PACK}/One.Piece.T02.cbz", "One Piece T02.cbz")]
     names = sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())

@@ -33,6 +33,7 @@ from parse import EXTRAS, _strip_meta, alias_tokens, fold, parse_volumes, tokens
 from pydantic import BaseModel, Field
 
 import events
+import monitor
 import settings as conf
 
 router = APIRouter()
@@ -346,6 +347,7 @@ async def run(plans, held, scan=True) -> dict:
             m.log.info("tidy %s: %d files renamed, %d skipped", plan["folder"], res["moved"], len(res["skipped"]))
             events.emit("renamed", series=plan["folder"], kind=plan["kind"], lang=plan["lang"], moved=res["moved"],
                         skipped=len(res["skipped"]))
+            monitor.refresh_soon(plan["kind"], plan["lang"], plan["folder"])  # owned volumes read after the rescan
             try:
                 if scan:
                     await m.svc.kavita.scan_folder(f"{sh['kavita']}/{plan['folder']}")

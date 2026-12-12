@@ -541,6 +541,17 @@ def test_library_import_links_and_adds_unmonitored(lire, monkeypatch):
     assert rows["Blacksad"]["kind"] == "comics" and rows["Blacksad"]["ref"] == "blacksad"
     assert rows["Blacksad"]["cover"].startswith("/api/cover/20")
     assert asyncio.run(monitor.import_library()) == 0 and len(monitor.series_rows()) == 7  # idempotent
+    # a tidy merged series in Kavita: the stray volume's series is gone, Berserk has a new id
+
+    async def merged(limit=24, library_id=None, api_key=None):
+        rows = await recent(limit, library_id, api_key)
+        return [({**k, "id": 30} if k["id"] == 10 else k) for k in rows if k["id"] != 13]
+
+    monkeypatch.setattr(main.svc.kavita, "recent_series", merged)
+    assert asyncio.run(monitor.import_library()) == 0
+    rows = {s["title"]: s for s in monitor.series_rows()}
+    assert "One.Punch.Man.Tome.35.FR-Team" not in rows  # listed from the library, gone with it
+    assert rows["Berserk"]["kavita_id"] == 30 and rows["Berserk"]["monitored"]  # followed: kept and linked again
 
 
 def test_import_resolves_a_few_manga_per_pass(lire, monkeypatch):

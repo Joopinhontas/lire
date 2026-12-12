@@ -2,6 +2,12 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [2.4.2] - 2026-12-12
+
+### Fixed
+- After tidying the library, each renamed series reads its volumes again once Kavita has rescanned it, instead of keeping the count it read during the rename ("2 of 27 known" for a complete series) until the next refresh hours later.
+- When Kavita merges or drops series (after a tidy, or when files leave), Series follows: a series listed from the library goes with its Kavita series, and one someone follows is linked again to the series that holds its folder, instead of staying as an empty duplicate.
+
 ## [2.4.1] - 2026-12-12
 
 ### Fixed
