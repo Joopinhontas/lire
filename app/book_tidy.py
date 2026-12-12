@@ -10,7 +10,20 @@ aside with an '.extra' suffix: a reader would list them as more books. Nothing i
 
 A file of the same format found again (a second release of the same work) becomes '<Title>+2.epub', like a second
 manga volume. Book files with another name in the same release folder (a collection) are left where they are and
-listed as unmapped. The plan has the shape of tidy.plan_folder's, so tidy.run and the admin's tidy page apply it."""
+listed as unmapped. The plan has the shape of tidy.plan_folder's, so tidy.run and the admin's tidy page apply it.
+
+Audiobooks share the work folder (one folder per work: Audiobookshelf shows the ebook and the audiobook as one
+item). Their release folder is flattened: its audio files are lifted into the work folder, keeping their track names
+and their disc folders, the way Audiobookshelf reads a book ('CD1/', 'Disc 2/'):
+
+    Jules Verne/Le Tour du monde/Verne.Tour.Monde.FRENCH.MP3-x/01 - Chapitre 1.mp3
+        ->  Jules Verne/Le Tour du monde/01 - Chapitre 1.mp3
+    Jules Verne/Le Tour du monde/Verne.Tour.Monde.M4B-x/Tour.Monde.m4b  ->  Jules Verne/Le Tour du monde/Le Tour du monde.m4b
+
+A single audio file is named after the work, like an ebook. Once the work folder holds an audiobook, another
+release's audio is left in its own folder and listed as a duplicate: two sets of tracks in one folder would play as
+one book. An ebook that comes inside an audiobook release is the work's ebook when it has none yet, else set aside
+('.extra'). Files a download client holds are moved through it (tidy.move), so seeding goes on."""
 import re
 from pathlib import PurePosixPath
 
@@ -18,6 +31,7 @@ import parse_book as pb
 
 EXTRA = ".extra"
 IGNORED = (".!qb", ".part", ".parts", ".replaced", EXTRA)
+DISC_DIR = re.compile(r"^(?:cd|dis[ck]|disque|part|partie)[\s._-]*\d{1,3}$", re.I)  # 'CD1', 'Disc 2', 'Disque 03'
 
 
 def ext_of(name: str) -> str:
@@ -26,6 +40,19 @@ def ext_of(name: str) -> str:
 
 def is_book(name: str) -> bool:
     return ext_of(name) in pb.EBOOK_FORMATS and not name.lower().endswith(IGNORED)
+
+
+def is_audio(name: str) -> bool:
+    return ext_of(name) in pb.AUDIO_FORMATS and not name.lower().endswith(IGNORED)
+
+
+def release_of(rel: str) -> str:
+    """The release folder an audio file came in, relative to the work folder ('' for the work folder itself): its
+    folder, without a trailing disc folder ('R/CD1/01.mp3' is in 'R', 'CD2/01.mp3' in '')."""
+    parts = PurePosixPath(rel).parts[:-1]
+    if parts and DISC_DIR.match(parts[-1]):
+        parts = parts[:-1]
+    return "/".join(parts)
 
 
 def stem_of(name: str) -> str:
@@ -47,6 +74,13 @@ def plan_book(folder: str, files, held=None, formats=pb.EBOOK_ORDER) -> dict:
     `files` are every file of the work folder, relative to it; `held` maps those a torrent holds to its hash."""
     held = held or {}
     name = kinds_name(folder)
+    ebook_formats = [f for f in formats if f in pb.EBOOK_ORDER] or list(pb.EBOOK_ORDER)
+    audio_formats = [f for f in formats if f in pb.AUDIO_ORDER] + [f for f in pb.AUDIO_ORDER if f not in formats]
+    releases: dict[str, list] = {}
+    for rel in sorted(files):
+        if is_audio(rel):
+            releases.setdefault(release_of(rel), []).append(rel)
+    audio_dirs = {r for r in releases if r}  # an ebook inside one of these came with an audiobook
     by_book: dict[tuple, list] = {}
     for rel in sorted(files):
         if is_book(rel):
@@ -62,14 +96,24 @@ def plan_book(folder: str, files, held=None, formats=pb.EBOOK_ORDER) -> dict:
             unmapped += [r for rels in groups if rels is not chosen for r in rels]
             groups = [chosen] if chosen else []
         for rels in groups:
-            best = pick([PurePosixPath(r).name for r in rels], formats)
+            best = pick([PurePosixPath(r).name for r in rels], ebook_formats)
             keep = next(r for r in rels if PurePosixPath(r).name == best)
             keepers.append(keep)
             extras += [r for r in rels if r != keep]
+    companions = [r for r in keepers if inside(r, audio_dirs)]
+    if companions and len(keepers) > len(companions):  # the work has its ebook: the audiobook's copy is set aside
+        keepers = [r for r in keepers if r not in companions]
+        extras += companions
+    elif len(companions) > 1:
+        keepers = [r for r in keepers if r not in companions[1:]]
+        extras += companions[1:]
     target_re = re.compile(re.escape(name) + r"(?:\+\d+)?\.[a-z0-9]+$")
     keepers.sort(key=lambda r: ("/" in r or not target_re.match(r), r))  # a file already in place keeps its name
     taken, given = set(files), set()
     moves, clean = [], 0
+    audio_moves, audio_clean, duplicates = plan_audio(name, releases, held, taken, given, audio_formats)
+    moves += audio_moves
+    clean += audio_clean
     for rel in keepers:
         ext = ext_of(rel)
         for n in range(1, 1000):
@@ -91,8 +135,47 @@ def plan_book(folder: str, files, held=None, formats=pb.EBOOK_ORDER) -> dict:
     dirs = sorted({str(p) for m in moves if not m.get("extra") for p in PurePosixPath(m["from"]).parents if str(p) != "."}
                   - {str(p) for d in left for p in [PurePosixPath(d), *PurePosixPath(d).parents]},
                   key=lambda d: -d.count("/"))
+    doubles = (keepers if len(keepers) > 1 else []) + duplicates
     return {"folder": folder, "moves": moves, "unmapped": unmapped, "clean": clean, "dirs": dirs,
-            "duplicates": {1: keepers} if len(keepers) > 1 else {}}
+            "duplicates": {1: doubles} if doubles else {}}
+
+
+def inside(rel: str, dirs) -> bool:
+    return any(rel.startswith(d + "/") for d in dirs)
+
+
+def plan_audio(name, releases, held, taken, given, formats) -> tuple[list, int, list]:
+    """(moves, files already in place, release folders left as duplicates) for the audio files of a work folder.
+    `releases` maps each release folder ('' for the work folder) to its audio files; `taken` and `given` are the
+    names the folder holds and the ones this plan already gives (updated here)."""
+    if not releases:
+        return [], 0, []
+    if "" in releases:  # the work folder already holds an audiobook: it stays, every other release is a duplicate
+        chosen = ""
+    else:  # the best format first ('m4b' before 'mp3'), then the release with the most tracks
+        def rank(r):
+            best = pb.best_format([PurePosixPath(f).name for f in releases[r]], formats)
+            fmt = ext_of(best) if best else ""
+            return (formats.index(pb.AUDIO_FORMATS[fmt]) if fmt in pb.AUDIO_FORMATS and pb.AUDIO_FORMATS[fmt] in formats
+                    else len(formats), -len(releases[r]), r)
+        chosen = min(releases, key=rank)
+    tracks = releases[chosen]
+    moves, clean = [], 0
+    single = len(tracks) == 1 and PurePosixPath(tracks[0]).parent.as_posix() in ("." if not chosen else chosen,)
+    for rel in tracks:
+        if single:
+            target = f"{name}.{ext_of(rel)}"  # one file: named after the work, like an ebook
+        else:
+            target = rel[len(chosen) + 1:] if chosen else rel  # tracks keep their names and disc folders
+        if target == rel:
+            clean += 1
+            continue
+        if target in taken or target in given:  # never over another file: this one stays where it is
+            continue
+        moves.append({"from": rel, "to": target, "volume": 1, "special": False, "duplicate": False,
+                      "audio": True, "torrent": held.get(rel)})
+        given.add(target)
+    return moves, clean, sorted(r for r in releases if r != chosen)
 
 
 def main_book(groups, name, formats):

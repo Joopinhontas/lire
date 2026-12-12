@@ -230,6 +230,7 @@ async def move(series_dir: Path, mv, held) -> str | None:
         return "exists"
     hit = held.get(src)
     if hit is None:
+        dst.parent.mkdir(parents=True, exist_ok=True)  # an audiobook's disc folder ('CD1/') lifted into its work
         rename_on_disk(src, dst)  # checked free just above
         return None
     info_hash, inside, save = hit

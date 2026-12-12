@@ -292,9 +292,11 @@ class QBittorrent(Client):
     async def items(self):
         return [{**t, "remote": t["hash"]} for t in await self.torrents()]
 
-    async def add(self, kind, payload, save_path, tags, category="manga", name=None):
+    async def add(self, kind, payload, save_path, tags, category="manga", name=None, flatten=False):
+        """`flatten`: the files go straight into the save folder, without the release's own folder (an audiobook
+        into its empty work folder)."""
         data = {"savepath": save_path, "category": category, "tags": tags, "autoTMM": "false",
-                "contentLayout": "Subfolder"}
+                "contentLayout": "NoSubfolder" if flatten else "Subfolder"}
         if kind == "magnet":
             data["urls"] = payload
             await self.call("POST", "/torrents/add", data=data)
@@ -1083,14 +1085,16 @@ class Downloads:
 
     # --- actions (hashes are Lire's) ---
 
-    async def add(self, kind, payload, save_path, tags, category="manga", info_hash=None, release=None):
-        """Hand a release to the highest-priority client of its protocol ('nzb' is usenet, the rest torrents)."""
+    async def add(self, kind, payload, save_path, tags, category="manga", info_hash=None, release=None, flatten=False):
+        """Hand a release to the highest-priority client of its protocol ('nzb' is usenet, the rest torrents).
+        `flatten` drops the release folder where the client can (qBittorrent); elsewhere the import lifts it."""
         protocol = USENET if kind == "nzb" else TORRENT
         client = self.pick(protocol)
         c = client.cfg
         shelf = next((k for k, cat in self.categories.items() if cat == category), kinds.DEFAULT)
+        layout = {"flatten": True} if flatten and isinstance(client, QBittorrent) else {}
         remote = await client.add(kind, payload, swap_root(save_path, self.roots, c.roots), tags,
-                                  c.categories.get(shelf) or category, name=release)
+                                  c.categories.get(shelf) or category, name=release, **layout)
         if remote and self.store and not client.native_tags:
             self.store.save(c.id, remote, info_hash=(info_hash or remote).lower(), category=category, tags=tags,
                             save_path=save_path)

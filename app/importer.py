@@ -208,13 +208,17 @@ async def import_folder(kind, lang, folder, torrents):
         upgraded = await finish_upgrades(sh, folder, hashes)
     except Exception as exc:  # noqa: BLE001  renaming is a nicety, never block an import
         log.warning("import %s: tidy or upgrade step failed: %r", folder, exc)
-    for rd in readers.configured() or [readers.index()]:
-        try:
-            await rd.scan_folder(f"{rd.root(sh)}/{folder}")
-        except httpx.HTTPError:
-            if rd is readers.index():
-                raise  # the folder is tried again next pass
-            log.warning("%s scan of %s/%s failed", rd.name, kind, folder)
+    if kinds.get(kind).library == kinds.NO_LIBRARY:  # an audiobook: Audiobookshelf scans it, Kavita and Komga
+        import books  # never list audio files
+        await books.audio_imported(sh, folder)
+    else:
+        for rd in readers.configured() or [readers.index()]:
+            try:
+                await rd.scan_folder(f"{rd.root(sh)}/{folder}")
+            except httpx.HTTPError:
+                if rd is readers.index():
+                    raise  # the folder is tried again next pass
+                log.warning("%s scan of %s/%s failed", rd.name, kind, folder)
     await m.svc.qbit.add_tags(hashes, SCANNED_TAG)
     log.info("scan requested for %s/%s", kind, folder)
     monitor.refresh_soon(kind, lang, folder)
