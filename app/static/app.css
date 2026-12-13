@@ -411,6 +411,7 @@ a.chip { text-decoration: none; }
 .resume-go svg { width: 18px; height: 18px; color: var(--signal); }
 .continue-item { position: relative; }
 .continue-remove { position: absolute; top: 6px; right: 6px; }
+.continue-item:has(> .continue-remove) .resume-body > strong { padding-right: 28px; } /* long titles stay clear of the X */
 
 /* ---------- Icon masks (shared by statuses, spines, legend, errors) ---------- */
 :root {
