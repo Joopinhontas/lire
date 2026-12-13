@@ -2,6 +2,14 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [2.6.2] - 2026-12-13
+
+### Changed
+- Lire is now free software under the GNU Affero General Public License v3.0 (AGPL-3.0). Use it, change it and share it for any purpose; a modified version you distribute or run as a network service must publish its source under the same license. Versions up to 2.6.1 were released under the PolyForm Noncommercial License 1.0.0.
+
+### Added
+- A "Source code" link in the account menu, for every user.
+
 ## [2.6.1] - 2026-12-13
 
 ### Fixed

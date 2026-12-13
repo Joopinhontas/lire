@@ -1,11 +1,11 @@
-import { date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=22";
-import * as features from "./features.js?v=22"; // reader features (features.js)
-import * as servarr from "./servarr.js?v=22"; // monitored series, wanted, calendar, profiles (servarr.js)
-import * as ops from "./ops.js?v=22"; // admin operations: activity, settings, system (ops.js)
-import * as nav from "./nav.js?v=22"; // the navigation, one list for every role and screen (nav.js)
-import * as kinds from "./kinds.js?v=22"; // what differs between manga, comics, ... (kinds.js)
-import * as books from "./books.js?v=22"; // book and author pages, the Books search tab (books.js)
-import * as magazines from "./magazines.js?v=22"; // magazines: their search tab and page (magazines.js)
+import { date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=23";
+import * as features from "./features.js?v=23"; // reader features (features.js)
+import * as servarr from "./servarr.js?v=23"; // monitored series, wanted, calendar, profiles (servarr.js)
+import * as ops from "./ops.js?v=23"; // admin operations: activity, settings, system (ops.js)
+import * as nav from "./nav.js?v=23"; // the navigation, one list for every role and screen (nav.js)
+import * as kinds from "./kinds.js?v=23"; // what differs between manga, comics, ... (kinds.js)
+import * as books from "./books.js?v=23"; // book and author pages, the Books search tab (books.js)
+import * as magazines from "./magazines.js?v=23"; // magazines: their search tab and page (magazines.js)
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");

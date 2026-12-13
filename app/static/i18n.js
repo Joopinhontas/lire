@@ -1,11 +1,11 @@
 // Interface strings. French is the reference; every key must exist in both languages.
 // Values are plain strings with {placeholders}, or {one, other} objects for counted nouns.
 
-import OPS from "./ops-i18n.js?v=22";
-import SERVARR from "./servarr-i18n.js?v=22";
-import MANUAL_IMPORT from "./manual-import-i18n.js?v=22";
-import BOOKS from "./books-i18n.js?v=22";
-import MAGAZINES from "./magazines-i18n.js?v=22";
+import OPS from "./ops-i18n.js?v=23";
+import SERVARR from "./servarr-i18n.js?v=23";
+import MANUAL_IMPORT from "./manual-import-i18n.js?v=23";
+import BOOKS from "./books-i18n.js?v=23";
+import MAGAZINES from "./magazines-i18n.js?v=23";
 
 const DICT = {
   fr: {
@@ -25,6 +25,7 @@ const DICT = {
     "nav.more": "Plus",
     "nav.accounts": "Comptes",
     "nav.logout": "Se déconnecter",
+    "nav.source": "Code source",
     "nav.ssoLink": "Lier mon compte SSO",
     "nav.account": "Compte et réglages",
     "lang.switch": "EN",
@@ -577,6 +578,7 @@ const DICT = {
     "nav.more": "More",
     "nav.accounts": "Accounts",
     "nav.logout": "Sign out",
+    "nav.source": "Source code",
     "nav.ssoLink": "Link SSO account",
     "nav.account": "Account and settings",
     "lang.switch": "FR",

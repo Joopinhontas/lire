@@ -7,7 +7,7 @@
 [![CI](https://github.com/Joopinhontas/lire/actions/workflows/ci.yml/badge.svg)](https://github.com/Joopinhontas/lire/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Joopinhontas/lire?color=1f1f1f)](https://github.com/Joopinhontas/lire/releases)
 [![Image](https://img.shields.io/badge/ghcr.io-amd64%20%C2%B7%20arm64-1f1f1f?logo=docker&logoColor=white)](https://github.com/Joopinhontas/lire/pkgs/container/lire)
-[![Licence : PolyForm Noncommercial](https://img.shields.io/badge/licence-PolyForm%20Noncommercial%201.0.0-c43c1e)](LICENSE)
+[![Licence : AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-c43c1e)](LICENSE)
 
 [English](README.md) · **Français** · [Guide](docs/guide.fr.md)
 
@@ -129,6 +129,8 @@ Lire est un gestionnaire de bibliothèque. Il n'héberge aucun contenu, n'embarq
 
 ## Licence
 
-[PolyForm Noncommercial 1.0.0](LICENSE). Libre d'utiliser, d'étudier, de modifier et de partager pour tout usage non commercial : usage personnel, projets perso, recherche, enseignement, associations, institutions publiques. Le vendre, le proposer en service payant ou l'intégrer à un produit commercial demande une licence à part : ouvre une issue pour en parler.
+[GNU Affero General Public License v3.0](LICENSE). Lire est un logiciel libre : tu peux l'utiliser, l'étudier, le modifier et le partager, pour tout usage. Si tu distribues une version modifiée, ou si tu la fais tourner comme un service utilisé par d'autres personnes en réseau, tu dois publier son code source sous la même licence.
 
-C'est une licence « source disponible », pas une licence open source approuvée par l'OSI. C'est voulu : le projet reste un cadeau fait aux lecteurs, pas une matière première pour le service payant de quelqu'un d'autre.
+Les versions jusqu'à la 2.6.1 ont été publiées sous la PolyForm Noncommercial License 1.0.0.
+
+Copyright (C) 2026 Joopinhontas et les contributeurs (https://github.com/Joopinhontas/lire)

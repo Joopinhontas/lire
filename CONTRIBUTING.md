@@ -33,4 +33,4 @@ Running the app needs Prowlarr, qBittorrent and Kavita; copy `lire.env.example` 
 
 ## License of contributions
 
-Lire is under the [PolyForm Noncommercial License 1.0.0](LICENSE). By opening a pull request you agree that your contribution is licensed under the same terms, and that the maintainer may also offer it under a separate commercial license.
+Lire is under the [GNU Affero General Public License v3.0](LICENSE). By opening a pull request you agree that your contribution is licensed under the same terms, and that the maintainer may also offer it under a separate license.

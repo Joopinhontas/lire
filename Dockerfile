@@ -3,7 +3,7 @@ FROM python:3.12.16-slim
 LABEL org.opencontainers.image.title="Lire" \
       org.opencontainers.image.description="Self-hosted Sonarr and Radarr for manga and comics, filed into Kavita" \
       org.opencontainers.image.source="https://github.com/Joopinhontas/lire" \
-      org.opencontainers.image.licenses="PolyForm-Noncommercial-1.0.0"
+      org.opencontainers.image.licenses="AGPL-3.0-only"
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 STATE_DIR=/state
 WORKDIR /srv
