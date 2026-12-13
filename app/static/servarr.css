@@ -117,7 +117,12 @@
 .srv-count { display: none; }
 .srv-chips { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
 .srv-chip { display: flex; align-items: center; gap: 4px; padding: 3px 6px; border-radius: 5px; background: var(--surface-2); font-size: var(--fs-1); font-weight: 640; min-width: 0; }
-.srv-chip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A narrow day cuts the title, never the volume or issue number; the word "expected" gets a line of its own. */
+.srv-chip { display: grid; grid-template-columns: auto minmax(0, max-content) auto; justify-content: start; column-gap: 4px; }
+.srv-chip > svg { grid-column: 1; }
+.srv-chip > .srv-chip-t { grid-column: 2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.srv-chip > .srv-chip-n { grid-column: 3; white-space: nowrap; }
+.srv-chip > em { grid-column: 2 / -1; grid-row: 2; contain: inline-size; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .srv-chip svg { width: 12px; height: 12px; flex: none; }
 .srv-chip[data-state="downloaded"] { background: oklch(0.93 0.02 85 / 0.14); color: var(--paper); }
 .srv-chip[data-state="missing"] svg { color: var(--signal); }

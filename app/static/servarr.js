@@ -3,7 +3,7 @@
 // app.js hands over its helpers through init() and routes #/series, #/manquants, #/calendrier and #/profils here
 // (profiles are a tab of Settings).
 // Strings live in servarr-i18n.js.
-import { lang } from "./i18n.js?v=21";
+import { lang, t } from "./i18n.js?v=21";
 import * as kinds from "./kinds.js?v=21";
 
 let c = null; // helpers from app.js: api, esc, t, toast, setView, ...
@@ -462,7 +462,9 @@ function monthStart(param) {
 
 const monthParam = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 
-const issueOf = (e) => e.label || `T${e.number}`; // a magazine issue reads "#130" or "03/2026" (2.6.0)
+/** A release on a day of the month grid: "T70" / "Vol. 70", a magazine issue "#130" or "03/2026" (2.6.0); a book has
+ * one volume, its title says it all. Exported for tests/ui_format.mjs. */
+export const issueOf = (e) => e.label || (kinds.isSingle(e.kind) ? "" : t("srv.volShort", { n: e.number }));
 /** An expected issue whose estimated date has passed: late, still awaited (said in words, not by colour). */
 const isLate = (e) => e.expected && e.date < isoDay(new Date());
 const expectedTag = (e) => (e.expected ? ` <span class="tag srv-expected">${esc(c.t(isLate(e) ? "mag.late" : "mag.expected"))}</span>` : "");
@@ -496,11 +498,11 @@ function monthGrid(first, events, today) {
     if (i === 35 && d.getMonth() !== first.getMonth()) break;
     const iso = isoDay(d);
     const evts = byDay.get(iso) || [];
-    const label = evts.length ? c.t("srv.cal.dayEvents", { date: fmtDate(iso), list: evts.map((e) => `${e.title} ${issueOf(e)}${e.expected ? ` (${c.t(isLate(e) ? "mag.late" : "mag.expected")})` : ""}`).join(", ") }) : fmtDate(iso);
+    const label = evts.length ? c.t("srv.cal.dayEvents", { date: fmtDate(iso), list: evts.map((e) => `${[e.title, issueOf(e)].filter(Boolean).join(" ")}${e.expected ? ` (${c.t(isLate(e) ? "mag.late" : "mag.expected")})` : ""}`).join(", ") }) : fmtDate(iso);
     cells.push(`<li class="srv-cell${d.getMonth() !== first.getMonth() ? " srv-out" : ""}${iso === today ? " srv-today" : ""}" aria-label="${esc(label)}${iso === today ? `, ${esc(c.t("srv.cal.todayMark"))}` : ""}">
       <span class="srv-daynum tnum" aria-hidden="true">${d.getDate()}</span>
       ${evts.length ? `<span class="srv-count tnum" aria-hidden="true">${evts.length}</span><ul class="srv-chips" aria-hidden="true">${evts.slice(0, 3).map((e) =>
-        `<li class="srv-chip" data-state="${e.state}"${e.expected ? " data-expected" : ""}>${VSTATE()[e.state]?.icon || ""}<span>${esc(e.title)} ${esc(issueOf(e))}${e.expected ? ` <em>${esc(c.t(isLate(e) ? "mag.late" : "mag.expected"))}</em>` : ""}</span></li>`).join("")}${evts.length > 3 ? `<li class="srv-more">+${evts.length - 3}</li>` : ""}</ul>` : ""}</li>`);
+        `<li class="srv-chip" data-state="${e.state}"${e.expected ? " data-expected" : ""}>${VSTATE()[e.state]?.icon || ""}<span class="srv-chip-t">${esc(e.title)}</span>${issueOf(e) ? `<span class="srv-chip-n tnum">${esc(issueOf(e))}</span>` : ""}${e.expected ? `<em>${esc(c.t(isLate(e) ? "mag.late" : "mag.expected"))}</em>` : ""}</li>`).join("")}${evts.length > 3 ? `<li class="srv-more">+${evts.length - 3}</li>` : ""}</ul>` : ""}</li>`);
   }
   return `<div class="srv-month"><ol class="srv-heads" aria-hidden="true">${heads.map((h) => `<li>${esc(h)}</li>`).join("")}</ol><ol class="srv-grid">${cells.join("")}</ol></div>`;
 }

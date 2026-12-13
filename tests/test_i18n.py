@@ -82,7 +82,7 @@ def test_interface_strings_exist_in_both_languages():
 
 
 def test_numbers_read_as_each_language_writes_them():
-    """Runs tests/ui_format.mjs: "92 %" in French and "92%" in English."""
+    """Runs tests/ui_format.mjs: "92 %" in French and "92%" in English, "T70" and "Vol. 70" on the calendar."""
     import shutil
     import subprocess
     from pathlib import Path
