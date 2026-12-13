@@ -521,6 +521,22 @@ function homeHash(kind, q) {
   return `#/chercher${s ? `?${s}` : ""}`;
 }
 
+/** Same breakpoint as the phone layout of app.css. */
+const phone = () => Boolean(window.matchMedia?.("(max-width: 699px)").matches);
+
+/** A segmented control wider than the screen scrolls (many kinds on a phone): the current choice in view, a fade on
+ * each side where more choices are hidden. */
+function segScroll(seg) {
+  if (!seg) return;
+  seg.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  const mark = () => { // 8px: the switch's own padding is not a hidden choice
+    seg.classList.toggle("seg-before", seg.scrollLeft > 8);
+    seg.classList.toggle("seg-more", seg.scrollLeft + seg.clientWidth < seg.scrollWidth - 8);
+  };
+  mark();
+  seg.addEventListener("scroll", mark, { passive: true });
+}
+
 async function renderHome(token, params) {
   const kind = kinds.fromType(params.get("type"));
   const words = kinds.get(kind).home; // the strings of this kind's search page
@@ -535,7 +551,7 @@ async function renderHome(token, params) {
         <form class="search-box" role="search">
           ${ICON.search}
           <label class="visually-hidden" for="q">${esc(t(words.label))}</label>
-          <input class="input" id="q" type="search" placeholder="${esc(t(words.placeholder))}" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" value="${esc(initial)}">
+          <input class="input" id="q" type="search" placeholder="${esc(t(phone() && words.placeholderShort ? words.placeholderShort : words.placeholder))}" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" value="${esc(initial)}">
           <span class="spinner" id="q-spin" hidden aria-hidden="true"></span>
           <button class="btn btn-icon btn-quiet clear" type="button" id="q-clear" aria-label="${esc(t("home.clear"))}" ${initial ? "" : "hidden"}>${ICON.x}</button>
         </form>
@@ -545,6 +561,7 @@ async function renderHome(token, params) {
       <div id="home-extra"></div>
     </div>`, { nav: "home", focus: false });
 
+  segScroll(main.querySelector(".search-hero .seg"));
   const input = main.querySelector("#q");
   const spin = main.querySelector("#q-spin");
   const clear = main.querySelector("#q-clear");
@@ -1616,9 +1633,7 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
       <div id="lib" class="lib-grid">${loadingLine()}</div>
     </div>`, { nav: "library" });
   features.libraryShown(token, kind); // hook: reading stats (of this kind), filters
-  const kindSeg = main.querySelector(".lib-bar .seg"); // many kinds on a phone: the current one in view, a fade says there are more
-  kindSeg.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  kindSeg.classList.toggle("seg-more", kindSeg.scrollWidth > kindSeg.clientWidth + 1);
+  segScroll(main.querySelector(".lib-bar .seg"));
   Promise.all([linkKavitaFromSession(), linkKomgaFromSession()]).then(() => {
     const note = main.querySelector("#lib-link");
     const komga = me.reader?.name === "komga";

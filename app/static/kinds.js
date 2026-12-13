@@ -17,12 +17,12 @@ export const KINDS = {
   manga: {
     name: "manga", source: "anilist", type: "", route: "serie", api: "series", tag: "lire-", tagRef: "<id>",
     label: "home.mangas", shelf: "feat.tidy.manga",
-    home: { title: "home.mangaTitle", label: "home.mangaLabel", placeholder: "home.mangaPlaceholder", hint: "home.mangaHint" },
+    home: { title: "home.mangaTitle", label: "home.mangaLabel", placeholder: "home.mangaPlaceholder", placeholderShort: "home.mangaPlaceholderShort", hint: "home.mangaHint" },
   },
   comics: {
     name: "comics", source: "query", type: "bd", route: "bd", api: "comics", tag: "lire-c-", tagRef: "<bd>",
     label: "home.comics", shelf: "feat.tidy.comics",
-    home: { title: "home.bdTitle", label: "home.bdLabel", placeholder: "home.bdPlaceholder", hint: "home.bdHint" },
+    home: { title: "home.bdTitle", label: "home.bdLabel", placeholder: "home.bdPlaceholder", placeholderShort: "home.bdPlaceholderShort", hint: "home.bdHint" },
   },
   book: {
     name: "book", source: "openlibrary", type: "livres", route: "livre", api: "books", tag: "lire-b-", tagRef: "<OL…W>",
@@ -30,12 +30,12 @@ export const KINDS = {
     lib: { count: "bk.nWorks", hint: "bk.lib.hint", manageHint: "bk.lib.manageHint", empty: "bk.lib.empty",
       emptyHint: "bk.lib.emptyHint", importing: "bk.lib.importing", deleteBody: "bk.lib.deleteBody",
       volumeMonth: "bk.lib.volumeMonth", seriesDone: "bk.lib.done", topPct: "bk.lib.topPct" },
-    home: { title: "home.bookTitle", label: "home.bookLabel", placeholder: "home.bookPlaceholder", hint: "home.bookHint" },
+    home: { title: "home.bookTitle", label: "home.bookLabel", placeholder: "home.bookPlaceholder", placeholderShort: "home.bookPlaceholderShort", hint: "home.bookHint" },
   },
   audiobook: {
     name: "audiobook", source: "openlibrary", type: "", route: "livre", api: "books", tag: "lire-a-", tagRef: "<OL…W>",
     label: "home.audiobooks", shelf: "feat.tidy.audiobook", tab: false, shares: "book", single: "bk.audiobook",
-    home: { title: "home.bookTitle", label: "home.bookLabel", placeholder: "home.bookPlaceholder", hint: "home.bookHint" },
+    home: { title: "home.bookTitle", label: "home.bookLabel", placeholder: "home.bookPlaceholder", placeholderShort: "home.bookPlaceholderShort", hint: "home.bookHint" },
   },
   magazine: {
     name: "magazine", source: "wikidata", type: "magazines", route: "magazine", api: "magazines", tag: "lire-m-", tagRef: "<Q…>",
@@ -43,7 +43,7 @@ export const KINDS = {
     lib: { count: "mag.n.magazine", hint: "mag.lib.hint", manageHint: "mag.lib.manageHint", empty: "mag.lib.empty",
       emptyHint: "mag.lib.emptyHint", importing: "mag.lib.importing", deleteBody: "mag.lib.deleteBody",
       volumeMonth: "mag.lib.issueMonth", seriesDone: "mag.lib.done", topPct: "mag.lib.topPct" },
-    home: { title: "home.magTitle", label: "home.magLabel", placeholder: "home.magPlaceholder", hint: "home.magHint" },
+    home: { title: "home.magTitle", label: "home.magLabel", placeholder: "home.magPlaceholder", placeholderShort: "home.magPlaceholderShort", hint: "home.magHint" },
   },
 };
 export const DEFAULT = "manga";
