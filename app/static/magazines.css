@@ -12,7 +12,9 @@
   border-top: 6px solid var(--ink); border-bottom: 2px solid var(--ink); padding-block: 10px;
 }
 .mag-card .mag-mast { font-size: 1.05rem; }
+.mag-card { grid-template-columns: minmax(0, 1fr); } /* a card never grows past its slot in the rail */
 .mag-card .cover-meta .tag { margin-top: 4px; }
+.mag-card .mag-tags { flex-wrap: wrap; row-gap: 0; } /* "Free" and "Following" go on two lines when the card is narrow */
 .mag-page .series-cover { min-width: 0; }
 .mag-page .facts span.tag { margin-left: 12px; }
 .mag-page .facts span.tag::before { content: none; }

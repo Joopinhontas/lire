@@ -481,6 +481,8 @@ a.row:hover { background: linear-gradient(90deg, transparent, var(--bg-raised) 1
 .tag svg { width: 13px; height: 13px; }
 .tag.good { background: oklch(0.93 0.02 85 / 0.14); color: var(--paper); }
 .tag.state { background: transparent; border: 1px solid var(--line-strong); }
+/* .state is also the empty-state block below: a state tag keeps the tag's own box, on phones too. */
+.tag.state { display: inline-flex; gap: 4px; padding: 0 9px; border-radius: var(--r-pill); color: var(--ink-2); max-width: none; }
 
 /* ---------- Stat card (reading stats slot) ---------- */
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s-3); }

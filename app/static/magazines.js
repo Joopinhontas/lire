@@ -62,7 +62,7 @@ function freeCard(p) {
       ${coverBox(p.title)}
       <div class="cover-title">${esc(p.title)}</div>
       <div class="cover-meta">${esc(c.t(p.about))}</div>
-      <div class="cover-meta"><span class="tag">${esc(c.t("mag.free"))}</span>${p.followed ? ` <span class="tag state">${c.ICON.check}${esc(c.t("mag.following"))}</span>` : ""}</div>
+      <div class="cover-meta mag-tags"><span class="tag">${esc(c.t("mag.free"))}</span>${p.followed ? `<span class="tag state">${c.ICON.check}${esc(c.t("mag.following"))}</span>` : ""}</div>
     </a>`;
 }
 
