@@ -61,7 +61,7 @@ function cards(d) {
       <h2 class="wr-title">${c.esc(c.t("wr.genres.title", { genre: d.genres[0].name }))}</h2>
       <ol class="wr-genres">${d.genres.map((g, i) => `
         <li><span class="wr-rank tnum" aria-hidden="true">${i + 1}</span><span class="wr-genre">${c.esc(g.name)}</span>
-          <span class="wr-share tnum">${c.esc(c.t("wr.genres.share", { pct: g.share }))}</span>
+          <span class="wr-share tnum">${c.esc(c.t("wr.genres.share", { pct: c.percent(g.share) }))}</span>
           <span class="wr-gbar" aria-hidden="true"><span data-p="${g.share / 100}"></span></span></li>`).join("")}</ol>`));
   }
 

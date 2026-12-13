@@ -1,4 +1,4 @@
-import { date, lang, num, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=21";
+import { date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=21";
 import * as features from "./features.js?v=21"; // reader features (features.js)
 import * as servarr from "./servarr.js?v=21"; // monitored series, wanted, calendar, profiles (servarr.js)
 import * as ops from "./ops.js?v=21"; // admin operations: activity, settings, system (ops.js)
@@ -727,7 +727,7 @@ function releaseRow(r, { checked = false, disabled = false } = {}) {
   const kind = r.volumes.length > 1 ? t("release.pack") : t("release.single");
   const origin = r.official ? `<span class="tag good">${esc(t("release.official"))}</span>` : r.unofficial ? `<span class="tag">${esc(t("release.unofficial"))}</span>` : "";
   const fmt = r.format ? `<span class="tag">${esc(r.format.toUpperCase())}</span>` : "";
-  const pct = r.progress != null ? ` ${Math.floor(r.progress * 100)} %` : "";
+  const pct = r.progress != null ? ` ${percent(Math.floor(r.progress * 100))}` : "";
   const state = r.state === "downloading" ? `<span class="tag state">${ICON.down}${esc(t("release.downloading"))}${pct}</span>`
     : r.state === "done" ? `<span class="tag state">${ICON.check}${esc(t("release.done"))}</span>` : "";
   const vols = r.volumes.length ? humanVolumes(r.volumes, false) : "?";
@@ -755,7 +755,7 @@ function volumeProgress(data) {
 }
 
 function spineLabel(n, state, p) {
-  return state === "downloading" && p != null ? t("series.spineLive", { n, pct: Math.floor(p * 100) }) : t("series.spine", { n, state: t(`shelf.${state}`) });
+  return state === "downloading" && p != null ? t("series.spineLive", { n, pct: percent(Math.floor(p * 100)) }) : t("series.spine", { n, state: t(`shelf.${state}`) });
 }
 
 function shelfHtml(data) {
@@ -965,7 +965,7 @@ function watchSeriesDownloads(token, sp, query, data, qsFor) {
     const state = groupState(g);
     const detail = state === "downloading" ? [fmtSpeed(g.speed), fmtEta(g.eta)].filter(Boolean).join(" · ") : "";
     box.hidden = false;
-    box.innerHTML = `<div class="row-meta">${statusHtml(state)}<strong class="tnum">${esc(t("series.live", { pct }))}</strong>${detail ? `<span>${esc(detail)}</span>` : ""}</div>
+    box.innerHTML = `<div class="row-meta">${statusHtml(state)}<strong class="tnum">${esc(t("series.live", { pct: percent(pct) }))}</strong>${detail ? `<span>${esc(detail)}</span>` : ""}</div>
       <div class="bar" role="progressbar" aria-label="${esc(data.folder)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" data-tone="${STATUS[state].tone}"><span data-p="${g.progress}"></span></div>`;
     applyStagger(box);
     return state === "downloading" || state === "moving" ? 4000 : 15000;
@@ -1225,7 +1225,7 @@ function updateDlRow(el, g) {
   patch(el, "lead", icon, el.querySelector(".row-lead"));
   patch(el, "title", esc(g.folder) + langTag, el.querySelector(".row-title"));
   patch(el, "meta", statusHtml(state) + (!finished && !moving ? `<span>${esc(fmtSize(g.size))}</span>` : ""), el.querySelector(".row-meta"));
-  patch(el, "side", finished ? `<strong>${esc(fmtSize(g.size))}</strong>` : `<strong>${pct} %</strong>${esc(detail)}`, el.querySelector(".row-side"));
+  patch(el, "side", finished ? `<strong>${esc(fmtSize(g.size))}</strong>` : `<strong>${esc(percent(pct))}</strong>${esc(detail)}`, el.querySelector(".row-side"));
   const bar = el.querySelector(".bar");
   bar.setAttribute("aria-label", g.folder);
   bar.setAttribute("aria-valuenow", String(pct));
@@ -1236,7 +1236,7 @@ function updateDlRow(el, g) {
   if (g.items.length > 1) {
     patch(el, "count", esc(tn(g.items.length, "n.torrent")), details.querySelector("summary span"));
     patch(el, "items", g.items.map((i) => `<div class="row-item"><span>${esc(i.name)}</span>${i.state === "done" ? statusHtml("done")
-      : `<span class="tnum">${Math.floor(i.progress * 100)} % ${statusHtml(i.state)}</span>`}</div>`).join(""), details.querySelector(".row-items"));
+      : `<span class="tnum">${esc(percent(Math.floor(i.progress * 100)))} ${statusHtml(i.state)}</span>`}</div>`).join(""), details.querySelector(".row-items"));
   }
 }
 
@@ -1837,7 +1837,7 @@ async function refreshBadge() {
 translateDom();
 syncLangButton();
 features.init({ // hook: helpers handed to features.js
-  api, esc, t, tn, num, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, fmtSize, relTime,
+  api, esc, t, tn, num, percent, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, fmtSize, relTime,
   refreshBadge, spinner, ICON, AuthError, me, token: () => renderToken, errText, stateHtml, statusHtml,
   setCount: nav.setCount, goReader,
 });
@@ -1851,7 +1851,7 @@ books.init({ // hook: helpers handed to books.js
   main: () => main, storageGet: (key) => storageGet(localStorage, key),
 });
 ops.init({ // hook: helpers handed to ops.js
-  api, esc, t, tn, num, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, fmtSize, fmtSpeed, fmtEta,
+  api, esc, t, tn, num, percent, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, fmtSize, fmtSpeed, fmtEta,
   refreshBadge, spinner, ICON, AuthError, me, token: () => renderToken, errText, stateHtml, showError, poll, backLink, has,
 });
 magazines.init({ // hook: helpers handed to magazines.js

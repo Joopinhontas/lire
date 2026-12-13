@@ -297,9 +297,9 @@ const DICT = {
     "series.elapsed": "{s} s",
     "series.slow": "Plus long que d'habitude : certains indexeurs sont lents.",
     "series.cancel": "Annuler",
-    "series.live": "Téléchargement en cours : {pct} %",
+    "series.live": "Téléchargement en cours : {pct}",
     "series.liveDone": "Téléchargé, {readers} ajoute les tomes…",
-    "series.spineLive": "Tome {n}, en route, {pct} %",
+    "series.spineLive": "Tome {n}, en route, {pct}",
     "dl.summaryActive": "{n} en cours",
     "dl.summaryIdle": "Rien ne bouge pour l'instant",
     "detail.volNew": "pas commencé",
@@ -345,8 +345,8 @@ const DICT = {
     "feat.stats.title": "Ta lecture",
     "feat.stats.down": "Statistiques indisponibles : {reader} ne répond pas pour l'instant.",
     "feat.stats.top": "La plus avancée",
-    "feat.stats.topVolume": "Tome {v} · {pct} % de la série",
-    "feat.stats.topPct": "{pct} % de la série",
+    "feat.stats.topVolume": "Tome {v} · {pct} de la série",
+    "feat.stats.topPct": "{pct} de la série",
     "feat.filter.label": "Filtrer la bibliothèque",
     "feat.filter.search": "Chercher dans la bibliothèque",
     "feat.filter.placeholder": "Filtrer par titre",
@@ -524,7 +524,7 @@ const DICT = {
     "wr.top.longestLine": "{name}, {n} tomes dans ta bibliothèque.",
     "wr.genres.kicker": "Tes genres",
     "wr.genres.title": "Genre phare : {genre}",
-    "wr.genres.share": "{pct} % des pages",
+    "wr.genres.share": "{pct} des pages",
     "wr.months.kicker": "Ton rythme",
     "wr.months.title": "Ton mois le plus chargé : {month}",
     "wr.months.chart": "Pages lues par mois. Le plus chargé : {month}, {pages} pages.",
@@ -845,9 +845,9 @@ const DICT = {
     "series.elapsed": "{s} s",
     "series.slow": "Slower than usual: some indexers are slow.",
     "series.cancel": "Cancel",
-    "series.live": "Downloading: {pct}%",
+    "series.live": "Downloading: {pct}",
     "series.liveDone": "Downloaded, {readers} is adding the volumes…",
-    "series.spineLive": "Volume {n}, on the way, {pct}%",
+    "series.spineLive": "Volume {n}, on the way, {pct}",
     "dl.summaryActive": "{n} running",
     "dl.summaryIdle": "Nothing is moving right now",
     "detail.volNew": "not started",
@@ -893,8 +893,8 @@ const DICT = {
     "feat.stats.title": "Your reading",
     "feat.stats.down": "Stats unavailable: {reader} is not answering right now.",
     "feat.stats.top": "Furthest along",
-    "feat.stats.topVolume": "Volume {v} · {pct} % of the series",
-    "feat.stats.topPct": "{pct} % of the series",
+    "feat.stats.topVolume": "Volume {v} · {pct} of the series",
+    "feat.stats.topPct": "{pct} of the series",
     "feat.filter.label": "Filter the library",
     "feat.filter.search": "Search the library",
     "feat.filter.placeholder": "Filter by title",
@@ -1072,7 +1072,7 @@ const DICT = {
     "wr.top.longestLine": "{name}, {n} volumes in your library.",
     "wr.genres.kicker": "Your genres",
     "wr.genres.title": "Top genre: {genre}",
-    "wr.genres.share": "{pct} % of pages",
+    "wr.genres.share": "{pct} of pages",
     "wr.months.kicker": "Your rhythm",
     "wr.months.title": "Your busiest month: {month}",
     "wr.months.chart": "Pages read per month. Busiest: {month}, {pages} pages.",
@@ -1159,6 +1159,8 @@ export function tn(n, key, withNumber = true) {
 }
 
 export const num = (n, opts) => n.toLocaleString(locale(), opts);
+/** A percentage as each language writes it: "92 %" in French (narrow no-break space), "92%" in English. */
+export const percent = (n) => (lang === "fr" ? `${num(n)}\u202f%` : `${num(n)}%`);
 export const date = (ms) => new Date(ms).toLocaleDateString(locale());
 
 /** Translate static markup that carries data-i18n (text) or data-i18n-aria (aria-label). */

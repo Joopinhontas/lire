@@ -81,6 +81,20 @@ def test_interface_strings_exist_in_both_languages():
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+def test_numbers_read_as_each_language_writes_them():
+    """Runs tests/ui_format.mjs: "92 %" in French and "92%" in English."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    import pytest
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is not installed")
+    run = subprocess.run([node, str(Path(__file__).with_name("ui_format.mjs"))], capture_output=True, text=True)
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
 def test_static_files_share_one_cache_version_and_the_shell_lists_them():
     import re
     from pathlib import Path

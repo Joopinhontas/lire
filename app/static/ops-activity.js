@@ -39,7 +39,7 @@ function stateBadge(state) {
 function queueInfo(i) {
   const meta = [
     stateBadge(i.state),
-    `<span class="tnum">${Math.floor(i.progress * 1000) / 10} %</span>`,
+    `<span class="tnum">${h.esc(h.percent(Math.floor(i.progress * 1000) / 10))}</span>`,
     `<span class="tnum">${h.esc(h.fmtSize(i.size))}</span>`,
     i.dlspeed ? `<span class="tnum">${h.esc(h.fmtSpeed(i.dlspeed))}</span>` : "",
     i.eta ? `<span>${h.esc(h.fmtEta(i.eta))}</span>` : "",

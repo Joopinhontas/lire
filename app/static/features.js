@@ -106,7 +106,7 @@ async function loadStats(token, kind) {
     <button class="read-top" type="button" data-open="${s.top.id}" data-kind="${c.esc(kind)}" aria-label="${c.esc(`${c.t("feat.stats.top")} : ${s.top.name}`)}">
       <span class="cover"><img src="${c.esc(s.top.cover)}" alt="" loading="lazy" decoding="async"></span>
       <span class="read-top-text"><b>${c.esc(s.top.name)}</b>
-        <span>${c.esc([c.t("feat.stats.top"), s.top.volume && !kinds.isSingle(kind) && !kinds.LABELERS[kind] ? c.t("feat.stats.topVolume", { v: s.top.volume, pct: s.top.pct }) : c.t(kinds.libKey(kind, "topPct"), { pct: s.top.pct })].join(" · "))}</span>
+        <span>${c.esc([c.t("feat.stats.top"), s.top.volume && !kinds.isSingle(kind) && !kinds.LABELERS[kind] ? c.t("feat.stats.topVolume", { v: s.top.volume, pct: c.percent(s.top.pct) }) : c.t(kinds.libKey(kind, "topPct"), { pct: c.percent(s.top.pct) })].join(" · "))}</span>
         <span class="bar" data-tone="done" role="progressbar" aria-label="${c.esc(s.top.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${s.top.pct}"><span data-p="${s.top.pct / 100}"></span></span>
       </span>
     </button>` : "";
@@ -323,7 +323,7 @@ async function drawDownloads(token, box) {
           <span class="row-lead" aria-hidden="true">${c.ICON.alert}</span>
           <div class="row-main">
             <div class="row-title">${c.esc(i.folder)}</div>
-            <div class="row-meta">${c.statusHtml(i.state)}<span class="tnum">${Math.floor(i.progress * 100)} %</span><span>${c.esc(c.tn(i.seeds, "n.source"))}</span>${i.stuck_for ? `<span>${c.esc(c.t("feat.stuck.for", { min: Math.max(1, Math.round(i.stuck_for / 60)) }))}</span>` : ""}</div>
+            <div class="row-meta">${c.statusHtml(i.state)}<span class="tnum">${c.esc(c.percent(Math.floor(i.progress * 100)))}</span><span>${c.esc(c.tn(i.seeds, "n.source"))}</span>${i.stuck_for ? `<span>${c.esc(c.t("feat.stuck.for", { min: Math.max(1, Math.round(i.stuck_for / 60)) }))}</span>` : ""}</div>
             <div class="rel-raw" title="${c.esc(i.name)}">${c.esc(i.name)}</div>
           </div>
           <div class="row-actions"><button class="btn btn-secondary btn-small" type="button" data-replace="${c.esc(i.hash)}" data-name="${c.esc(i.folder)}">${ICON.swap}<span>${c.esc(c.t("feat.stuck.replace"))}</span></button></div>
