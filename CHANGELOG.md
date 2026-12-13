@@ -2,6 +2,16 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [2.6.1] - 2026-12-13
+
+### Fixed
+- English shows percentages as "92%" (French keeps "92 %" with a no-break space and its decimal comma).
+- Calendar: chips read "Vol. 70" in English, and a narrow day cuts the title, never the volume or issue number; "expected" gets its own line.
+- iPhone: the card of a followed free magazine no longer overlaps the next one; state tags ("Following", "Already here", "Downloading") keep their tag shape.
+- iPhone: the Search kind tabs scroll with a fade instead of running off screen, and the search placeholder is shorter.
+- History: the Event and Account filter lists are as wide as their longest choice.
+- Continue cards: long titles keep clear of the remove button, and an audiobook's time left stays on one line.
+
 ## [2.6.0] - 2026-12-12
 
 Lire now follows books, audiobooks and magazines next to manga and comics: one search, one library, the same downloads and readers.

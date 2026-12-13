@@ -1,11 +1,11 @@
 // Interface strings. French is the reference; every key must exist in both languages.
 // Values are plain strings with {placeholders}, or {one, other} objects for counted nouns.
 
-import OPS from "./ops-i18n.js?v=21";
-import SERVARR from "./servarr-i18n.js?v=21";
-import MANUAL_IMPORT from "./manual-import-i18n.js?v=21";
-import BOOKS from "./books-i18n.js?v=21";
-import MAGAZINES from "./magazines-i18n.js?v=21";
+import OPS from "./ops-i18n.js?v=22";
+import SERVARR from "./servarr-i18n.js?v=22";
+import MANUAL_IMPORT from "./manual-import-i18n.js?v=22";
+import BOOKS from "./books-i18n.js?v=22";
+import MAGAZINES from "./magazines-i18n.js?v=22";
 
 const DICT = {
   fr: {
