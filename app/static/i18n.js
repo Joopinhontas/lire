@@ -1,13 +1,13 @@
 // Interface strings. French is the reference; every key must exist in both languages.
 // Values are plain strings with {placeholders}, or {one, other} objects for counted nouns.
 
-import OPS from "./ops-i18n.js?v=29";
-import SERVARR from "./servarr-i18n.js?v=29";
-import MANUAL_IMPORT from "./manual-import-i18n.js?v=29";
-import BRING from "./import-i18n.js?v=29";
-import BOOKS from "./books-i18n.js?v=29";
-import MAGAZINES from "./magazines-i18n.js?v=29";
-import SHELF from "./shelf-i18n.js?v=29";
+import OPS from "./ops-i18n.js?v=30";
+import SERVARR from "./servarr-i18n.js?v=30";
+import MANUAL_IMPORT from "./manual-import-i18n.js?v=30";
+import BRING from "./import-i18n.js?v=30";
+import BOOKS from "./books-i18n.js?v=30";
+import MAGAZINES from "./magazines-i18n.js?v=30";
+import SHELF from "./shelf-i18n.js?v=30";
 
 const DICT = {
   fr: {
@@ -212,7 +212,7 @@ const DICT = {
     "lib.doneManaging": "Terminé",
     "lib.empty": "La bibliothèque est vide",
     "lib.emptyHint": "Les séries apparaissent ici quelques minutes après la fin de leur téléchargement.",
-    "lib.importing": "{names} : téléchargé, {readers} est en train de l'indexer. La série apparaît ici d'elle-même d'ici une à deux minutes.",
+    "lib.importing": "{names} : téléchargé, en cours d'indexation dans {readers}. La série apparaît ici d'elle-même d'ici une à deux minutes.",
     "lib.deleteLabel": "Supprimer {name}",
     "lib.deleteTitle": "Supprimer {name} ?",
     "lib.deleteBody": "Tous ses tomes sont effacés du serveur et la série disparaît de {readers}, pour tout le monde. Impossible d'annuler.",
@@ -292,7 +292,7 @@ const DICT = {
     "home.clear": "Effacer la recherche",
     "home.suggestGo": "Chercher « {q} » sur les indexeurs",
     "series.live": "Téléchargement en cours : {pct}",
-    "series.liveDone": "Téléchargé, {readers} ajoute les tomes…",
+    "series.liveDone": "Téléchargé, ajout des tomes dans {readers}…",
     "series.spineLive": "Tome {n}, en route, {pct}",
     "dl.summaryActive": "{n} en cours",
     "dl.summaryIdle": "Rien ne bouge pour l'instant",
@@ -430,7 +430,7 @@ const DICT = {
     "feat.n.toApprove": { one: "demande à approuver", other: "demandes à approuver" },
     "feat.tidy.title": "Ranger la bibliothèque",
     "feat.tidy.hint": "Un dossier par série, chaque tome directement dedans sous un nom propre (One-Punch Man T01.cbz). Rien n'est supprimé, les torrents continuent de partager.",
-    "feat.tidy.onImport": "Renommage à l'import : activé. Chaque téléchargement est rangé avant que {readers} le lise.",
+    "feat.tidy.onImport": "Renommage à l'import : activé. Chaque téléchargement est rangé avant d'entrer dans {readers}.",
     "feat.tidy.onImportOff": "Renommage à l'import : désactivé. Rien ne bouge sans toi.",
     "feat.tidy.settings": "Réglages des médias",
     "feat.tidy.manga": "Manga",
@@ -444,7 +444,7 @@ const DICT = {
     "feat.tidy.seedTag": "Via le client",
     "feat.tidy.leftTitle": "Laissés tels quels (aucun tome reconnu)",
     "feat.tidy.last": "Dernier rangement {when} : {moved} renommés, {skipped} laissés.",
-    "feat.tidy.running": "Rangement en cours : les fichiers bougent, {readers} relit chaque série.",
+    "feat.tidy.running": "Rangement en cours : les fichiers bougent, chaque série est relue dans {readers}.",
     "feat.tidy.apply": "Appliquer le rangement",
     "feat.tidy.plan": "Ce qui va changer",
     "feat.tidy.clean": "Tout est rangé",
@@ -733,7 +733,7 @@ const DICT = {
     "lib.doneManaging": "Done",
     "lib.empty": "The library is empty",
     "lib.emptyHint": "Series show up here a few minutes after their download finishes.",
-    "lib.importing": "{names}: downloaded, {readers} is indexing it now. It shows up here by itself within a minute or two.",
+    "lib.importing": "{names}: downloaded, being indexed in {readers}. It shows up here by itself within a minute or two.",
     "lib.deleteLabel": "Delete {name}",
     "lib.deleteTitle": "Delete {name}?",
     "lib.deleteBody": "Every volume is erased from the server and the series leaves {readers}, for everyone. This cannot be undone.",
@@ -813,7 +813,7 @@ const DICT = {
     "home.clear": "Clear the search",
     "home.suggestGo": "Search the indexers for \"{q}\"",
     "series.live": "Downloading: {pct}",
-    "series.liveDone": "Downloaded, {readers} is adding the volumes…",
+    "series.liveDone": "Downloaded, adding the volumes to {readers}…",
     "series.spineLive": "Volume {n}, on the way, {pct}",
     "dl.summaryActive": "{n} running",
     "dl.summaryIdle": "Nothing is moving right now",
@@ -951,7 +951,7 @@ const DICT = {
     "feat.n.toApprove": { one: "request to approve", other: "requests to approve" },
     "feat.tidy.title": "Tidy the library",
     "feat.tidy.hint": "One folder per series, every volume directly in it under a clean name (One-Punch Man T01.cbz). Nothing is deleted, torrents keep seeding.",
-    "feat.tidy.onImport": "Renaming on import: on. Every download is tidied before {readers} reads it.",
+    "feat.tidy.onImport": "Renaming on import: on. Every download is tidied before it goes into {readers}.",
     "feat.tidy.onImportOff": "Renaming on import: off. Nothing moves without you.",
     "feat.tidy.settings": "Media settings",
     "feat.tidy.manga": "Manga",
@@ -965,7 +965,7 @@ const DICT = {
     "feat.tidy.seedTag": "Through the client",
     "feat.tidy.leftTitle": "Left as they are (no volume recognised)",
     "feat.tidy.last": "Last tidy {when}: {moved} renamed, {skipped} left.",
-    "feat.tidy.running": "Tidying: files are moving, {readers} rereads each series.",
+    "feat.tidy.running": "Tidying: files are moving, each series is read again in {readers}.",
     "feat.tidy.apply": "Apply",
     "feat.tidy.plan": "What will change",
     "feat.tidy.clean": "Everything is tidy",
@@ -977,7 +977,7 @@ const DICT = {
     "feat.n.duplicate": { one: "duplicate kept", other: "duplicates kept" },
     "feat.n.left": { one: "file left", other: "files left" },
     "feat.n.seriesFolder": { one: "series", other: "series" },
-    "feat.n.restore": { one: "reading progress to put back once {readers} has rescanned", other: "reading progresses to put back once {readers} has rescanned" },
+    "feat.n.restore": { one: "reading progress to put back after the rescan of {readers}", other: "reading progresses to put back after the rescan of {readers}" },
     "notif.title": "Notifications",
     "notif.readAll": "Mark all as read",
     "notif.more": "Show more",

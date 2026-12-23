@@ -3,10 +3,10 @@
 // app.js hands over its helpers through init() and routes #/series, #/manquants, #/calendrier and #/profils here
 // (profiles are a page of Settings).
 // Strings live in servarr-i18n.js.
-import { lang, t } from "./i18n.js?v=29";
-import { activityTabs, activityTitle } from "./activity-tabs.js?v=29";
-import * as kinds from "./kinds.js?v=29";
-import { settingsPage } from "./settings-frame.js?v=29";
+import { lang, t } from "./i18n.js?v=30";
+import { activityTabs, activityTitle } from "./activity-tabs.js?v=30";
+import * as kinds from "./kinds.js?v=30";
+import { settingsPage } from "./settings-frame.js?v=30";
 
 let c = null; // helpers from app.js: api, esc, t, toast, setView, ...
 

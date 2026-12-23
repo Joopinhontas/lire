@@ -2,6 +2,14 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [3.0.3] - 2026-12-23
+
+### Fixed
+- **A book that had arrived stayed "being indexed" for ever.** Kavita names the author's folder where Lire waited for the book's (`<Author>/<Title>`). Lire now looks at the exact folder, and stops waiting after two hours whatever happens. The message shows the title instead of the folder.
+- **Deleting a book aimed at the folder of its author** when read from Kavita: refused as soon as the author had a second book, and an audiobook or a book not indexed yet in that folder would have gone with it. Only the book's own folder is deleted now, and the author's when it is left empty.
+- Reading progress in a book is put back after its file is renamed, as it already was for manga and comics.
+- Audiobooks are no longer announced as being imported into Kavita or Komga, which never list them.
+
 ## [3.0.2] - 2026-12-23
 
 ### Fixed

@@ -284,9 +284,8 @@ async def folder_series(sh, folder, rd=None):
     lib = await rd.library(rd.lib_name(sh))
     if not lib:
         return None, []
-    root = rd.root(sh).rstrip("/") + "/"
     return lib, [s for s in await rd.recent_series(limit=2000, library_id=lib)
-                 if (s.get("folderPath") or "").removeprefix(root).split("/")[0] == folder]
+                 if f"{registry().folder_of(rd, sh, s)}/".startswith(f"{folder}/")]
 
 
 def readers(rd=None):
@@ -351,7 +350,7 @@ async def restore_pass():
             rd, uid = from_saved_key(who)
             if rd.name not in listed:
                 lib, series = await folder_series(sh, folder, rd) if rd.configured else (None, [])
-                target = [s for s in series if norm(s["name"]) == norm(folder)] or (series if len(series) == 1 else [])
+                target = [s for s in series if norm(s["name"]) == norm(folder.split("/")[-1])] or (series if len(series) == 1 else [])
                 listed[rd.name] = (lib, target, dict(readers(rd)))
             lib, target, keys = listed[rd.name]
             key = keys.get(uid)

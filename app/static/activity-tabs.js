@@ -1,7 +1,7 @@
 // The strip of Activity: now, calendar, history, and one button for what is needed less often. Shared by the pages
 // of three modules (ops-activity.js, servarr.js, features.js) and by manual-import.js.
-import { h, ICON } from "./ops-core.js?v=29";
-import { menu } from "./pop.js?v=29";
+import { h, ICON } from "./ops-core.js?v=30";
+import { menu } from "./pop.js?v=30";
 
 const admin = () => h.me.role === "admin";
 const TABS = () => (admin()

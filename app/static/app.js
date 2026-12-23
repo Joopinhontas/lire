@@ -1,17 +1,17 @@
-import { date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=29";
-import * as features from "./features.js?v=29"; // reader features (features.js)
-import * as servarr from "./servarr.js?v=29"; // monitored series, wanted, calendar, profiles (servarr.js)
-import * as ops from "./ops.js?v=29"; // admin operations: activity, settings, system (ops.js)
-import * as nav from "./nav.js?v=29"; // the navigation, one list for every role and screen (nav.js)
-import { activityTabs, activityTitle } from "./activity-tabs.js?v=29";
-import { settingsPage } from "./settings-frame.js?v=29";
-import * as kinds from "./kinds.js?v=29"; // what differs between manga, comics, ... (kinds.js)
-import * as books from "./books.js?v=29"; // book and author pages, the Books search tab (books.js)
-import * as magazines from "./magazines.js?v=29"; // magazines: their search tab and page (magazines.js)
-import * as shelf from "./shelf.js?v=29"; // books in volume: Continue, a series of the library, a series page (shelf.js)
-import { sync as syncCards } from "./dl-card.js?v=29"; // downloads as covers that fill (dl-card.js)
-import { menu as popMenu } from "./pop.js?v=29";
-import { light } from "./rayon.js?v=29"; // the cover on show lights the page
+import { date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=30";
+import * as features from "./features.js?v=30"; // reader features (features.js)
+import * as servarr from "./servarr.js?v=30"; // monitored series, wanted, calendar, profiles (servarr.js)
+import * as ops from "./ops.js?v=30"; // admin operations: activity, settings, system (ops.js)
+import * as nav from "./nav.js?v=30"; // the navigation, one list for every role and screen (nav.js)
+import { activityTabs, activityTitle } from "./activity-tabs.js?v=30";
+import { settingsPage } from "./settings-frame.js?v=30";
+import * as kinds from "./kinds.js?v=30"; // what differs between manga, comics, ... (kinds.js)
+import * as books from "./books.js?v=30"; // book and author pages, the Books search tab (books.js)
+import * as magazines from "./magazines.js?v=30"; // magazines: their search tab and page (magazines.js)
+import * as shelf from "./shelf.js?v=30"; // books in volume: Continue, a series of the library, a series page (shelf.js)
+import { sync as syncCards } from "./dl-card.js?v=30"; // downloads as covers that fill (dl-card.js)
+import { menu as popMenu } from "./pop.js?v=30";
+import { light } from "./rayon.js?v=30"; // the cover on show lights the page
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");
@@ -1731,7 +1731,8 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
     if (token !== renderToken) return null;
     lib.series.forEach((s) => { s.kind = kind; });
     shelf.remember(lib.series, kind);
-    const importing = dls.groups.filter((g) => g.status === "importing" && g.kind === kind).map((g) => g.folder);
+    const importing = dls.groups.filter((g) => g.status === "importing" && g.kind === kind)
+      .map((g) => g.folder.split("/").pop().replace(/^\d{1,3} - /, "")); // "<Author>/<Title>": the title is enough
     notice.hidden = !importing.length;
     notice.innerHTML = importing.length ? `${spinner}<p>${esc(t(kinds.libKey(kind, "importing"), { names: importing.join(", ") }))}</p>` : "";
     const next = lib.series.map((s) => `${s.id}:${s.read}:${s.cover}`).join("|");

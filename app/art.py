@@ -244,8 +244,7 @@ async def shelf_around(rd, series, sh, info):
     evidence, as everywhere (monitor.py): the count of the original edition never draws an empty slot."""
     import monitor
     kind, lang = sh["kind"], sh["lang"]
-    root = rd.root(sh).rstrip("/") + "/"
-    parts = (series.get("folderPath") or "").removeprefix(root).rstrip("/").split("/")
+    parts = readers.folder_of(rd, sh, series).split("/")
     folder = "/".join(parts[:kinds.get(kind).depth])
     row = monitored_row(kind, lang, folder, info.get("anilist_id"))
     anilist = kinds.get(kind).source == kinds.ANILIST
@@ -277,11 +276,10 @@ async def folder_covers(kind, lang):
         return hit[1]
     m, rd = core(), readers.index()
     sh, found = m.shelf(kind, lang), {}
-    root = rd.root(sh).rstrip("/") + "/"
     try:
         lib = await rd.library(rd.lib_name(sh))
         for s in await rd.recent_series(limit=1000, library_id=lib) if lib else []:
-            path = (s.get("folderPath") or "").removeprefix(root)
+            path = readers.folder_of(rd, sh, s)
             found.setdefault(path, readers.cover_url(s))
             found.setdefault(path.split("/")[0], readers.cover_url(s))
     except httpx.HTTPError:

@@ -12,6 +12,7 @@ volumes with the reader's progress, reading position, scans, covers, accounts. C
 import re
 from urllib.parse import quote
 
+import kinds
 import komga as komga_module
 import services as svc
 import settings as conf
@@ -21,6 +22,16 @@ NAMES = ("kavita", "komga")
 
 def get(name):
     return komga_module.komga if name == "komga" else svc.kavita
+
+
+def folder_of(rd, sh, series) -> str:
+    """Folder of a series inside its shelf: 'Berserk', or '<Author>/<Title>' for a book. Kavita's folderPath stops at
+    the first folder of the library (the author's, shared by all their books); lowestFolderPath goes down to the
+    files. Komga only has folderPath, always the exact one."""
+    path = series.get("folderPath") or ""
+    if kinds.get(sh["kind"]).depth > 1:
+        path = series.get("lowestFolderPath") or path
+    return path.removeprefix(rd.root(sh).rstrip("/") + "/").strip("/")
 
 
 def configured():

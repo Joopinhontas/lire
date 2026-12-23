@@ -1476,22 +1476,31 @@ _shelved: dict[tuple, tuple[float, set]] = {}
 
 
 async def shelved_folders(kind, lang=DEFAULT_LANG):
-    """Top-level folders the index reader has already indexed on one shelf, refreshed every 8 seconds."""
+    """Folders the index reader has already indexed on one shelf, and the ones above them, refreshed every 8 seconds.
+    None when it cannot tell: it does not answer, or never lists this kind (audiobooks)."""
+    if kinds.get(kind).library == kinds.NO_LIBRARY:
+        return None
     hit = _shelved.get((kind, lang))
     if hit and time.time() - hit[0] < 8:
         return hit[1]
     sh, rd = shelf(kind, lang), readers.index()
-    root = rd.root(sh).rstrip("/") + "/"
     folders = set()
     try:
         lib = await rd.library(rd.lib_name(sh))
         if lib:
             for s in await rd.recent_series(limit=1000, library_id=lib):
-                folders.add((s.get("folderPath") or "").removeprefix(root).split("/")[0])
+                parts = readers.folder_of(rd, sh, s).split("/")
+                folders |= {"/".join(parts[:n]) for n in range(kinds.get(kind).depth, len(parts) + 1)}
     except httpx.HTTPError:
         return hit[1] if hit else None
     _shelved[(kind, lang)] = (time.time(), folders)
     return folders
+
+
+def landed(folder, kind, known) -> bool:
+    """True when the reader shows the folder of a download: itself, or for one book of a saga
+    ('<Author>/<Series>/<NN> - <Title>') the saga it is listed under."""
+    return folder in known or "/".join(folder.split("/")[:kinds.get(kind).depth]) in known
 
 
 @app.get("/api/downloads")
@@ -1501,9 +1510,10 @@ async def downloads():
     for t in torrents:
         folder, lang = series_folder(t), torrent_lang(t)
         g = groups.setdefault((folder, lang), {"folder": folder, "kind": CATEGORY_KIND[t["category"]], "lang": lang,
-                                               "cover": None, "mine": False, "size": 0, "done": 0, "speed": 0, "items": [], "added": 0, "eta": 0})
+                                               "cover": None, "mine": False, "recent": False, "size": 0, "done": 0, "speed": 0, "items": [], "added": 0, "eta": 0})
         progress = t.get("progress", 0)
         g["mine"] |= "lire" in torrent_tags(t)
+        g["recent"] |= not 0 < (t.get("completion_on") or 0) < time.time() - monitor.ARRIVING
         g["size"] += t.get("size", 0)
         g["done"] += t.get("size", 0) * progress
         g["speed"] += t.get("dlspeed", 0)
@@ -1521,12 +1531,14 @@ async def downloads():
         if g["progress"] >= 1:
             known = shelved.get((g["kind"], g["lang"]))
             # Only what Lire started is on its way to the library: it neither moves nor announces other torrents.
-            g["status"] = "importing" if g["mine"] and known is not None and g["folder"] not in known else "done"
+            # Past the time a reader takes to index it, it is not on its way any more (renamed since, for one).
+            waited = g["mine"] and g["recent"] and known is not None and not landed(g["folder"], g["kind"], known)
+            g["status"] = "importing" if waited else "done"
         else:
             g["status"] = ("moving" if "moving" in states else "downloading" if g["speed"] > 0
                            else "searching" if states == {"searching"} else "waiting")
         g["cover"] = await art.cover_for(g["kind"], g["lang"], g["folder"])
-        del g["done"], g["mine"]
+        del g["done"], g["mine"], g["recent"]
         out.append(g)
     out.sort(key=lambda g: (g["status"] == "done", g["progress"] >= 1, -g["added"]))
     return {"groups": out}
@@ -1789,13 +1801,15 @@ async def delete_series(series_id: str, request: Request, kind: str = kinds.DEFA
         others = await rd.recent_series(limit=500, library_id=lib_id)
     except httpx.HTTPError as exc:
         raise reader_down(rd, exc) from exc
-    root = rd.root(paths).rstrip("/")
-    folder = (target.get("folderPath") or "").rstrip("/")
-    rel = folder[len(root) + 1:] if folder.startswith(root + "/") else ""
+    inside = (target.get("folderPath") or "").startswith(rd.root(paths).rstrip("/") + "/")
+    rel = readers.folder_of(rd, paths, target) if inside else ""
     if not rel or any(part in ("", ".", "..") for part in rel.split("/")):
         raise HTTPException(400, tr("not_in_library"))
     neighbours = [s["name"] for s in others if str(s["id"]) != str(series_id)
-                  and _within(s.get("folderPath") or "", folder)]
+                  and _within(readers.folder_of(rd, paths, s), rel)]
+    if not neighbours and rel.count("/") + 1 < kinds.get(paths["kind"]).depth and (paths["local"] / rel).is_dir():
+        # An author's folder, not the book's: what else it holds (an audiobook, a book not indexed yet) must stay.
+        neighbours = sorted(p.name for p in (paths["local"] / rel).iterdir() if p.is_dir())
     if neighbours:
         raise HTTPException(409, tr("shared_folder", folder=rel, names=", ".join(neighbours[:3])))
 
@@ -1815,6 +1829,10 @@ async def delete_series(series_id: str, request: Request, kind: str = kinds.DEFA
         await asyncio.sleep(0.5)
     if local.exists():
         shutil.rmtree(local)
+    for above in local.parents:  # the author's folder goes with their last book
+        if above == local_root or not above.is_dir() or any(above.iterdir()):
+            break
+        above.rmdir()
     for each in readers.configured():
         try:
             await each.scan_library(each.lib_name(paths))

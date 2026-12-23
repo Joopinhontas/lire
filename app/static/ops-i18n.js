@@ -752,7 +752,7 @@ const en = {
   "ops.q.done.down": "{name}: moved down.",
   "ops.q.done.bottom": "{name}: bottom of the queue.",
   "ops.q.showDone": "Imported",
-  "ops.q.emptyHint": "Downloads started by Lire show here until {readers} has imported them.",
+  "ops.q.emptyHint": "Downloads started by Lire show here until they are imported into {readers}.",
 
   "ops.ev.grabbed": "Grabbed",
   "ops.ev.imported": "Imported",
