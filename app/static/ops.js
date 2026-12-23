@@ -1,20 +1,21 @@
 // Operations side for admins, Sonarr style: Activity (queue, history, blocklist), interactive search, Settings
 // and System. app.js hands over its helpers through init() and calls owns()/render()/seriesDrawn().
-import { h, ICON, fmtDate, ui } from "./ops-core.js?v=24";
-import * as activity from "./ops-activity.js?v=24";
-import * as search from "./ops-search.js?v=24";
-import * as settingsPage from "./ops-settings.js?v=24";
-import * as systemPage from "./ops-system.js?v=24";
-import * as connectPage from "./ops-connect.js?v=24";
-import * as manualImport from "./manual-import.js?v=24";
-import * as kinds from "./kinds.js?v=24";
+import { h, ICON, fmtDate, ui } from "./ops-core.js?v=25";
+import * as activity from "./ops-activity.js?v=25";
+import * as search from "./ops-search.js?v=25";
+import * as settingsPage from "./ops-settings.js?v=25";
+import * as systemPage from "./ops-system.js?v=25";
+import * as connectPage from "./ops-connect.js?v=25";
+import * as manualImport from "./manual-import.js?v=25";
+import * as bring from "./import.js?v=25";
+import * as kinds from "./kinds.js?v=25";
 
 export { fmtDate, ui }; // for other pages: dates in the chosen format, first day of the week
 export const settingsTabs = settingsPage.settingsTabs;
 
 const ROUTES = { activite: activity, manuel: search, reglages: settingsPage, systeme: systemPage, alertes: connectPage,
-  "import-manuel": manualImport };
-const OPEN = ["manuel", "alertes"]; // open to every reader: the interactive search, one's own notifications
+  "import-manuel": manualImport, importer: bring };
+const OPEN = ["manuel", "alertes", "importer"]; // open to every reader: interactive search, own notifications, own list
 export function init(helpers) {
   Object.assign(h, helpers);
 }

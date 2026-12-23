@@ -1081,11 +1081,13 @@ def work_folders(root: Path) -> list[str]:
     return out
 
 
-async def match_folder(folder, lang) -> str | None:
-    """The Open Library work of a book folder, when one of its titles and its author's surname agree."""
-    parts = folder.split("/")
-    author, title = parts[0], re.sub(r"^\d{1,3} - ", "", parts[-1])
-    found = await ol.search_works(f"{title} {author}" if author != "Unknown" else title, lang, 5)
+async def find_work(title, author, lang, isbn="") -> dict | None:
+    """The Open Library work of a book: its ISBN's, else the first one whose title and author's surname agree."""
+    if isbn:
+        found = await ol.search_works(f"isbn:{isbn}", lang, 1)
+        if found:
+            return found[0]
+    found = await ol.search_works(f"{title} {author}".strip(), lang, 5)
     if found is None:
         raise httpx.ConnectError("Open Library")
     for w in found:
@@ -1093,9 +1095,17 @@ async def match_folder(folder, lang) -> str | None:
                        authors=[a["name"] for a in w["authors"]])
         alias, _, _ = pb.match_title(title, work)
         names = {t for a in w["authors"] for t in tokens(a["name"])}
-        if alias and (author == "Unknown" or set(tokens(author)) & names):
-            return w["ref"]
+        if alias and (not author or set(tokens(author)) & names):
+            return w
     return None
+
+
+async def match_folder(folder, lang) -> str | None:
+    """The Open Library work of a book folder, when one of its titles and its author's surname agree."""
+    parts = folder.split("/")
+    author, title = parts[0], re.sub(r"^\d{1,3} - ", "", parts[-1])
+    work = await find_work(title, "" if author == "Unknown" else author, lang)
+    return work["ref"] if work else None
 
 
 async def scan_library(limit=SCAN_MAX) -> int:

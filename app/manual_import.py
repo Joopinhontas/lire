@@ -38,6 +38,7 @@ router = APIRouter()
 MAX_ITEMS = 500  # files listed at once
 MAX_APPLY = 200  # files imported in one go
 BAD_FOLDER = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+DEPOT, SUFFIX = ".lire-depot", ".depot"  # files sent from the browser wait there under that suffix (uploads.py)
 BOOK_FILES = {f".{x}" for x in book_tidy.pb.EBOOK_FORMATS}  # a books shelf also takes mobi and azw3
 
 
@@ -53,6 +54,20 @@ def files_of(sh) -> set:
 def core():
     import main
     return main
+
+
+def natural(name: str) -> list:
+    """Sort key: 'T2' before 'T10'."""
+    return [(0, int(x), "") if x.isdigit() else (1, 0, x.lower()) for x in re.split(r"(\d+)", name) if x]
+
+
+def is_deposited(rel: str) -> bool:
+    return PurePosixPath(rel).parts[:1] == (DEPOT,)
+
+
+def plain(path):
+    """A file path without the suffix it wears in the depot: its own name, format included."""
+    return path.with_name(path.name[: -len(SUFFIX)]) if path.name.endswith(SUFFIX) and len(path.name) > len(SUFFIX) else path
 
 
 # ---------- Paths: always inside a shelf ----------
@@ -168,11 +183,14 @@ def rules() -> dict:
 GUESSERS: dict = {}  # kind -> fn(stem, series or None, title, shelf, all series) -> (number or None, series found)
 
 
-def guess(sh, rel: str, series, known_rules) -> dict:
-    """Lire's best guess for one file, as an editable choice, and where it comes from."""
+def guess(sh, rel: str, series, known_rules, deposited=False) -> dict:
+    """Lire's best guess for one file, as an editable choice, and where it comes from. `deposited`: a file sent from
+    the browser, `rel` being the folder uploads.py found for it: that name is trusted, dots included."""
     path = PurePosixPath(rel)
     top = path.parts[0] if len(path.parts) > 1 else None
-    if is_books(sh["kind"]):  # a book's folder is '<Author>/<Title>' (or a series' '<NN> - <Title>' in it)
+    if is_books(sh["kind"]) and deposited:
+        top = "/".join(path.parts[:-1]) or None
+    elif is_books(sh["kind"]):  # a book's folder is '<Author>/<Title>' (or a series' '<NN> - <Title>' in it)
         top = next((f for f in book_folders(sh) if rel.startswith(f + "/")), None) or (
             "/".join(path.parts[:2]) if len(path.parts) > 2 else None)
     same = [s for s in series if s["kind"] == sh["kind"] and s["lang"] == sh["lang"]]
@@ -191,10 +209,11 @@ def guess(sh, rel: str, series, known_rules) -> dict:
     if target is None:
         for s in same + [s for s in series if s not in same]:
             aliases = [a for a in (alias_tokens(n) for n in names_of(s)) if a]
-            if aliases and match_series(path.stem, aliases)[0]:
+            if aliases and (match_series(path.stem, aliases)[0]
+                            or (deposited and top and alias_tokens(top.split("/")[-1]) in aliases)):
                 found, target, why = s, {"series_id": s["id"]}, "name"
                 break
-    if target is None and top and not release_like(top.split("/")[-1]):
+    if target is None and top and (deposited or not release_like(top.split("/")[-1])):
         target, why = {"folder": top, "kind": sh["kind"], "lang": sh["lang"]}, "folder"
     title = (found or {}).get("title") or (target or {}).get("folder") or title_guess(path.stem)
     names = names_of(found) if found else [n for n in [(target or {}).get("folder"), title] if n]
@@ -300,11 +319,12 @@ async def plan(choices, held, busy) -> list[dict]:
     for c in choices:
         src_sh = shelf_of(c.root)
         src = inside(src_sh, c.path)
-        p = {"root": c.root, "path": c.path, "name": src.name, "to": None, "target_root": None, "folder": None,
+        file = plain(src) if is_deposited(c.path) else src
+        p = {"root": c.root, "path": c.path, "name": file.name, "to": None, "target_root": None, "folder": None,
              "title": None, "volume": None, "special": False, "replace": False, "warnings": [], "owned": [],
              "blocked": None, "clean": False, "torrent": src in held}
         out.append(p)
-        if not src.is_file() or src.suffix.lower() not in files_of(src_sh) | ARCHIVES:
+        if not src.is_file() or file.suffix.lower() not in files_of(src_sh) | ARCHIVES:
             p["blocked"] = "not_book"
             continue
         if src in busy or src.name.lower().endswith(tidy.PARTIAL):
@@ -319,7 +339,7 @@ async def plan(choices, held, busy) -> list[dict]:
             p["blocked"] = "no_series" if exc.status_code == 404 else "bad_folder" if exc.status_code == 400 else "anilist_down"
             continue
         sh = core().shelf(t["kind"], t["lang"])
-        folder, ext = t["folder"], src.suffix.lower()
+        folder, ext = t["folder"], file.suffix.lower()
         folder_dir = sh["local"] / folder
         if (root_id(sh), folder) not in files_cache:
             files_cache[(root_id(sh), folder)] = folder_files(folder_dir)
@@ -365,7 +385,7 @@ async def plan(choices, held, busy) -> list[dict]:
             continue
         volume, special = c.volume or None, c.special
         if not volume and not special:
-            volume, special = volume_guess(src.stem, [folder, t["title"]])
+            volume, special = volume_guess(file.stem, [folder, t["title"]])
         if not volume and not special:
             p["blocked"] = "no_volume"
             continue
@@ -490,6 +510,19 @@ def series_brief(s) -> dict:
             "cover": monitor.cover_of(s), "ref": s["ref"]}
 
 
+async def described(found, guesses, held, busy) -> list[dict]:
+    """The files found, each with its guess and the plan that guess gives."""
+    choices = [Choice(root=root_id(sh), path=rel, target=Target(**g["target"]) if g["target"] else None,
+                      volume=g["volume"], special=g["special"]) for (sh, rel, _), g in zip(found, guesses)]
+    items = []
+    for (sh, rel, source), g, p in zip(found, guesses, await plan(choices, held, busy)):
+        full = sh["local"] / rel
+        items.append({"root": root_id(sh), "path": rel, "name": p["name"], "source": source,
+                      "size": full.stat().st_size if full.is_file() else 0, "torrent": full in held,
+                      "guess": g, "plan": p})
+    return items
+
+
 @router.get("/api/admin/manual-import")
 async def listing(root: str = "", path: str = ""):
     """Books waiting for a decision (no root given) or every book of one folder, each with Lire's guess and the
@@ -503,19 +536,10 @@ async def listing(root: str = "", path: str = ""):
         found = [(sh, rel, "browse") for rel in books]
     else:
         dirs, found = [], pending(held)
-    choices, guesses = [], []
-    for sh, rel, _ in found:
-        g = guess(sh, rel, series, known)
-        guesses.append(g)
-        choices.append(Choice(root=root_id(sh), path=rel, target=Target(**g["target"]) if g["target"] else None,
-                              volume=g["volume"], special=g["special"]))
-    plans = await plan(choices, held, busy)
-    items = []
-    for (sh, rel, source), g, p in zip(found, guesses, plans):
-        full = sh["local"] / rel
-        items.append({"root": root_id(sh), "path": rel, "name": full.name, "source": source,
-                      "size": full.stat().st_size if full.is_file() else 0, "torrent": full in held,
-                      "guess": g, "plan": p})
+    items = await described(found, [guess(sh, rel, series, known) for sh, rel, _ in found], held, busy)
+    if not root:  # files sent from the browser that still wait: nothing named them, or they are owned already
+        import uploads
+        items = [*(await uploads.waiting())["items"], *items]
     shelves = [{"id": root_id(sh), "kind": sh["kind"], "lang": sh["lang"], "library": sh["library"],
                 "exists": sh["local"].is_dir()} for sh in m.shelves()]
     return {"qbit": qbit, "running": tidy.state["running"], "root": root, "path": path.strip("/"), "dirs": dirs,
@@ -617,7 +641,8 @@ async def run(choices, plans, held, user, keep_rules):
     cache = {}
     for (troot, folder), todo in groups.items():
         sh = shelf_of(troot)
-        sources = {(c.root, PurePosixPath(c.path).parts[0]) for c, _ in todo if len(PurePosixPath(c.path).parts) > 1}
+        sources = {(c.root, PurePosixPath(c.path).parts[0]) for c, _ in todo
+                   if len(PurePosixPath(c.path).parts) > 1 and not is_deposited(c.path)}
         try:  # progress of the series these files go to, and of the series folders they leave
             await tidy.snapshot(sh, folder, [{"from": p["name"], "to": PurePosixPath(p["to"]).name} for _, p in todo])
             for sroot, sfolder in sources - {(troot, folder)}:
@@ -669,6 +694,10 @@ async def run(choices, plans, held, user, keep_rules):
                     release=done[0][1]["name"] if len(done) == 1 else None, kind=t["kind"], lang=t["lang"],
                     ref=t["ref"], user_id=user["id"], manual=True, specials=specials, replaced=replaced,
                     files=[[c.path, p["to"]] for c, p in done][:50])
+        try:  # the first file of a shelf (a language, the books): its library may not exist yet
+            await m.ensure_library(sh)
+        except httpx.HTTPError as exc:
+            m.log.warning("manual import %s: library: %s", folder, exc)
         await scan(sh, folder)
         for sroot, sfolder in sources - {(troot, folder)}:
             await scan(shelf_of(sroot), sfolder)
@@ -687,7 +716,8 @@ async def apply(body: Batch, request: Request):
     if len(body.items) > MAX_APPLY:
         raise HTTPException(400, tr("mi_too_many", n=MAX_APPLY))
     held, busy, qbit = await torrent_state()
-    if not qbit:  # without the torrent list a file a torrent holds would move behind qBittorrent's back
+    sent = all(is_deposited(c.path) and not c.replace for c in body.items)  # no torrent holds a file sent here
+    if not qbit and not sent:  # without the torrent list a file a torrent holds would move behind qBittorrent's back
         raise HTTPException(503, tr("mi_qbit_down"))
     plans = await plan(body.items, held, busy)
     return await tidy.guarded(run(body.items, plans, held, request.state.user, body.remember))

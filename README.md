@@ -114,7 +114,7 @@ The [guide](docs/guide.md) covers everything else, one topic per section:
 | --- | --- | --- |
 | [Requirements](docs/guide.md#requirements) | [Download clients](docs/guide.md#download-clients) | [On an iPad](docs/guide.md#on-an-ipad) |
 | [Configuration](docs/guide.md#configuration) | [Komga](docs/guide.md#komga-instead-of-kavita-or-next-to-it) | [On a NAS](docs/guide.md#on-a-nas-unraid-truenas-scale-synology) |
-| [Books and audiobooks](docs/guide.md#books-and-audiobooks) | [Reader inside Lire](docs/guide.md#kavita-or-komga-inside-lire-optional-nice-on-ipad) | [Manual import](docs/guide.md#manual-import) |
+| [Books and audiobooks](docs/guide.md#books-and-audiobooks) | [Reader inside Lire](docs/guide.md#kavita-or-komga-inside-lire-optional-nice-on-ipad) | [Import my library](docs/guide.md#import-my-library) |
 | [Magazines](docs/guide.md#magazines) | [Single sign-on](docs/guide.md#single-sign-on) | [API key](docs/guide.md#api-key) |
 | [More than one language](docs/guide.md#more-than-one-language) | [Notifications](docs/guide.md#notifications-discord-telegram-ntfy-email) | [Security](docs/guide.md#security) |
 | [How it works](docs/guide.md#how-it-works) | [AniList](docs/guide.md#anilist) | [Development](docs/guide.md#development) |

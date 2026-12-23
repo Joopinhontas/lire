@@ -1,11 +1,11 @@
-import { date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=24";
-import * as features from "./features.js?v=24"; // reader features (features.js)
-import * as servarr from "./servarr.js?v=24"; // monitored series, wanted, calendar, profiles (servarr.js)
-import * as ops from "./ops.js?v=24"; // admin operations: activity, settings, system (ops.js)
-import * as nav from "./nav.js?v=24"; // the navigation, one list for every role and screen (nav.js)
-import * as kinds from "./kinds.js?v=24"; // what differs between manga, comics, ... (kinds.js)
-import * as books from "./books.js?v=24"; // book and author pages, the Books search tab (books.js)
-import * as magazines from "./magazines.js?v=24"; // magazines: their search tab and page (magazines.js)
+import { date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=25";
+import * as features from "./features.js?v=25"; // reader features (features.js)
+import * as servarr from "./servarr.js?v=25"; // monitored series, wanted, calendar, profiles (servarr.js)
+import * as ops from "./ops.js?v=25"; // admin operations: activity, settings, system (ops.js)
+import * as nav from "./nav.js?v=25"; // the navigation, one list for every role and screen (nav.js)
+import * as kinds from "./kinds.js?v=25"; // what differs between manga, comics, ... (kinds.js)
+import * as books from "./books.js?v=25"; // book and author pages, the Books search tab (books.js)
+import * as magazines from "./magazines.js?v=25"; // magazines: their search tab and page (magazines.js)
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");
@@ -736,7 +736,7 @@ async function loadHomeExtra(token, container, kind = kinds.DEFAULT) {
         <div class="rail">${cards.map((c) => resultCard(c, c.title)).join("")}</div></section>`;
     }
   }
-  if (!html) html = `<section class="section">${stateHtml({ title: t("home.empty"), body: t("home.emptyHint") })}</section>`;
+  if (!html) html = `<section class="section">${stateHtml({ title: t("home.empty"), body: t("home.emptyHint"), actions: `<a class="btn btn-secondary" href="#/importer">${esc(t("imp.nav"))}</a>` })}</section>`;
   container.innerHTML = html;
   const errBox = container.querySelector("#home-disc-error");
   if (errBox) {
@@ -1815,7 +1815,7 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
       : "";
     box.innerHTML = data.series.length
       ? `<div class="covers stagger">${data.series.map((s, i) => libraryCard(s, i, { manage })).join("")}</div>`
-      : stateHtml({ title: t(kinds.libKey(kind, "empty")), body: t(kinds.libKey(kind, "emptyHint")), actions: `<a class="btn btn-secondary" href="#/chercher">${ICON.search} ${esc(t("dl.search"))}</a>` });
+      : stateHtml({ title: t(kinds.libKey(kind, "empty")), body: t(kinds.libKey(kind, "emptyHint")), actions: `<a class="btn btn-secondary" href="#/chercher">${ICON.search} ${esc(t("dl.search"))}</a><a class="btn btn-quiet" href="#/importer">${esc(t("imp.nav"))}</a>` });
     applyStagger(box);
     features.libraryDrawn({ box, data }); // hook: filters and search
     tools.querySelector("#manage")?.addEventListener("click", () => { manage = !manage; draw(); });

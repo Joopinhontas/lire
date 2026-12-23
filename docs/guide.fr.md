@@ -17,6 +17,7 @@ Tout pour installer et faire tourner Lire, un sujet par section. Tu découvres ?
 - [Kavita ou Komga dans Lire (optionnel, idéal sur iPad)](#kavita-ou-komga-dans-lire-optionnel-idéal-sur-ipad)
 - [Connexion unique (SSO)](#connexion-unique-sso)
 - [Notifications (Discord, Telegram, ntfy, e-mail...)](#notifications-discord-telegram-ntfy-e-mail)
+- [Importer ma bibliothèque](#importer-ma-bibliothèque)
 - [Import manuel](#import-manuel)
 - [AniList](#anilist)
 - [Clé d'API](#clé-dapi)
@@ -209,13 +210,29 @@ Un lecteur peut aussi recevoir ses propres nouvelles (demande acceptée ou refus
 Le webhook générique reçoit un JSON en `POST` (avec `Authorization: Bearer <jeton>` si un jeton est renseigné) :
 
 ```json
-{"app": "lire", "version": "2.7.0", "event": "grabbed", "title": "Téléchargement lancé",
+{"app": "lire", "version": "2.8.0", "event": "grabbed", "title": "Téléchargement lancé",
  "message": "Berserk, tomes 7-9\nBerserk T07-09 [CBZ]", "url": "https://lire.example.org/#/activite",
  "at": "2026-12-12T09:49:04Z", "series": "Berserk", "volumes": "7-9", "release": "Berserk T07-09 [CBZ]",
  "details": {"kind": "manga", "lang": "fr"}}
 ```
 
 `event` vaut `grabbed`, `imported`, `upgraded`, `renamed`, `failed`, `blocklisted`, `deleted`, `removed`, `request_created`, `request_approved`, `request_refused`, `health_issue`, `health_restored` ou `test` ; `url` vaut `null` sans `PUBLIC_URL`.
+
+## Importer ma bibliothèque
+
+**Menu du compte > Importer ma bibliothèque** s'adresse à ceux qui ont déjà des livres, ou leur liste, ailleurs.
+
+**Déjà dans Kavita ou Komga ?** Rien à faire : Lire reprend tout seul les bibliothèques auxquelles il est relié.
+
+**Mes fichiers** (administrateurs). Dépose des fichiers ou des dossiers, ou choisis-les. Lire accepte les formats de chaque étagère (CBZ, CBR, CB7, PDF, EPUB, etc. ; ni livres audio, ni images seules). Il lit la série et le tome dans le fichier quand il les donne (ComicInfo.xml, EPUB), sinon dans son nom et ses dossiers, ceux de Calibre compris. Rien n'entre dans la bibliothèque avant que tu appuies sur **Ranger** : vérifie la liste, et passe par **Corriger** pour reprendre une proposition dans l'import manuel. Un fichier que tu as déjà est mis à part et ne remplace jamais le tien. Les fichiers partent par morceaux de 8 Mo au plus : après une coupure, ou si tu as fermé la page, dépose les mêmes fichiers et l'envoi reprend. Avant d'être rangés, ils attendent dans un dossier caché `.lire-depot` de l'étagère, avec un suffixe `.depot` pour qu'aucune liseuse ne les affiche. Lire laisse toujours 1 Go libre sur le disque. Si un proxy placé devant Lire limite la taille des envois, Lire descend tout seul jusqu'à des morceaux de 256 Ko.
+
+**Ma liste** (tout le monde). Donne un export (Goodreads, MyAnimeList, Babelio, Calibre), n'importe quel CSV avec une colonne titre, ou des titres tapés un par ligne (`One Piece T01-T12`). Indique si la liste est ce que tu as ou ce que tu veux lire. Lire cherche chaque titre, puis tu choisis :
+- une série que tu as jusqu'au tome 12 est suivie à partir du tome 13 ;
+- un livre à lire est recherché ;
+- un livre ou une série terminée que tu as déjà est laissé tranquille : il n'y a rien à télécharger ;
+- un titre qui ressemble seulement au tien n'est jamais coché d'office.
+
+Une liste contient jusqu'à 3000 titres. Les comptes AniList ont leur page, [sans fichier](#anilist). Les choix d'un membre deviennent des demandes, 20 à la fois.
 
 ## Import manuel
 

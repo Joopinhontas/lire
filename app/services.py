@@ -37,7 +37,7 @@ UA = {"User-Agent": "lire/1.0 (+https://github.com/Joopinhontas/lire)"}
 http = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0), headers=UA, follow_redirects=False)
 
 ANILIST_FIELDS = """
-id format status volumes chapters countryOfOrigin
+id format status volumes popularity chapters countryOfOrigin
 title { romaji english native }
 synonyms
 coverImage { extraLarge large color }
@@ -72,6 +72,7 @@ def anilist_card(m):
         "authors": authors,
         "description": desc[:900],
         "country": m.get("countryOfOrigin"),
+        "popularity": m.get("popularity") or 0,
     }
 
 

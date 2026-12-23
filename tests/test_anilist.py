@@ -111,6 +111,23 @@ def test_member_gets_requests_not_follows(al, monkeypatch):
     assert states[30002] == "requested"
 
 
+def test_a_request_leaves_out_what_the_member_owns_elsewhere(al, monkeypatch):
+    main, _, anilist, _, _ = al
+    entry = {**entry_from(main, ["Berserk - Tome 01 [CBZ]", "Berserk - Tome 02 [CBZ]"]), "queries": set()}
+
+    async def fake_load(anilist_id, query, refresh):
+        return entry
+
+    async def fake_ownership(e, lang="fr"):
+        return set(), set(), {}, {}
+    monkeypatch.setattr(main, "load_series", fake_load)
+    monkeypatch.setattr(main, "ownership", fake_ownership)
+    member, member_id = as_user(main, "ami")
+    user = main.get_user_by_id(member_id)
+    assert asyncio.run(anilist.request_series(user, 30002, "fr", upto=2)) is None
+    assert asyncio.run(anilist.request_series(user, 30002, "fr", upto=1))["volumes"] == [2]
+
+
 def test_queue_of_a_member_trusted_meanwhile_is_followed(al):
     main, _, anilist, _, _ = al
     admin, _ = as_user(main, "admin")

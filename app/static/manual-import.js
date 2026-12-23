@@ -2,11 +2,11 @@
 // the admin browses to, each with Lire's guess (series, volume or special, shelf). The admin corrects a file or
 // a selection, sees the name it will get and what is in the way, then imports. The server plans again on apply.
 // Strings live in manual-import-i18n.js.
-import { h, ICON, badge, busy, page, params } from "./ops-core.js?v=24";
-import { activityTabs } from "./ops-activity.js?v=24";
-import * as kinds from "./kinds.js?v=24";
+import { h, ICON, badge, busy, page, params } from "./ops-core.js?v=25";
+import { activityTabs } from "./ops-activity.js?v=25";
+import * as kinds from "./kinds.js?v=25";
 
-const SRC = { unmapped: ICON.alert, download: ICON.get, loose: ICON.books, browse: ICON.books };
+const SRC = { unmapped: ICON.alert, download: ICON.get, loose: ICON.books, browse: ICON.books, upload: ICON.arrowUp };
 let state = null; // { data, items, mode, root, path }
 
 const esc = (v) => h.esc(v);
@@ -15,6 +15,8 @@ const shelfName = (id) => {
   const [kind, lang] = String(id || "").split(":");
   return h.t("mi.shelfOf", { kind: h.t(`mi.kind.${kinds.kindOf(kind)}`), lang: langLabel(lang) });
 };
+/** A file sent from the browser waits in a hidden folder under a neutral suffix: people see the name they sent. */
+const shownPath = (it) => (it.source === "upload" ? it.path.replace(/^\.lire-depot\//, "").replace(/\.depot$/, "") : it.path);
 const keyOf = (it) => `${it.root}|${it.path}`;
 const choiceBody = (it) => ({ root: it.root, path: it.path, target: it.choice.target, volume: it.choice.volume || null,
   special: Boolean(it.choice.special), replace: Boolean(it.choice.replace) });
@@ -93,7 +95,7 @@ function rowHtml(it, i) {
   return `<div class="row mi-row" data-i="${i}">
     <label class="mi-pick"><input type="checkbox" data-pick="${i}"${it.selected ? " checked" : ""} aria-label="${esc(h.t("mi.select", { name: it.name }))}"></label>
     <div class="row-main">
-      <div class="mi-name" title="${esc(it.path)}">${esc(it.path)}</div>
+      <div class="mi-name" title="${esc(shownPath(it))}">${esc(shownPath(it))}</div>
       <div class="row-meta">${badge(SRC[it.source] || ICON.books, h.t(`mi.source.${it.source}`), it.source === "unmapped" ? "bad" : "idle")}${it.torrent ? `<span class="tag">${esc(h.t("mi.torrent"))}</span>` : ""}<span class="tnum">${esc(h.fmtSize(it.size))}</span></div>
       <div class="mi-guess">${guessHtml(it)}</div>
       ${dest}
@@ -209,7 +211,7 @@ function editDialog(items, bulk) {
     dialog.setAttribute("aria-labelledby", "mi-dlg-title");
     dialog.innerHTML = `<form method="dialog" class="sheet-body">
       <h2 id="mi-dlg-title">${esc(bulk ? h.t("mi.dlg.bulkTitle", { n: items.length }) : h.t("mi.dlg.title", { name: it.name }))}</h2>
-      ${bulk ? `<p>${esc(h.t("mi.dlg.bulkHint"))}</p>` : `<p class="mi-name">${esc(it.path)}</p>`}
+      ${bulk ? `<p>${esc(h.t("mi.dlg.bulkHint"))}</p>` : `<p class="mi-name">${esc(shownPath(it))}</p>`}
       <div class="field"><span class="mi-label">${esc(h.t("mi.dlg.current"))}</span><p class="mi-current" id="mi-current"></p></div>
       <div class="field"><label for="mi-find">${esc(h.t("mi.dlg.find"))}</label>
         <input class="input" id="mi-find" type="search" autocomplete="off" spellcheck="false" placeholder="${esc(h.t("mi.dlg.findPlaceholder"))}" value="${esc(it.guess.title || "")}">

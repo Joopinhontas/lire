@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS connections (
 CREATE TABLE IF NOT EXISTS import_rules (
     key TEXT PRIMARY KEY, kind TEXT NOT NULL, lang TEXT NOT NULL, series_id INTEGER, anilist_id INTEGER,
     folder TEXT NOT NULL, title TEXT, created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS list_imports (user_id INTEGER PRIMARY KEY, data TEXT NOT NULL, updated_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS client_items (
     client_id INTEGER NOT NULL, remote_id TEXT NOT NULL, info_hash TEXT, category TEXT, tags TEXT, save_path TEXT,
     moved_to TEXT, added_at REAL, PRIMARY KEY (client_id, remote_id));

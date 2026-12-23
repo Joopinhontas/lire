@@ -1,11 +1,12 @@
 // Interface strings. French is the reference; every key must exist in both languages.
 // Values are plain strings with {placeholders}, or {one, other} objects for counted nouns.
 
-import OPS from "./ops-i18n.js?v=24";
-import SERVARR from "./servarr-i18n.js?v=24";
-import MANUAL_IMPORT from "./manual-import-i18n.js?v=24";
-import BOOKS from "./books-i18n.js?v=24";
-import MAGAZINES from "./magazines-i18n.js?v=24";
+import OPS from "./ops-i18n.js?v=25";
+import SERVARR from "./servarr-i18n.js?v=25";
+import MANUAL_IMPORT from "./manual-import-i18n.js?v=25";
+import BRING from "./import-i18n.js?v=25";
+import BOOKS from "./books-i18n.js?v=25";
+import MAGAZINES from "./magazines-i18n.js?v=25";
 
 const DICT = {
   fr: {
@@ -1196,7 +1197,7 @@ export function translateDom(root = document) {
 }
 
 // One dictionary: the pages with many strings keep theirs in a file of their own, merged here.
-for (const more of [OPS, SERVARR, MANUAL_IMPORT, BOOKS, MAGAZINES]) {
+for (const more of [OPS, SERVARR, MANUAL_IMPORT, BRING, BOOKS, MAGAZINES]) {
   for (const code of Object.keys(DICT)) Object.assign(DICT[code], more[code]);
 }
 export const KEYS = { fr: Object.keys(DICT.fr), en: Object.keys(DICT.en) };

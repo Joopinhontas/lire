@@ -652,7 +652,7 @@ def manual_guess(stem, found, title, sh, series=()):
 def manual_plan(p, choice, src, t, sh, files, taken_here, held) -> None:
     """manual_import.PLANNERS hook: a file sent to a magazine takes its issue name, '<Title> #130 (2026-03).pdf', in
     the main track or the hors-série one; the issue is the one given, else what the file name says."""
-    folder = t["folder"]
+    folder, file = t["folder"], manual_import.plain(src)
     same = [r for r in rows(lang=sh["lang"]) if r["folder"] == folder]
     main_row = next((r for r in same if not r["ref"].endswith(HS)), None)
     card = (main_row or {}).get("card") or {"title": t["title"] or folder, "numbering": None, "lang": sh["lang"]}
@@ -660,7 +660,7 @@ def manual_plan(p, choice, src, t, sh, files, taken_here, held) -> None:
     hs = bool(target_row and target_row["ref"].endswith(HS))
     key = choice.volume or None
     if key is None:
-        found = issue_from_name(src.stem, card, [alias_tokens(a) for a in aliases_of(card)], series_name(card, True))
+        found = issue_from_name(file.stem, card, [alias_tokens(a) for a in aliases_of(card)], series_name(card, True))
         if found:
             hs, key = hs or found[0], found[1]
     if not key:
@@ -672,7 +672,7 @@ def manual_plan(p, choice, src, t, sh, files, taken_here, held) -> None:
     for r in same:
         if r["ref"].endswith(HS) == hs:
             day = next((v["release_date"] for v in monitor.volume_rows(r["id"]) if v["number"] == key), None) or day
-    ext = src.suffix.lower()
+    ext = file.suffix.lower()
     name = parse_mag.file_name(series_name(card, hs), key, parse_mag.width([key, *(k for (h, k) in existing if h == hs)]),
                                ext, day)
     folder_dir = sh["local"] / folder

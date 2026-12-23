@@ -148,14 +148,15 @@ def follow_series(user, entry, lang):
                                   user_id=user["id"])[1]
 
 
-async def request_series(user, anilist_id, lang):
-    """Members waiting on approval: a request for every volume Lire can find and the reader does not have."""
+async def request_series(user, anilist_id, lang, upto=0):
+    """Members waiting on approval: a request for every volume Lire can find and the reader does not have (`upto`:
+    the last one they say they own elsewhere)."""
     import features
     m = core()
     entry = await m.load_series(anilist_id, "", False)
     owned, downloading, _, _ = await m.ownership(entry, lang)
     pool = [r for r in m.in_lang(entry["releases"], lang) if r.info_hash not in m.failed_hashes()]
-    plan = build_plan(pool, default_variant(pool), owned=owned | downloading,
+    plan = build_plan(pool, default_variant(pool), owned=owned | downloading | set(range(1, upto + 1)),
                       known_volumes=entry["card"].get("volumes"), status=entry["card"].get("status"))
     keys = {id(r): k for k, r in entry["by_key"].items()}
     picks = [keys[id(r)] for r, _ in plan.picks]

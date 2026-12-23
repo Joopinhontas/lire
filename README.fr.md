@@ -114,7 +114,7 @@ Le [guide](docs/guide.fr.md) couvre tout le reste, un sujet par section :
 | --- | --- | --- |
 | [Prérequis](docs/guide.fr.md#prérequis) | [Clients de téléchargement](docs/guide.fr.md#clients-de-téléchargement) | [Sur iPad](docs/guide.fr.md#sur-ipad) |
 | [Configuration](docs/guide.fr.md#configuration) | [Komga](docs/guide.fr.md#komga-à-la-place-de-kavita-ou-à-côté) | [Sur un NAS](docs/guide.fr.md#sur-un-nas-unraid-truenas-scale-synology) |
-| [Livres et livres audio](docs/guide.fr.md#livres-et-livres-audio) | [La liseuse dans Lire](docs/guide.fr.md#kavita-ou-komga-dans-lire-optionnel-idéal-sur-ipad) | [Import manuel](docs/guide.fr.md#import-manuel) |
+| [Livres et livres audio](docs/guide.fr.md#livres-et-livres-audio) | [La liseuse dans Lire](docs/guide.fr.md#kavita-ou-komga-dans-lire-optionnel-idéal-sur-ipad) | [Importer ma bibliothèque](docs/guide.fr.md#importer-ma-bibliothèque) |
 | [Magazines](docs/guide.fr.md#magazines) | [Connexion unique](docs/guide.fr.md#connexion-unique-sso) | [Clé d'API](docs/guide.fr.md#clé-dapi) |
 | [Plusieurs langues](docs/guide.fr.md#plusieurs-langues) | [Notifications](docs/guide.fr.md#notifications-discord-telegram-ntfy-e-mail) | [Sécurité](docs/guide.fr.md#sécurité) |
 | [Comment ça marche](docs/guide.fr.md#comment-ça-marche) | [AniList](docs/guide.fr.md#anilist) | [Développement](docs/guide.fr.md#développement) |

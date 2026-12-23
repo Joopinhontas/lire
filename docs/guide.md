@@ -17,6 +17,7 @@ Everything to set up and run Lire, one topic per section. New here? Start with t
 - [Kavita or Komga inside Lire (optional, nice on iPad)](#kavita-or-komga-inside-lire-optional-nice-on-ipad)
 - [Single sign-on](#single-sign-on)
 - [Notifications (Discord, Telegram, ntfy, email...)](#notifications-discord-telegram-ntfy-email)
+- [Import my library](#import-my-library)
 - [Manual import](#manual-import)
 - [AniList](#anilist)
 - [API key](#api-key)
@@ -209,13 +210,29 @@ A reader may also get their own news (request approved or refused, requested vol
 The generic webhook receives a JSON `POST` (with `Authorization: Bearer <token>` when a token is set):
 
 ```json
-{"app": "lire", "version": "2.7.0", "event": "grabbed", "title": "Download started",
+{"app": "lire", "version": "2.8.0", "event": "grabbed", "title": "Download started",
  "message": "Berserk, volumes 7-9\nBerserk T07-09 [CBZ]", "url": "https://lire.example.org/#/activite",
  "at": "2026-12-12T09:49:04Z", "series": "Berserk", "volumes": "7-9", "release": "Berserk T07-09 [CBZ]",
  "details": {"kind": "manga", "lang": "fr"}}
 ```
 
 `event` is one of `grabbed`, `imported`, `upgraded`, `renamed`, `failed`, `blocklisted`, `deleted`, `removed`, `request_created`, `request_approved`, `request_refused`, `health_issue`, `health_restored` or `test`; `url` is `null` without `PUBLIC_URL`.
+
+## Import my library
+
+**Account menu > Import my library** is for people who already have books, or a list of them, somewhere else.
+
+**Already in Kavita or Komga?** Nothing to do: Lire takes over the libraries it is connected to by itself.
+
+**My files** (admins). Drop files or folders, or pick them. Lire accepts the formats of each shelf (CBZ, CBR, CB7, PDF, EPUB and so on; no audiobooks and no loose images). It reads the series and volume from the file itself when it says so (ComicInfo.xml, EPUB), else from its name and folders, Calibre's included. Nothing enters the library before you press **File**: check the list first, and use **Correct** to fix a guess in manual import. A file you already own is set apart and never replaces yours. Files travel in pieces of 8 MB at most: after a cut, or if you closed the page, drop the same files again and the upload resumes. Until they are filed, they wait in a hidden `.lire-depot` folder of the shelf, under a `.depot` suffix so that no reader lists them. Lire always leaves 1 GB free on the disk. If a reverse proxy in front of Lire limits request sizes, Lire goes down to 256 KB pieces by itself.
+
+**My list** (everyone). Give an export (Goodreads, MyAnimeList, Babelio, Calibre), any CSV with a title column, or titles typed one per line (`One Piece T01-T12`). Say whether the list is what you have or what you want to read. Lire looks each title up, then you choose:
+- a series you have up to volume 12 is followed from volume 13;
+- a book to read is looked for;
+- a book or a finished series you already have is left alone: there is nothing to download;
+- a title that only looks like yours is never ticked for you.
+
+A list holds up to 3000 titles. AniList accounts have their own page, [without a file](#anilist). A member's choices become requests, 20 at a time.
 
 ## Manual import
 

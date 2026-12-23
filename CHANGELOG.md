@@ -2,6 +2,14 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [2.8.0] - 2026-12-23
+
+### Added
+- **Import my library** (account menu): bring what you already have, from another tool or from your own disk.
+  - **My files** (admins): drop files or whole folders from the browser. Lire works out series and volumes from the files themselves (ComicInfo, EPUB), their names and their folders, shows the result, and files them in one click. An upload that was cut resumes where it stopped. What you already own is set apart, never replaced.
+  - **My list** (everyone): an export from Goodreads, MyAnimeList, Babelio or Calibre, a spreadsheet, or titles typed one per line. Lire follows each series after the last volume you have, so nothing is downloaded twice. Members' choices wait for approval.
+- Tasks: "Imported lists" in System > Tasks.
+
 ## [2.7.0] - 2026-12-23
 
 ### Added

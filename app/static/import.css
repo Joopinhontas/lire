@@ -1,0 +1,72 @@
+/*
+  "Bring my library" (import.js). Built from the app.css tokens and components; every state keeps an icon and a word
+  next to the colour.
+*/
+
+.imp-page { max-width: 880px; }
+.imp-tabs { margin-top: var(--s-4); }
+#imp-body { margin-top: var(--s-5); display: grid; gap: var(--s-5); }
+#imp-body .section, #imp-body .more, #imp-body .banner { margin-top: 0; }
+#imp-progress:empty, #imp-state:empty { display: none; }
+
+.imp-drop {
+  display: grid; justify-items: center; gap: var(--s-3); padding: var(--s-6) var(--s-5); text-align: center;
+  border: 2px dashed var(--line-strong); border-radius: var(--r-l); background: var(--bg-raised);
+  transition: border-color var(--d-2) var(--ease), background-color var(--d-2) var(--ease);
+}
+.imp-drop h2 { font-size: var(--fs-6); font-weight: 760; font-stretch: 108%; letter-spacing: -0.015em; text-wrap: balance; }
+.imp-drop .hint { max-width: 56ch; }
+.imp-drop[data-over] { border-style: solid; border-color: var(--signal); background: var(--signal-soft); }
+.imp-drop-icon { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: var(--surface-2); transition: transform var(--d-3) var(--ease); }
+.imp-drop-icon svg { width: 26px; height: 26px; }
+.imp-drop[data-over] .imp-drop-icon { transform: translateY(-6px); }
+.imp-drop[data-small] { gap: var(--s-2) var(--s-4); padding: var(--s-4); }
+.imp-drop[data-small] .imp-drop-icon, .imp-drop[data-small] > .hint, .imp-drop[data-small] .imp-options { display: none; }
+.imp-drop[data-small] h2 { font-size: var(--fs-5); }
+@media (min-width: 700px) {
+  .imp-drop[data-small] { grid-template-columns: minmax(0, 1fr) auto; align-items: center; justify-items: start; text-align: left; }
+}
+.imp-pick { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s-3); }
+.imp-pick .btn { position: relative; }
+.imp-pick .btn:focus-within { outline: 3px solid var(--signal); outline-offset: 2px; }
+.imp-drop .imp-options { width: 100%; text-align: left; }
+.imp-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--s-4); padding-top: var(--s-3); }
+
+.imp-row { grid-template-columns: minmax(0, 1fr) auto; }
+.imp-names { margin: var(--s-2) 0 var(--s-3); padding-left: var(--s-5); display: grid; gap: 6px; font-size: var(--fs-3); overflow-wrap: anywhere; }
+.imp-live .btn { margin-left: auto; }
+
+.imp-bar {
+  position: sticky; z-index: var(--z-sticky); bottom: calc(var(--dock-h) + var(--s-3)); margin-top: var(--s-5);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--s-2) var(--s-4); padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--line-strong); border-radius: var(--r-l); background: var(--bg-raised); box-shadow: 0 12px 32px oklch(0 0 0 / 0.45);
+}
+.imp-bar[hidden] { display: none; }
+.imp-bar .hint { margin-right: auto; }
+
+.imp-form { display: grid; gap: var(--s-5); }
+.imp-text { font-family: inherit; min-height: 132px; padding: var(--s-3) var(--s-4); resize: vertical; line-height: 1.5; }
+.imp-means { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--s-3); margin: 0; padding: 0; border: 0; }
+.imp-means legend { margin-bottom: var(--s-2); font-size: var(--fs-3); color: var(--ink-2); font-weight: 600; }
+.imp-where { display: grid; gap: var(--s-2); margin: 0; padding-left: var(--s-5) !important; }
+.imp-where b, .imp-where a { color: var(--ink); }
+.imp-sum { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2) var(--s-4); }
+
+#imp-list { display: grid; gap: var(--s-4); }
+.imp-item { grid-template-columns: auto 44px minmax(0, 1fr) auto; }
+.imp-item:not(:has(.mi-pick)) { grid-template-columns: 44px minmax(0, 1fr); }
+.imp-item:not(:has(.imp-cover)) { grid-template-columns: minmax(0, 1fr); }
+.imp-item .mi-pick { margin: 0; }
+.imp-cover { display: block; width: 44px; height: 64px; object-fit: cover; border-radius: var(--r-xs); background: var(--surface-2); }
+.imp-upto { display: flex; align-items: center; gap: var(--s-2); color: var(--ink-2); font-size: var(--fs-3); }
+.imp-upto .input { width: 76px; min-height: 44px; padding: 0 var(--s-3); text-align: center; }
+
+@media (max-width: 699px) {
+  .imp-drop { padding: var(--s-5) var(--s-4); }
+  .imp-item:has(.imp-upto) .imp-upto { grid-column: 3 / -1; }
+  .imp-item:has(.mi-pick) { grid-template-columns: auto 44px minmax(0, 1fr); }
+  .imp-bar { bottom: calc(var(--dock-h) + var(--s-2)); }
+  .imp-bar .hint { flex-basis: 100%; }
+  .imp-bar .btn-primary { flex: 1; }
+}
+@media (prefers-reduced-motion: reduce) { .imp-drop, .imp-drop-icon { transition: none; } }
