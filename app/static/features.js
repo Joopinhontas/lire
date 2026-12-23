@@ -1,8 +1,11 @@
 // Reader features layered on app.js: library filters and stats, next volume, member requests and approvals,
-// replacing a stuck download, install hint and offline banner. app.js hands over its helpers through init()
+// install hint and offline banner. app.js hands over its helpers through init()
 // and calls the hooks below; nothing here touches app.js internals directly.
 
-import * as kinds from "./kinds.js?v=25";
+import { activityTabs, activityTitle } from "./activity-tabs.js?v=26";
+import * as kinds from "./kinds.js?v=26";
+import { menu } from "./pop.js?v=26";
+import { href as shelfHref } from "./shelf.js?v=26";
 
 let c = null; // helpers from app.js: api, esc, t, tn, toast, ...
 
@@ -64,14 +67,9 @@ function matches(s, filter) {
   return (s.progress?.status || "new") === filter;
 }
 
-/** Hook: the library page of one kind is on screen (before its grid loads). */
+/** Hook: the library page of one kind is on screen (before its grid loads). The figures come after the books. */
 export function libraryShown(token, kind = kinds.DEFAULT) {
-  const head = document.querySelector(".page-head");
-  const bar = document.querySelector(".lib-bar");
-  if (!head || !bar) return;
-  head.insertAdjacentHTML("afterend", '<section class="feat-stats" id="feat-stats" aria-labelledby="h-feat-stats" hidden></section>');
-  bar.insertAdjacentHTML("afterend", '<div class="feat-filters" id="feat-filters" hidden></div>');
-  document.getElementById("feat-stats").insertAdjacentHTML("afterend", libraryLinks());
+  document.querySelector(".lib-page").insertAdjacentHTML("beforeend", `<section class="feat-stats" id="feat-stats" aria-labelledby="h-feat-stats" hidden></section>${libraryLinks()}`);
   loadStats(token, kind);
 }
 
@@ -103,13 +101,13 @@ async function loadStats(token, kind) {
   }
   const figure = (value, label) => `<div class="read-fig"><dt>${c.esc(label)}</dt><dd class="tnum">${c.esc(c.num(value))}</dd></div>`;
   const top = s.top ? `
-    <button class="read-top" type="button" data-open="${s.top.id}" data-kind="${c.esc(kind)}" aria-label="${c.esc(`${c.t("feat.stats.top")} : ${s.top.name}`)}">
+    <a class="read-top" href="${c.esc(shelfHref(s.top.id, kind))}" data-fly aria-label="${c.esc(`${c.t("feat.stats.top")} : ${s.top.name}`)}">
       <span class="cover"><img src="${c.esc(s.top.cover)}" alt="" loading="lazy" decoding="async"></span>
       <span class="read-top-text"><b>${c.esc(s.top.name)}</b>
         <span>${c.esc([c.t("feat.stats.top"), s.top.volume && !kinds.isSingle(kind) && !kinds.LABELERS[kind] ? c.t("feat.stats.topVolume", { v: s.top.volume, pct: c.percent(s.top.pct) }) : c.t(kinds.libKey(kind, "topPct"), { pct: c.percent(s.top.pct) })].join(" · "))}</span>
         <span class="bar" data-tone="done" role="progressbar" aria-label="${c.esc(s.top.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${s.top.pct}"><span data-p="${s.top.pct / 100}"></span></span>
       </span>
-    </button>` : "";
+    </a>` : "";
   // One reading card, not a row of metric tiles: the series furthest along leads, the month's figures follow.
   box.innerHTML = `
     <h2 class="visually-hidden" id="h-feat-stats">${c.esc(c.t("feat.stats.title"))}</h2>
@@ -135,98 +133,51 @@ export function libraryDrawn({ box, data }) {
   lib = { box, data, counts: Object.fromEntries(FILTERS.map((f) => [f, data.series.filter((s) => matches(s, f)).length])) };
   if (!bar.dataset.ready) {
     bar.innerHTML = `
-      <div class="chips feat-chips" role="group" aria-label="${c.esc(c.t("feat.filter.label"))}"></div>
       <div class="search-box search-box-compact feat-find">${ICON.search}
         <label class="visually-hidden" for="feat-q">${c.esc(c.t("feat.filter.search"))}</label>
         <input class="input" id="feat-q" type="search" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" placeholder="${c.esc(c.t("feat.filter.placeholder"))}">
       </div>
-      <p class="hint feat-count tnum" aria-live="polite"></p>`;
+      <button class="btn btn-secondary" type="button" id="feat-filter" aria-haspopup="menu"></button>
+      <p class="visually-hidden" id="feat-count" aria-live="polite"></p>`;
     bar.dataset.ready = "1";
     const input = bar.querySelector("#feat-q");
     input.value = hashParams().get("q") || "";
     input.addEventListener("input", () => { setHashParams({ q: input.value.trim() }); applyFilters(); });
-    bar.querySelector(".feat-chips").addEventListener("click", (event) => {
-      const chip = event.target.closest("[data-f]");
-      if (!chip) return;
-      setHashParams({ f: chip.dataset.f === "all" ? "" : chip.dataset.f });
-      applyFilters();
+    bar.querySelector("#feat-filter").addEventListener("click", (event) => {
+      const now = currentFilter();
+      menu(event.currentTarget, FILTERS.filter((x) => x !== "recent" || x === now || lib.counts[x]).map((x) => (
+        { label: c.t(`feat.filter.${x}`), note: c.tn(lib.counts[x], "n.series"), on: x === now, run: () => { setHashParams({ f: x === "all" ? "" : x }); applyFilters(); } })));
     });
   }
   bar.hidden = false;
   applyFilters();
 }
 
+function currentFilter() {
+  const f = hashParams().get("f");
+  return FILTERS.includes(f) ? f : "all";
+}
+
 function applyFilters() {
   const bar = document.getElementById("feat-filters");
   if (!bar || !lib) return;
-  const { box, data, counts } = lib;
-  const p = hashParams();
-  const f = FILTERS.includes(p.get("f")) ? p.get("f") : "all";
-  const q = fold(p.get("q"));
-  // status chips are always there (even at 0, so "Terminés" never vanishes); "recent" only when it has series
-  bar.querySelector(".feat-chips").innerHTML = FILTERS.filter((x) => x !== "recent" || x === f || counts[x]).map((x) =>
-    `<button class="chip" type="button" data-f="${x}" aria-pressed="${x === f}">${x === f ? ICON.check : ""}${c.esc(c.t(`feat.filter.${x}`))}<small>${counts[x]}</small></button>`).join("");
+  const { box, data } = lib;
+  const f = currentFilter(), q = fold(hashParams().get("q"));
+  const btn = bar.querySelector("#feat-filter");
+  btn.classList.toggle("btn-on", f !== "all");
+  btn.setAttribute("aria-label", `${c.t("sh.filter.label")} : ${c.t(`feat.filter.${f}`)}`);
+  btn.innerHTML = `<span>${c.esc(c.t(`feat.filter.${f}`))}</span>${c.ICON.chevron}`;
   const byId = new Map(data.series.map((s) => [String(s.id), s]));
   let shown = 0;
   for (const card of box.querySelectorAll(".covers > *")) {
-    const id = card.dataset.open || card.querySelector("[data-delete]")?.dataset.delete;
-    const s = byId.get(String(id));
+    const s = byId.get(card.dataset.id);
     const visible = Boolean(s) && matches(s, f) && (!q || fold(s.name).includes(q));
     card.hidden = !visible;
     shown += visible ? 1 : 0;
   }
   box.querySelector(".feat-none")?.remove();
   if (!shown) box.insertAdjacentHTML("beforeend", `<div class="feat-none">${c.stateHtml({ icon: ICON.search, title: c.t("feat.filter.none"), body: c.t("feat.filter.noneHint") })}</div>`);
-  bar.querySelector(".feat-count").textContent = f === "all" && !q ? "" : c.t("feat.filter.count", { shown, total: data.series.length });
-}
-
-/* ---------- Continue reading: next volume, complete the series ---------- */
-
-/** Hook: the "Reprendre" rail finished loading (it may be empty). */
-export async function continueDrawn(token, box) {
-  let data;
-  try { data = await c.api("/api/resume"); } catch { return; }
-  if (token !== c.token() || !data.series.length) return;
-  if (!box.querySelector(".rail")) {
-    box.innerHTML = `<div class="section-head"><h2 id="h-continue">${c.esc(c.t("lib.continue"))}</h2></div><div class="rail continue-rail"></div>`;
-  }
-  const rail = box.querySelector(".rail");
-  for (const s of data.series) {
-    const badge = s.lang ? `<span class="lang-badge">${c.esc(s.lang === "ja" ? "JP" : s.lang.toUpperCase())}</span>` : "";
-    const done = s.finished ? c.t("feat.next.finished", { n: s.finished }) : c.t("progress.done");
-    const missing = s.missing.length ? c.tn(s.missing.length, "feat.n.missing") : "";
-    const actions = [];
-    if (s.next) {
-      actions.push(`<button class="btn btn-secondary btn-small" type="button" data-feat-next="${s.id}" data-volume="${s.next.volumeId}" aria-label="${c.esc(c.t("feat.next.openLabel", { n: s.next.number, name: s.name }))}">${ICON.next}<span>${c.esc(c.t("feat.next.open", { n: s.next.number }))}</span></button>`);
-    }
-    if (s.complete) {
-      actions.push(`<a class="btn btn-quiet btn-small" href="${c.esc(s.complete)}" aria-label="${c.esc(c.t("feat.next.completeLabel", { name: s.name, what: missing || c.t("feat.next.more") }))}">${ICON.plus}<span>${c.esc(c.t("feat.next.complete"))}</span></a>`);
-    }
-    // One card per series: cover opens the sheet, the body says where the reader stands and what comes next.
-    const card = `<div class="resume resume-next">
-        <button class="cover cover-button" type="button" data-open="${s.id}" data-kind="${c.esc(s.kind)}" aria-label="${c.esc(s.name)}"><img src="${c.esc(s.cover)}" alt="" loading="lazy" decoding="async">${badge}</button>
-        <span class="resume-body"><strong>${c.esc(s.name)}</strong>
-          <span class="status" data-tone="done">${ICON.check}${c.esc([done, missing].filter(Boolean).join(" · "))}</span>
-          ${actions.length ? `<span class="resume-actions">${actions.join("")}</span>` : ""}</span>
-      </div>`;
-    const item = rail.querySelector(`[data-unread="${CSS.escape(String(s.id))}"]`)?.closest(".continue-item");
-    if (item) item.querySelector(".resume").outerHTML = card;
-    else rail.insertAdjacentHTML("afterbegin", `<div class="continue-item">${card}</div>`);
-  }
-  box.hidden = false;
-  c.applyStagger(box);
-  box.addEventListener("click", async (event) => {
-    const btn = event.target.closest("[data-feat-next]");
-    if (!btn) return;
-    btn.disabled = true;
-    try {
-      const res = await c.api(`/api/library/${btn.dataset.featNext}/open`, { method: "POST", body: { volumeId: btn.dataset.volume, page: 1 } });
-      await c.goReader(res.url);
-    } catch (err) {
-      if (!(err instanceof c.AuthError)) c.toast(c.errText(err), true);
-      btn.disabled = false;
-    }
-  });
+  bar.querySelector("#feat-count").textContent = f === "all" && !q ? "" : c.t("feat.filter.count", { shown, total: data.series.length });
 }
 
 /* ---------- Requests: series sheet ---------- */
@@ -251,8 +202,8 @@ export async function seriesDrawn(token, data) {
   const go = document.getElementById("ab-go");
   if (res.approval_required && go) {
     go.dataset.featLabel = c.t("feat.req.ask");
-    go.innerHTML = `${c.ICON.down} ${c.esc(c.t("feat.req.ask"))}`;
-    document.getElementById("grab-form")?.insertAdjacentHTML("afterbegin", `<p class="hint feat-ask-hint">${c.esc(c.t("feat.req.askHint"))}</p>`);
+    go.dispatchEvent(new Event("change", { bubbles: true })); // the page writes its button again, with this label
+    document.querySelector('[data-part="verdict"]')?.insertAdjacentHTML("afterend", `<p class="hint feat-ask-hint">${c.esc(c.t("feat.req.askHint"))}</p>`);
     const follow = document.querySelector("[data-follow]");
     if (follow?.getAttribute("aria-pressed") === "false") follow.hidden = true; // following grabs on its own: trusted only
   }
@@ -290,73 +241,17 @@ export function grabbed(res) {
   if (res.request) c.toast(c.t("feat.req.sent", { vols: res.request.label ? c.humanVolumes(res.request.volumes, true, res.request.kind, res.request.ref) : "" }));
 }
 
-/* ---------- Downloads: member requests, stuck sources (admin) ---------- */
+/* ---------- A member's own requests, above their downloads ---------- */
 
-/** Hook: the downloads page is on screen. */
+/** Hook: the downloads page of a member is on screen. */
 export async function downloadsShown(token) {
-  const head = document.querySelector(".page > .page-head");
-  if (!head) return;
-  head.insertAdjacentHTML("afterend", '<div id="feat-dl"></div>');
-  const box = document.getElementById("feat-dl");
-  box.addEventListener("click", onDownloadsClick);
-  await drawDownloads(token, box);
-}
-
-async function drawDownloads(token, box) {
-  const admin = c.me.role === "admin";
-  const [mine, stuck, queue] = await Promise.allSettled([
-    admin ? Promise.resolve(null) : c.api("/api/requests"),
-    admin ? c.api("/api/admin/stalled") : Promise.resolve(null),
-    admin ? c.api("/api/admin/requests") : Promise.resolve(null),
-  ]);
-  if (token !== c.token()) return;
-  let html = "";
-  const pending = queue.value?.pending?.length || 0;
-  if (pending) {
-    html += `<div class="banner banner-warn feat-appr-link">${ICON.shield}<p><strong>${c.esc(c.tn(pending, "feat.n.toApprove"))}</strong></p><a class="btn btn-secondary btn-small" href="#/approbations">${c.esc(c.t("feat.appr.open"))}${c.ICON.arrow}</a></div>`;
-  }
-  if (stuck.value?.items?.length) {
-    html += `<section class="section feat-stuck" aria-labelledby="h-feat-stuck">
-      <div class="section-head"><h2 id="h-feat-stuck">${c.esc(c.t("feat.stuck.title"))}</h2><span class="count section-hint">${c.esc(c.t("feat.stuck.hint"))}</span></div>
-      <div class="list">${stuck.value.items.map((i) => `
-        <div class="row feat-stuck-row" data-tone="bad">
-          <span class="row-lead" aria-hidden="true">${c.ICON.alert}</span>
-          <div class="row-main">
-            <div class="row-title">${c.esc(i.folder)}</div>
-            <div class="row-meta">${c.statusHtml(i.state)}<span class="tnum">${c.esc(c.percent(Math.floor(i.progress * 100)))}</span><span>${c.esc(c.tn(i.seeds, "n.source"))}</span>${i.stuck_for ? `<span>${c.esc(c.t("feat.stuck.for", { min: Math.max(1, Math.round(i.stuck_for / 60)) }))}</span>` : ""}</div>
-            <div class="rel-raw" title="${c.esc(i.name)}">${c.esc(i.name)}</div>
-          </div>
-          <div class="row-actions"><button class="btn btn-secondary btn-small" type="button" data-replace="${c.esc(i.hash)}" data-name="${c.esc(i.folder)}">${ICON.swap}<span>${c.esc(c.t("feat.stuck.replace"))}</span></button></div>
-        </div>`).join("")}</div></section>`;
-  }
-  const reqs = mine.value?.requests || [];
-  if (reqs.length) {
-    html += `<section class="section feat-mine" aria-labelledby="h-feat-mine">
-      <div class="section-head"><h2 id="h-feat-mine">${c.esc(c.t("feat.req.mine"))}</h2><span class="count section-hint">${c.esc(c.t(mine.value.approval_required ? "feat.req.mineHint" : "feat.req.trustedHint"))}</span></div>
-      <div class="list">${reqs.slice(0, 12).map(reqRow).join("")}</div></section>`;
-  }
-  box.innerHTML = html;
-}
-
-async function onDownloadsClick(event) {
-  const btn = event.target.closest("[data-replace]");
-  if (!btn) return;
-  const ok = await c.confirmDialog({ title: c.t("feat.stuck.confirmTitle", { name: btn.dataset.name }), body: c.t("feat.stuck.confirmBody"), confirm: c.t("feat.stuck.replace") });
-  if (!ok) return;
-  btn.disabled = true;
-  btn.innerHTML = `${c.spinner} ${c.esc(c.t("feat.stuck.busy"))}`;
-  try {
-    await c.api(`/api/admin/downloads/${encodeURIComponent(btn.dataset.replace)}/replace`, { method: "POST" });
-    c.toast(c.t("feat.stuck.done", { name: btn.dataset.name }));
-    const row = btn.closest(".feat-stuck-row");
-    if (!row.parentElement.querySelector(".feat-stuck-row:not(:only-child)")) row.closest(".feat-stuck").remove();
-    else row.remove();
-  } catch (err) {
-    if (err instanceof c.AuthError) return;
-    c.toast(c.errText(err), true);
-    btn.disabled = false;
-    btn.innerHTML = `${ICON.swap}<span>${c.esc(c.t("feat.stuck.replace"))}</span>`;
-  }
+  const box = document.getElementById("dl-asks");
+  let mine;
+  try { mine = await c.api("/api/requests"); } catch { return; } // the downloads say what is wrong
+  if (token !== c.token() || !mine.requests.length) return;
+  box.innerHTML = `<section class="section" aria-labelledby="h-feat-mine">
+    <div class="section-head"><h2 id="h-feat-mine">${c.esc(c.t("feat.req.mine"))}</h2><span class="count section-hint">${c.esc(c.t(mine.approval_required ? "feat.req.mineHint" : "feat.req.trustedHint"))}</span></div>
+    <div class="list">${mine.requests.slice(0, 12).map((r) => reqRow(r)).join("")}</div></section>`;
 }
 
 /** One request as a list row: status icon, title, volumes and age, the state in words. */
@@ -418,7 +313,8 @@ function askReason(r) {
   });
 }
 
-function pendingCard(r, i) {
+/** A request waiting for an admin: Activity shows it first, #/approbations too. */
+export function pendingCard(r, i) {
   const lang = r.lang && r.lang !== "fr" ? `<span class="tag">${c.esc(r.lang === "ja" ? "JP" : r.lang.toUpperCase())}</span>` : "";
   const kind = r.kind && r.kind !== "manga" ? ` <span class="tag">${c.esc(c.t(`ops.kind.${r.kind}`))}</span>` : ""; // 2.6.0
   return `
@@ -437,10 +333,36 @@ function pendingCard(r, i) {
     </article>`;
 }
 
+/** Answer a request from its "Approve" or "Refuse" button. True once the lists have to be read again. */
+export async function answer(btn, pending) {
+  const { approve, refuse } = btn.dataset;
+  const r = pending.find((x) => String(x.id) === (approve || refuse));
+  try {
+    if (approve) {
+      btn.disabled = true;
+      btn.innerHTML = `${c.spinner} ${c.esc(c.t("feat.appr.busy"))}`;
+      const res = await c.api(`/api/admin/requests/${approve}/approve`, { method: "POST" });
+      c.toast(c.t("feat.appr.approved", { title: res.request.title, who: res.request.username || "" }));
+      for (const e of res.errors || []) c.toast(c.t("grab.error", { title: e.title || c.t("grab.unknown"), error: e.error }), true);
+      c.refreshBadge();
+    } else {
+      const reason = await askReason(r);
+      if (reason === null) return false;
+      await c.api(`/api/admin/requests/${refuse}/refuse`, { method: "POST", body: { reason } });
+      c.toast(c.t("feat.appr.refused", { title: r.title }));
+    }
+    refreshCount();
+  } catch (err) {
+    if (err instanceof c.AuthError) return false;
+    c.toast(c.errText(err), true);
+  }
+  return true;
+}
+
 /** Route #/approbations (admins only). */
 export async function renderApprovals(token) {
   c.setView(`<div class="page feat-approvals">
-    <div class="page-head"><div><h1 class="page-title">${c.esc(c.t("feat.appr.title"))}</h1><p class="page-sub">${c.esc(c.t("feat.appr.hint"))}</p></div></div>
+    <div class="page-head"><div><h1 class="page-title">${c.esc(activityTitle())}</h1><p class="page-sub">${c.esc(c.t("feat.appr.hint"))}</p></div>${activityTabs("approvals")}</div>
     <div id="feat-appr">${c.loadingLine()}</div></div>`, { nav: "approvals" });
   const box = document.getElementById("feat-appr");
   let data;
@@ -475,29 +397,13 @@ export async function renderApprovals(token) {
   }
 
   box.addEventListener("click", async (event) => {
-    const approve = event.target.closest("[data-approve]");
-    const refuse = event.target.closest("[data-refuse]");
+    const btn = event.target.closest("[data-approve], [data-refuse]");
     const trust = event.target.closest("[data-trust]");
-    const btn = approve || refuse || trust;
-    if (!btn) return;
+    if (btn && !await answer(btn, data.pending)) return;
+    if (!btn && !trust) return;
     try {
-      if (approve) {
-        btn.disabled = true;
-        btn.innerHTML = `${c.spinner} ${c.esc(c.t("feat.appr.busy"))}`;
-        const res = await c.api(`/api/admin/requests/${approve.dataset.approve}/approve`, { method: "POST" });
-        c.toast(c.t("feat.appr.approved", { title: res.request.title, who: res.request.username || "" }));
-        for (const e of res.errors || []) c.toast(c.t("grab.error", { title: e.title || c.t("grab.unknown"), error: e.error }), true);
-        c.refreshBadge();
-      }
-      if (refuse) {
-        const r = data.pending.find((x) => String(x.id) === refuse.dataset.refuse);
-        const reason = await askReason(r);
-        if (reason === null) return;
-        await c.api(`/api/admin/requests/${refuse.dataset.refuse}/refuse`, { method: "POST", body: { reason } });
-        c.toast(c.t("feat.appr.refused", { title: r.title }));
-      }
       if (trust) {
-        btn.disabled = true;
+        trust.disabled = true;
         await c.api(`/api/admin/users/${trust.dataset.trust}/trusted`, { method: "POST", body: { trusted: trust.getAttribute("aria-pressed") !== "true" } });
       }
       await load();
@@ -592,7 +498,7 @@ export async function renderTidy(token) {
 
 /** Route #/bilan?y=YYYY. */
 export async function renderWrapped(token, params) {
-  const wrapped = await import("./wrapped.js?v=25");
+  const wrapped = await import("./wrapped.js?v=26");
   if (token === c.token()) await wrapped.render(token, params, c);
 }
 

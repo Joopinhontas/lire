@@ -87,6 +87,7 @@ def test_progress_is_the_page_on_screen_and_a_finished_book_counts_whole(komga_o
     s = run(komga.komga.series("S1"))
     assert s["pages"] == 860 and s["pagesRead"] == 229 and s["reader"] == "komga"  # page 30 on screen: 29 read
     state = run(komga.komga.reading_state(s, "LIBM"))
+    assert state.pop("of")["id"] == "B2"  # the volume itself: its cover is the one shown
     assert state == {"volume": 2, "page": 29, "pages": 210, "path": "/book/B2/read"}
 
 

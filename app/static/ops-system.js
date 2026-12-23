@@ -1,17 +1,17 @@
 // System: status and health, background tasks, database backups, recent events, the app log.
-import { h, ICON, badge, busy, fmtDate, fmtDuration, fromNow, page, params, setParams, tabs } from "./ops-core.js?v=25";
+import { h, ICON, badge, busy, fmtDate, fmtDuration, fromNow, params, setParams } from "./ops-core.js?v=26";
+import { settingsPage } from "./settings-frame.js?v=26";
 
-const TABS = [["status", "", "ops.sys.status"], ["tasks", "taches", "ops.sys.tasks"], ["backups", "sauvegardes", "ops.sys.backups"],
-  ["events", "evenements", "ops.sys.events"], ["logs", "journaux", "ops.sys.logs"]];
+const TABS = { "": "status", taches: "tasks", sauvegardes: "backups", evenements: "events", journaux: "logs" };
 const LEVEL = { ERROR: [ICON.x, "bad"], CRITICAL: [ICON.x, "bad"], WARNING: [ICON.alert, "bad"], INFO: [ICON.info, "idle"], DEBUG: [ICON.info, "idle"] };
-const FIX_LINK = { service_down: "#/reglages", key_refused: "#/reglages", library_missing: "#/reglages/gestion-medias", backup_old: "#/systeme/sauvegardes",
+const SERVICE_PAGE = { prowlarr: "indexeurs", downloads: "client" }; // the others are readers, set in Libraries
+const FIX_LINK = { library_missing: "#/reglages/gestion-medias", backup_old: "#/systeme/sauvegardes",
   loop_dead: "#/systeme/taches", loop_stalled: "#/systeme/taches" };
 
 export async function render(token, parts) {
-  const tab = TABS.find((x) => x[1] === (parts[1] || "")) || TABS[0];
-  const box = page({ title: h.t("ops.sys.title"), nav: "system",
-    tabsHtml: tabs(h.t("ops.sys.tabs"), TABS.map(([id, slug, key]) => [id, `#/systeme${slug ? `/${slug}` : ""}`, h.t(key)]), tab[0]) });
-  const run = { status, tasks, backups, events, logs }[tab[0]];
+  const tab = TABS[parts[1] || ""] || "status";
+  const box = settingsPage(tab);
+  const run = { status, tasks, backups, events, logs }[tab];
   try {
     await run(token, box);
   } catch (err) {
@@ -22,7 +22,7 @@ export async function render(token, parts) {
 function healthItem(i) {
   const p = { ...i.params, service: i.params.service ? h.t(`ops.svc.${i.params.service}`) : "", task: i.params.task ? h.t(`ops.task.${i.params.task}`) : "", free: i.params.free ? h.fmtSize(i.params.free) : "" };
   const [icon] = i.level === "error" ? [ICON.x] : [ICON.alert];
-  const fix = FIX_LINK[i.code];
+  const fix = FIX_LINK[i.code] || (["service_down", "key_refused"].includes(i.code) ? `#/reglages/${SERVICE_PAGE[i.params.service] || "gestion-medias"}` : "");
   return `<div class="row ops-health" data-tone="bad">
     <span class="row-lead" aria-hidden="true">${icon}</span>
     <div class="row-main"><div class="row-title">${badge(icon, h.t(`ops.level.${i.level}`), "bad")}<span>${h.esc(h.t(`ops.health.${i.code}`, p))}</span></div>

@@ -463,7 +463,7 @@ def resume_point(volumes):
     if (chapter.get("pagesRead") or 0) >= (chapter.get("pages") or 0) and last + 1 < len(ordered):
         volume, chapter = ordered[last + 1]
     return {"volume": volume_number(volume), "page": chapter.get("pagesRead") or 0,
-            "pages": chapter.get("pages") or 0, "chapter": chapter["id"]}
+            "pages": chapter.get("pages") or 0, "chapter": chapter["id"], "of": volume}
 
 
 def refusal(exc) -> str:
@@ -562,8 +562,8 @@ class Kavita:
             point = (await self.request("GET", "/Reader/continue-point", api_key, params={"seriesId": sid})).json()
             volume = (await self.request("GET", "/Series/volume", api_key, params={"volumeId": point["volumeId"]})).json()
             found = {"volume": volume_number(volume), "page": point.get("pagesRead") or 0,
-                     "pages": point.get("pages") or 0, "chapter": point["id"]}
-        return {"volume": found["volume"], "page": found["page"], "pages": found["pages"],
+                     "pages": point.get("pages") or 0, "chapter": point["id"], "of": volume}
+        return {"volume": found["volume"], "page": found["page"], "pages": found["pages"], "of": found["of"],
                 "path": f"/library/{library_id}/series/{sid}/{segment}/{found['chapter']}"}
 
     async def login_key(self, username, password):

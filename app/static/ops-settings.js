@@ -1,11 +1,15 @@
-// Settings: one page per section, fields built from /api/admin/settings. Every field shows where its value
-// comes from (saved here, environment, default); secrets are write-only ("set" / "not set").
-import { h, ICON, badge, busy, fmtDate, page, tabs, ui } from "./ops-core.js?v=25";
-import * as connections from "./ops-connect.js?v=25";
-import * as kinds from "./kinds.js?v=25";
+// Settings: one page per section, fields built from /api/admin/settings. What people change stands first; the rest
+// (addresses, keys, folders, categories) is folded. A field says where its value comes from when it is not the
+// default (saved here, environment); secrets are write-only ("set" / "not set").
+import { h, ICON, badge, busy, fmtDate, ui } from "./ops-core.js?v=26";
+import { settingsPage } from "./settings-frame.js?v=26";
+import * as connections from "./ops-connect.js?v=26";
+import * as kinds from "./kinds.js?v=26";
 
+// [section, slug, groups]; group: [name, keys, service to test, advanced keys].
 const SECTIONS = [
-  ["media", "gestion-medias", [["naming", ["media.rename", "media.pack_images"]],
+  ["media", "gestion-medias", [["naming", ["media.rename", "media.pack_images", "media.default_reader"]],
+    ["shelfState", []],
     ["shelves", ["media.manga_save_root", "media.comics_save_root", "media.manga_kavita_root", "media.comics_kavita_root", "media.manga_library", "media.comics_library"]],
     ["bookShelf", ["media.book_save_root", "media.book_kavita_root", "media.book_library"]],
     ["magazineShelf", ["media.magazine_save_root", "media.magazine_kavita_root", "media.magazine_library"]],
@@ -13,24 +17,26 @@ const SECTIONS = [
     ["komga", ["media.komga_url", "media.komga_key", "media.komga_user", "media.komga_password", "media.manga_komga_root",
       "media.comics_komga_root", "media.manga_komga_library", "media.comics_komga_library", "media.book_komga_root",
       "media.book_komga_library", "media.magazine_komga_root", "media.magazine_komga_library"], "komga"],
-    ["readers", ["media.default_reader"]],
     ["abs", ["media.abs_url", "media.abs_key"], "audiobookshelf", ["media.abs_public_url", "media.abs_library", "media.abs_root"]]]],
-  ["indexers", "indexeurs", [["prowlarr", ["indexers.prowlarr_url", "indexers.prowlarr_key"], "prowlarr"],
+  ["indexers", "indexeurs", [["search", ["indexers.search_hours", "indexers.rss_minutes"], "", ["indexers.search_max"]],
+    ["prowlarr", ["indexers.prowlarr_url", "indexers.prowlarr_key"], "prowlarr"],
     ["categories", ["indexers.search_categories", "indexers.manga_categories", "indexers.comics_categories",
       "indexers.book_categories", "indexers.book_search_categories", "indexers.audiobook_categories",
-      "indexers.audiobook_search_categories", "indexers.magazine_categories", "indexers.magazine_search_categories"]],
-    ["search", ["indexers.search_hours", "indexers.search_max", "indexers.rss_minutes"]]]],
+      "indexers.audiobook_search_categories", "indexers.magazine_categories", "indexers.magazine_search_categories"]]]],
   ["download", "client", [["clients", []],
+    ["watchdog", ["download.top_priority", "download.stall_hours"], "", ["download.blocklist_days"]],
     ["categories", ["download.manga_category", "download.comics_category", "download.book_category",
-      "download.audiobook_category", "download.magazine_category", "download.top_priority"]],
-    ["watchdog", ["download.stall_hours", "download.blocklist_days"]]]],
+      "download.audiobook_category", "download.magazine_category"]]]],
   ["lists", "listes", [["anilist", ["lists.anilist_sync_hours"]], ["books", ["lists.google_books_key"]]]],
-  ["connect", "notifications", [["connections", []], ["events", ["connect.grabbed", "connect.failed", "connect.blocklisted", "connect.upgraded", "connect.request_created"]],
+  ["connect", "notifications", [["connections", []], ["events", ["connect.grabbed", "connect.failed", "connect.upgraded", "connect.request_created"], "", ["connect.blocklisted"]],
     ["readers", ["connect.readers", "connect.reader_ntfy_server"]]]],
   ["tags", "etiquettes", [["extra", ["download.extra_tags"]]]],
-  ["general", "general", [["requests", ["general.member_approval"]], ["apikey", []], ["logs", ["general.log_level"]], ["backup", ["general.backup_every_hours", "general.backup_keep"]]]],
+  ["general", "general", [["backup", ["general.backup_every_hours"], "", ["general.backup_keep"]], ["logs", ["general.log_level"]], ["apikey", []]]],
   ["ui", "interface", [["display", ["ui.language", "ui.date_format", "ui.first_day"]]]],
 ];
+/** Groups set once, when Lire is installed: folded, open by themselves when they still have to be filled in. */
+const FOLDED = ["shelves", "bookShelf", "magazineShelf", "kavita", "komga", "abs", "prowlarr", "categories", "readers", "apikey"];
+const REQUIRED = { kavita: ["media.kavita_url", "media.komga_url"], prowlarr: ["indexers.prowlarr_url"] }; // one of them has to be there
 const TEST_KEYS = { kavita: ["media.kavita_url", null, "media.kavita_key"], komga: ["media.komga_url", "media.komga_user", "media.komga_key"],
   prowlarr: ["indexers.prowlarr_url", null, "indexers.prowlarr_key"],
   audiobookshelf: ["media.abs_url", null, "media.abs_key"] };
@@ -42,7 +48,7 @@ const help = (key) => (h.has(`ops.set.${key}.help`) ? h.t(`ops.set.${key}.help`)
 function source(f) {
   if (f.source === "db") return `<span class="ops-src">${h.esc(h.t("ops.src.db"))}</span><button class="btn btn-quiet btn-small" type="button" data-reset="${h.esc(f.key)}">${h.esc(h.t("ops.src.reset"))}</button>`;
   if (f.source === "env") return `<span class="ops-src">${h.esc(h.t("ops.src.env", { env: f.env }))}</span>`;
-  return `<span class="ops-src">${h.esc(h.t("ops.src.default"))}</span>`;
+  return "";
 }
 
 function input(f) {
@@ -69,7 +75,7 @@ function fieldHtml(f) {
   const id = `set-${f.key.replace(/\W/g, "-")}`;
   return `<div class="field ops-field" data-field="${h.esc(f.key)}">${input(f)}
     ${help(f.key) ? `<p class="hint" id="${id}-help">${h.esc(help(f.key))}</p>` : ""}
-    <div class="ops-field-src">${source(f)}</div></div>`;
+    ${source(f) ? `<div class="ops-field-src">${source(f)}</div>` : ""}</div>`;
 }
 
 function shelvesHtml(shelves, readers = []) {
@@ -118,22 +124,32 @@ function booksResult(res) {
 
 const pageLink = (href, key) => `<p class="ops-link"><a class="btn btn-quiet btn-small" href="${href}">${ICON.next}<span>${h.esc(h.t(key))}</span></a></p>`;
 
-/** The tab strip of Settings; profiles are a page of their own (servarr.js) listed with the sections. */
-export function settingsTabs(current) {
-  const items = SECTIONS.map(([id, slug]) => [id, `#/reglages/${slug}`, h.t(`ops.sec.${id}`)]);
-  items.splice(1, 0, ["profiles", "#/profils", h.t("ops.sec.profiles")]);
-  return tabs(h.t("ops.set.sections"), items, current);
+/** Accounts: whether members' requests wait for an admin. Saved as soon as it is switched. */
+export async function approvalSwitch(box) {
+  const key = "general.member_approval";
+  let f;
+  try { f = (await h.api("/api/admin/settings")).fields.find((x) => x.key === key); } catch { return; } // the page works without it
+  if (!f || !box.isConnected) return;
+  box.innerHTML = `<div class="ops-group">${fieldHtml({ ...f, source: "" })}</div>`;
+  box.querySelector("input").addEventListener("change", async ({ target }) => {
+    try {
+      await h.api("/api/admin/settings", { method: "PUT", body: { values: { [key]: target.checked } } });
+      h.toast(h.t("ops.saved"));
+    } catch (err) {
+      target.checked = !target.checked;
+      if (!(err instanceof h.AuthError)) h.toast(h.errText(err), true);
+    }
+  });
 }
 
 export async function render(token, parts) {
   const current = SECTIONS.find((s) => s[1] === parts[1]) || SECTIONS[0];
   const [section, , groups] = current;
-  const box = page({ title: h.t("ops.set.title"), nav: "settings", cls: "ops-settings",
-    tabsHtml: settingsTabs(section) });
+  const box = settingsPage(section, { list: !parts[1] });
   const data = await h.api("/api/admin/settings");
   if (token !== h.token()) return;
   const byKey = Object.fromEntries(data.fields.map((f) => [f.key, f]));
-  let html = `<p class="page-sub ops-sec-hint">${h.esc(h.t(`ops.sec.${section}.hint`))}</p>`;
+  let html = `<p class="page-sub">${h.esc(h.t(`ops.sec.${section}.hint`))}</p>`;
   const fieldsets = [];
   for (const [group, keys, service, advanced = []] of groups) {
     if (group === "clients") { html += '<div class="ops-clients" id="ops-clients"></div>'; continue; }
@@ -142,7 +158,7 @@ export async function render(token, parts) {
       .filter((f) => f && !kinds.hiddenKey(f.key));
     if (keys.length && !list.length) continue;
     let extra = "";
-    if (group === "shelves") extra = shelvesHtml(data.shelves, data.readers);
+    if (group === "shelfState") extra = shelvesHtml(data.shelves, data.readers);
     if (group === "bookShelf" || group === "magazineShelf") extra = kindFolderHint(data.shelves, group === "bookShelf" ? "book" : "magazine");
     if (group === "apikey") extra = await apiKeyHtml();
     if (group === "connections") extra = connections.adminHtml();
@@ -155,11 +171,14 @@ export async function render(token, parts) {
     // Advanced fields: folded under the main ones (defaults that work), open by itself when one is set.
     const more = advanced.map((k) => byKey[k]).filter(Boolean);
     const folded = more.length ? `<details class="more ops-advanced"${more.some((f) => f.source !== "default") ? " open" : ""}><summary><span>${h.esc(h.t("ops.advanced"))}</span></summary>${more.map(fieldHtml).join("")}</details>` : "";
-    fieldsets.push(`<fieldset class="ops-group"><legend>${h.esc(h.t(`ops.grp.${group}`))}</legend>${after ? "" : extra}${list.map(fieldHtml).join("")}${folded}${after ? extra : ""}${test}</fieldset>`);
+    const inner = `${after ? "" : extra}${list.map(fieldHtml).join("")}${folded}${after ? extra : ""}${test}`, title = h.esc(h.t(`ops.grp.${group}`));
+    const fold = FOLDED.includes(group), empty = REQUIRED[group]?.every((k) => !byKey[k]?.value);
+    fieldsets.push(fold ? `<details class="ops-group ops-fold"${empty ? " open" : ""}><summary><h3>${title}</h3>${ICON.down}</summary><div>${inner}</div></details>`
+      : `<fieldset class="ops-group"><legend>${title}</legend>${inner}</fieldset>`);
   }
   const hasFields = groups.some(([g, keys]) => typeof keys === "string" || keys.length);
   html += `<form class="ops-form" id="ops-form" novalidate>${fieldsets.join("")}
-    ${hasFields ? `<div class="ops-save"><button class="btn btn-primary" type="submit">${ICON.check}<span>${h.esc(h.t("ops.save"))}</span></button><span class="hint" id="ops-dirty" aria-live="polite"></span></div>` : ""}</form>`;
+    ${hasFields ? `<div class="ops-save" hidden><button class="btn btn-primary" type="submit">${ICON.check}<span>${h.esc(h.t("ops.save"))}</span></button><span class="hint" id="ops-dirty" aria-live="polite"></span></div>` : ""}</form>`;
   box.innerHTML = html;
   const form = box.querySelector("#ops-form");
   const clientsBox = box.querySelector("#ops-clients");
@@ -181,6 +200,8 @@ export async function render(token, parts) {
   form.addEventListener("input", () => {
     const n = Object.keys(changed()).length;
     box.querySelector("#ops-dirty").textContent = n ? h.tn(n, "ops.n.change") : "";
+    const bar = box.querySelector(".ops-save");
+    if (bar) bar.hidden = !n; // nothing to save, no button
   });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();

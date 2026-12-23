@@ -295,8 +295,8 @@ class Komga:
                 raise KeyError("no book")
             chapter = sorted(first["chapters"], key=lambda c: c.get("minNumber") or 0)[0]
             found = {"volume": services.volume_number(first), "page": 0, "pages": chapter["pages"],
-                     "chapter": chapter["id"]}
-        return {"volume": found["volume"], "page": found["page"], "pages": found["pages"],
+                     "chapter": chapter["id"], "of": first}
+        return {"volume": found["volume"], "page": found["page"], "pages": found["pages"], "of": found["of"],
                 "path": self.book_path(chapters.get(found["chapter"], {"id": found["chapter"]}))}
 
     async def open_path(self, series, volume, chapter, page):

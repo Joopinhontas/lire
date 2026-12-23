@@ -1,10 +1,12 @@
 // Monitored series, Sonarr style: series index (posters or table, filters, bulk edit), series detail with one row
 // per volume, Wanted (missing and cutoff unmet), calendar with an iCal feed, quality and release profiles.
 // app.js hands over its helpers through init() and routes #/series, #/manquants, #/calendrier and #/profils here
-// (profiles are a tab of Settings).
+// (profiles are a page of Settings).
 // Strings live in servarr-i18n.js.
-import { lang, t } from "./i18n.js?v=25";
-import * as kinds from "./kinds.js?v=25";
+import { lang, t } from "./i18n.js?v=26";
+import { activityTabs, activityTitle } from "./activity-tabs.js?v=26";
+import * as kinds from "./kinds.js?v=26";
+import { settingsPage } from "./settings-frame.js?v=26";
 
 let c = null; // helpers from app.js: api, esc, t, toast, setView, ...
 
@@ -56,13 +58,13 @@ function monitorHtml(on) {
 
 function page(title, sub = "", tabs = "") {
   return `<div class="page srv">
-    <div class="page-head srv-head"><div><h1 class="page-title">${esc(title)}</h1>${sub}</div></div>${tabs}
+    <div class="page-head srv-head"><div><h1 class="page-title">${esc(title)}</h1>${sub}</div>${tabs}</div>
     <div id="srv-body">${c.loadingLine()}</div></div>`;
 }
 
 function fail(token, err, retry) {
   if (err instanceof c.AuthError || token !== c.token()) return;
-  const box = document.getElementById("srv-body");
+  const box = document.getElementById("srv-body") || document.getElementById("ops-body"); // profiles sit in Settings
   if (box) c.showError(box, err, retry);
 }
 
@@ -395,8 +397,59 @@ function groupBySeries(items) {
   return [...out.values()];
 }
 
+/** One series of the Wanted lists: which volumes are missing, when they were last looked for. */
+function wantedRow(g, kind) {
+  const line = kind === "cutoff"
+    ? c.t("srv.wanted.cutoffLine", { vols: c.humanVolumes(g.numbers, true, g.kind, g.ref), formats: [...g.formats].join(", "), cutoff: g.cutoff.toUpperCase() }) + (g.upgrades ? "" : ` · ${c.t("srv.wanted.upgradesOff")}`)
+    : kinds.isSingle(g.kind) ? c.t(kinds.singleLabel(g.kind)) : c.humanVolumes(g.numbers, true, g.kind, g.ref);
+  const when = g.searched_at ? c.t("srv.lastSearch", { ago: c.relTime(g.searched_at) }) : c.t("srv.neverSearched");
+  return `<div class="row" data-tone="${kind === "cutoff" ? "idle" : "bad"}">
+    <span class="row-lead" aria-hidden="true">${kind === "cutoff" ? ICON.upgrade : c.ICON.alert}</span>
+    <div class="row-main">
+      <div class="row-title"><a href="#/series/${g.series_id}">${esc(g.title)}</a>${langTag(g.lang)}</div>
+      <div class="row-meta"><span>${esc(line)}</span><span class="hint">${esc(g.searchable ? when : c.t("srv.unmatched"))}</span></div>
+    </div>
+    <div class="row-actions">${g.searchable ? `<button class="btn btn-secondary btn-small" type="button" data-search="${g.series_id}" data-numbers="${g.numbers.join(",")}" data-name="${esc(g.title)}" data-kind="${esc(g.kind)}" data-ref="${esc(g.ref || "")}">${c.ICON.search} ${esc(c.t("srv.searchMissing"))}</button>` : ""}</div>
+  </div>`;
+}
+
+/** Activity > Now: the first series with missing volumes, and the way to the others. */
+export function missingBrief(items, max = 5) {
+  const groups = groupBySeries(items);
+  if (!groups.length) return "";
+  return `<section class="section" aria-labelledby="h-miss"><div class="section-head"><h2 id="h-miss">${esc(c.t("srv.wanted.brief"))}</h2>
+      ${isAdmin() ? `<button class="btn btn-secondary btn-small" type="button" data-search-all>${c.ICON.search} ${esc(c.t("srv.wanted.searchAll"))}</button>` : ""}</div>
+    <div class="list srv-wanted">${groups.slice(0, max).map((g) => wantedRow(g, "brief")).join("")}</div>
+    ${groups.length > max ? `<p class="ops-link"><a class="btn btn-quiet btn-small" href="#/manquants">${esc(c.t("srv.wanted.all", { n: groups.length }))}${c.ICON.arrow}</a></p>` : ""}</section>`;
+}
+
+/** The button of a row: look for the missing volumes of its series now. */
+export async function searchSeries(b) {
+  b.disabled = true;
+  b.innerHTML = `${c.spinner} ${esc(c.t("srv.searching"))}`;
+  try {
+    const res = await c.api(`/api/servarr/series/${b.dataset.search}/search`, { method: "POST", body: { numbers: b.dataset.numbers.split(",").map(Number) } });
+    reportSearch(b.dataset.name, res, { kind: b.dataset.kind, ref: b.dataset.ref });
+    return true;
+  } catch (err) {
+    if (!(err instanceof c.AuthError)) c.toast(c.errText(err), true);
+    b.disabled = false;
+    b.innerHTML = `${c.ICON.search} ${esc(c.t("srv.searchMissing"))}`;
+    return false;
+  }
+}
+
+/** Look for every missing volume now. */
+export async function searchAll(btn) {
+  btn.disabled = true;
+  try {
+    const res = await c.api("/api/admin/servarr/search-all", { method: "POST" });
+    c.toast(c.t(res.started ? "srv.wanted.searchAllStarted" : "srv.wanted.searchAllBusy"));
+  } catch (err) { if (!(err instanceof c.AuthError)) c.toast(c.errText(err), true); }
+}
+
 async function renderWanted(token, kind) {
-  c.setView(page(c.t("srv.wanted.title"), `<p class="page-sub">${esc(c.t("srv.wanted.auto"))}</p>`), { nav: "wanted" });
+  c.setView(page(activityTitle(), `<p class="page-sub">${esc(c.t("srv.wanted.auto"))}</p>`, activityTabs("wanted")), { nav: "wanted" });
   let missing, cutoff;
   try {
     [missing, cutoff] = await Promise.all([c.api("/api/servarr/wanted?kind=missing"), c.api("/api/servarr/wanted?kind=cutoff")]);
@@ -416,39 +469,10 @@ async function renderWanted(token, kind) {
       </div>
       ${isAdmin() && kind === "missing" && missing.total ? `<button class="btn btn-secondary btn-small" type="button" id="srv-all">${c.ICON.search} ${esc(c.t("srv.wanted.searchAll"))}</button>` : ""}
     </div>
-    ${groups.length ? `<div class="list srv-wanted">${groups.map((g) => {
-      const line = kind === "cutoff"
-        ? c.t("srv.wanted.cutoffLine", { vols: c.humanVolumes(g.numbers, true, g.kind, g.ref), formats: [...g.formats].join(", "), cutoff: g.cutoff.toUpperCase() }) + (g.upgrades ? "" : ` · ${c.t("srv.wanted.upgradesOff")}`)
-        : kinds.isSingle(g.kind) ? c.t(kinds.singleLabel(g.kind)) : c.humanVolumes(g.numbers, true, g.kind, g.ref);
-      const when = g.searched_at ? c.t("srv.lastSearch", { ago: c.relTime(g.searched_at) }) : c.t("srv.neverSearched");
-      return `<div class="row" data-tone="${kind === "cutoff" ? "idle" : "bad"}">
-        <span class="row-lead" aria-hidden="true">${kind === "cutoff" ? ICON.upgrade : c.ICON.alert}</span>
-        <div class="row-main">
-          <div class="row-title"><a href="#/series/${g.series_id}">${esc(g.title)}</a>${langTag(g.lang)}</div>
-          <div class="row-meta"><span>${esc(line)}</span><span class="hint">${esc(g.searchable ? when : c.t("srv.unmatched"))}</span></div>
-        </div>
-        <div class="row-actions">${g.searchable ? `<button class="btn btn-secondary btn-small" type="button" data-search="${g.series_id}" data-numbers="${g.numbers.join(",")}" data-name="${esc(g.title)}" data-kind="${esc(g.kind)}" data-ref="${esc(g.ref || "")}">${c.ICON.search} ${esc(c.t("srv.searchMissing"))}</button>` : ""}</div>
-      </div>`;
-    }).join("")}</div>` : empty}`;
-  box.querySelector("#srv-all")?.addEventListener("click", async (e) => {
-    e.currentTarget.disabled = true;
-    try {
-      const res = await c.api("/api/admin/servarr/search-all", { method: "POST" });
-      c.toast(c.t(res.started ? "srv.wanted.searchAllStarted" : "srv.wanted.searchAllBusy"));
-    } catch (err) { if (!(err instanceof c.AuthError)) c.toast(c.errText(err), true); }
-  });
+    ${groups.length ? `<div class="list srv-wanted">${groups.map((g) => wantedRow(g, kind)).join("")}</div>` : empty}`;
+  box.querySelector("#srv-all")?.addEventListener("click", (e) => searchAll(e.currentTarget));
   box.querySelectorAll("[data-search]").forEach((b) => b.addEventListener("click", async () => {
-    b.disabled = true;
-    b.innerHTML = `${c.spinner} ${esc(c.t("srv.searching"))}`;
-    try {
-      const res = await c.api(`/api/servarr/series/${b.dataset.search}/search`, { method: "POST", body: { numbers: b.dataset.numbers.split(",").map(Number) } });
-      reportSearch(b.dataset.name, res, { kind: b.dataset.kind, ref: b.dataset.ref });
-      if (token === c.token()) renderWanted(token, kind);
-    } catch (err) {
-      if (!(err instanceof c.AuthError)) c.toast(c.errText(err), true);
-      b.disabled = false;
-      b.innerHTML = `${c.ICON.search} ${esc(c.t("srv.searchMissing"))}`;
-    }
+    if (await searchSeries(b) && token === c.token()) renderWanted(token, kind);
   }));
 }
 
@@ -510,7 +534,7 @@ function monthGrid(first, events, today) {
 async function renderCalendar(token, params) {
   const view = params.get("vue") === "agenda" ? "agenda" : "mois";
   const first = monthStart(params.get("m"));
-  c.setView(page(c.t("srv.cal.title")), { nav: "calendar" });
+  c.setView(page(activityTitle(), "", activityTabs("calendar")), { nav: "calendar" });
   const today = isoDay(new Date());
   const start = view === "agenda" ? today : isoDay(new Date(first.getFullYear(), first.getMonth(), 1 - 7));
   const endDate = view === "agenda" ? new Date(Date.now() + 183 * 86400000) : new Date(first.getFullYear(), first.getMonth() + 1, 7);
@@ -626,11 +650,10 @@ function releaseForm(rp) {
 const terms = (text) => text.split(",").map((x) => x.trim()).filter(Boolean);
 
 async function renderProfiles(token) {
-  c.setView(page(c.t("ops.set.title"), "", c.settingsTabs("profiles")), { nav: "settings" });
+  const box = settingsPage("profiles", { cls: "srv" });
   let data;
   try { data = await c.api("/api/profiles"); } catch (err) { return fail(token, err, () => renderProfiles(token)); }
   if (token !== c.token()) return;
-  const box = document.getElementById("srv-body");
   const blankQ = { name: "", formats: ["cbz", "cbr", "pdf", "epub"], cutoff: "cbz", upgrades: false, source: "digital", min_seeders: 1, min_mb: 0, max_mb: 0 };
   const blankR = { name: "", required: [], ignored: [], preferred: [], enabled: true };
   box.innerHTML = `

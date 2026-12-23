@@ -1,5 +1,5 @@
 // Shared pieces of the operations pages (Activity, Settings, System): the helpers app.js hands over, icons,
-// dates in the chosen format, tab strips. ops.js wires them; the ops-*.js pages use them.
+// dates in the chosen format. ops.js wires them; the ops-*.js pages use them.
 
 export const h = {}; // helpers from app.js (api, esc, t, tn, toast, setView, poll, ...), filled by ops.init()
 export const ui = { date_format: "short", first_day: "monday", language: "" }; // Settings > UI
@@ -75,18 +75,11 @@ export function fmtDuration(seconds) {
   return h.t("ops.unit.d", { n: Math.round(seconds / 86400) });
 }
 
-/** Tab strip of links (the .seg component), current one marked with aria-current. */
-export function tabs(label, items, current) {
-  const many = items.length > 4; // the segmented control is for 2 to 4 choices; more wrap as chips
-  return `<nav class="${many ? "chips" : "seg"} ops-tabs" aria-label="${h.esc(label)}">${items.map(([id, href, text, count]) =>
-    `<a${many ? ' class="chip"' : ""} href="${h.esc(href)}"${id === current ? ' aria-current="page"' : ""}>${h.esc(text)}${count != null ? `<small>${h.esc(String(count))}</small>` : ""}</a>`).join("")}</nav>`;
-}
-
-/** Page skeleton: title, optional subtitle and tabs, then a body box. */
+/** Page skeleton: title, optional subtitle and strip of pages, then a body box. */
 export function page({ title, sub = "", tabsHtml = "", nav, cls = "", back = "" }) {
   h.setView(`<div class="page ops-page ${cls}">${back}
-    <div class="page-head"><div><h1 class="page-title">${h.esc(title)}</h1>${sub ? `<p class="page-sub" id="ops-sub">${sub}</p>` : '<p class="page-sub" id="ops-sub" hidden></p>'}</div></div>
-    ${tabsHtml}<div id="ops-body">${h.loadingLine()}</div></div>`, { nav });
+    <div class="page-head"><div><h1 class="page-title">${h.esc(title)}</h1>${sub ? `<p class="page-sub">${sub}</p>` : ""}</div>${tabsHtml}</div>
+    <div id="ops-body">${h.loadingLine()}</div></div>`, { nav });
   return document.getElementById("ops-body");
 }
 
@@ -97,7 +90,7 @@ export const badge = (icon, text, tone = "idle") => `<span class="status ops-sta
 export async function busy(btn, fn) {
   const html = btn.innerHTML;
   btn.disabled = true;
-  btn.innerHTML = `${h.spinner}<span>${h.esc(h.t("ops.busy"))}</span>`;
+  btn.innerHTML = btn.classList.contains("round") ? h.spinner : `${h.spinner}<span>${h.esc(h.t("ops.busy"))}</span>`;
   try {
     return await fn();
   } catch (err) {

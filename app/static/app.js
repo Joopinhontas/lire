@@ -1,11 +1,17 @@
-import { date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=25";
-import * as features from "./features.js?v=25"; // reader features (features.js)
-import * as servarr from "./servarr.js?v=25"; // monitored series, wanted, calendar, profiles (servarr.js)
-import * as ops from "./ops.js?v=25"; // admin operations: activity, settings, system (ops.js)
-import * as nav from "./nav.js?v=25"; // the navigation, one list for every role and screen (nav.js)
-import * as kinds from "./kinds.js?v=25"; // what differs between manga, comics, ... (kinds.js)
-import * as books from "./books.js?v=25"; // book and author pages, the Books search tab (books.js)
-import * as magazines from "./magazines.js?v=25"; // magazines: their search tab and page (magazines.js)
+import { date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=26";
+import * as features from "./features.js?v=26"; // reader features (features.js)
+import * as servarr from "./servarr.js?v=26"; // monitored series, wanted, calendar, profiles (servarr.js)
+import * as ops from "./ops.js?v=26"; // admin operations: activity, settings, system (ops.js)
+import * as nav from "./nav.js?v=26"; // the navigation, one list for every role and screen (nav.js)
+import { activityTabs, activityTitle } from "./activity-tabs.js?v=26";
+import { settingsPage } from "./settings-frame.js?v=26";
+import * as kinds from "./kinds.js?v=26"; // what differs between manga, comics, ... (kinds.js)
+import * as books from "./books.js?v=26"; // book and author pages, the Books search tab (books.js)
+import * as magazines from "./magazines.js?v=26"; // magazines: their search tab and page (magazines.js)
+import * as shelf from "./shelf.js?v=26"; // books in volume: Continue, a series of the library, a series page (shelf.js)
+import { sync as syncCards } from "./dl-card.js?v=26"; // downloads as covers that fill (dl-card.js)
+import { menu as popMenu } from "./pop.js?v=26";
+import { light } from "./rayon.js?v=26"; // the cover on show lights the page
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");
@@ -278,6 +284,8 @@ async function route() {
   trackDepth();
   const token = ++renderToken;
   const { parts, params } = parseRoute();
+  shelf.leave();
+  light(""); // the page about to open turns the light on again when it has a cover to show
   window.scrollTo({ top: 0 });
   features.routed(); // hook: approvals count, install hint
   try {
@@ -294,7 +302,8 @@ async function route() {
     if (seriesKind && (kinds.byQuery(seriesKind) || parts[1])) {
       return await renderSeries(token, { kind: seriesKind, ref: kinds.byQuery(seriesKind) ? null : kinds.refFromRoute(seriesKind, parts[1]) }, params);
     }
-    if (parts[0] === "telechargements") return await renderDownloads(token);
+    if (parts[0] === "etagere" && parts[1]) return await shelf.render(token, decodeURIComponent(parts[1]), params);
+    if (parts[0] === "telechargements") return me.role === "admin" ? location.replace("#/activite") : await renderDownloads(token);
     if (parts[0] === "chercher") return await renderHome(token, params);
     if (parts[0] === "comptes" && me.role === "admin") return await renderAccounts(token);
     return await renderLibrary(token, { kind: kinds.fromType(params.get("type")) });
@@ -364,6 +373,7 @@ async function chooseReader(name) {
   try {
     const res = await api("/api/me/reader", { method: "PUT", body: { reader: name } });
     useReader(res.reader);
+    shelf.forget();
     menu.hidePopover();
     toast(t("reader.switched", { reader: res.reader.label }));
     await linkKomgaFromSession();
@@ -428,6 +438,9 @@ async function linkKavitaFromSession() {
 function renderLogin() {
   stopPolling();
   renderToken++;
+  shelf.leave();
+  shelf.forget();
+  light("");
   topbar.hidden = true;
   tabbar.hidden = true;
   if (menu.matches(":popover-open")) menu.hidePopover();
@@ -710,8 +723,8 @@ async function loadHomeExtra(token, container, kind = kinds.DEFAULT) {
   const active = downloads.status === "fulfilled" ? downloads.value.groups.filter(isActive) : [];
   if (active.length) {
     html += `<section class="section" aria-labelledby="h-active">
-      <div class="section-head"><h2 id="h-active">${esc(t("home.active"))}</h2><a href="#/telechargements">${esc(t("common.seeAll"))}${ICON.arrow.replace("<svg", '<svg width="18" height="18"')}</a></div>
-      <div class="list" id="home-dl"></div></section>`;
+      <div class="section-head"><h2 id="h-active">${esc(t("home.active"))}</h2><a href="${me.role === "admin" ? "#/activite" : "#/telechargements"}">${esc(t("common.seeAll"))}${ICON.arrow.replace("<svg", '<svg width="18" height="18"')}</a></div>
+      <ul class="dls" id="home-dl"></ul></section>`;
   }
   if (found.status === "rejected") {
     if (found.reason instanceof AuthError) return [];
@@ -745,11 +758,11 @@ async function loadHomeExtra(token, container, kind = kinds.DEFAULT) {
   }
   const list = container.querySelector("#home-dl");
   if (list) {
-    syncDlList(list, active.slice(0, 3));
+    syncCards(list, active.slice(0, 6).map(dlCard));
     poll(token, nextDelay(active), async () => {
       const data = await api("/api/downloads");
       const now = data.groups.filter(isActive);
-      syncDlList(list, now.slice(0, 3));
+      syncCards(list, now.slice(0, 6).map(dlCard));
       setBadge(now.length);
       return now.length ? nextDelay(now) : null;
     });
@@ -795,64 +808,6 @@ function spineLabel(n, state, p) {
   return state === "downloading" && p != null ? t("series.spineLive", { n, pct: percent(Math.floor(p * 100)) }) : t("series.spine", { n, state: t(`shelf.${state}`) });
 }
 
-function spineHtml(s, i, prog) {
-  const p = s.state === "downloading" ? prog.get(s.n) ?? 0 : null;
-  return `<li><span class="spine" data-state="${s.state}" data-n="${s.n}" data-i="${Math.min(i, 90)}"${p != null ? ` data-p="${p}"` : ""}><span class="visually-hidden">${esc(spineLabel(s.n, s.state, p))}</span><span aria-hidden="true">${s.n}</span></span></li>`;
-}
-
-function legendHtml(data) {
-  const c = data.counts;
-  return [
-    ["owned", c.owned], ["downloading", c.downloading], ["planned", c.planned],
-    ["missing", Math.max(0, c.missing - c.dead)], ["dead", c.dead],
-  ].filter(([, n]) => n > 0)
-    .map(([state, n]) => `<span><i data-state="${state}" aria-hidden="true"></i><b>${n}</b> ${esc(t(`shelf.${state}`))}</span>`).join("");
-}
-
-function shelfHtml(data) {
-  const prog = volumeProgress(data);
-  return `<div class="shelf-wrap"><ol class="shelf" aria-label="${esc(t("series.shelfLabel", { n: data.shelf.length }))}">${data.shelf.map((s, i) => spineHtml(s, i, prog)).join("")}</ol></div><div class="legend">${legendHtml(data)}</div>`;
-}
-
-/** The shelf after new results: only the spines that changed move, so the reader keeps their place. */
-function patchShelf(box, data) {
-  const spines = [...box.querySelectorAll(".spine")];
-  if (!spines.length || spines.length > data.shelf.length) {
-    box.innerHTML = data.shelf.length ? shelfHtml(data) : data.search?.running ? skelShelf(data.card.volumes) : stateHtml({ title: t("series.noVolumes"), body: t("series.noVolumesHint") });
-    box.querySelectorAll(".shelf").forEach((el) => shelfFit.observe(el));
-    return applyStagger(box);
-  }
-  const prog = volumeProgress(data);
-  const shelf = box.querySelector(".shelf");
-  data.shelf.forEach((s, i) => {
-    const el = spines[i];
-    if (!el) return shelf.insertAdjacentHTML("beforeend", spineHtml(s, 0, prog));
-    const p = s.state === "downloading" ? prog.get(s.n) ?? 0 : null;
-    if (p != null) el.dataset.p = p;
-    if (el.dataset.state === s.state) return;
-    el.dataset.state = s.state;
-    el.firstElementChild.textContent = spineLabel(s.n, s.state, p);
-    el.dataset.i = Math.min(i % 12, 12);
-    el.style.animation = "none"; // play the arrival again for this one only
-    void el.offsetWidth;
-    el.style.animation = "";
-  });
-  shelf.setAttribute("aria-label", t("series.shelfLabel", { n: data.shelf.length }));
-  box.querySelector(".legend").innerHTML = legendHtml(data);
-  applyStagger(box);
-}
-
-const skelShelf = (n) => `<div class="skel-shelf" aria-hidden="true">${Array.from({ length: Math.min(n || 24, 60) }, (_, i) => `<i data-i="${i}"></i>`).join("")}</div>`;
-
-/** Shelf rows of equal length: as many spines per row as fit, then spread evenly so no tome sits alone on a row. */
-const shelfFit = new ResizeObserver((entries) => entries.forEach(({ target }) => {
-  if (!target.isConnected) return shelfFit.unobserve(target);
-  const style = getComputedStyle(target);
-  const gap = parseFloat(style.columnGap) || 0;
-  const fits = Math.max(1, Math.floor((target.clientWidth + gap) / ((parseFloat(style.getPropertyValue("--spine-min")) || 30) + gap)));
-  target.style.setProperty("--cols", String(Math.ceil(target.children.length / Math.ceil(target.children.length / fits))));
-}));
-
 function verdict(data) {
   const c = data.counts;
   const picks = data.plan.picks;
@@ -889,20 +844,19 @@ async function renderSeries(token, sp, params) {
   const rlang = params.get("rlang") || storageGet(localStorage, "lire:rlang");
   const card = sp.ref == null ? { title: query } : seen.get(String(sp.ref));
   setView(`
-    <div class="page">
+    <div class="page series-page">
       ${backLink()}
-      <div class="series">
-        <div class="series-cover"><div class="cover${card?.cover ? "" : " skel"}">${card?.cover ? coverHtml(card.cover, card.title, "(max-width: 699px) 120px, (max-width: 900px) 160px, 300px") : ""}</div></div>
-        <article>
-          <header class="series-head">
-            ${card?.title ? `<h1 class="series-title">${esc(card.title)}</h1>` : '<div class="skel skel-title"></div>'}
-            ${card?.authors?.length ? `<p class="facts"><span>${esc(card.authors.join(", "))}</span>${card.year ? `<span>${esc(card.year)}</span>` : ""}</p>` : '<div class="skel skel-sub"></div>'}
-          </header>
-          <div class="skel-shelf" role="status" aria-label="${esc(t("series.opening"))}">${Array.from({ length: Math.min(card?.volumes || 24, 60) }, (_, n) => `<i data-i="${n}"></i>`).join("")}</div>
-        </article>
-      </div>
+      <form id="grab-form">
+        <header class="serie-head" id="sr-head"><div>
+          ${card?.title ? `<h1 class="series-title">${esc(card.title)}</h1>` : '<div class="skel skel-title"></div>'}
+          ${card?.authors?.length ? `<p class="facts"><span>${esc(card.authors.join(", "))}</span>${card.year ? `<span>${esc(card.year)}</span>` : ""}</p>` : '<div class="skel skel-sub"></div>'}
+        </div></header>
+        <div class="serie-ray" id="sr-ray" role="group" aria-label="${esc(t("sh.shelfOf", { name: card?.title || "" }))}"></div>
+        <div id="sr-body"><p class="loading-line">${spinner}${esc(t("series.opening"))}</p></div>
+      </form>
     </div>`, { nav: "series" });
-  applyStagger(main);
+  // The shelf is up at once, its volumes still blank: they take their place when the server answers.
+  const books = new shelf.SeriesShelf(token, main.querySelector("#sr-ray"), { cover: card?.cover, count: card?.volumes, label: spineLabel });
 
   const controller = new AbortController();
   inflight = controller;
@@ -925,7 +879,7 @@ async function renderSeries(token, sp, params) {
     if (inflight === controller) inflight = null;
   }
   if (token !== renderToken) return;
-  drawSeries(token, sp, query, data);
+  drawSeries(token, sp, query, data, books);
 }
 
 function seriesHash(sp) {
@@ -1000,17 +954,12 @@ function watchSeriesDownloads(token, page) {
       const p = byName.get(squash(r.title));
       for (const v of r.volumes) perVol.set(v, p ?? g.progress);
     }
-    main.querySelectorAll('.spine[data-state="downloading"]').forEach((el) => {
-      const n = Number(el.dataset.n);
-      const p = perVol.get(n) ?? g.progress;
-      el.style.setProperty("--p", p);
-      el.firstElementChild.textContent = spineLabel(n, "downloading", p);
-    });
+    page.books.progress((n) => perVol.get(n) ?? g.progress);
     const pct = Math.floor(g.progress * 100);
     const state = groupState(g);
     const detail = state === "downloading" ? [fmtSpeed(g.speed), fmtEta(g.eta)].filter(Boolean).join(" · ") : "";
     box.hidden = false;
-    box.innerHTML = `<div class="row-meta">${statusHtml(state)}<strong class="tnum">${esc(t("series.live", { pct: percent(pct) }))}</strong>${detail ? `<span>${esc(detail)}</span>` : ""}</div>
+    box.innerHTML = `<div class="row-meta">${state === "downloading" ? "" : statusHtml(state)}<strong class="tnum">${esc(t("series.live", { pct: percent(pct) }))}</strong>${detail ? `<span>${esc(detail)}</span>` : ""}</div>
       <div class="bar" role="progressbar" aria-label="${esc(data.folder)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" data-tone="${STATUS[state].tone}"><span data-p="${g.progress}"></span></div>`;
     applyStagger(box);
     return state === "downloading" || state === "moving" ? 2000 : 15000;
@@ -1037,7 +986,7 @@ function seriesParts(data, chosen) {
     ? `<div class="block"><h2 class="block-title">${esc(t("series.edition"))}</h2><div class="seg" role="group" aria-label="${esc(t("series.edition"))}">${data.variants.map((v) =>
       `<button type="button" data-edition="${esc(v.name)}" aria-pressed="${v.active}">${esc(variantName(v.name))}<small>${v.volumes}</small></button>`).join("")}</div></div>`
     : "";
-  const languages = data.languages.length // one language still says which one, like before the redesign
+  const languages = data.languages.length > 1 || data.languages.some((l) => l.code !== lang) // the only one is this person's own: nothing to say
     ? `<div class="block"><h2 class="block-title">${esc(t("series.languages"))}</h2><div class="seg" role="group" aria-label="${esc(t("series.languages"))}">${data.languages.map((l) =>
       `<button type="button" data-rlang="${esc(l.code)}" aria-pressed="${l.code === data.lang}" aria-label="${esc(t(`lang.${l.code}`))}, ${esc(tn(l.volumes, "n.volume"))}">${esc(l.code === "ja" ? "JP" : l.code.toUpperCase())}<small>${l.volumes}</small></button>`).join("")}</div></div>`
     : "";
@@ -1051,15 +1000,11 @@ function seriesParts(data, chosen) {
     banner: down && data.found ? `<div class="banner banner-warn" role="status">${ICON.alert}<p>${esc(t("series.stale"))}</p></div>` : partialBanner(data),
     choices: languages || editions ? `<div class="choices">${languages}${editions}</div>` : "",
     verdict: `<div class="verdict-box"><p class="verdict">${esc(headline)}</p><p class="verdict-sub">${esc(sub + deadNote)}</p>${down && !data.found ? `<p><button class="btn btn-secondary" type="button" data-refresh>${ICON.refresh} ${esc(t("err.retry"))}</button></p>` : ""}</div>`,
-    plan: data.plan.picks.length > 5 ? `
+    plan: data.plan.picks.length ? `
       <details class="more">
         <summary><span>${esc(t("series.picks"))} <span class="hint">(${data.plan.picks.length}, ${esc(t("series.picksHint"))})</span></span>${ICON.chevron}</summary>
         <div class="releases">${data.plan.picks.map((r) => row(r, true)).join("")}</div>
-      </details>` : data.plan.picks.length ? `
-      <section class="block" aria-labelledby="h-plan">
-        <h2 class="block-title" id="h-plan">${esc(t("series.picks"))} <small>${esc(t("series.picksHint"))}</small></h2>
-        <div class="releases">${data.plan.picks.map((r) => row(r, true)).join("")}</div>
-      </section>` : "",
+      </details>` : "",
     others: others.length ? `
       <details class="more">
         <summary><span>${esc(t("series.others"))} <span class="hint">(${others.length})</span></span>${ICON.chevron}</summary>
@@ -1099,7 +1044,7 @@ async function followSearch(token, page) {
   if (token === renderToken) watchSeriesDownloads(token, page);
 }
 
-function drawSeries(token, sp, query, first) {
+function drawSeries(token, sp, query, first, books) {
   const card = first.card;
   const title = first.fr[0] || card.title;
   const subtitle = [card.romaji, card.english].filter((x) => x && x !== title)[0] || "";
@@ -1109,10 +1054,20 @@ function drawSeries(token, sp, query, first) {
   const shown = seriesParts(first, chosen);
   const part = (name) => `<div class="part" data-part="${name}">${shown[name]}</div>`;
   const kavita = first.kavita[0];
-  const ambient = card.cover ? `<div class="ambient" aria-hidden="true"><img src="${esc(card.cover.replace("/cover/large/", "/cover/medium/"))}" alt="" referrerpolicy="no-referrer"></div>` : "";
+  let shelved = -1; // volumes owned when their covers were last asked to the reader
+
+  /** The shelf after new results: only the books that changed move, so the reader keeps their place. */
+  function drawShelf(data) {
+    books.update(data.shelf, volumeProgress(data), data.search?.running);
+    main.querySelector("#h-shelf small").textContent = data.counts.horizon ? tn(data.counts.horizon, "n.volume") : "";
+    if (!data.kavita[0] || data.counts.owned === shelved) return;
+    shelved = data.counts.owned;
+    books.fromLibrary(data.kavita[0].id);
+  }
 
   const page = {
     data: first,
+    books,
     qs(extra = {}) {
       const qs = new URLSearchParams({ q: query, rlang: page.data.lang, ...extra });
       if (page.data.variant !== "Standard") qs.set("variant", page.data.variant);
@@ -1134,60 +1089,49 @@ function drawSeries(token, sp, query, first) {
         if (at?.name === "rel") box.querySelector(`input[value="${CSS.escape(at.value)}"]`)?.focus({ preventScroll: true });
         else if (at?.dataset.edition != null || at?.dataset.rlang != null) box.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
       }
-      patchShelf(main.querySelector("#shelf-box"), data);
-      main.querySelector("#h-shelf small").textContent = data.counts.horizon ? tn(data.counts.horizon, "n.volume") : "";
+      drawShelf(data);
       drawState();
       updateBar();
     },
   };
 
-  setView(`
-    <div class="page">
-      ${ambient}
-      ${backLink()}
-      <div class="series">
-        <aside class="series-cover">
-          <div class="cover">${coverHtml(card.cover, title, "(max-width: 699px) 120px, (max-width: 900px) 160px, 300px")}</div>
-          <div class="series-actions">
-            ${kavita ? `<a class="btn btn-secondary" ${kavitaLink(kavita.url, first.kavita_same_app)}>${first.kavita_same_app ? ICON.book : ICON.open} ${esc(t("series.read"))}</a>` : ""}
-            <button class="btn btn-follow" type="button" data-follow aria-pressed="${Boolean(first.follow)}">${first.follow ? ICON.check : ICON.bell} <span>${esc(t(first.follow ? "follow.on" : "follow.off"))}</span></button>
-            <p class="hint follow-hint" ${first.follow ? "" : "hidden"}>${followHintHtml(first.follow)}</p>
-            <button class="btn btn-quiet" type="button" data-refresh>${ICON.refresh} ${esc(t("series.refresh"))}</button>
-          </div>
-        </aside>
-        <article>
-          <header class="series-head">
-            <h1 class="series-title">${esc(title)}</h1>
-            ${subtitle ? `<p class="series-sub">${esc(subtitle)}</p>` : ""}
-            <p class="facts">${facts.map((f) => `<span>${esc(f)}</span>`).join("")}</p>
-          </header>
-          ${first.synopsis ? `<div class="series-synopsis">${synopsisHtml(first.synopsis, first.synopsis_lang, first.translating)}</div>` : ""}
-          ${part("banner")}
-          ${part("choices")}
-          <section class="block" aria-labelledby="h-shelf">
-            <h2 class="block-title" id="h-shelf">${esc(t("series.shelf"))} <small>${first.counts.horizon ? esc(tn(first.counts.horizon, "n.volume")) : ""}</small></h2>
-            <div id="shelf-box"></div>
-            <div class="search-state" id="search-state" hidden></div>
-            ${part("verdict")}
-            <div class="live-progress" id="live-progress" aria-live="polite" hidden></div>
-          </section>
-          <form id="grab-form">
-            ${part("plan")}
-            ${part("others")}
-            <div class="actionbar" id="actionbar" hidden>
-              <div class="actionbar-text" aria-live="polite"><strong id="ab-title"></strong><span id="ab-sub"></span></div>
-              <button class="btn btn-primary" type="submit" id="ab-go">${ICON.down} ${esc(t("series.download"))}</button>
-            </div>
-          </form>
-        </article>
-      </div>
-    </div>`, { nav: "series" });
+  main.querySelector("#sr-head").innerHTML = `<div>
+      <h1 class="series-title">${esc(title)}</h1>
+      ${subtitle ? `<p class="series-sub">${esc(subtitle)}</p>` : ""}
+      <p class="facts">${facts.map((f) => `<span>${esc(f)}</span>`).join("")}</p>
+    </div>`;
+  main.querySelector("#sr-ray").setAttribute("aria-label", t("sh.shelfOf", { name: title }));
+  main.querySelector("#sr-body").innerHTML = `
+    ${part("banner")}
+    <section aria-labelledby="h-shelf">
+      <h2 class="visually-hidden" id="h-shelf">${esc(t("series.shelf"))} <small></small></h2>
+      <div class="tome"><div class="tome-text" id="sr-tome"></div>
+        <div class="tome-acts">
+          <button class="btn btn-primary" type="submit" id="ab-go" hidden></button>
+          <button class="btn btn-secondary btn-follow" type="button" data-follow aria-pressed="${Boolean(first.follow)}">${first.follow ? ICON.check : ICON.bell} <span>${esc(t(first.follow ? "follow.on" : "follow.off"))}</span></button>
+          <button class="btn btn-icon round" type="button" id="sr-more" aria-haspopup="menu" aria-label="${esc(t("sh.more"))}">${shelf.ICON.more}</button>
+        </div></div>
+      <ul class="legend-books" id="sr-legend" aria-label="${esc(t("sh.legend"))}"></ul>
+      <p class="hint follow-hint" ${first.follow ? "" : "hidden"}>${followHintHtml(first.follow)}</p>
+      <div class="search-state" id="search-state" hidden></div>
+      ${part("verdict")}
+      <div class="live-progress" id="live-progress" aria-live="polite" hidden></div>
+    </section>
+    ${part("choices")}
+    ${first.synopsis ? `<div class="serie-synopsis">${synopsisHtml(first.synopsis, first.synopsis_lang, first.translating)}</div>` : ""}
+    ${part("plan")}
+    ${part("others")}
+    <div class="actionbar" id="actionbar" hidden>
+      <div class="actionbar-text" aria-live="polite"><strong id="ab-title"></strong><span id="ab-sub"></span></div>
+      <button class="btn btn-primary" type="submit" id="ab-again"></button>
+    </div>`;
+  books.ready(card.cover, { tome: main.querySelector("#sr-tome"), legend: main.querySelector("#sr-legend") });
 
   const form = main.querySelector("#grab-form");
   const bar = main.querySelector("#actionbar");
   const abTitle = main.querySelector("#ab-title");
   const abSub = main.querySelector("#ab-sub");
-  const go = main.querySelector("#ab-go");
+  const go = main.querySelector("#ab-go"), again = main.querySelector("#ab-again");
   const stateBox = main.querySelector("#search-state");
   let sending = false;
 
@@ -1207,9 +1151,24 @@ function drawSeries(token, sp, query, first) {
     meter.firstElementChild.style.setProperty("--p", String(s.total ? s.done / s.total : 0));
   }
 
-  const label = (icon, text) => { const html = `${icon} ${esc(text)}`; if (go.dataset.html !== html) { go.dataset.html = html; go.innerHTML = html; } };
+  const label = (icon, text) => {
+    const html = `${icon} ${esc(text)}`;
+    if (go.dataset.html !== html) go.dataset.html = go.innerHTML = again.innerHTML = html;
+  };
+  /* The button stands next to the volume. Further down, among the sources, a bar repeats it with what is ticked. */
+  let past = false;
+  const seen = new IntersectionObserver(([e]) => {
+    if (token !== renderToken) return seen.disconnect();
+    past = !e.isIntersecting && e.boundingClientRect.bottom < innerHeight / 2;
+    showBar();
+  });
+  const showBar = () => {
+    bar.hidden = go.hidden || !past;
+    document.body.classList.toggle("has-actionbar", !bar.hidden);
+  };
+  seen.observe(go.parentElement);
 
-  /* The bar only exists when there is something to decide: a complete series shows no dead button. */
+  /* The button only exists when there is something to decide: a complete series shows no dead button. */
   function updateBar() {
     const { data } = page;
     const running = Boolean(data.search?.running);
@@ -1217,11 +1176,11 @@ function drawSeries(token, sp, query, first) {
     const vols = boxes.flatMap((b) => b.dataset.vols.split(",").filter(Boolean).map(Number)).filter((n) => n >= 1);
     const size = boxes.reduce((sum, b) => sum + Number(b.dataset.size || 0), 0);
     const complete = data.counts.horizon && data.counts.owned >= data.counts.horizon;
-    bar.hidden = !boxes.length && !data.plan.picks.length && !(running && !complete);
-    document.body.classList.toggle("has-actionbar", !bar.hidden);
+    go.hidden = !boxes.length && !data.plan.picks.length && !(running && !complete);
+    showBar();
     if (sending) return;
     if (data.search?.wanted) {
-      go.disabled = true;
+      go.disabled = again.disabled = true;
       label(spinner, t("series.wanted"));
       abTitle.textContent = t("series.wantedTitle");
       abSub.textContent = t("series.wantedSub");
@@ -1230,34 +1189,45 @@ function drawSeries(token, sp, query, first) {
     label(ICON.down, go.dataset.featLabel || t(running ? "series.getAll" : "series.download"));
     abTitle.textContent = boxes.length ? humanVolumes(vols) || tn(boxes.length, "n.release") : t(running ? "series.asking" : "series.noneSelected");
     abSub.textContent = boxes.length ? `${tn(boxes.length, "n.torrent")} · ${fmtSize(size)}` : t(running ? "series.getAllHint" : "series.tickOne");
-    go.disabled = !boxes.length && !running;
+    go.disabled = again.disabled = !boxes.length && !running;
   }
 
-  patchShelf(main.querySelector("#shelf-box"), first);
+  drawShelf(first);
   applyStagger(main);
   drawState();
   updateBar();
   wireSynopsis(main);
   features.seriesDrawn(token, first); // hook: request status, "ask" button for members
-  ops.seriesDrawn(token, first, query); // hook: interactive search link
   if (first.translating) followTranslation(token, main, () => page.fetch());
   followSearch(token, page);
 
-  main.firstElementChild.addEventListener("click", (event) => {
-    const btn = event.target.closest("[data-edition], [data-rlang], [data-refresh]");
-    if (!btn) return;
+  /** Open the series again with other choices: a language, an edition, or fresh answers from the indexers. */
+  function reopen({ rlang, edition, refresh }) {
     const { data } = page;
-    const qs = new URLSearchParams({ q: query, rlang: data.lang });
-    if (btn.dataset.rlang) {
-      storageSet(localStorage, "lire:rlang", btn.dataset.rlang);
-      qs.set("rlang", btn.dataset.rlang);
-    } else if (btn.dataset.edition) qs.set("edition", btn.dataset.edition);
+    const qs = new URLSearchParams({ q: query, rlang: rlang || data.lang });
+    if (rlang) storageSet(localStorage, "lire:rlang", rlang);
+    else if (edition) qs.set("edition", edition);
     else {
-      qs.set("refresh", "1");
+      if (refresh) qs.set("refresh", "1");
       if (data.variant !== "Standard") qs.set("edition", data.variant);
     }
     const hash = `${seriesHash(sp)}?${qs}`;
     if (location.hash === hash) route(); else location.hash = hash;
+  }
+
+  main.firstElementChild.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-edition], [data-rlang], [data-refresh]");
+    if (btn) reopen({ rlang: btn.dataset.rlang, edition: btn.dataset.edition, refresh: btn.hasAttribute("data-refresh") });
+  });
+  main.querySelector("#sr-more").addEventListener("click", (event) => {
+    const { data } = page, owned = data.kavita[0];
+    popMenu(event.currentTarget, [
+      owned ? { label: t("sh.onShelf"), icon: ICON.books, href: shelf.href(owned.id, data.kind) } : null,
+      owned ? { label: t("detail.kavita"), icon: ICON.open, href: owned.url, external: !data.kavita_same_app } : null,
+      data.follow ? { label: t("sh.follow"), icon: shelf.ICON.sliders, href: `#/series/${data.follow.id}` } : null,
+      { label: t("ops.r.open"), icon: ICON.search, href: ops.manualHref(data, query) },
+      { label: t("series.refresh"), icon: ICON.refresh, run: () => reopen({ refresh: true }) },
+    ].filter(Boolean));
   });
   const followBtn = main.querySelector("[data-follow]");
   followBtn.addEventListener("click", async () => {
@@ -1300,7 +1270,7 @@ function drawSeries(token, sp, query, first) {
     const keys = [...form.querySelectorAll('input[name="rel"]:checked:not(:disabled)')].map((b) => b.value);
     if (!keys.length && !data.search?.running) return;
     sending = true;
-    go.disabled = true;
+    go.disabled = again.disabled = true;
     label(spinner, t("series.sending"));
     try {
       if (data.search?.running) { // the best sources may still be on their way: Lire picks them once all answered
@@ -1367,6 +1337,17 @@ function nextDelay(groups) {
 }
 
 const dlKey = (g) => `${g.kind}|${g.lang}|${g.folder}`;
+const dlTag = (g) => (g.lang && g.lang !== "fr" ? ` <span class="tag">${esc(g.lang === "ja" ? "JP" : g.lang.toUpperCase())}</span>` : "");
+const dlItems = (g) => g.items.map((i) => `<div class="row-item"><span>${esc(i.name)}</span>${i.state === "done" ? statusHtml("done")
+  : `<span class="tnum">${esc(percent(Math.floor(i.progress * 100)))} ${statusHtml(i.state)}</span>`}</div>`).join("");
+
+/** A download on its way, as a card (dl-card.js). */
+function dlCard(g) {
+  const state = groupState(g), eta = state === "downloading" ? [fmtEta(g.eta), fmtSpeed(g.speed)].filter(Boolean).join(" · ") : fmtSize(g.size);
+  return { key: dlKey(g), title: g.folder, cover: g.cover, p: g.progress || 0, pct: percent(Math.floor(g.progress * 100)), tone: STATUS[state].tone, tag: dlTag(g),
+    sub: state === "downloading" && eta ? `<span class="visually-hidden">${esc(t("dl.status.downloading"))}</span><span>${esc(eta)}</span>` : `${statusHtml(state)}<span>${esc(eta)}</span>`,
+    extra: g.items.length > 1 ? `<details><summary><span>${esc(tn(g.items.length, "n.torrent"))}</span>${ICON.chevron}</summary><div class="row-items">${dlItems(g)}</div></details>` : "" };
+}
 
 function dlRowEl() {
   const el = document.createElement("div");
@@ -1394,11 +1375,10 @@ function updateDlRow(el, g) {
   const pct = Math.floor(g.progress * 100);
   const moving = state === "downloading";
   const detail = moving ? [fmtSpeed(g.speed), fmtEta(g.eta)].filter(Boolean).join(" · ") : "";
-  const langTag = g.lang && g.lang !== "fr" ? ` <span class="tag">${esc(g.lang === "ja" ? "JP" : g.lang.toUpperCase())}</span>` : "";
   el.dataset.key = dlKey(g);
   el.dataset.tone = tone;
   patch(el, "lead", icon, el.querySelector(".row-lead"));
-  patch(el, "title", esc(g.folder) + langTag, el.querySelector(".row-title"));
+  patch(el, "title", esc(g.folder) + dlTag(g), el.querySelector(".row-title"));
   patch(el, "meta", statusHtml(state) + (!finished && !moving ? `<span>${esc(fmtSize(g.size))}</span>` : ""), el.querySelector(".row-meta"));
   patch(el, "side", finished ? `<strong>${esc(fmtSize(g.size))}</strong>` : `<strong>${esc(percent(pct))}</strong>${esc(detail)}`, el.querySelector(".row-side"));
   const bar = el.querySelector(".bar");
@@ -1410,8 +1390,7 @@ function updateDlRow(el, g) {
   details.hidden = g.items.length < 2;
   if (g.items.length > 1) {
     patch(el, "count", esc(tn(g.items.length, "n.torrent")), details.querySelector("summary span"));
-    patch(el, "items", g.items.map((i) => `<div class="row-item"><span>${esc(i.name)}</span>${i.state === "done" ? statusHtml("done")
-      : `<span class="tnum">${esc(percent(Math.floor(i.progress * 100)))} ${statusHtml(i.state)}</span>`}</div>`).join(""), details.querySelector(".row-items"));
+    patch(el, "items", dlItems(g), details.querySelector(".row-items"));
   }
 }
 
@@ -1444,11 +1423,11 @@ const relTime = (ts) => {
 
 async function renderDownloads(token) {
   setView(`<div class="page">
-      <div class="page-head"><div><h1 class="page-title">${esc(t("dl.title"))}</h1><p class="dl-summary" id="dl-summary" aria-live="polite"></p></div></div>
-      <div id="dl-error"></div>
+      <div class="page-head"><div><h1 class="page-title">${esc(activityTitle())}</h1><p class="dl-summary" id="dl-summary" aria-live="polite"></p></div>${activityTabs("now")}</div>
+      <div id="dl-asks"></div>      <div id="dl-error"></div>
       <div id="dl">${loadingLine()}</div>
     </div>`, { nav: "downloads" });
-  features.downloadsShown(token); // hook: my requests, stuck sources
+  features.downloadsShown(token); // hook: my requests
   const box = main.querySelector("#dl");
   const errBox = main.querySelector("#dl-error");
   const summary = main.querySelector("#dl-summary");
@@ -1480,7 +1459,7 @@ async function renderDownloads(token) {
       box.innerHTML = stateHtml({ icon: ICON.down, title: t("dl.nothing"), body: t("dl.nothingHint"), actions: `<a class="btn btn-secondary" href="#/chercher">${ICON.search} ${esc(t("dl.search"))}</a>` });
     } else {
       if (!built) {
-        box.innerHTML = `<section id="dl-active"><div class="section-head"><h2>${esc(t("dl.active"))}</h2><span class="count"></span></div><div class="list"></div></section>
+        box.innerHTML = `<section id="dl-active"><div class="section-head"><h2>${esc(t("dl.active"))}</h2><span class="count"></span></div><ul class="dls"></ul></section>
           <section id="dl-done" class="section"><div class="section-head"><h2>${esc(t("dl.done"))}</h2><span class="count">${esc(t("dl.doneHint"))}</span></div><div class="list"></div></section>`;
         built = true;
       }
@@ -1490,7 +1469,7 @@ async function renderDownloads(token) {
       d.hidden = !done.length;
       d.classList.toggle("section", Boolean(active.length));
       a.querySelector(".count").textContent = tn(active.length, "n.series");
-      syncDlList(a.querySelector(".list"), active);
+      syncCards(a.querySelector(".dls"), active.map(dlCard));
       syncDlList(d.querySelector(".list"), done);
     }
     setBadge(active.length);
@@ -1506,10 +1485,6 @@ function errText(err) {
 }
 
 /* ---------- Library ---------- */
-
-function kavitaLink(url, sameApp) {
-  return sameApp ? `href="${esc(url)}"` : `href="${esc(url)}" target="_blank" rel="noopener"`;
-}
 
 function progressLabel(p) {
   if (!p || p.status === "new") return t("progress.new");
@@ -1528,170 +1503,12 @@ function libraryCard(s, i, { manage = false } = {}) {
     ${pct > 0 && !done ? `<div class="cover-progress" aria-hidden="true"><span data-p="${pct.toFixed(3)}"></span></div>` : ""}
     <div class="cover-meta">${done ? ICON.check : ""}${esc(progressLabel(s.progress))}</div>`;
   if (manage) {
-    return `<div class="cover-link managed" data-i="${Math.min(i, 24)}">${inner}<button class="cover-delete" type="button" data-delete="${s.id}" data-kind="${esc(s.kind || kinds.DEFAULT)}" data-lang="${esc(s.lang || "")}" data-name="${esc(s.name)}" aria-label="${esc(t("lib.deleteLabel", { name: s.name }))}">${ICON.trash}</button></div>`;
+    return `<div class="cover-link managed" data-i="${Math.min(i, 24)}" data-id="${s.id}">${inner}<button class="cover-delete" type="button" data-delete="${s.id}" data-kind="${esc(s.kind || kinds.DEFAULT)}" data-lang="${esc(s.lang || "")}" data-name="${esc(s.name)}" aria-label="${esc(t("lib.deleteLabel", { name: s.name }))}">${ICON.trash}</button></div>`;
   }
-  return `<button class="cover-link cover-button" type="button" data-i="${Math.min(i, 24)}" data-open="${s.id}" data-kind="${esc(s.kind || kinds.DEFAULT)}">${inner}</button>`;
-}
-
-function volumeName(v) {
-  // Kavita files loose chapters and specials under negative or zero volume numbers (-100000): call them specials.
-  const special = !v.name || /^-?\d+$/.test(v.name) && Number(v.name) <= 0;
-  return v.number !== null && v.number > 0 ? t("detail.volumeN", { n: v.number }) : special ? t("detail.special") : v.name;
-}
-
-function volState(v) {
-  return v.pages && v.read >= v.pages ? "done" : v.read > 0 ? "reading" : "new";
-}
-
-function volStateLabel(v) {
-  const s = volState(v);
-  return s === "done" ? t("detail.volDone") : s === "reading" ? t("detail.volReading", { page: v.read, pages: v.pages }) : t("detail.volNew");
-}
-
-async function loadVolumes(id, box) {
-  const grid = box.querySelector(".vol-grid");
-  const panel = box.querySelector(".vol-panel");
-  const status = box.querySelector(".vol-status");
-  let data;
-  try {
-    data = await api(`/api/library/${id}/volumes`);
-  } catch (err) {
-    if (err instanceof AuthError) return;
-    box.hidden = false;
-    showError(status, err, () => { status.innerHTML = ""; loadVolumes(id, box); }, { compact: true });
-    return;
-  }
-  if (!data.volumes.length) return;
-  grid.innerHTML = data.volumes.map((v, i) => {
-    const state = volState(v);
-    const label = v.number !== null && v.number > 0 ? v.number : "HS";
-    const bar = state === "reading" ? `<i aria-hidden="true" data-p="${(v.read / v.pages).toFixed(3)}"></i>` : "";
-    return `<button type="button" class="vol" data-i="${i}" data-state="${state}" aria-pressed="false" aria-label="${esc(volumeName(v))}, ${esc(volStateLabel(v))}, ${esc(tn(v.pages, "n.page"))}">${esc(String(label))}${bar}</button>`;
-  }).join("");
-  grid.querySelectorAll("[data-p]").forEach((el) => el.style.setProperty("--p", el.dataset.p));
-  box.hidden = false;
-
-  function show(i) {
-    const v = data.volumes[i];
-    const max = Math.max(1, v.pages);
-    grid.querySelectorAll(".vol").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.i === String(i))));
-    const start = v.read > 0 && v.read < v.pages ? v.read + 1 : 1;
-    panel.innerHTML = `
-      <div class="vol-head"><strong>${esc(volumeName(v))}</strong><span class="hint">${esc(volStateLabel(v))}${volState(v) === "reading" ? "" : ` · ${esc(tn(v.pages, "n.page"))}`}</span></div>
-      <div class="stepper">
-        <button class="btn btn-icon btn-secondary" type="button" data-step="-1" aria-label="${esc(t("detail.prevPage"))}">${ICON.minus}</button>
-        <input type="range" min="1" max="${max}" value="${start}" step="1" aria-label="${esc(t("detail.pagePick"))}">
-        <button class="btn btn-icon btn-secondary" type="button" data-step="1" aria-label="${esc(t("detail.nextPage"))}">${ICON.plus}</button>
-      </div>
-      <output class="stepper-out" aria-live="polite">${esc(t("detail.pageOf", { n: start, total: v.pages }))}</output>
-      <div class="detail-actions">
-        <button class="btn btn-primary" type="button" data-go>${ICON.book} <span>${esc(t("detail.readFrom", { n: start }))}</span></button>
-        <button class="btn btn-secondary" type="button" data-start>${esc(t("detail.fromStart"))}</button>
-      </div>`;
-    panel.hidden = false;
-    const range = panel.querySelector("input");
-    const out = panel.querySelector("output");
-    const goLabel = panel.querySelector("[data-go] span");
-    const sync = () => {
-      out.textContent = t("detail.pageOf", { n: range.value, total: v.pages });
-      goLabel.textContent = t("detail.readFrom", { n: range.value });
-    };
-    range.addEventListener("input", sync);
-    panel.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", () => {
-      range.value = String(Math.min(max, Math.max(1, Number(range.value) + Number(b.dataset.step))));
-      sync();
-    }));
-    const open = async (page, btn) => {
-      btn.disabled = true;
-      try {
-        const res = await api(`/api/library/${id}/open`, { method: "POST", body: { volumeId: v.volumeId, page } });
-        await goReader(res.url);
-      } catch (err) {
-        if (!(err instanceof AuthError)) toast(errText(err), true);
-        btn.disabled = false;
-      }
-    };
-    panel.querySelector("[data-go]").addEventListener("click", (e) => open(Number(range.value), e.currentTarget));
-    panel.querySelector("[data-start]").addEventListener("click", (e) => open(1, e.currentTarget));
-  }
-  grid.addEventListener("click", (event) => {
-    const btn = event.target.closest(".vol");
-    if (btn) show(Number(btn.dataset.i));
-  });
+  return `<a class="cover-link" href="${esc(shelf.href(s.id, s.kind))}" data-fly data-i="${Math.min(i, 24)}" data-id="${s.id}">${inner}</a>`;
 }
 
 let dialogSeq = 0;
-
-async function openDetails(id, kind = kinds.DEFAULT) {
-  const token = renderToken;
-  const titleId = `dlg-${++dialogSeq}`;
-  const dialog = document.createElement("dialog");
-  dialog.className = "sheet sheet-detail";
-  dialog.setAttribute("aria-labelledby", titleId);
-  dialog.innerHTML = `<div class="detail"><h2 class="visually-hidden" id="${titleId}">${esc(t("common.loading"))}</h2>${loadingLine()}</div>`;
-  document.body.append(dialog);
-  dialog.addEventListener("close", () => dialog.remove(), { once: true });
-  dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
-  dialog.showModal();
-  const fetcher = () => api(`/api/library/${id}/details?kind=${encodeURIComponent(kind)}`);
-  try {
-    const d = await fetcher();
-    const p = d.progress;
-    const where = p.status === "reading"
-      ? (p.volume ? t("detail.where", { page: p.page, v: p.volume }) : t("detail.wherePage", { page: p.page }))
-      : t(p.status === "done" ? "detail.allRead" : "detail.notStarted");
-    const action = t(p.status === "reading" ? "detail.resume" : p.status === "done" ? "detail.reread" : "detail.start");
-    const facts = [d.authors?.join(", "), d.year, statusLabel(d.status), d.volumes ? tn(d.volumes, "n.volumePublished") : null].filter(Boolean);
-    const pct = p.pages ? Math.min(1, p.page / p.pages) : 0;
-    dialog.innerHTML = `
-      <div class="detail">
-        <button class="btn btn-icon detail-close" type="button" aria-label="${esc(t("common.close"))}">${ICON.x}</button>
-        <div class="detail-cover cover"><img src="${esc(d.cover)}" alt=""></div>
-        <div class="detail-body">
-          <h2 id="${titleId}">${esc(d.title)}</h2>
-          ${d.title !== d.name ? `<p class="series-sub">${esc(d.name)}</p>` : ""}
-          ${facts.length ? `<p class="facts">${facts.map((f) => `<span>${esc(f)}</span>`).join("")}</p>` : ""}
-          <div class="detail-progress">
-            <strong>${esc(where)}</strong>
-            ${p.status === "reading" ? `<div class="bar" role="progressbar" aria-label="${esc(where)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct * 100)}"><span data-p="${pct}"></span></div>` : ""}
-            <div class="detail-actions">
-              ${p.read_url ? `<a class="btn btn-primary" href="${esc(p.read_url)}">${ICON.book} ${esc(action)}</a>` : ""}
-              <a class="btn btn-secondary" href="${esc(d.url)}">${ICON.open} ${esc(t("detail.kavita"))}</a>
-              ${d.listen ? `<a class="btn btn-secondary" href="${esc(d.listen.url)}" target="_blank" rel="noopener">${ICON.headphones} ${esc(t("bk.listenAudio"))}</a>` : ""}
-              ${p.status !== "new" ? `<button class="btn btn-quiet" type="button" data-reset>${esc(t("progress.resetShort"))}</button>` : ""}
-            </div>
-          </div>
-          <section class="vol-picker" aria-labelledby="h-vols-${titleId}" hidden>
-            <h3 class="block-title" id="h-vols-${titleId}">${esc(t("detail.volumes"))} <small>${esc(t("detail.pickVolume"))}</small></h3>
-            <div class="vol-status"></div>
-            <div class="vol-grid" role="group" aria-labelledby="h-vols-${titleId}"></div>
-            <div class="vol-legend" aria-hidden="true"><span><i></i>${esc(t("detail.volNew"))}</span><span><i data-state="reading"></i>${esc(t("detail.volReadingShort"))}</span><span><i data-state="done"></i>${esc(t("detail.volDone"))}</span></div>
-            <div class="vol-panel" hidden></div>
-          </section>
-          ${d.synopsis ? `<p class="synopsis detail-synopsis" lang="${esc(d.synopsis_lang)}">${esc(d.synopsis)}</p>
-            <p class="translating hint" ${d.translating ? "" : "hidden"}>${spinner}${esc(t("series.translating"))}</p>` : ""}
-        </div>
-      </div>`;
-    applyStagger(dialog);
-    dialog.querySelector(".detail-close").addEventListener("click", () => dialog.close());
-    dialog.querySelector("[data-reset]")?.addEventListener("click", async () => {
-      if (!(await resetProgress(id, d.name))) return;
-      dialog.close();
-      if (token === renderToken) route();
-    });
-    if (d.translating) followTranslation(token, dialog, fetcher);
-    loadVolumes(id, dialog.querySelector(".vol-picker"));
-  } catch (err) {
-    if (err instanceof AuthError) { dialog.close(); return; }
-    dialog.innerHTML = `<div class="sheet-body"><h2 class="visually-hidden" id="${titleId}">${esc(t("err.title"))}</h2>${errorState(err, { retry: false, extra: `<button class="btn" type="button" data-close>${esc(t("common.close"))}</button>` })}</div>`;
-    dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
-  }
-}
-
-document.addEventListener("click", (event) => {
-  const card = event.target.closest("[data-open]");
-  if (card) openDetails(card.dataset.open, card.dataset.kind || kinds.DEFAULT);
-});
 
 function confirmDialog({ title, body, confirm, danger = false }) {
   return new Promise((resolve) => {
@@ -1718,36 +1535,10 @@ function confirmDialog({ title, body, confirm, danger = false }) {
   });
 }
 
-/** A Continue card of an audiobook being listened to: the time left, opens its Audiobookshelf page. Progress is
- * Audiobookshelf's: no remove button here. */
-function listenCard(s, i) {
-  const left = s.seconds_left ? t("bk.listenLeft", { time: listenTime(s.seconds_left) }) : t("bk.audiobook");
-  const label = `${t("bk.audiobook")} · ${left}`;
-  return `<div class="continue-item" data-i="${i}"><a class="resume" href="${esc(s.url)}" target="_blank" rel="noopener" aria-label="${esc(t("bk.listen"))} ${esc(s.name)}, ${esc(label)}">
-    <div class="cover"><img src="${esc(s.cover)}" alt="" loading="lazy" decoding="async"></div>
-    <span class="resume-body"><strong>${esc(s.name)}</strong><span class="resume-kind">${ICON.headphones}<span>${esc(label)}</span></span>
-      <span class="cover-progress" aria-hidden="true"><span data-p="${(s.ratio || 0).toFixed(3)}"></span></span>
-      <span class="resume-go">${esc(t("bk.listen"))}${ICON.arrow}</span></span></a></div>`;
-}
-
 function listenTime(seconds) {
   const h = Math.floor(seconds / 3600);
   const m = Math.round((seconds % 3600) / 60);
   return h ? t("bk.hours", { h, m: String(m).padStart(2, "0") }) : t("bk.minutes", { m: Math.max(1, m) });
-}
-
-function continueCard(s, i) {
-  if (s.listen) return listenCard(s, i);
-  const pct = s.pages ? Math.min(1, s.read / s.pages) : 0;
-  const label = progressLabel(s.progress);
-  const body = `<div class="cover"><img src="${esc(s.cover)}" alt="" loading="lazy" decoding="async"></div>
-    <span class="resume-body"><strong>${esc(s.name)}</strong><span>${esc(label)}</span>
-      <span class="cover-progress" aria-hidden="true"><span data-p="${pct.toFixed(3)}"></span></span>
-      <span class="resume-go">${esc(t("detail.resume"))}${ICON.arrow}</span></span>`;
-  const open = s.progress?.read_url
-    ? `<a class="resume" href="${esc(s.progress.read_url)}" aria-label="${esc(t("detail.resume"))} ${esc(s.name)}, ${esc(label)}">${body}</a>`
-    : `<button class="resume" type="button" data-open="${s.id}" data-kind="${esc(s.kind)}" aria-label="${esc(s.name)}, ${esc(label)}">${body}</button>`;
-  return `<div class="continue-item" data-i="${i}">${open}<button class="btn btn-icon btn-quiet continue-remove" type="button" data-unread="${s.id}" data-name="${esc(s.name)}" aria-label="${esc(t("progress.resetTitle", { name: s.name }))}">${ICON.x}</button></div>`;
 }
 
 async function resetProgress(id, name) {
@@ -1763,31 +1554,32 @@ async function resetProgress(id, name) {
   }
 }
 
-async function loadContinue(token, box) {
+/** Delete a series and its files (admins), once confirmed. Returns true when it is gone. */
+async function deleteSeries({ id, kind, lang: shelfLang, name }) {
+  const ok = await confirmDialog({ title: t("lib.deleteTitle", { name }), body: t(kinds.libKey(kind, "deleteBody")), confirm: t("common.delete"), danger: true });
+  if (!ok) return false;
   try {
-    const data = await api("/api/continue");
-    if (token !== renderToken || !data.series.length) return;
-    box.innerHTML = `<div class="section-head"><h2 id="h-continue">${esc(t("lib.continue"))}</h2></div><div class="rail continue-rail">${data.series.map(continueCard).join("")}</div>`;
-    box.hidden = false;
-    applyStagger(box);
-    box.onclick = async (event) => {
-      const btn = event.target.closest("[data-unread]");
-      if (!btn || !(await resetProgress(btn.dataset.unread, btn.dataset.name))) return;
-      btn.closest(".continue-item").remove();
-      if (!box.querySelector(".continue-item")) box.hidden = true;
-    };
-  } catch { /* reading progress is a bonus, the library below reports its own errors */ }
+    const res = await api(`/api/admin/library/${id}?${new URLSearchParams({ kind, lang: shelfLang })}`, { method: "DELETE" });
+    toast(res.freed ? t("lib.deletedFreed", { name: res.name, size: fmtSize(res.freed) }) : t("lib.deleted", { name: res.name }));
+    return true;
+  } catch (err) {
+    if (!(err instanceof AuthError)) toast(errText(err), true);
+    return false;
+  }
 }
 
 async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {}) {
   const tabs = `<nav class="seg" aria-label="${esc(t("home.kind"))}">
     ${kinds.TABS.map((k) => `<a href="#/${k.type ? `?type=${k.type}` : ""}"${k.name === kind ? ' aria-current="page"' : ""}>${esc(t(k.label))}</a>`).join("\n    ")}</nav>`;
-  setView(`<div class="page">
-      <section class="section continue" id="lib-continue" aria-labelledby="h-continue" hidden></section>
-      <div class="page-head"><div><h1 class="page-title">${esc(t("lib.title"))}</h1><p class="page-sub" id="lib-hint"></p></div></div>
-      <div class="lib-bar">${tabs}<div id="lib-tools"></div></div>
+  const deck = storageGet(localStorage, "lire:deck") === "1"; // something to continue last time: keep its place while it loads
+  setView(`<div class="page lib-page">
+      <h1 class="page-title${deck ? " visually-hidden" : ""}" id="lib-title">${esc(t("lib.title"))}</h1>
+      <section class="now" id="lib-now" aria-label="${esc(t("sh.now"))}"${deck ? "" : " hidden"}>
+        <div class="now-text"></div><div class="now-ray" role="group" aria-label="${esc(t("sh.nowShelf"))}"></div></section>
+      <div class="lib-bar">${tabs}<div class="lib-tools"><div class="lib-find" id="feat-filters"></div><div id="lib-tools"></div></div></div>
       <div class="banner" id="lib-link" hidden></div>
       <div class="banner banner-live" id="lib-importing" role="status" hidden></div>
+      <p class="hint" id="lib-hint" hidden></p>
       <div id="lib" class="lib-grid">${loadingLine()}</div>
     </div>`, { nav: "library" });
   features.libraryShown(token, kind); // hook: reading stats (of this kind), filters
@@ -1809,16 +1601,22 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
   let signature = null;
 
   function draw() {
-    hint.textContent = data.series.length ? `${tn(data.series.length, kinds.libKey(kind, "count"))} · ${t(kinds.libKey(kind, manage ? "manageHint" : "hint"))}` : "";
-    tools.innerHTML = data.can_delete && data.series.length
-      ? `<button class="btn${manage ? " btn-on" : ""}" type="button" id="manage" aria-pressed="${manage}">${manage ? ICON.check : ICON.trash} <span class="btn-label">${esc(t(manage ? "lib.doneManaging" : "lib.manage"))}</span></button>`
-      : "";
+    hint.hidden = !manage;
+    hint.textContent = manage ? t(kinds.libKey(kind, "manageHint")) : "";
+    tools.innerHTML = manage
+      ? `<button class="btn btn-on" type="button" id="manage">${ICON.check} <span>${esc(t("lib.doneManaging"))}</span></button>`
+      : `<button class="btn btn-icon round" type="button" id="lib-more" aria-haspopup="menu" aria-label="${esc(t("sh.lib.more"))}">${shelf.ICON.more}</button>`;
     box.innerHTML = data.series.length
       ? `<div class="covers stagger">${data.series.map((s, i) => libraryCard(s, i, { manage })).join("")}</div>`
       : stateHtml({ title: t(kinds.libKey(kind, "empty")), body: t(kinds.libKey(kind, "emptyHint")), actions: `<a class="btn btn-secondary" href="#/chercher">${ICON.search} ${esc(t("dl.search"))}</a><a class="btn btn-quiet" href="#/importer">${esc(t("imp.nav"))}</a>` });
     applyStagger(box);
     features.libraryDrawn({ box, data }); // hook: filters and search
-    tools.querySelector("#manage")?.addEventListener("click", () => { manage = !manage; draw(); });
+    tools.querySelector("#manage")?.addEventListener("click", () => { manage = false; draw(); });
+    tools.querySelector("#lib-more")?.addEventListener("click", (event) => popMenu(event.currentTarget, [
+      me.role === "admin" ? { label: t("sh.lib.followed"), icon: ICON.bell, href: "#/series" } : null,
+      { label: t("sh.lib.import"), icon: ICON.plus, href: "#/importer" },
+      data.can_delete && data.series.length ? { label: t("sh.lib.manage"), icon: ICON.trash, run: () => { manage = true; draw(); } } : null,
+    ].filter(Boolean)));
   }
 
   /* Downloads that finished but Kavita has not indexed yet: say so, and refresh until they land. */
@@ -1834,6 +1632,7 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
     }
     if (token !== renderToken) return null;
     lib.series.forEach((s) => { s.kind = kind; });
+    shelf.remember(lib.series, kind);
     const importing = dls.groups.filter((g) => g.status === "importing" && g.kind === kind).map((g) => g.folder);
     notice.hidden = !importing.length;
     notice.innerHTML = importing.length ? `${spinner}<p>${esc(t(kinds.libKey(kind, "importing"), { names: importing.join(", ") }))}</p>` : "";
@@ -1846,29 +1645,19 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
     return importing.length ? 15000 : null;
   }
 
-  const continueBox = main.querySelector("#lib-continue");
-  loadContinue(token, continueBox).then(() => features.continueDrawn(token, continueBox)); // hook: next volume
+  shelf.drawNow(token, main.querySelector("#lib-now"), (n) => {
+    storageSet(localStorage, "lire:deck", n ? "1" : "");
+    main.querySelector("#lib-title").classList.toggle("visually-hidden", n > 0); // the book being read is the title of the page
+  });
 
   box.addEventListener("click", async (event) => {
     const btn = event.target.closest("[data-delete]");
     if (!btn) return;
-    const id = btn.dataset.delete;
-    const name = btn.dataset.name;
-    const ok = await confirmDialog({ title: t("lib.deleteTitle", { name }), body: t(kinds.libKey(kind, "deleteBody")), confirm: t("common.delete"), danger: true });
-    if (!ok) return;
     btn.disabled = true;
-    btn.innerHTML = spinner;
-    try {
-      const res = await api(`/api/admin/library/${id}?${new URLSearchParams({ kind: btn.dataset.kind || kinds.DEFAULT, lang: btn.dataset.lang || "" })}`, { method: "DELETE" });
-      toast(res.freed ? t("lib.deletedFreed", { name: res.name, size: fmtSize(res.freed) }) : t("lib.deleted", { name: res.name }));
-      data.series = data.series.filter((s) => String(s.id) !== id);
+    if (await deleteSeries({ id: btn.dataset.delete, kind: btn.dataset.kind || kinds.DEFAULT, lang: btn.dataset.lang || "", name: btn.dataset.name })) {
+      data.series = data.series.filter((s) => String(s.id) !== btn.dataset.delete);
       draw();
-    } catch (err) {
-      if (err instanceof AuthError) return;
-      toast(errText(err), true);
-      btn.disabled = false;
-      btn.innerHTML = ICON.trash;
-    }
+    } else btn.disabled = false;
   });
   const first = await load();
   if (first) poll(token, first, load);
@@ -1877,9 +1666,7 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
 /* ---------- Accounts (admin) ---------- */
 
 async function renderAccounts(token) {
-  setView(`
-    <div class="page">
-      <div class="page-head"><div><h1 class="page-title">${esc(t("acc.title"))}</h1><p class="page-sub">${esc(t("acc.hint"))}</p></div></div>
+  settingsPage("accounts").innerHTML = `<p class="page-sub">${esc(t("acc.hint"))}</p>
       <form class="add-user" id="add-user" autocomplete="off">
         <label class="visually-hidden" for="new-user">${esc(t("acc.newLabel"))}</label>
         <input class="input" id="new-user" placeholder="${esc(t("acc.newPlaceholder"))}" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="31" required>
@@ -1887,7 +1674,8 @@ async function renderAccounts(token) {
       </form>
       <div id="new-cred" aria-live="polite"></div>
       <section id="users" class="section">${loadingLine()}</section>
-    </div>`, { nav: "accounts" });
+      <div id="acc-approval"></div>`;
+  ops.approvalSwitch(main.querySelector("#acc-approval"));
   const list = main.querySelector("#users");
   const cred = main.querySelector("#new-cred");
 
@@ -2009,6 +1797,11 @@ async function refreshBadge() {
 
 translateDom();
 syncLangButton();
+shelf.init({ // hook: helpers handed to shelf.js
+  api, esc, t, tn, toast, percent, errText, AuthError, me, ICON, setView, backLink, applyStagger, showError, synopsisHtml, wireSynopsis,
+  followTranslation, resetProgress, deleteSeries, goReader, listenTime, route, token: () => renderToken,
+  fmtDay: (day) => ops.fmtDate(Date.parse(day) / 1000, { time: false }),
+});
 features.init({ // hook: helpers handed to features.js
   api, esc, t, tn, num, percent, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, fmtSize, relTime,
   refreshBadge, spinner, ICON, AuthError, me, token: () => renderToken, errText, stateHtml, statusHtml,
@@ -2016,12 +1809,12 @@ features.init({ // hook: helpers handed to features.js
 });
 servarr.init({ // hook: helpers handed to servarr.js
   api, esc, t, tn, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, relTime, spinner, ICON, AuthError,
-  me, token: () => renderToken, errText, stateHtml, showError, coverHtml, backLink, settingsTabs: ops.settingsTabs,
+  me, token: () => renderToken, errText, stateHtml, showError, coverHtml, backLink,
 });
 books.init({ // hook: helpers handed to books.js
   api, esc, t, tn, toast, setView, loadingLine, applyStagger, fmtSize, spinner, ICON, AuthError, me, token: () => renderToken,
   errText, stateHtml, showError, partialBanner, coverHtml, backLink, synopsisHtml, wireSynopsis, refreshBadge,
-  main: () => main, storageGet: (key) => storageGet(localStorage, key),
+  light, main: () => main, storageGet: (key) => storageGet(localStorage, key),
 });
 ops.init({ // hook: helpers handed to ops.js
   api, esc, t, tn, num, percent, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, fmtSize, fmtSpeed, fmtEta,
@@ -2049,7 +1842,7 @@ document.addEventListener("error", (event) => {
   img.dataset.failed = "1";
   const fallback = document.createElement("span");
   fallback.className = "cover-fallback";
-  fallback.textContent = img.closest(".cover-link, .resume")?.querySelector(".cover-title, strong")?.textContent || "";
+  fallback.textContent = img.closest(".cover-link")?.querySelector(".cover-title")?.textContent || "";
   img.replaceWith(fallback);
 }, true);
 document.getElementById("sso-link").addEventListener("click", async () => {

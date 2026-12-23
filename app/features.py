@@ -105,6 +105,11 @@ def cover_url(s):
     return readers.cover_url(s)
 
 
+def volume_cover(s, volumes, volume_id):
+    import readers
+    return next((readers.volume_cover_url(v, s.get("reader")) for v in volumes if v["id"] == volume_id), None)
+
+
 @router.get("/api/stats")
 async def stats(request: Request, kind: str = ""):
     """Reading figures of one kind's library tab (all kinds without `kind`): volumes read this month, pages,
@@ -164,7 +169,9 @@ async def resume(request: Request):
         out.append({"id": s["id"], "name": s["name"], "kind": sh["kind"], "lib": lib, "cover": cover_url(s),
                     "lang": None if sh["lang"] == m.DEFAULT_LANG else sh["lang"],
                     "finished": st["current"]["number"],
-                    "next": {"volumeId": st["next"]["id"], "number": st["next"]["number"]} if st["next"] else None,
+                    "next": {"volumeId": st["next"]["id"], "number": st["next"]["number"],
+                             "cover": volume_cover(s, st["volumes"], st["next"]["id"])} if st["next"] else None,
+                    "at": st["last"],
                     "missing": missing, "complete": complete if (missing or not st["next"]) else None})
     return {"series": out}
 

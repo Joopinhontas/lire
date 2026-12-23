@@ -8,7 +8,7 @@
 // up) is built the same way; the page keeps ONE primary button: the audiobook's action turns secondary when the
 // ebook tile already has the primary one. Its Listen link opens the Audiobookshelf page of the work.
 
-import { lang as uiLang } from "./i18n.js?v=25";
+import { lang as uiLang } from "./i18n.js?v=26";
 
 let c = null;
 
@@ -403,10 +403,8 @@ function drawBook(token, data) {
   const rejected = data.rejected.map(([code, n]) => `${c.t(`reject.${code}`)} (${n})`).join(", ");
   // The ebook search found nothing usable: its tile says why, not a line under every format.
   const noSource = !data.releases.length && rejected ? `${c.t("bk.noSource")} ${c.t("bk.rejected", { list: rejected })}` : "";
-  const ambient = card.cover ? `<div class="ambient" aria-hidden="true"><img src="${esc(card.cover)}" alt=""></div>` : "";
   c.setView(`
     <div class="page bk-page">
-      ${ambient}
       ${c.backLink()}
       <div class="series">
         <aside class="series-cover">
@@ -445,6 +443,7 @@ function drawBook(token, data) {
         </article>
       </div>
     </div>`, { nav: "series" });
+  c.light(card.cover);
   c.applyStagger(c.main());
   c.wireSynopsis(c.main());
   wireBook(token, data);

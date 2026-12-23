@@ -1,9 +1,16 @@
-// Activity: Queue (live view of every download client, with the actions each one can do), History (filtered, paged), Blocklist.
-import { h, ICON, badge, busy, fmtDate, fromNow, formDialog, page, params, setParams, tabs } from "./ops-core.js?v=25";
-import * as kinds from "./kinds.js?v=25";
+// Activity: Now (requests to answer, every download client live with the actions each one can do, missing volumes),
+// History (filtered, paged), Blocklist. The strip that links them is activity-tabs.js.
+import { h, ICON, badge, busy, fmtDate, fmtDuration, fromNow, formDialog, page, params, setParams } from "./ops-core.js?v=26";
+import { activityTabs, activityTitle } from "./activity-tabs.js?v=26";
+import { sync as syncCards } from "./dl-card.js?v=26";
+import { menu } from "./pop.js?v=26";
+import * as features from "./features.js?v=26";
+import * as kinds from "./kinds.js?v=26";
+import * as servarr from "./servarr.js?v=26";
 
 /** The volumes tag of a queue, history or blocklist row: "T1-3", a magazine issue "#130" / "03/2026" (2.6.0), or
  *  for a book (one volume per work) its kind instead of "V1". */
+const volsText = (x) => (kinds.isSingle(x.kind) || !x.volumes ? "" : kinds.volumesLabel(x.kind, x.volumes, x.ref) ?? h.t("ops.vols", { v: x.volumes }));
 const volsTag = (x) => (kinds.isSingle(x.kind) ? `<span class="tag">${h.esc(h.t(`mi.kind.${x.kind}`))}</span>`
   : x.volumes ? `<span class="tag">${h.esc(kinds.volumesLabel(x.kind, x.volumes, x.ref) ?? h.t("ops.vols", { v: x.volumes }))}</span>` : "");
 
@@ -14,59 +21,64 @@ const STATE = {
   error: [ICON.alert, "bad"], missing: [ICON.alert, "bad"], done: [ICON.check, "done"],
 };
 
-export function activityTabs(current) {
-  return tabs(h.t("ops.act.tabs"), [
-    ["queue", "#/activite", h.t("ops.act.queue")],
-    ["history", "#/activite/historique", h.t("ops.act.history")],
-    ["blocklist", "#/activite/liste-noire", h.t("ops.act.blocklist")],
-    ["manual", "#/import-manuel", h.t("mi.tab")], // manual-import.js, Sonarr's Wanted > Manual Import
-  ], current);
-}
-
 export async function render(token, parts) {
   if (parts[1] === "historique") return renderHistory(token);
   if (parts[1] === "liste-noire") return renderBlocklist(token);
-  return renderQueue(token);
+  return renderNow(token);
 }
 
-/* ---------- Queue ---------- */
+/* ---------- Now: requests to answer, downloads, volumes nobody has found yet ---------- */
+
+const seriesHref = (i) => (i.ref ? kinds.seriesHref(i.kind, i.ref, { rlang: i.lang }, i.series) : "");
+const langTag = (i) => (i.lang && i.lang !== "fr" ? `<span class="tag">${h.esc(i.lang.toUpperCase())}</span>` : "");
+const isDone = (i) => i.state === "done";
 
 function stateBadge(state) {
   const [icon, tone] = STATE[state] || STATE.waiting;
   return badge(state === "importing" ? h.spinner : icon, h.t(`ops.q.state.${state}`), tone);
 }
 
-function queueInfo(i) {
-  const meta = [
-    stateBadge(i.state),
-    `<span class="tnum">${h.esc(h.percent(Math.floor(i.progress * 1000) / 10))}</span>`,
-    `<span class="tnum">${h.esc(h.fmtSize(i.size))}</span>`,
-    i.dlspeed ? `<span class="tnum">${h.esc(h.fmtSpeed(i.dlspeed))}</span>` : "",
-    i.eta ? `<span>${h.esc(h.fmtEta(i.eta))}</span>` : "",
-    i.progress < 1 && i.seeds_total ? `<span class="tnum">${h.esc(h.t("ops.q.seeds", { n: i.seeds, total: i.seeds_total }))}</span>` : "",
-    i.priority > 0 ? `<span class="tnum">${h.esc(h.t("ops.q.position", { n: i.priority }))}</span>` : "",
-    i.user ? `<span>${h.esc(i.user)}</span>` : "",
-    i.client ? `<span>${h.esc(i.client)}${i.protocol === "usenet" ? ` · ${h.esc(h.t("ops.cl.proto.usenet"))}` : ""}</span>` : "",
-  ].filter(Boolean).join("");
-  return `<div class="row-title">${h.esc(i.series)}${volsTag(i)}${i.lang && i.lang !== "fr" ? `<span class="tag">${h.esc(i.lang.toUpperCase())}</span>` : ""}</div>
-    <div class="row-meta">${meta}</div>
-    <div class="rel-raw" title="${h.esc(i.name)}">${h.esc(i.name)}</div>`;
+const moreBtn = (i) => `<button class="btn btn-quiet round" type="button" data-more="${h.esc(i.hash)}" aria-haspopup="menu" aria-expanded="false" aria-label="${h.esc(h.t("ops.q.actionsFor", { name: i.series }))}">${ICON.more}</button>`;
+
+/** A download of the queue as a cover that fills (dl-card.js). `stuck`: seconds without any progress. */
+function card(i, stuck) {
+  const [, tone] = STATE[i.state] || STATE.waiting;
+  const moving = i.state === "downloading" ? [h.fmtEta(i.eta), h.fmtSpeed(i.dlspeed)].filter(Boolean).join(" · ") : h.fmtSize(i.size);
+  return {
+    key: i.hash, title: i.series, cover: i.cover, p: i.progress, pct: h.percent(Math.floor(i.progress * 100)), href: seriesHref(i),
+    plate: volsText(i),
+    tone: stuck ? "bad" : tone, tag: ` ${kinds.isSingle(i.kind) ? volsTag(i) : ""}${langTag(i)}`, more: moreBtn(i),
+    sub: stuck ? badge(ICON.alert, h.t("ops.q.stuck", { t: fmtDuration(stuck) }), "bad") : i.state === "downloading" && moving ? `<span class="visually-hidden">${h.esc(h.t("ops.q.state.downloading"))}</span><span>${h.esc(moving)}</span>` : `${stateBadge(i.state)}<span>${h.esc(moving)}</span>`,
+    extra: (stuck || tone === "bad") && canReplace(i) ? `<button class="btn btn-secondary btn-small" type="button" data-replace="${h.esc(i.hash)}">${ICON.swap}<span>${h.esc(h.t("ops.q.another"))}</span></button>` : "",
+  };
 }
 
-function queueMenu(i) {
+const doneRow = (i) => `<div class="row" data-tone="done"><span class="row-lead" aria-hidden="true">${ICON.check}</span>
+  <div class="row-main"><div class="row-title">${seriesHref(i) ? `<a href="${h.esc(seriesHref(i))}">${h.esc(i.series)}</a>` : h.esc(i.series)}${volsTag(i)}${langTag(i)}</div>
+    <div class="row-meta">${stateBadge(i.state)}<span class="tnum">${h.esc(h.fmtSize(i.size))}</span></div></div>
+  <div class="row-actions">${moreBtn(i)}</div></div>`;
+
+const canReplace = (i) => i.lire && i.progress < 1 && i.state !== "set_aside";
+
+/** What this download is, said at the top of its menu: release, sources, place in the queue, client, reader. */
+const facts = (i) => [i.name, [h.fmtSize(i.size), i.progress < 1 && i.seeds_total ? h.t("ops.q.seeds", { n: i.seeds, total: i.seeds_total }) : "",
+  i.priority > 0 ? h.t("ops.q.position", { n: i.priority }) : "", i.client, i.user].filter(Boolean).join(" · ")];
+
+function actions(i, act) {
   const paused = ["paused", "set_aside"].includes(i.state);
   const can = (action) => !i.can || i.can.includes(action); // what this item's client knows how to do
-  const item = (action, icon, label) => `<button type="button" class="menu-item" data-act="${action}">${icon}<span>${h.esc(h.t(label))}</span></button>`;
-  return `<details class="ops-menu">
-    <summary class="btn btn-secondary btn-small" aria-label="${h.esc(h.t("ops.q.actionsFor", { name: i.series }))}">${ICON.more}<span>${h.esc(h.t("ops.q.actions"))}</span></summary>
-    <div class="ops-menu-list" role="group">
-      ${!can("pause") ? "" : paused ? item("resume", ICON.play, "ops.q.resume") : item("pause", ICON.pause, "ops.q.pause")}
-      ${can("recheck") ? item("recheck", ICON.recheck, "ops.q.recheck") : ""}
-      ${i.progress < 1 && can("queue") ? item("top", ICON.top, "ops.q.top") + item("up", ICON.up, "ops.q.up") + item("down", ICON.down, "ops.q.down") + item("bottom", ICON.bottom, "ops.q.bottom") : ""}
-      ${i.lire && i.progress < 1 && i.state !== "set_aside" ? item("replace", ICON.swap, "ops.q.replace") : ""}
-      ${i.ref ? `<a class="menu-item" href="#/manuel?${h.esc(new URLSearchParams({ kind: i.kind, ref: i.ref, rlang: i.lang }))}">${ICON.search}<span>${h.esc(h.t("ops.q.manual"))}</span></a>` : ""}
-      ${item("remove", ICON.trash, "ops.q.remove")}
-    </div></details>`;
+  const item = (action, icon, label, more = {}) => ({ icon, label: h.t(label), run: (btn) => act(btn, i, action), ...more });
+  const order = i.progress < 1 && can("queue");
+  return [
+    can("pause") && (paused ? item("resume", ICON.play, "ops.q.resume") : item("pause", ICON.pause, "ops.q.pause")),
+    canReplace(i) && item("replace", ICON.swap, "ops.q.replace"),
+    i.ref && { icon: ICON.search, label: h.t("ops.q.manual"), href: `#/manuel?${new URLSearchParams({ kind: i.kind, ref: i.ref, rlang: i.lang })}` },
+    can("recheck") && item("recheck", ICON.recheck, "ops.q.recheck"),
+    order && null,
+    order && item("top", ICON.top, "ops.q.top"), order && item("up", ICON.up, "ops.q.up"),
+    order && item("down", ICON.down, "ops.q.down"), order && item("bottom", ICON.bottom, "ops.q.bottom"),
+    null, item("remove", ICON.trash, "ops.q.remove", { danger: true }),
+  ].filter((x) => x !== false && x !== undefined && x !== "");
 }
 
 async function removeDialog(i) {
@@ -81,101 +93,93 @@ async function removeDialog(i) {
   return data && { blocklist: data.has("blocklist"), delete_files: data.has("delete_files") };
 }
 
-async function renderQueue(token) {
-  const box = page({ title: h.t("ops.act.title"), sub: "", tabsHtml: activityTabs("queue"), nav: "activity" });
-  const sub = document.getElementById("ops-sub");
+async function renderNow(token) {
+  const box = page({ title: activityTitle(), tabsHtml: activityTabs("now"), nav: "activity" });
   let all = params().get("all") === "1";
-  box.innerHTML = `<div class="ops-bar"><button class="chip" type="button" data-all aria-pressed="${all}">${h.esc(h.t("ops.q.showDone"))}</button></div><div id="ops-q-err"></div><div class="list" id="ops-q"></div>`;
-  const list = box.querySelector("#ops-q");
-  let items = [];
+  box.innerHTML = `<div id="act-asks"></div><div id="act-err"></div>
+    <section aria-labelledby="act-h"><div class="section-head"><h2 id="act-h"></h2><span class="count" id="act-speed"></span><button class="chip" type="button" data-all aria-pressed="${all}">${h.esc(h.t("ops.q.showDone"))}</button></div>
+      <ul class="dls" id="act-dls"></ul><div id="act-none">${h.loadingLine()}</div><div class="list" id="act-done"></div></section>
+    <div id="act-miss"></div>`;
+  const at = (id) => box.querySelector(`#act-${id}`);
+  let items = [], asks = null, doneHtml = "", sideAt = 0;
+
+  /** Requests and missing volumes change slowly: once a minute, and after an answer. */
+  async function side() {
+    sideAt = Date.now();
+    const [req, miss] = await Promise.allSettled([h.api("/api/admin/requests"), h.api("/api/servarr/wanted?kind=missing")]);
+    if (token !== h.token()) return;
+    if (req.value) {
+      asks = req.value;
+      at("asks").innerHTML = asks.pending.length ? `<div class="appr-list act-asks">${asks.pending.map(features.pendingCard).join("")}</div>` : "";
+    }
+    if (miss.value) at("miss").innerHTML = servarr.missingBrief(miss.value.items);
+  }
 
   async function load() {
-    let data;
+    let data, stalled;
     try {
-      data = await h.api(`/api/admin/queue${all ? "?all=true" : ""}`);
+      [data, stalled] = await Promise.all([h.api(`/api/admin/queue${all ? "?all=true" : ""}`), h.api("/api/admin/stalled").catch(() => ({ items: [] }))]);
     } catch (err) {
       if (err instanceof h.AuthError || token !== h.token()) return null;
-      h.showError(box.querySelector("#ops-q-err"), err, load, { compact: true });
+      at("none").innerHTML = "";
+      h.showError(at("err"), err, load, { compact: true });
       return 15000;
     }
     if (token !== h.token()) return null;
-    box.querySelector("#ops-q-err").innerHTML = "";
+    if (Date.now() - sideAt > 60000) side();
+    at("err").innerHTML = "";
     items = data.items;
-    sub.hidden = false;
-    sub.textContent = items.length ? [h.tn(items.filter((i) => i.state !== "done").length, "ops.n.download"), data.total_speed ? h.fmtSpeed(data.total_speed) : ""].filter(Boolean).join(" · ") : "";
-    if (!items.length) {
-      list.innerHTML = h.stateHtml({ icon: ICON.activity, title: h.t("ops.q.empty"), body: h.t("ops.q.emptyHint") });
-      return 15000;
-    }
-    list.querySelector(".state")?.remove();
-    const keep = new Set(items.map((i) => i.hash));
-    list.querySelectorAll("[data-hash]").forEach((el) => { if (!keep.has(el.dataset.hash)) el.remove(); });
-    items.forEach((i, n) => {
-      let el = list.querySelector(`[data-hash="${i.hash}"]`);
-      if (!el) {
-        el = document.createElement("div");
-        el.className = "row ops-q";
-        el.dataset.hash = i.hash;
-        el.innerHTML = `<span class="row-lead" aria-hidden="true"></span><div class="row-main"></div><div class="row-actions"></div><div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span></span></div>`;
-      }
-      if (list.children[n] !== el) list.insertBefore(el, list.children[n] || null);
-      const [icon, tone] = STATE[i.state] || STATE.waiting;
-      el.dataset.tone = tone;
-      el.querySelector(".row-lead").innerHTML = icon;
-      el.querySelector(".row-main").innerHTML = queueInfo(i);
-      const actions = el.querySelector(".row-actions");
-      if (!actions.querySelector("details[open]") && actions.dataset.state !== `${i.state}|${i.progress >= 1}`) {
-        actions.innerHTML = queueMenu(i);
-        actions.dataset.state = `${i.state}|${i.progress >= 1}`;
-      }
-      const bar = el.querySelector(".bar");
-      bar.dataset.tone = tone === "bad" ? "bad" : i.progress >= 1 ? "done" : tone === "idle" ? "idle" : "";
-      bar.setAttribute("aria-valuenow", String(Math.round(i.progress * 100)));
-      bar.setAttribute("aria-label", i.series);
-      bar.querySelector("span").style.setProperty("--p", String(i.progress));
-    });
-    return items.some((i) => ["downloading", "checking", "moving", "importing"].includes(i.state)) ? 3000 : 10000;
+    const stuck = new Map(stalled.items.filter((x) => x.stuck_for > 600).map((x) => [x.hash, x.stuck_for])); // just started is not stuck
+    const live = items.filter((i) => !isDone(i)), done = items.filter(isDone);
+    at("h").textContent = h.t(live.length ? "ops.act.onWay" : "ops.act.idle", { n: live.length });
+    at("speed").textContent = data.total_speed ? h.fmtSpeed(data.total_speed) : "";
+    syncCards(at("dls"), live.map((i) => card(i, stuck.get(i.hash))));
+    at("dls").hidden = !live.length;
+    const none = live.length ? "" : `<p class="hint">${h.esc(h.t("ops.q.emptyHint"))}</p>`;
+    if (at("none").innerHTML !== none) at("none").innerHTML = none;
+    const html = done.map(doneRow).join("");
+    if (html !== doneHtml) at("done").innerHTML = doneHtml = html;
+    return live.some((i) => ["downloading", "checking", "moving", "importing"].includes(i.state)) ? 3000 : 10000;
   }
 
-  box.addEventListener("click", async (event) => {
-    const allBtn = event.target.closest("[data-all]");
-    if (allBtn) {
-      all = !all;
-      allBtn.setAttribute("aria-pressed", String(all));
-      setParams({ all: all ? "1" : "" });
-      await load();
-      return;
-    }
-    const btn = event.target.closest("[data-act]");
-    if (!btn) return;
-    const row = btn.closest("[data-hash]");
-    const i = items.find((x) => x.hash === row.dataset.hash);
-    btn.closest("details").open = false;
-    const act = btn.dataset.act;
+  async function act(btn, i, action) {
     const base = `/api/admin/queue/${i.hash}`;
-    if (act === "remove") {
+    if (action === "remove") {
       const body = await removeDialog(i);
       if (!body) return;
       if (await busy(btn, () => h.api(`${base}/remove`, { method: "POST", body }))) h.toast(h.t(body.delete_files ? "ops.q.removedFiles" : "ops.q.removed", { name: i.series }));
-    } else if (act === "replace") {
+    } else if (action === "replace") {
       const ok = await h.confirmDialog({ title: h.t("ops.q.replaceTitle", { name: i.series }), body: h.t("ops.q.replaceBody"), confirm: h.t("ops.q.replace") });
       if (!ok) return;
       const res = await busy(btn, () => h.api(`${base}/replace`, { method: "POST" }));
       if (res) h.toast(h.t("ops.q.replaced", { name: i.series, n: res.added.length }));
-    } else if (await busy(btn, () => h.api(`${base}/action`, { method: "POST", body: { action: act } }))) {
-      h.toast(h.t(`ops.q.done.${act}`, { name: i.series }));
+    } else if (await busy(btn, () => h.api(`${base}/action`, { method: "POST", body: { action } }))) {
+      h.toast(h.t(`ops.q.done.${action}`, { name: i.series }));
     }
-    row.querySelector(".row-actions").dataset.state = "";
     await load();
-  });
-  // Escape closes an open actions menu and gives focus back to its button.
-  box.addEventListener("keydown", (event) => {
-    const open = event.target.closest("details[open]");
-    if (event.key === "Escape" && open) {
-      open.open = false;
-      open.querySelector("summary").focus();
+  }
+
+  box.addEventListener("click", async (event) => {
+    const el = event.target.closest("[data-all], [data-more], [data-replace], [data-approve], [data-refuse], [data-search], [data-search-all]");
+    if (!el) return;
+    const i = items.find((x) => x.hash === (el.dataset.more || el.dataset.replace));
+    if (el.dataset.more) menu(el, actions(i, act), { head: facts(i) });
+    else if (el.dataset.replace) act(el, i, "replace");
+    else if (el.dataset.searchAll !== undefined) servarr.searchAll(el);
+    else if (el.dataset.search) {
+      if (await servarr.searchSeries(el)) await Promise.all([side(), load()]);
+    }
+    else if (el.dataset.all !== undefined) {
+      all = !all;
+      el.setAttribute("aria-pressed", String(all));
+      setParams({ all: all ? "1" : "" });
+      await load();
+    } else if (await features.answer(el, asks.pending)) {
+      await side();
+      await load();
     }
   });
+  side();
   const first = await load();
   if (first) h.poll(token, first, load);
 }
@@ -219,7 +223,7 @@ function historyRow(e) {
 }
 
 async function renderHistory(token) {
-  const box = page({ title: h.t("ops.act.title"), tabsHtml: activityTabs("history"), nav: "activity" });
+  const box = page({ title: activityTitle(), tabsHtml: activityTabs("history"), nav: "activity" });
   const p = params();
   const f = { event: p.get("event") || "", user: p.get("user") || "", series: p.get("series") || "", since: p.get("since") || "", until: p.get("until") || "", page: Number(p.get("page")) || 1 };
   box.innerHTML = `<form class="ops-filters" id="ops-hf">
@@ -284,7 +288,7 @@ async function renderHistory(token) {
 /* ---------- Blocklist ---------- */
 
 async function renderBlocklist(token) {
-  const box = page({ title: h.t("ops.act.title"), tabsHtml: activityTabs("blocklist"), nav: "activity" });
+  const box = page({ title: activityTitle(), tabsHtml: activityTabs("blocklist"), nav: "activity" });
 
   async function load() {
     const data = await h.api("/api/admin/blocklist");

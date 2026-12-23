@@ -304,7 +304,9 @@ def test_resume_offers_next_volume_and_missing_ones(lire, monkeypatch):
     series = member.get("/api/resume").json()["series"]
     assert [s["id"] for s in series] == [1]  # Akira: everything read and nothing missing
     berserk_next = series[0]
-    assert berserk_next["finished"] == 2 and berserk_next["next"] == {"volumeId": 14, "number": 4}
+    assert berserk_next["finished"] == 2 and berserk_next["at"]
+    assert {k: berserk_next["next"][k] for k in ("volumeId", "number")} == {"volumeId": 14, "number": 4}
+    assert berserk_next["next"]["cover"].startswith("/api/cover/volume/14?")
     assert berserk_next["missing"] == [3, 6]
     assert berserk_next["complete"].startswith("#/serie/30002?")
 

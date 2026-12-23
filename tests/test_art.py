@@ -98,3 +98,18 @@ def test_the_shelf_shows_what_is_known_and_not_owned(shelf_app, monkeypatch):
                                  {"title": "Akira", "anilist_id": None}))
     assert alone["gaps"] == [] and alone["follow"] is None and alone["find"] is None
     assert run(art.cover_for("manga", "fr", "Berserk")) == "/api/cover/7?v=x"
+
+
+def test_a_series_nobody_has_yet_downloads_with_the_picture_of_its_catalogue(shelf_app, monkeypatch):
+    main, _, _ = shelf_app
+    import art
+
+    async def empty(*_):
+        return {}
+
+    monkeypatch.setattr(art, "folder_covers", empty)
+    assert run(art.cover_for("manga", "fr", "Dandadan")) is None
+    with main.db() as con:
+        con.execute("INSERT INTO grabs (series, folder, release, created_at, cover) VALUES "
+                    "('Dandadan', 'Dandadan', 'Dandadan T01', 1, 'https://s4.anilist.co/d.jpg')")
+    assert run(art.cover_for("manga", "fr", "Dandadan")) == "https://s4.anilist.co/d.jpg"

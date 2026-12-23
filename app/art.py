@@ -175,8 +175,15 @@ async def folder_covers(kind, lang):
 
 
 async def cover_for(kind, lang, folder, ref=None):
-    """The cover of what a download brings, or None: the monitored series first, then the reader's own copy."""
+    """The cover of what a download brings, or None: the monitored series first, then the reader's own copy, then
+    the catalogue's picture kept when the download was started (a series nobody has here yet)."""
     row = monitored_row(kind, lang, folder, ref)
     if row and row["cover"]:
         return row["cover"]
-    return (await folder_covers(kind, lang)).get(folder)
+    mine = (await folder_covers(kind, lang)).get(folder)
+    if mine:
+        return mine
+    with db() as con:
+        kept = con.execute("SELECT cover FROM grabs WHERE folder = ? AND cover IS NOT NULL ORDER BY id DESC LIMIT 1",
+                           (folder,)).fetchone()
+    return kept[0] if kept else None

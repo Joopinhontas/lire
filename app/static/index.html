@@ -16,26 +16,31 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png">
   <link rel="apple-touch-icon" href="/static/icon-180.png">
   <link rel="preload" href="/static/fonts/archivo-latin-standard-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/static/app.css?v=25">
-  <link rel="stylesheet" href="/static/features.css?v=25">
-  <link rel="stylesheet" href="/static/servarr.css?v=25">
-  <link rel="modulepreload" href="/static/i18n.js?v=25">
-  <link rel="modulepreload" href="/static/features.js?v=25">
-  <link rel="modulepreload" href="/static/servarr.js?v=25">
-  <link rel="stylesheet" href="/static/ops.css?v=25">
-  <link rel="stylesheet" href="/static/manual-import.css?v=25">
-  <link rel="stylesheet" href="/static/import.css?v=25">
-  <link rel="stylesheet" href="/static/books.css?v=25">
-  <link rel="stylesheet" href="/static/magazines.css?v=25">
-  <link rel="modulepreload" href="/static/ops.js?v=25">
-  <link rel="modulepreload" href="/static/ops-core.js?v=25">
-  <link rel="modulepreload" href="/static/ops-i18n.js?v=25">
-  <link rel="modulepreload" href="/static/servarr-i18n.js?v=25">
-  <link rel="modulepreload" href="/static/nav.js?v=25">
-  <script type="module" src="/static/app.js?v=25"></script>
+  <link rel="stylesheet" href="/static/app.css?v=26">
+  <link rel="stylesheet" href="/static/shelf.css?v=26">
+  <link rel="stylesheet" href="/static/features.css?v=26">
+  <link rel="stylesheet" href="/static/servarr.css?v=26">
+  <link rel="modulepreload" href="/static/i18n.js?v=26">
+  <link rel="modulepreload" href="/static/features.js?v=26">
+  <link rel="modulepreload" href="/static/servarr.js?v=26">
+  <link rel="stylesheet" href="/static/ops.css?v=26">
+  <link rel="stylesheet" href="/static/manual-import.css?v=26">
+  <link rel="stylesheet" href="/static/import.css?v=26">
+  <link rel="stylesheet" href="/static/books.css?v=26">
+  <link rel="stylesheet" href="/static/magazines.css?v=26">
+  <link rel="modulepreload" href="/static/ops.js?v=26">
+  <link rel="modulepreload" href="/static/ops-core.js?v=26">
+  <link rel="modulepreload" href="/static/ops-i18n.js?v=26">
+  <link rel="modulepreload" href="/static/servarr-i18n.js?v=26">
+  <link rel="modulepreload" href="/static/nav.js?v=26">
+  <link rel="modulepreload" href="/static/shelf.js?v=26">
+  <link rel="modulepreload" href="/static/rayon.js?v=26">
+  <link rel="modulepreload" href="/static/pop.js?v=26">
+  <script type="module" src="/static/app.js?v=26"></script>
 </head>
 <body>
   <a class="skip" href="#main" data-i18n="app.skip">Aller au contenu</a>
+  <div class="room quiet" id="room" aria-hidden="true"><i></i><i></i></div>
   <header class="topbar" id="topbar" hidden>
     <a class="wordmark" href="#/" data-i18n-aria="app.home" aria-label="Lire, accueil">lire<span class="wordmark-dot" aria-hidden="true"></span></a>
     <nav class="nav" data-i18n-aria="nav.sections" aria-label="Sections"></nav>
@@ -66,10 +71,8 @@
       <button class="menu-item" type="button" id="logout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 8l-4 4 4 4M6 12h9"/></svg><span data-i18n="nav.logout">Se déconnecter</span></button>
     </div>
   </header>
-  <nav class="ops-side" id="side"></nav>
   <main id="main" tabindex="-1"></main>
   <nav class="tabbar" id="tabbar" data-i18n-aria="nav.sections" aria-label="Sections" hidden></nav>
-  <div class="menu ops-more-menu" id="nav-more-menu" popover></div>
   <div class="toasts" id="toasts"></div>
   <div class="visually-hidden" id="live" role="status" aria-live="polite"></div>
   <noscript><p class="noscript">Lire needs JavaScript. Lire a besoin de JavaScript.</p></noscript>

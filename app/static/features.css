@@ -2,7 +2,7 @@
    .banner, .list/.row, .status, .btn-secondary. Only what those do not cover lives here, on app.css tokens. */
 
 /* Reading card: the series furthest along, then the month's figures, in one quiet panel */
-.feat-stats { margin: 0 0 var(--s-6); }
+.feat-stats { margin: var(--s-7) 0 0; }
 .read-card {
   display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.85fr); align-items: stretch;
   border-radius: var(--r-l); background: var(--bg-raised); border: 1px solid var(--line); overflow: hidden;
@@ -26,24 +26,7 @@
 .read-fig dt { color: var(--ink-2); font-size: var(--fs-2); line-height: 1.3; }
 
 /* Library filters and local search */
-.feat-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-4); margin: calc(-1 * var(--s-2)) 0 var(--s-6); }
-.feat-chips .chip svg { width: 15px; height: 15px; margin-left: -3px; }
-.feat-chips .chip small { font-weight: 560; opacity: 0.72; font-variant-numeric: tabular-nums; }
-.feat-find { flex: 1 1 240px; max-width: 360px; margin-left: auto; }
-.feat-count { flex-basis: 100%; }
-.feat-count:empty { display: none; }
 .feat-none { grid-column: 1 / -1; }
-
-/* Continue reading: a finished volume shows the next one and what is missing, inside the same card */
-.continue-rail > .continue-item > .resume { height: 100%; } /* cards of one row share a height */
-.resume-next { cursor: default; }
-.resume-next:hover { background: var(--bg-raised); border-color: var(--line); }
-.resume-next > .cover { padding: 0; border: 0; cursor: pointer; }
-.resume-next .status { font-size: var(--fs-2); }
-.resume-actions { display: flex; flex-wrap: wrap; gap: var(--s-1); margin-top: var(--s-1); }
-.resume-actions .btn { min-height: 44px; padding: 0 14px; font-size: var(--fs-2); gap: 6px; }
-.resume-actions .btn-quiet { padding: 0 8px; }
-.resume-actions .btn svg { width: 16px; height: 16px; }
 
 /* Requests on the series sheet and in lists */
 .feat-reqs { display: grid; gap: var(--s-2); margin-top: var(--s-5); }
@@ -52,12 +35,10 @@
 .feat-req strong { color: var(--ink); font-weight: 680; }
 .feat-req[data-status="approved"] > svg { color: var(--paper); }
 .feat-req-reason { font-style: italic; }
-.feat-ask-hint { margin: var(--s-5) 0 calc(-1 * var(--s-2)); }
+.feat-ask-hint { margin-top: var(--s-3); }
 .row[data-tone="idle"] .row-lead { border-style: dashed; border-color: var(--line-strong); }
 
 /* Approvals (admin) */
-.feat-appr-link { margin-top: 0; }
-.feat-appr-link .btn svg { width: 18px; height: 18px; }
 .appr-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: var(--s-4); }
 .appr {
   display: grid; grid-template-columns: 104px 1fr; gap: var(--s-5); padding: var(--s-4);
@@ -78,9 +59,6 @@
 .feat-reason { min-height: 104px; padding: 12px 16px; font-size: var(--fs-4); resize: vertical; line-height: 1.45; }
 
 /* Stuck downloads (admin) */
-.feat-stuck { margin-top: 0; margin-bottom: var(--s-6); }
-.feat-stuck-row .rel-raw { max-width: 60ch; }
-.feat-stuck-row .row-meta .status { font-size: var(--fs-3); }
 
 /* Account menu: approvals entry and the pending count on the avatar */
 .menu-item .badge { margin-left: auto; }
@@ -146,14 +124,9 @@ a.menu-item { text-decoration: none; }
 @media (max-width: 699px) {
   .section-head:has(.section-hint) { flex-wrap: wrap; row-gap: 2px; }
   .section-hint { flex-basis: 100%; }
-  .feat-stats { margin-bottom: var(--s-5); }
   .read-top { grid-template-columns: 52px 1fr; padding: var(--s-3); }
   .read-fig { padding: var(--s-3); }
   .read-fig dd { font-size: var(--fs-6); }
-  .feat-find { max-width: none; flex-basis: 100%; order: -1; }
-  .feat-chips { flex-wrap: nowrap; overflow-x: auto; max-width: calc(100% + var(--pad-l) + var(--pad-r)); margin: 0 calc(-1 * var(--pad-r)) 0 calc(-1 * var(--pad-l)); padding: 2px var(--pad-r) 2px var(--pad-l); scrollbar-width: none; }
-  .feat-chips::-webkit-scrollbar { display: none; }
-  .feat-chips .chip { white-space: nowrap; flex: none; }
   .appr { grid-template-columns: 84px 1fr; gap: var(--s-4); }
   .appr h3 { font-size: var(--fs-5); }
   .appr-actions .btn { flex: 1 1 auto; }
@@ -190,7 +163,7 @@ a.menu-item { text-decoration: none; }
   .bell ~ .me-button { margin-left: 0; }
 }
 /* ---------- Library entry points: year in review (December, January) and completing the collection ---------- */
-.feat-links { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-4); margin: calc(-1 * var(--s-3)) 0 var(--s-6); }
+.feat-links { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-4); margin: var(--s-5) 0 0; }
 .wr-teaser {
   flex: 1 1 100%; display: grid; grid-template-columns: auto 1fr auto; gap: var(--s-4); align-items: center;
   padding: var(--s-4) var(--s-5); border-radius: var(--r-l); text-decoration: none; color: var(--ink);

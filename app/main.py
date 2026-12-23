@@ -1199,9 +1199,10 @@ async def add_release(entry, r, user_id, lang=DEFAULT_LANG, override=False, fetc
         except httpx.HTTPError:
             pass
     with db() as con:
-        con.execute("INSERT INTO grabs (anilist_id, series, folder, release, info_hash, volumes, created_at, user_id)"
-                    " VALUES (?,?,?,?,?,?,?,?)", (entry["anilist_id"], entry["card"]["title"], folder, r.title,
-                                                  r.info_hash, fmt_volumes(r.volumes), time.time(), user_id))
+        con.execute("INSERT INTO grabs (anilist_id, series, folder, release, info_hash, volumes, created_at, user_id, cover)"
+                    " VALUES (?,?,?,?,?,?,?,?,?)", (entry["anilist_id"], entry["card"]["title"], folder, r.title,
+                                                  r.info_hash, fmt_volumes(r.volumes), time.time(), user_id,
+                                                  entry["card"].get("cover")))
     events.emit("grabbed", series=entry["card"]["title"], volumes=fmt_volumes(r.volumes), release=r.title,
                 info_hash=r.info_hash, user_id=user_id, kind=entry["kind"], lang=lang,
                 ref=entry["anilist_id"] or entry["card"]["id"], indexer=r.raw.get("indexer"), size=r.size,
@@ -1543,8 +1544,10 @@ async def reading_states(series_list, lib, api_key, rd=None):
 def progress_view(s, state, web):
     pages, read = s.get("pages") or 0, s.get("pagesRead") or 0
     status = "done" if pages and read >= pages else "reading" if read else "new"
-    out = {"status": status, "volume": None, "page": 0, "pages": 0, "read_url": None}
+    out = {"status": status, "volume": None, "page": 0, "pages": 0, "read_url": None, "cover": None}
     if state:
+        if (state.get("of") or {}).get("id") is not None:  # the volume to pick up, for its own artwork
+            out["cover"] = readers.volume_cover_url(state["of"], s.get("reader"))
         out.update(volume=state["volume"], page=state["page"], pages=state["pages"], read_url=f"{web}{state['path']}")
     return out
 

@@ -1,7 +1,63 @@
 /* Magazines (2.6.0): masthead covers, issue shelves, the expected issue.
    The expected issue is told apart by shape, a clock mark and the word "expected", never by colour alone. */
-:root {
-  --ico-clock: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='8.5'/%3E%3Cpath d='M12 7.5V12l3 2'/%3E%3C/svg%3E");
+
+/* Issues of a year: every one is a spine. Shape and mark carry the state, colour only reinforces it. */
+/* A lit cabinet: light falls from the top, each row of issues stands on one continuous plank. */
+.shelf-wrap {
+  padding: var(--s-5) var(--s-5) var(--s-1); border-radius: var(--r-l); border: 1px solid var(--line);
+  background: radial-gradient(120% 70% at 50% -10%, oklch(1 0 0 / 0.07), transparent 60%), linear-gradient(to bottom, var(--bg-raised), oklch(0.15 0 0));
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.06), var(--e-1);
+}
+.shelf {
+  --spine-min: 35px;
+  display: grid; grid-template-columns: repeat(var(--cols, auto-fill), minmax(var(--spine-min), 56px)); justify-content: start; gap: 0;
+  list-style: none; margin: 0; padding: 0;
+}
+.shelf > li { position: relative; display: flex; align-items: flex-end; height: 108px; padding: 12px 2.5px 0; border-bottom: 4px solid oklch(0.3 0.012 70); margin-bottom: var(--s-5); box-shadow: 0 12px 14px -12px oklch(0 0 0 / 0.9); }
+.spine {
+  position: relative; width: 100%; height: 88px; border-radius: var(--r-xs) var(--r-xs) 2px 2px;
+  display: flex; align-items: flex-end; justify-content: center; padding-bottom: 7px;
+  font-size: var(--fs-1); font-weight: 760; font-stretch: 72%; font-variant-numeric: tabular-nums; letter-spacing: 0.01em;
+  border: 1.5px solid var(--line-strong); color: var(--ink-3); overflow: hidden;
+  animation: spine-in 480ms var(--ease) both; animation-delay: calc(var(--i, 0) * 7ms);
+}
+.shelf > li:nth-child(3n) .spine { height: 92px; }
+.shelf > li:nth-child(4n+1) .spine { height: 84px; }
+.shelf > li:nth-child(7n+2) .spine { height: 96px; }
+.spine::after { content: ""; position: absolute; top: 9px; left: 50%; width: 14px; height: 14px; translate: -50% 0; }
+.spine[data-state="owned"] { background: linear-gradient(to right, oklch(0.88 0.02 85), var(--paper) 30%, var(--paper) 70%, oklch(0.86 0.02 85)); border-color: transparent; color: var(--paper-ink); }
+.spine[data-state="planned"] { background: var(--signal-fill); border-color: transparent; color: #fff; }
+.spine[data-state="planned"]::after { background: #fff; mask: var(--ico-down) center / contain no-repeat; -webkit-mask: var(--ico-down) center / contain no-repeat; }
+.spine[data-state="downloading"] { border-color: var(--paper); color: var(--ink); }
+.spine[data-state="downloading"]::before {
+  content: ""; position: absolute; inset: 0; background: oklch(0.93 0.02 85 / 0.32);
+  transform-origin: bottom center; transform: scaleY(var(--p, 0.04)); transition: transform var(--d-4) var(--ease);
+}
+.spine[data-state="downloading"]::after { background: var(--paper); mask: var(--ico-down) center / contain no-repeat; -webkit-mask: var(--ico-down) center / contain no-repeat; animation: nudge 1.6s var(--ease) infinite; }
+.spine[data-state="dead"] { border-style: dashed; color: var(--ink-3); background: repeating-linear-gradient(135deg, transparent 0 5px, oklch(1 0 0 / 0.08) 5px 6px); }
+.spine[data-state="dead"]::after { background: var(--ink-3); mask: var(--ico-x) center / contain no-repeat; -webkit-mask: var(--ico-x) center / contain no-repeat; }
+.spine[data-state="missing"] { border-style: dotted; border-color: oklch(1 0 0 / 0.28); color: var(--ink-3); }
+.spine span { position: relative; }
+@keyframes nudge { 50% { translate: -50% 3px; } }
+
+.legend { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-5); margin-top: var(--s-4); color: var(--ink-2); font-size: var(--fs-3); }
+.legend span { display: inline-flex; align-items: center; gap: 10px; }
+.legend i { position: relative; width: 14px; height: 24px; border-radius: 2px; border: 1.5px solid var(--line-strong); flex: none; overflow: hidden; }
+.legend i::after { content: ""; position: absolute; left: 1px; right: 1px; top: 2px; height: 9px; }
+.legend i[data-state="owned"] { background: var(--paper); border-color: var(--paper); }
+.legend i[data-state="planned"] { background: var(--signal-fill); border-color: var(--signal-fill); }
+.legend i[data-state="planned"]::after { background: #fff; mask: var(--ico-down) center / contain no-repeat; -webkit-mask: var(--ico-down) center / contain no-repeat; }
+.legend i[data-state="downloading"] { border-color: var(--paper); background: linear-gradient(to top, oklch(0.93 0.02 85 / 0.4) 50%, transparent 50%); }
+.legend i[data-state="downloading"]::after { background: var(--paper); mask: var(--ico-down) center / contain no-repeat; -webkit-mask: var(--ico-down) center / contain no-repeat; }
+.legend i[data-state="dead"] { border-style: dashed; }
+.legend i[data-state="dead"]::after { background: var(--ink-3); mask: var(--ico-x) center / contain no-repeat; -webkit-mask: var(--ico-x) center / contain no-repeat; }
+.legend i[data-state="missing"] { border-style: dotted; }
+.legend b { color: var(--ink); font-variant-numeric: tabular-nums; font-weight: 760; }
+@media (max-width: 699px) {
+  .shelf-wrap { padding: var(--s-4) var(--s-3) 0; }
+  .shelf { --spine-min: 30px; }
+  .shelf > li { height: 92px; padding: 10px 2px 0; margin-bottom: var(--s-4); }
+  .spine { height: 76px; } .shelf > li:nth-child(3n) .spine { height: 80px; } .shelf > li:nth-child(4n+1) .spine { height: 72px; } .shelf > li:nth-child(7n+2) .spine { height: 82px; }
 }
 
 .mag-cover { position: relative; aspect-ratio: 3 / 4; display: grid; place-items: center; overflow: hidden; background: linear-gradient(160deg, var(--surface-2), var(--surface)); }

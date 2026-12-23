@@ -2,6 +2,28 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [3.0.0] - 2026-12-23
+
+A new interface. Everything Lire did is still there, at the same addresses, in fewer places.
+
+### Added
+- **The library is a shelf.** What you are reading stands on it as a real book, in volume: its spine, its thickness, its cover, and a bookmark where you stopped. Swipe or use the arrows to take another one, open it to resume. The cover in front lights the room.
+- **One shelf per series** (`#/etagere/<id>`): every volume side by side by its spine, the ones you have read, the ones on their way filling up as they download, and the gaps. The page that finds volumes shows the same shelf, so what you own, what will be downloaded and what is missing are seen at once.
+- Downloads are covers that fill from the bottom as they arrive, for everyone.
+- Covers of single volumes, and spines cut from them, served by Lire.
+
+### Changed
+- **Four entries instead of eleven**: Library, Search, Activity, Settings (three for members). On phones, a bar with the same four.
+- **Activity** starts with what needs you: requests to approve, then downloads, then the volumes nobody has found yet. Calendar and History are one tap away; blocklist, manual import, missing volumes and requests are behind the "..." button. Everything a download can do is in its own menu.
+- **Settings** are six groups: Libraries, Search, Downloads, Notifications, Accounts, System. What people change comes first; addresses, keys, folders and categories are folded. The save button shows only when there is something to save.
+- Approval of members' requests is switched on the Accounts page.
+- Series page: one button next to the volume. It follows you when you scroll down to the sources.
+- Filters of the library fit in one search field and one button.
+
+### Fixed
+- A download that is finished but waiting for the library to be scanned no longer looks stuck at 100 %.
+- A series that is not in the library yet shows its cover while it downloads.
+
 ## [2.8.0] - 2026-12-23
 
 ### Added

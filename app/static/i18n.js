@@ -1,12 +1,13 @@
 // Interface strings. French is the reference; every key must exist in both languages.
 // Values are plain strings with {placeholders}, or {one, other} objects for counted nouns.
 
-import OPS from "./ops-i18n.js?v=25";
-import SERVARR from "./servarr-i18n.js?v=25";
-import MANUAL_IMPORT from "./manual-import-i18n.js?v=25";
-import BRING from "./import-i18n.js?v=25";
-import BOOKS from "./books-i18n.js?v=25";
-import MAGAZINES from "./magazines-i18n.js?v=25";
+import OPS from "./ops-i18n.js?v=26";
+import SERVARR from "./servarr-i18n.js?v=26";
+import MANUAL_IMPORT from "./manual-import-i18n.js?v=26";
+import BRING from "./import-i18n.js?v=26";
+import BOOKS from "./books-i18n.js?v=26";
+import MAGAZINES from "./magazines-i18n.js?v=26";
+import SHELF from "./shelf-i18n.js?v=26";
 
 const DICT = {
   fr: {
@@ -16,15 +17,11 @@ const DICT = {
     "nav.sections": "Sections",
     "nav.search": "Chercher",
     "nav.library": "Bibliothèque",
-    "nav.series": "Séries",
     "nav.calendar": "Calendrier",
     "nav.activity": "Activité",
     "nav.wanted": "Manquants",
     "nav.requests": "Demandes",
     "nav.settings": "Réglages",
-    "nav.system": "Système",
-    "nav.more": "Plus",
-    "nav.accounts": "Comptes",
     "nav.logout": "Se déconnecter",
     "nav.source": "Code source",
     "nav.ssoLink": "Lier mon compte SSO",
@@ -100,14 +97,12 @@ const DICT = {
     "status.CANCELLED": "arrêté",
     "status.NOT_YET_RELEASED": "à paraître",
 
-    "series.read": "Lire",
     "series.refresh": "Relancer la recherche",
     "series.more": "Lire la suite",
     "series.less": "Réduire",
     "series.translating": "Traduction en cours…",
     "series.edition": "Édition",
     "series.shelf": "Étagère",
-    "series.shelfLabel": "Étagère : {n} tomes",
     "series.opening": "La fiche s'ouvre",
     "series.asking": "On interroge les indexeurs",
     "series.asked": "{done} sur {total}",
@@ -120,8 +115,6 @@ const DICT = {
     "series.wantedToast": "C'est noté. Le téléchargement part tout seul dès que la recherche est finie.",
     "verdict.searching": "Recherche des tomes en cours.",
     "verdict.searchingSub": "Ils apparaissent ici au fur et à mesure.",
-    "series.noVolumes": "Aucun tome identifié",
-    "series.noVolumesHint": "Les sorties trouvées ne donnent pas de numéros de tomes exploitables.",
     "series.picks": "Sources choisies",
     "series.picksHint": "tu peux en décocher",
     "series.others": "Autres sorties",
@@ -176,7 +169,6 @@ const DICT = {
     "grab.unknown": "Une sortie",
     "grab.error": "{title} : {error}.",
 
-    "dl.title": "Téléchargements",
     "dl.nothing": "Rien en cours",
     "dl.nothingHint": "Cherche un manga ou une BD pour remplir l'étagère.",
     "dl.search": "Chercher",
@@ -198,7 +190,6 @@ const DICT = {
     "dl.status.done": "Terminé",
     "dl.status.importing": "Ajout à la bibliothèque",
 
-    "lib.continue": "Reprendre",
     "disc.trending": "Tendances",
     "disc.popular": "Les plus populaires",
     "follow.off": "Suivre les sorties",
@@ -217,7 +208,6 @@ const DICT = {
     "lib.title": "Bibliothèque",
     "lib.hint": "Touche une série pour voir ses tomes et reprendre ta lecture.",
     "lib.manageHint": "Touche la corbeille d'une série pour l'effacer du serveur.",
-    "lib.manage": "Gérer",
     "lib.doneManaging": "Terminé",
     "lib.empty": "La bibliothèque est vide",
     "lib.emptyHint": "Les séries apparaissent ici quelques minutes après la fin de leur téléchargement.",
@@ -232,23 +222,12 @@ const DICT = {
     "progress.volume": "Tome {v} · p. {page}/{pages}",
     "progress.page": "Page {page}/{pages}",
 
-    "detail.where": "Tu en es à la page {page} du tome {v}.",
-    "detail.wherePage": "Tu en es à la page {page}.",
-    "detail.allRead": "Tu as tout lu.",
-    "detail.notStarted": "Pas encore commencé.",
-    "detail.resume": "Reprendre",
-    "detail.reread": "Relire",
     "detail.start": "Commencer",
     "detail.kavita": "Ouvrir dans {reader}",
-    "detail.volumes": "Tomes",
     "detail.volumeN": "Tome {n}",
     "detail.special": "Hors-série",
-    "detail.pagePick": "Page de départ",
-    "detail.pageOf": "Page {n} sur {total}",
     "detail.readFrom": "Lire à la page {n}",
-    "detail.fromStart": "Depuis le début",
 
-    "acc.title": "Comptes",
     "acc.hint": "Chaque compte peut chercher, télécharger et lire. Seul l'administrateur supprime des séries et gère les comptes.",
     "acc.newLabel": "Identifiant du nouveau compte",
     "acc.newPlaceholder": "Identifiant de ton ami, ex. lucas",
@@ -316,13 +295,8 @@ const DICT = {
     "series.spineLive": "Tome {n}, en route, {pct}",
     "dl.summaryActive": "{n} en cours",
     "dl.summaryIdle": "Rien ne bouge pour l'instant",
-    "detail.volNew": "pas commencé",
-    "detail.volReading": "en cours, page {page} sur {pages}",
-    "detail.volDone": "lu",
-    "detail.volReadingShort": "en cours",
     "detail.prevPage": "Page précédente",
     "detail.nextPage": "Page suivante",
-    "detail.pickVolume": "Choisis un tome pour l'ouvrir à la page de ton choix.",
 
     "unit.GB": "Go",
     "unit.MB": "Mo",
@@ -372,12 +346,8 @@ const DICT = {
     "feat.filter.none": "Aucune série ne correspond",
     "feat.filter.noneHint": "Change de filtre ou efface la recherche.",
     "feat.filter.count": "{shown} sur {total}",
-    "feat.next.finished": "Tome {n} terminé",
     "feat.next.open": "Lire le tome {n}",
-    "feat.next.openLabel": "Lire le tome {n} de {name}",
     "feat.next.complete": "Compléter",
-    "feat.next.completeLabel": "Compléter {name} : {what}",
-    "feat.next.more": "voir les sorties",
     "feat.req.title": "Demandes",
     "feat.req.pending": "En attente",
     "feat.req.approved": "Acceptée",
@@ -394,8 +364,6 @@ const DICT = {
     "feat.req.mine": "Mes demandes",
     "feat.req.mineHint": "Validées par l'administrateur avant téléchargement",
     "feat.req.trustedHint": "Tes demandes partent maintenant directement",
-    "feat.appr.nav": "Approbations",
-    "feat.appr.title": "Approbations",
     "feat.appr.pending": "En attente",
     "feat.appr.hint": "Les demandes des membres attendent ton accord avant de lancer quoi que ce soit.",
     "feat.appr.open": "Voir les approbations",
@@ -420,14 +388,6 @@ const DICT = {
     "feat.appr.trustLabel": "Faire confiance à {name}",
     "feat.appr.trustedOn": "Demandes lancées directement",
     "feat.appr.trustedOff": "Demandes validées par toi",
-    "feat.stuck.title": "Sources bloquées",
-    "feat.stuck.hint": "Plus aucun progrès : remplace la source",
-    "feat.stuck.for": "bloqué depuis {min} min",
-    "feat.stuck.replace": "Remplacer la source",
-    "feat.stuck.busy": "Recherche",
-    "feat.stuck.confirmTitle": "Remplacer la source de {name} ?",
-    "feat.stuck.confirmBody": "Lire lance une autre sortie vivante qui couvre les mêmes tomes. Celle-ci est mise en pause, rien n'est supprimé.",
-    "feat.stuck.done": "{name} : nouvelle source lancée.",
     "feat.al.nav": "Ma liste AniList",
     "feat.al.hint": "Ce que tu lis sur AniList, face à ce que Lire a déjà.",
     "feat.al.username": "Nom d'utilisateur AniList",
@@ -577,15 +537,11 @@ const DICT = {
     "nav.sections": "Sections",
     "nav.search": "Search",
     "nav.library": "Library",
-    "nav.series": "Series",
     "nav.calendar": "Calendar",
     "nav.activity": "Activity",
     "nav.wanted": "Wanted",
     "nav.requests": "Requests",
     "nav.settings": "Settings",
-    "nav.system": "System",
-    "nav.more": "More",
-    "nav.accounts": "Accounts",
     "nav.logout": "Sign out",
     "nav.source": "Source code",
     "nav.ssoLink": "Link SSO account",
@@ -661,14 +617,12 @@ const DICT = {
     "status.CANCELLED": "cancelled",
     "status.NOT_YET_RELEASED": "upcoming",
 
-    "series.read": "Read",
     "series.refresh": "Search again",
     "series.more": "Read more",
     "series.less": "Show less",
     "series.translating": "Translating…",
     "series.edition": "Edition",
     "series.shelf": "Shelf",
-    "series.shelfLabel": "Shelf: {n} volumes",
     "series.opening": "Opening the series",
     "series.asking": "Asking the indexers",
     "series.asked": "{done} of {total}",
@@ -681,8 +635,6 @@ const DICT = {
     "series.wantedToast": "Noted. The download starts on its own once the search is over.",
     "verdict.searching": "Looking for volumes.",
     "verdict.searchingSub": "They show up here as they are found.",
-    "series.noVolumes": "No volume identified",
-    "series.noVolumesHint": "The releases found carry no usable volume numbers.",
     "series.picks": "Chosen sources",
     "series.picksHint": "untick any you do not want",
     "series.others": "Other releases",
@@ -737,7 +689,6 @@ const DICT = {
     "grab.unknown": "A release",
     "grab.error": "{title}: {error}.",
 
-    "dl.title": "Downloads",
     "dl.nothing": "Nothing running",
     "dl.nothingHint": "Search for a manga or a comic to fill the shelf.",
     "dl.search": "Search",
@@ -759,7 +710,6 @@ const DICT = {
     "dl.status.done": "Done",
     "dl.status.importing": "Adding to the library",
 
-    "lib.continue": "Continue reading",
     "disc.trending": "Trending",
     "disc.popular": "Most popular",
     "follow.off": "Follow new volumes",
@@ -778,7 +728,6 @@ const DICT = {
     "lib.title": "Library",
     "lib.hint": "Tap a series to see its volumes and pick up where you left off.",
     "lib.manageHint": "Tap the bin on a series to erase it from the server.",
-    "lib.manage": "Manage",
     "lib.doneManaging": "Done",
     "lib.empty": "The library is empty",
     "lib.emptyHint": "Series show up here a few minutes after their download finishes.",
@@ -793,23 +742,12 @@ const DICT = {
     "progress.volume": "Vol. {v} · p. {page}/{pages}",
     "progress.page": "Page {page}/{pages}",
 
-    "detail.where": "You are on page {page} of volume {v}.",
-    "detail.wherePage": "You are on page {page}.",
-    "detail.allRead": "You have read it all.",
-    "detail.notStarted": "Not started yet.",
-    "detail.resume": "Resume",
-    "detail.reread": "Read again",
     "detail.start": "Start",
     "detail.kavita": "Open in {reader}",
-    "detail.volumes": "Volumes",
     "detail.volumeN": "Volume {n}",
     "detail.special": "Special",
-    "detail.pagePick": "Starting page",
-    "detail.pageOf": "Page {n} of {total}",
     "detail.readFrom": "Read from page {n}",
-    "detail.fromStart": "From the start",
 
-    "acc.title": "Accounts",
     "acc.hint": "Every account can search, download and read. Only the admin deletes series and manages accounts.",
     "acc.newLabel": "New account username",
     "acc.newPlaceholder": "Your friend's username, e.g. lucas",
@@ -877,13 +815,8 @@ const DICT = {
     "series.spineLive": "Volume {n}, on the way, {pct}",
     "dl.summaryActive": "{n} running",
     "dl.summaryIdle": "Nothing is moving right now",
-    "detail.volNew": "not started",
-    "detail.volReading": "in progress, page {page} of {pages}",
-    "detail.volDone": "read",
-    "detail.volReadingShort": "in progress",
     "detail.prevPage": "Previous page",
     "detail.nextPage": "Next page",
-    "detail.pickVolume": "Pick a volume to open it at the page you want.",
 
     "unit.GB": "GB",
     "unit.MB": "MB",
@@ -933,12 +866,8 @@ const DICT = {
     "feat.filter.none": "No series matches",
     "feat.filter.noneHint": "Pick another filter or clear the search.",
     "feat.filter.count": "{shown} of {total}",
-    "feat.next.finished": "Volume {n} finished",
     "feat.next.open": "Read volume {n}",
-    "feat.next.openLabel": "Read volume {n} of {name}",
     "feat.next.complete": "Complete",
-    "feat.next.completeLabel": "Complete {name}: {what}",
-    "feat.next.more": "see releases",
     "feat.req.title": "Requests",
     "feat.req.pending": "Pending",
     "feat.req.approved": "Approved",
@@ -955,8 +884,6 @@ const DICT = {
     "feat.req.mine": "My requests",
     "feat.req.mineHint": "Approved by the admin before downloading",
     "feat.req.trustedHint": "Your requests now start right away",
-    "feat.appr.nav": "Approvals",
-    "feat.appr.title": "Approvals",
     "feat.appr.pending": "Waiting",
     "feat.appr.hint": "Member requests wait for your go-ahead before anything starts.",
     "feat.appr.open": "See approvals",
@@ -981,14 +908,6 @@ const DICT = {
     "feat.appr.trustLabel": "Trust {name}",
     "feat.appr.trustedOn": "Requests start right away",
     "feat.appr.trustedOff": "Requests approved by you",
-    "feat.stuck.title": "Stuck sources",
-    "feat.stuck.hint": "No progress anymore: replace the source",
-    "feat.stuck.for": "stuck for {min} min",
-    "feat.stuck.replace": "Replace source",
-    "feat.stuck.busy": "Searching",
-    "feat.stuck.confirmTitle": "Replace the source of {name}?",
-    "feat.stuck.confirmBody": "Lire starts another live release covering the same volumes. This one is paused, nothing is deleted.",
-    "feat.stuck.done": "{name}: new source started.",
     "feat.al.nav": "My AniList",
     "feat.al.hint": "What you read on AniList, next to what Lire already has.",
     "feat.al.username": "AniList username",
@@ -1197,7 +1116,7 @@ export function translateDom(root = document) {
 }
 
 // One dictionary: the pages with many strings keep theirs in a file of their own, merged here.
-for (const more of [OPS, SERVARR, MANUAL_IMPORT, BRING, BOOKS, MAGAZINES]) {
+for (const more of [OPS, SERVARR, MANUAL_IMPORT, BRING, BOOKS, MAGAZINES, SHELF]) {
   for (const code of Object.keys(DICT)) Object.assign(DICT[code], more[code]);
 }
 export const KEYS = { fr: Object.keys(DICT.fr), en: Object.keys(DICT.en) };

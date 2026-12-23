@@ -2,9 +2,9 @@
 // the admin browses to, each with Lire's guess (series, volume or special, shelf). The admin corrects a file or
 // a selection, sees the name it will get and what is in the way, then imports. The server plans again on apply.
 // Strings live in manual-import-i18n.js.
-import { h, ICON, badge, busy, page, params } from "./ops-core.js?v=25";
-import { activityTabs } from "./ops-activity.js?v=25";
-import * as kinds from "./kinds.js?v=25";
+import { h, ICON, badge, busy, page, params } from "./ops-core.js?v=26";
+import { activityTabs, activityTitle } from "./activity-tabs.js?v=26";
+import * as kinds from "./kinds.js?v=26";
 
 const SRC = { unmapped: ICON.alert, download: ICON.get, loose: ICON.books, browse: ICON.books, upload: ICON.arrowUp };
 let state = null; // { data, items, mode, root, path }
@@ -27,7 +27,7 @@ export async function render(token) {
   const p = params();
   const root = p.get("racine") || "";
   const path = p.get("chemin") || "";
-  const box = page({ title: h.t("mi.title"), sub: esc(h.t("mi.hint")), tabsHtml: activityTabs("manual"), nav: "activity", cls: "mi" });
+  const box = page({ title: activityTitle(), sub: esc(h.t("mi.hint")), tabsHtml: activityTabs("manual"), nav: "activity", cls: "mi" });
   const query = root ? `?${new URLSearchParams({ root, path })}` : "";
   const data = await h.api(`/api/admin/manual-import${query}`);
   if (token !== h.token()) return;
