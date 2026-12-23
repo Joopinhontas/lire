@@ -112,6 +112,8 @@ def test_cadence_is_the_median_gap_snapped_and_wikidata_wins():
     assert pm.cadence(monthly, pm.DATE) == 30
     gaps = {10: "2026-01-01", 12: "2026-03-01"}  # one missing issue between: per issue, a month
     assert pm.cadence(gaps, pm.NUMBER) == 30
+    holes = {k: pm.first_day(k) for k in (202401, 202407, 202501, 202507, 202610, 202611, 202612)}
+    assert pm.cadence(holes, pm.DATE) == 30  # old issues nobody shares any more do not slow it down
 
 
 def test_the_hors_serie_track_is_noticed():

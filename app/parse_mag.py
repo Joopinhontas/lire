@@ -362,6 +362,8 @@ def cadence(dated: dict, numbering: str = NUMBER) -> int | None:
             continue
         steps = k2 - k1 if numbering == NUMBER else 1  # dated keys: one issue per date
         gaps.append(days / max(steps, 1))
+    if numbering != NUMBER and len(gaps) > 2 and snap(gaps[-1]) == snap(gaps[-2]):
+        return snap(gaps[-1])  # dates do not tell a missing issue from a slow magazine: the latest three do
     return snap(median(gaps)) if gaps else None
 
 
