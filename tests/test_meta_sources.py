@@ -113,7 +113,7 @@ def test_google_books_uses_the_settings_key_without_caching_or_logging_it(source
     main, meta, fake = sources
     import googlebooks as gb
     import settings as conf
-    conf.put({"lists.google_books_key": "AIza-test-key-123"})
+    conf.put({"lists.google_books_key": "AIza-test-key-123"})  # made up, gitleaks:allow
     vols = run(gb.volumes('intitle:"Le Royaume des Brumes"', lang="fr"))
     assert fake.calls[-1][2]["key"] == "AIza-test-key-123" and fake.calls[-1][2]["langRestrict"] == "fr"
     pre = vols[0]

@@ -449,7 +449,7 @@ def test_tasks_run_now_and_logs(ops):
     names = [t["name"] for t in client.get("/api/admin/system/tasks").json()["items"]]
     assert names == list(main.LOOP_PLAN)
     main.LOOPS.clear()
-    main.log.warning("kavita said no to apikey=abcdef123456 today")
+    main.log.warning("kavita said no to apikey=abcdef123456 today")  # made up, gitleaks:allow
     main.log.info("plain info line")
     events = client.get("/api/admin/system/events").json()["items"]
     assert events[0]["message"] == "kavita said no to apikey=[redacted] today"

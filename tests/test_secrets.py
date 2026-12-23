@@ -4,7 +4,7 @@ import sys
 
 import httpx
 
-KEY = "kavita-secret-key-0123456789"
+KEY = "kavita-secret-key-0123456789"  # made up, gitleaks:allow
 
 
 def kavita_with(main, handler):
