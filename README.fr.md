@@ -66,8 +66,9 @@ Là, en route, manquant, pas encore sorti : tu le vois avant de lire un mot. Cha
 
 | | |
 | --- | --- |
+| **Apporter** | Ce que tu as déjà : dépose des fichiers ou des dossiers depuis le navigateur, ou une liste venue de Goodreads, MyAnimeList, Babelio, Calibre ou d'un tableur, et Lire suit chaque série après ton dernier tome |
 | **Suivre** | Séries, Manquants, un Calendrier des tomes et numéros à venir, profils de qualité, remplacements, comptes honnêtes (« 70 sur 78 connus ») |
-| **Trouver** | AniList, MangaDex, Open Library, Google Books et Wikidata pour les fiches ; Prowlarr pour les sorties ; classiques gratuits de Project Gutenberg et LibriVox ; magazines gratuits chez leurs éditeurs |
+| **Trouver** | AniList, MangaDex, Open Library, Google Books et Wikidata pour les fiches ; Prowlarr pour les sorties, affichées dès que chaque indexeur répond ; classiques gratuits de Project Gutenberg et LibriVox ; magazines gratuits chez leurs éditeurs |
 | **Récupérer** | qBittorrent, Transmission, Deluge, rTorrent, SABnzbd et NZBGet, côte à côte |
 | **Ranger** | Un dossier par série ou par œuvre, des noms que ta liseuse trie bien, une bibliothèque par langue, rien n'est jamais écrasé ni supprimé |
 | **Lire** | « Reprendre » repart où tu t'es arrêté dans Kavita, Komga ou Audiobookshelf, à la bonne page ou à la bonne minute |
@@ -104,7 +105,7 @@ echo "COMICS_DIR=/srv/media/comics" >> .env
 docker compose up -d
 ```
 
-Ouvre `http://localhost:8160` et connecte-toi en `admin` avec `LIRE_PASSWORD`. Lire liste les séries déjà dans ta bibliothèque, sans les suivre : rien n'est téléchargé tant que tu ne le demandes pas. L'image tourne sur amd64 et arm64 (Raspberry Pi, la plupart des NAS).
+Ouvre `http://localhost:8160` et connecte-toi en `admin` avec `LIRE_PASSWORD`. Lire liste les séries déjà dans ta bibliothèque, sans les suivre : rien n'est téléchargé tant que tu ne le demandes pas. Tu viens d'un autre outil ? [Importer ma bibliothèque](docs/guide.fr.md#importer-ma-bibliothèque), dans le menu du compte, prend tes fichiers ou ta liste. L'image tourne sur amd64 et arm64 (Raspberry Pi, la plupart des NAS).
 
 ## Aller plus loin
 

@@ -20,7 +20,14 @@ jobs:
       - run: pip install -r requirements.txt pytest pip-audit ruff
       - run: ruff check app tests --select F,E9
       - run: pytest -q
-      - run: pip-audit -r requirements.txt
+      # CVE-2026-137940 (Pillow, medium): a crash in ImageMath's integer division. Lire never calls ImageMath, and no
+      # fixed Pillow exists yet (13.0.0 is the latest). The exception ends on its own: once the date is past, or as
+      # soon as the app uses ImageMath, this step fails again. Remove it when requirements.txt gets the fixed version.
+      - name: Known vulnerabilities in the dependencies
+        run: |
+          skip=""
+          if [ "$(date -u +%Y%m%d)" -le 20270131 ] && ! grep -rq ImageMath app; then skip="--ignore-vuln CVE-2026-137940"; fi
+          pip-audit -r requirements.txt $skip
       - run: node --check app/static/app.js && node --check app/static/i18n.js
   docker:
     runs-on: ubuntu-latest

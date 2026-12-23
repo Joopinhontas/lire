@@ -66,8 +66,9 @@ Owned, on the way, missing, not out yet: you see it before you read a word. Ever
 
 | | |
 | --- | --- |
+| **Bring** | What you already have: drop files or folders from the browser, or a list from Goodreads, MyAnimeList, Babelio, Calibre or a spreadsheet, and Lire follows each series after your last volume |
 | **Watch** | Series, Wanted, a Calendar of the volumes and issues to come, quality profiles, upgrades, honest counts ("70 of 78 known") |
-| **Find** | AniList, MangaDex, Open Library, Google Books and Wikidata for the records; Prowlarr for the releases; free classics from Project Gutenberg and LibriVox; free magazines from their publishers |
+| **Find** | AniList, MangaDex, Open Library, Google Books and Wikidata for the records; Prowlarr for the releases, shown as each indexer answers; free classics from Project Gutenberg and LibriVox; free magazines from their publishers |
 | **Fetch** | qBittorrent, Transmission, Deluge, rTorrent, SABnzbd and NZBGet, side by side |
 | **File** | One folder per series or work, names your reader sorts right, one library per language, nothing ever overwritten or deleted |
 | **Read** | "Continue" picks up where you left off in Kavita, Komga or Audiobookshelf, at the right page or minute |
@@ -104,7 +105,7 @@ echo "COMICS_DIR=/srv/media/comics" >> .env
 docker compose up -d
 ```
 
-Open `http://localhost:8160` and sign in as `admin` with `LIRE_PASSWORD`. Lire lists the series already in your library, unmonitored: nothing is downloaded until you ask. The image runs on amd64 and arm64 (Raspberry Pi, most NAS).
+Open `http://localhost:8160` and sign in as `admin` with `LIRE_PASSWORD`. Lire lists the series already in your library, unmonitored: nothing is downloaded until you ask. Coming from another tool? [Import my library](docs/guide.md#import-my-library), in the account menu, takes your files or your list. The image runs on amd64 and arm64 (Raspberry Pi, most NAS).
 
 ## Go further
 
