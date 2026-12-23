@@ -113,6 +113,19 @@ def test_static_files_share_one_cache_version_and_the_shell_lists_them():
     assert not missing, missing
 
 
+def test_no_local_variable_hides_an_imported_module():
+    """`const shelf = …` in a function that also calls the shelf module is an error only seen when it runs: the
+    sign-in page stayed black that way."""
+    import re
+    from pathlib import Path
+    hidden = []
+    for path in sorted((Path(__file__).resolve().parents[1] / "app" / "static").glob("*.js")):
+        src = path.read_text(encoding="utf-8")
+        modules = set(re.findall(r"^import \* as (\w+) from", src, re.M))
+        hidden += [f"{path.name}: {name}" for name in re.findall(r"\b(?:const|let|var|function) (\w+)", src) if name in modules]
+    assert not hidden, hidden
+
+
 def test_changelog_opens_on_the_running_version():
     import re
     root = Path(__file__).resolve().parent.parent

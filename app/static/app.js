@@ -444,11 +444,11 @@ function renderLogin() {
   topbar.hidden = true;
   tabbar.hidden = true;
   if (menu.matches(":popover-open")) menu.hidePopover();
-  const shelf = Array.from({ length: 8 }, (_, i) => `<i data-i="${i}"></i>`).join("");
+  const spines = Array.from({ length: 8 }, (_, i) => `<i data-i="${i}"></i>`).join("");
   main.innerHTML = `
     <div class="login view-enter">
       <div class="login-box">
-        <div class="login-shelf" aria-hidden="true">${shelf}</div>
+        <div class="login-shelf" aria-hidden="true">${spines}</div>
         <div class="login-mark" aria-hidden="true">Lire<span>.</span></div>
         <h1 class="visually-hidden">${esc(t("login.title"))}</h1>
         <p class="login-tagline">${esc(t("app.tagline"))}</p>
@@ -856,7 +856,7 @@ async function renderSeries(token, sp, params) {
       </form>
     </div>`, { nav: "series" });
   // The shelf is up at once, its volumes still blank: they take their place when the server answers.
-  const books = new shelf.SeriesShelf(token, main.querySelector("#sr-ray"), { cover: card?.cover, count: card?.volumes, label: spineLabel });
+  const rack = new shelf.SeriesShelf(token, main.querySelector("#sr-ray"), { cover: card?.cover, count: card?.volumes, label: spineLabel });
 
   const controller = new AbortController();
   inflight = controller;
@@ -879,7 +879,7 @@ async function renderSeries(token, sp, params) {
     if (inflight === controller) inflight = null;
   }
   if (token !== renderToken) return;
-  drawSeries(token, sp, query, data, books);
+  drawSeries(token, sp, query, data, rack);
 }
 
 function seriesHash(sp) {
@@ -954,7 +954,7 @@ function watchSeriesDownloads(token, page) {
       const p = byName.get(squash(r.title));
       for (const v of r.volumes) perVol.set(v, p ?? g.progress);
     }
-    page.books.progress((n) => perVol.get(n) ?? g.progress);
+    page.rack.progress((n) => perVol.get(n) ?? g.progress);
     const pct = Math.floor(g.progress * 100);
     const state = groupState(g);
     const detail = state === "downloading" ? [fmtSpeed(g.speed), fmtEta(g.eta)].filter(Boolean).join(" · ") : "";
@@ -1044,7 +1044,7 @@ async function followSearch(token, page) {
   if (token === renderToken) watchSeriesDownloads(token, page);
 }
 
-function drawSeries(token, sp, query, first, books) {
+function drawSeries(token, sp, query, first, rack) {
   const card = first.card;
   const title = first.fr[0] || card.title;
   const subtitle = [card.romaji, card.english].filter((x) => x && x !== title)[0] || "";
@@ -1058,16 +1058,16 @@ function drawSeries(token, sp, query, first, books) {
 
   /** The shelf after new results: only the books that changed move, so the reader keeps their place. */
   function drawShelf(data) {
-    books.update(data.shelf, volumeProgress(data), data.search?.running);
+    rack.update(data.shelf, volumeProgress(data), data.search?.running);
     main.querySelector("#h-shelf small").textContent = data.counts.horizon ? tn(data.counts.horizon, "n.volume") : "";
     if (!data.kavita[0] || data.counts.owned === shelved) return;
     shelved = data.counts.owned;
-    books.fromLibrary(data.kavita[0].id);
+    rack.fromLibrary(data.kavita[0].id);
   }
 
   const page = {
     data: first,
-    books,
+    rack,
     qs(extra = {}) {
       const qs = new URLSearchParams({ q: query, rlang: page.data.lang, ...extra });
       if (page.data.variant !== "Standard") qs.set("variant", page.data.variant);
@@ -1125,7 +1125,7 @@ function drawSeries(token, sp, query, first, books) {
       <div class="actionbar-text" aria-live="polite"><strong id="ab-title"></strong><span id="ab-sub"></span></div>
       <button class="btn btn-primary" type="submit" id="ab-again"></button>
     </div>`;
-  books.ready(card.cover, { tome: main.querySelector("#sr-tome"), legend: main.querySelector("#sr-legend") });
+  rack.ready(card.cover, { tome: main.querySelector("#sr-tome"), legend: main.querySelector("#sr-legend") });
 
   const form = main.querySelector("#grab-form");
   const bar = main.querySelector("#actionbar");

@@ -171,7 +171,13 @@
 .dl-sub .status { font-size: var(--fs-2); gap: 6px; white-space: normal; }
 .dl-extra:not(:empty) { margin-top: var(--s-3); }
 .dl-extra > .btn { width: 100%; }
-.dl-extra summary { display: flex; align-items: center; gap: var(--s-1); min-height: 44px; cursor: pointer; color: var(--ink-2); font-size: var(--fs-2); }
+.dl-extra summary { display: flex; align-items: center; gap: var(--s-1); min-height: 44px; cursor: pointer; list-style: none; font-weight: 580; color: var(--ink-2); font-size: var(--fs-2); }
+.dl-extra summary::-webkit-details-marker { display: none; }
+.dl-extra summary svg { flex: none; width: 18px; height: 18px; transition: transform var(--d-2) var(--ease); }
+.dl-extra details[open] summary svg { transform: rotate(180deg); }
+.dl-extra .row-items { gap: var(--s-3); }
+.dl-extra .row-item { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 2px; font-size: var(--fs-2); overflow-wrap: anywhere; }
+.dl-extra .row-item > .tnum { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s-2); }
 .dl[data-tone="bad"] .dl-im { outline: 2px dashed var(--signal); outline-offset: 3px; }
 .dl[data-tone="bad"] .dl-sub .status svg { color: var(--signal); }
 .dl[data-tone="done"] .dl-im::after { opacity: 0; }
