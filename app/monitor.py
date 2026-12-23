@@ -761,6 +761,11 @@ async def rss_pass():
     if not watched:
         return
     raws = await m.svc.prowlarr_search("")
+    if any(s["kind"] == "magazine" for s in watched):  # their categories are not all under the shared ones
+        try:
+            raws += await m.svc.prowlarr_search("", kinds.get("magazine").search)
+        except httpx.HTTPError as exc:
+            log.warning("rss magazines: %s", exc.__class__.__name__)
     now = time.time()
     for h, at in list(_rss_seen.items()):
         if now - at > 7 * 86400:

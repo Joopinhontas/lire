@@ -122,12 +122,13 @@ Monte le dossier des livres dans Lire en `/library/books` (et `/library/books-la
 
 **Chercher > Magazines** prend le nom d'un magazine. Lire trouve sa fiche (Wikidata et tes indexeurs en parallèle), te dit en une ligne ce qu'il a trouvé (« 21 numéros, du n°118 au n°140, environ tous les deux mois, en français ») et à quel rythme il sort, et tu appuies sur **Suivre**. Les nouveaux numéros arrivent tout seuls ; **Récupérer les anciens** va chercher les précédents, avec leur nombre et leur taille affichés avant.
 
-- **Numérotés ou datés** : chaque numéro est rangé en `Titre #130 (2026-03).pdf`, ou `Titre #202603.pdf` pour un magazine numéroté par date, des noms que Kavita et Komga trient correctement.
+- **Numérotés ou datés** : chaque numéro est rangé en `Titre #130 (2026-03).pdf`, `Titre #202603.pdf` pour un magazine numéroté par date, ou `Titre #261217 (2026-12-17).pdf` pour un hebdomadaire, des noms que Kavita et Komga trient correctement.
+- **Tendances** : avant même de taper un nom, l'onglet montre les magazines partagés en ce moment, par rayon. Les couvertures sont celles du dernier numéro en vente, d'après les listes publiques de journaux.fr et newsstand.co.uk.
 - **Les hors-série** sont une série à part, avec leur page et leur bouton, pour ne jamais se mélanger aux numéros normaux.
 - **Calendrier** : le prochain numéro apparaît à sa date attendue avec une horloge, un contour en pointillé et le mot « attendu », puis « en retard » une fois la date passée.
 - **Magazines gratuits** : Paged Out!, PoC||GTFO et Phrack (converti en EPUB) arrivent directement depuis leurs éditeurs, anciens numéros compris. Un admin peut ajouter n'importe quel autre magazine gratuit par l'adresse de son flux ; Lire le consulte toutes les 12 heures.
 
-Monte le dossier des magazines en `/library/magazines` (et `/library/magazines-lang`), dans qBittorrent et dans les liseuses. Lire crée une bibliothèque **Magazines** (type Comic dans Kavita), une par langue. Catégorie : `MAGAZINE_CATEGORIES` (`7010`).
+Monte le dossier des magazines en `/library/magazines` (et `/library/magazines-lang`), dans qBittorrent et dans les liseuses. Lire crée une bibliothèque **Magazines** (type Comic dans Kavita), une par langue. Catégorie : `MAGAZINE_CATEGORIES` (`7010`), plus les catégories presse de tes indexeurs, lues dans Prowlarr une fois par jour ; une liste réglée à la main dans Réglages les remplace.
 
 ## Plusieurs langues
 
@@ -221,7 +222,7 @@ Un lecteur peut aussi recevoir ses propres nouvelles (demande acceptée ou refus
 Le webhook générique reçoit un JSON en `POST` (avec `Authorization: Bearer <jeton>` si un jeton est renseigné) :
 
 ```json
-{"app": "lire", "version": "3.0.3", "event": "grabbed", "title": "Téléchargement lancé",
+{"app": "lire", "version": "3.1.0", "event": "grabbed", "title": "Téléchargement lancé",
  "message": "Berserk, tomes 7-9\nBerserk T07-09 [CBZ]", "url": "https://lire.example.org/#/activite",
  "at": "2026-12-12T09:49:04Z", "series": "Berserk", "volumes": "7-9", "release": "Berserk T07-09 [CBZ]",
  "details": {"kind": "manga", "lang": "fr"}}

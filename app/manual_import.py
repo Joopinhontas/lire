@@ -249,7 +249,7 @@ class Choice(BaseModel):
     root: str = Field(max_length=20)
     path: str = Field(max_length=1000)
     target: Target | None = None
-    volume: int | None = Field(default=None, ge=0, le=999999)  # a magazine issue may be dated: 202603
+    volume: int | None = Field(default=None, ge=0, le=99_999_999)  # a magazine issue may be dated: 202603, 20261217
     special: bool = False
     replace: bool = False
 

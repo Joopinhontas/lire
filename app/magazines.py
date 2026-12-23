@@ -1,7 +1,8 @@
 """Magazines (2.6.0): a title found by its name, its issues from the indexers or straight from a free publisher.
 
 A magazine is one `series_monitor` row (kind 'magazine') whose volumes are its issues: the issue number ('#130'),
-or the cover month as YYYYMM (202603) for a magazine without numbers (`card.numbering`). Its hors-série issues are
+or the cover month as YYYYMM (202603), or the cover day as YYYYMMDD for a weekly, for a magazine without numbers
+(`card.numbering`). Its hors-série issues are
 a row of their own, ref '<ref>:hs', shown on the same page and kept in the same folder under their own series
 name ('<Title> Hors-série #025.pdf'). The ref is a Wikidata item ('Q219293'), or 'm:<slug>' for a title Wikidata does
 not know (the curated free magazines, a feed added by its address, a folder found on disk).
@@ -17,8 +18,9 @@ import dataclasses
 import json
 import logging
 import time
+from datetime import date
 from pathlib import PurePosixPath
-from urllib.parse import urljoin
+from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
@@ -33,6 +35,7 @@ import feeds
 import kinds
 import manual_import
 import monitor
+import newsstand
 import parse
 import parse_mag
 import profiles
@@ -102,16 +105,18 @@ def series_name(card, hs=False) -> str:
 
 
 def label(card, key, hs=False) -> str:
-    """'#130', '03/2026' for a dated issue, 'Hors-série 24' ('Special 24') for the hors-série track."""
+    """'#130', '03/2026' or '17/12/2026' for a dated issue, 'Hors-série 24' ('Special 24') for the hors-série track."""
     if hs:
         return f"{'Hors-série' if ((card or {}).get('lang') or 'fr') == 'fr' else 'Special'} {key}"
     info = parse_mag.issue_label((card or {}).get("numbering"), key)
+    if info["kind"] == parse_mag.DAY:
+        return f"{info['day']:02d}/{info['month']:02d}/{info['year']}"
     return f"{info['month']:02d}/{info['year']}" if info["kind"] == parse_mag.DATE else f"#{key}"
 
 
 def number_label(n, ref, lang) -> str:
-    """kinds.LABELERS hook: an issue number alone; a YYYYMM key reads as a month."""
-    numbering = parse_mag.DATE if n >= 100000 else parse_mag.NUMBER
+    """kinds.LABELERS hook: an issue number alone; a YYYYMM key reads as a month, a YYYYMMDD one as a day."""
+    numbering = parse_mag.DATE if n >= parse_mag.MONTH_KEY else parse_mag.NUMBER
     return label({"numbering": numbering, "lang": lang}, n, ref.endswith(HS))
 
 
@@ -160,6 +165,7 @@ async def indexer_search(terms) -> list:
     """Raw releases of the magazine categories (Settings > Indexers) for each term, merged. Raises
     services.ProwlarrDown when every search failed."""
     svc = core().svc
+    await newsstand.learn()
 
     async def one(term):
         params = [("query", term), ("type", "search"), ("limit", "100")]
@@ -190,6 +196,8 @@ def analyse_all(raws, aliases, siblings, card):
     toks = [alias_tokens(a) for a in aliases]
     first = [parse_mag.analyse(r, toks, siblings) for r in raws]
     info = parse_mag.infer(first, card.get("cadence_days"), card.get("lang") or "fr")
+    if card.get("numbering") == parse_mag.DAY and info["numbering"] == parse_mag.DATE:
+        info["numbering"] = parse_mag.DAY  # a weekly stays one when a search finds a single issue a month
     info["numbering"] = card.get("numbering_set") or info["numbering"]
     if card.get("cadence_set"):
         info.update(cadence_days=card["cadence_set"], cadence_source="set")
@@ -485,14 +493,15 @@ async def search(s, numbers=None, user=None, entry_=None):
         entry_ = entry_ or await load(s["ref"], s["query"] or "", refresh=True, title=s["title"])
         prof, rps = profiles.profile(s["profile_id"], KIND), profiles.release_profiles(True)
         ok = monitor.acceptable(s, entry_["releases"], prof, rps, "Standard")
-        vols = monitor.volume_rows(s["id"])
-        top = max((v["number"] for v in vols if not str(v["source"] or "").startswith("expected:")), default=0)
+        top = latest(monitor.volume_rows(s["id"]))
+        if not s["ref"].endswith(HS) and entry_["card"].get("numbering") == parse_mag.DAY:
+            to_days(s, entry_["card"])
         if s["ref"].endswith(HS):  # the hors-série row learns its own numbers, never the main track's
             seen = {k: None for r in entry_["releases"] if not r.reject for k in r.volumes}
         else:
             seen = known_issue_dates(entry_["mag"]) if entry_.get("mag") else {}
-        add_issues(s["id"], {k: d for k, d in seen.items() if k > top}, s["monitor_new"])
-        add_issues(s["id"], {k: d for k, d in seen.items() if k <= top}, False)
+        add_issues(s["id"], {k: d for k, d in seen.items() if parse_mag.order(k) > top}, s["monitor_new"])
+        add_issues(s["id"], {k: d for k, d in seen.items() if parse_mag.order(k) <= top}, False)
         downloading = (await monitor.downloading_map()).get((monitor.series_key(s), s["lang"]), set())
         missing, states = wanted_now(s, numbers, downloading)
         picks, review = choose(ok, missing, set(states), forced=numbers is not None, prof=prof, rps=rps)
@@ -513,6 +522,24 @@ async def search(s, numbers=None, user=None, entry_=None):
         con.execute("UPDATE series_monitor SET searched_at = ?, last_result = ? WHERE id = ?",
                     (now, json.dumps(result), s["id"]))
     return result
+
+
+def latest(vols) -> int:
+    """Where the last issue known stands (parse_mag.order); an expected one is not known yet."""
+    return max((parse_mag.order(v["number"]) for v in vols if not str(v["source"] or "").startswith("expected:")),
+               default=0)
+
+
+def to_days(s, card):
+    """A weekly followed when Lire filed magazines by month (before 3.1.0) goes by day from now on: its month rows
+    without a file go, the files already there stay."""
+    if (s["card"] or {}).get("numbering") != parse_mag.DATE:
+        return
+    s["card"] = {**s["card"], "numbering": parse_mag.DAY, "cadence_days": card.get("cadence_days")}
+    with db() as con:
+        con.execute("UPDATE series_monitor SET card = ? WHERE id = ?", (json.dumps(s["card"]), s["id"]))
+        con.execute("DELETE FROM series_volumes WHERE series_id = ? AND has_file = 0 AND number < ?",
+                    (s["id"], parse_mag.DAY_KEY))
 
 
 def choose(ok, wanted, everything, forced=False, prof=None, rps=None):
@@ -540,7 +567,13 @@ def rss_matches(s, raws, missing, top, prof, rps):
                 for r in raws]
     ok = monitor.acceptable(s, releases, prof, rps, "Standard")
     early = expected_keys(s)
-    wanted = {v for r in ok for v in r.volumes if v in missing or v in early or (s["monitor_new"] and v > top)}
+    # its own idea of the last issue: `top` counts the expected one, and a weekly may come out a day before it
+    last = latest(monitor.volume_rows(s["id"]))
+    new = {v for r in ok for v in r.volumes if s["monitor_new"] and parse_mag.order(v) > last}
+    wanted = {v for r in ok for v in r.volumes if v in missing or v in early} | new
+    if new:
+        dates = known_issue_dates({"known": parse_mag.known_dates(ok, parse_mag.NUMBER if hs else card.get("numbering"))})
+        add_issues(s["id"], {v: dates.get(v) for v in new}, True)
     return choose(ok, wanted, {v for r in ok for v in r.volumes} | missing)[0]
 
 
@@ -763,8 +796,10 @@ async def import_folders():
             if rows(card["id"], lang):
                 continue
             names = [parse_mag.parse_name(p.stem) for p in d.iterdir() if p.is_file()]
-            dated = sum(1 for n in names if n and n[1] >= 100000)
-            card["numbering"] = parse_mag.DATE if names and dated > len(names) / 2 else parse_mag.NUMBER
+            dated = sum(1 for n in names if n and n[1] >= parse_mag.MONTH_KEY)
+            days = sum(1 for n in names if n and n[1] >= parse_mag.DAY_KEY)
+            card["numbering"] = (parse_mag.NUMBER if not names or dated <= len(names) / 2 else
+                                 parse_mag.DAY if days > dated / 2 else parse_mag.DATE)
             save_row(card, lang)
     return 0
 
@@ -787,6 +822,8 @@ def gaps(keys, numbering) -> list:
     if len(ks) < 2:
         return []
     have = set(ks)
+    if numbering == parse_mag.DAY:  # a weekly skips weeks (double issues, holidays): a gap means nothing
+        return []
     if numbering == parse_mag.DATE:
         out, (y, mo) = [], divmod(ks[0], 100)
         while True:
@@ -801,12 +838,21 @@ def gaps(keys, numbering) -> list:
     return out if len(out) <= max(3, len(ks) // 2) else []
 
 
+def overdue(day: str, cadence_days, today: str) -> bool:
+    """True once an expected issue is more than an issue and a half late (three weeks at least)."""
+    late = (date.fromisoformat(today) - date.fromisoformat(day)).days
+    return late > max(1.5 * (cadence_days or 30), 21)
+
+
 def by_year(card, issues):
     groups: dict = {}
     for i in issues:
-        year = i["key"] // 100 if card.get("numbering") == parse_mag.DATE else (int(i["date"][:4]) if i["date"] else None)
+        if i["key"] >= parse_mag.MONTH_KEY:
+            year = parse_mag.cover_month(i["key"]) // 100
+        else:
+            year = int(i["date"][:4]) if i["date"] else None
         groups.setdefault(year, []).append(i)
-    return [{"year": y, "issues": sorted(v, key=lambda i: i["key"])}
+    return [{"year": y, "issues": sorted(v, key=lambda i: parse_mag.order(i["key"]))}
             for y, v in sorted(groups.items(), key=lambda kv: (kv[0] is None, -(kv[0] or 0)))]
 
 
@@ -879,22 +925,33 @@ async def view(ref, lang, query, user, refresh=False) -> dict:
         nxt = parse_mag.next_issue(dated, numbering, card["cadence_days"])
         if nxt and nxt["key"] not in {i["key"] for i in known}:
             expected = issue_view(card, nxt["key"], "expected", nxt["date"])
+    quiet = None
+    if expected and overdue(expected["date"], card.get("cadence_days"), today):
+        # long past its date: the sources have stopped, no point in promising it soon
+        expected, quiet = None, max((i for i in known if not i.get("hole")), key=lambda i: parse_mag.order(i["key"]),
+                                    default=None)
+    states = {i["state"] for i in known}
+    unshared = (info.get("feed") is None and "dead" in states and not states & {"planned", "downloading"})
     summary = parse_mag.summary({i["key"]: i["date"] for i in known if not i.get("hole")}, numbering,
                                 None if hs_page else card.get("cadence_days"), card.get("lang") or lang)
     summary.update(first_label=label(card, summary["first"], hs_page) if summary["first"] is not None else None,
                    last_label=label(card, summary["last"], hs_page) if summary["last"] is not None else None)
     import readers
     rd = readers.for_user(user)
+    # a magazine without a Wikidata page is known by its name alone: the language asked for says which one it is
+    stand = await newsstand.lookup(aliases_of(card, query), lang if ref.startswith("m:") else card.get("lang") or lang)
     return {
         "ref": ref + HS if hs_page else ref, "kind": KIND, "lang": lang, "card": {
             **{k: tcard.get(k) for k in ("publisher", "issn", "website", "lang", "numbering", "cadence_days")},
             "title": series_name(card, True) if hs_page else card.get("title"),
-            "logo": f"/api/magazines/{ref}/logo" if card.get("logo") else None, "about": card.get("about")},
+            "cover": newsstand.cover_url(stand), "logo": logo_url(card, ref), "about": card.get("about")},
         "source": "free" if info.get("feed") is not None and not hs_page else "indexers",
         "feed": (card.get("feed") or {}).get("url") if user and user["role"] == "admin" and not hs_page else None,
         "feed_error": (s or {}).get("card", {}).get("feed_error") if s and s.get("card") and not hs_page else None,
         "cadence_source": None if hs_page else info.get("cadence_source"), "summary": summary,
         "years": by_year(tcard, known + ([expected] if expected else [])), "expected": expected,
+        # nobody shares any issue Lire lacks; the last issue seen when the sources went quiet
+        "unshared": unshared, "quiet": quiet,
         # the main page links to the hors-série page (a quiet link, not a second button), and back
         "hs_link": {"ref": ref + HS, "count": len(hs_t["issues"])} if hs_t["issues"] and not hs_page else None,
         "parent": {"ref": ref, "title": card.get("title")} if hs_page else None,
@@ -925,46 +982,96 @@ def entry_or_409(ref):
     return e
 
 
+def logo_url(card, ref) -> str | None:
+    return f"/api/magazines/logo?id={quote(ref)}" if (card or {}).get("logo") else None
+
+
+def title_key(title: str) -> tuple:
+    return newsstand.loose(parse.tokens(title or ""))
+
+
 @router.get("/api/magazines/home")
 async def home(request: Request, lang: str = ""):
-    """The search tab: the free magazines and the magazines followed."""
-    followed = [{"ref": base_ref(s["ref"]), "title": s["title"], "lang": s["lang"],
-                 "logo": f"/api/magazines/{s['ref']}/logo" if (s["card"] or {}).get("logo") else None,
-                 "free": bool((s["card"] or {}).get("feed"))}
-                for s in rows() if s["monitored"] and not s["ref"].endswith(HS)]
-    mine = {f["ref"] for f in followed}
-    return {"free": [{"ref": p["ref"], "title": p["title"], "publisher": p["publisher"], "lang": p["lang"],
+    """The search tab: the magazines followed, what is trending on the indexers, the free ones."""
+    followed = []
+    for s in rows():
+        if s["monitored"] and not s["ref"].endswith(HS):
+            card = s["card"] or {"title": s["title"]}
+            stand = await newsstand.lookup(aliases_of(card), card.get("lang") or s["lang"])
+            followed.append({"ref": s["ref"], "title": s["title"], "lang": s["lang"], "free": bool(card.get("feed")),
+                             "cover": newsstand.cover_url(stand), "logo": logo_url(card, s["ref"])})
+    mine, titles = {f["ref"] for f in followed}, {title_key(f["title"]) for f in followed}
+    newsstand.used()
+    saved = newsstand.saved_trends()
+    if not saved["at"]:
+        newsstand.start_build()
+    trends = []
+    for t in saved["items"]:
+        entry = (await newsstand.index(t["id"][:2]))["entries"].get(t["id"])
+        trends.append({"ref": f"m:{core().svc.slug(t['title']) or 'magazine'}", "cover": newsstand.cover_url(entry),
+                       **{k: t[k] for k in ("title", "lang", "shelf", "issue")}, "followed": title_key(t["title"]) in titles})
+    return {"trends": trends, "building": newsstand.building(),
+            "free": [{"ref": p["ref"], "title": p["title"], "publisher": p["publisher"], "lang": p["lang"],
                       "about": p["about"], "followed": p["ref"] in mine} for p in FREE_PICKS],
             "followed": followed, "can_add_feed": request.state.user["role"] == "admin"}
 
 
+def merge_found(candidates, stand) -> list:
+    """Wikidata's candidates and the titles on sale, one card per title: the Wikidata item keeps its facts and takes
+    the cover; those with a cover come first."""
+    out, by_title = [], {}
+    for e in stand:
+        card = {"ref": f"m:{core().svc.slug(e['title']) or 'magazine'}", "title": e["title"], "lang": e["lang"],
+                "publisher": None, "cadence_days": None, "issn": [], "cover": newsstand.cover_url(e)}
+        by_title[(title_key(e["title"]), e["lang"])] = card
+        out.append(card)
+    for c in candidates:
+        facts = {k: c.get(k) for k in ("ref", "publisher", "cadence_days", "issn")}
+        same = [card for (key, lang), card in by_title.items() if key == title_key(c["title"]) and
+                c.get("lang") in (None, lang) and card["ref"].startswith("m:")]
+        if same:
+            same[0].update(facts)
+        elif (c["title"] or "").strip():  # Wikidata may know it without a name in our languages
+            out.append({**facts, "title": c["title"], "lang": c.get("lang"), "cover": None})
+    return out
+
+
 @router.get("/api/magazines/search")
 async def find(q: str, request: Request, lang: str = ""):
-    """Add by name: Wikidata candidates and what the indexers hold under that name, side by side."""
+    """Add by name: the titles on sale and the Wikidata candidates of that name, and what the indexers hold."""
     q = q.strip()[:120]
     if len(q) < 2:
         raise HTTPException(400, tr("two_letters"))
     m = core()
     wlang = lang if lang in ("fr", "en") else "fr"
-    found, raws = await asyncio.gather(wikidata.search(q, wlang), indexer_search([q]), return_exceptions=True)
+    found, raws, stand = await asyncio.gather(wikidata.search(q, wlang), indexer_search([q]), newsstand.suggest(q),
+                                              return_exceptions=True)
     candidates = [] if isinstance(found, BaseException) or found is None else found
-    out = {"query": q, "candidates": [{**{k: c.get(k) for k in ("ref", "title", "publisher", "cadence_days", "lang",
-                                                                  "issn")}, "logo": None} for c in candidates[:8]],
+    out = {"query": q, "candidates": merge_found(candidates[:8], [] if isinstance(stand, BaseException) else stand),
            "free": [{"ref": p["ref"], "title": p["title"]} for p in FREE_PICKS
                     if parse.fold(q) in parse.fold(p["title"])],
            "wikidata_down": found is None or isinstance(found, BaseException),
            "indexers_down": isinstance(raws, BaseException), "summary": None, "slug": f"m:{m.svc.slug(q) or 'magazine'}"}
     if not isinstance(raws, BaseException):
-        card = {"title": q, "aliases": [], "lang": None}
+        same = [c for c in out["candidates"] if title_key(c["title"]) == title_key(q)]
+        card = {"title": q, "aliases": [], "lang": None,
+                "cadence_days": next((c["cadence_days"] for c in same if c["cadence_days"]), None)}
         info, main, extra = analyse_all(raws, [q], [alias_tokens(c["title"]) for c in candidates
                                                    if " ".join(alias_tokens(c["title"])) != " ".join(alias_tokens(q))],
                                         card)
         dated = {k: parse_mag.first_day(mo) if mo else None for k, mo in info["known"].items()}
         s = parse_mag.summary(dated, info["numbering"], info["cadence_days"], info["lang"])
+        # two magazines of that name: the one whose issues are found comes first
+        out["candidates"].sort(key=lambda c: (c not in same, c in same and c["lang"] != s["lang"]))
         if s["count"]:
             s.update(first_label=label(info, s["first"]), last_label=label(info, s["last"]), hs=len(extra))
             out["summary"] = s
     return out
+
+
+@router.get("/api/magazines/logo")
+async def one_logo(id: str):  # noqa: A002  (the query parameter's name)
+    return await logo(id)
 
 
 @router.get("/api/magazines/{ref}")
@@ -1001,6 +1108,9 @@ async def follow(ref: str, body: FollowIn, request: Request):
     free = info.get("feed") is not None
     back = free if body.back is None else body.back
     main_back, hs_back = (False, back) if hs_page else (back, False)
+    if card.get("numbering") == parse_mag.DAY:
+        for s in rows(ref, lang):
+            to_days(s, card)
     sid = save_row(card, lang, monitored=True, user_id=user["id"], query=body.query)
     issues = known_issue_dates(info)
     add_issues(sid, issues, main_back, "feed" if free else None)
@@ -1084,7 +1194,7 @@ async def _search_quietly(s):
 
 class Corrections(BaseModel):
     lang: str = Field(default="", max_length=8)
-    numbering: str | None = Field(default=None, pattern="^(number|date)$")
+    numbering: str | None = Field(default=None, pattern="^(number|date|day)$")
     cadence_days: int | None = Field(default=None, ge=0, le=400)
     magazine_lang: str | None = Field(default=None, max_length=8)
 
@@ -1152,7 +1262,7 @@ async def feed_add(body: FeedIn, request: Request):
     return {"ref": ref, "lang": lang}
 
 
-@router.get("/api/magazines/{ref}/logo")
+@router.get("/api/magazines/{ref}/logo")  # its address before 3.1.0
 async def logo(ref: str):
     """A magazine's Wikimedia Commons logo, cached as WebP (only the logo its card names: never an open proxy)."""
     m = core()
@@ -1167,7 +1277,7 @@ async def logo(ref: str):
     path = m.COVER_DIR / f"mag-{m.svc.slug(ref)}.webp"
     if not path.exists():
         try:
-            data = await fetch_logo(url)
+            data = await feeds.fetch_picture(url, LOGO_HOSTS)
             thumb = await asyncio.to_thread(m.make_thumbnail, data)
         except (feeds.Refused, httpx.HTTPError, OSError, ValueError) as exc:
             raise HTTPException(404) from exc
@@ -1176,28 +1286,6 @@ async def logo(ref: str):
         tmp.write_bytes(thumb)
         tmp.replace(path)
     return FileResponse(path, media_type="image/webp", headers={"Cache-Control": "public, max-age=2592000"})
-
-
-async def fetch_logo(url) -> bytes:
-    """A Wikimedia logo, every hop on LOGO_HOSTS and checked like a feed (feeds.send), at most 5 MB."""
-    for _ in range(4):
-        if (PurePosixPath(url.split("://", 1)[-1]).parts or [""])[0] not in LOGO_HOSTS:
-            raise feeds.Refused("bad_host")
-        r = await feeds.send(url)
-        try:
-            if r.has_redirect_location:
-                url = urljoin(url, r.headers.get("location", ""))
-                continue
-            r.raise_for_status()
-            body = bytearray()
-            async for chunk in r.aiter_bytes():
-                body += chunk
-                if len(body) > 5 * 1024 * 1024:
-                    raise feeds.Refused("too_big")
-            return bytes(body)
-        finally:
-            await r.aclose()
-    raise feeds.Refused("too_many_redirects")
 
 
 # ---------- Wiring ----------

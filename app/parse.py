@@ -317,7 +317,7 @@ def match_series(title, aliases, loose=frozenset(), authors=frozenset()):
     return False, "Standard", best_reason, None
 
 
-def release_langs(title, toks, indexer_id, categories):
+def release_langs(title, toks, indexer_id, categories, default=frozenset({DEFAULT_LANG})):
     explicit = {lang for lang, words in LANG_WORDS.items() if toks & words}
     explicit |= {lang for lang, rx in LANG_TAGS.items() if rx.search(title)}
     if explicit:
@@ -329,7 +329,7 @@ def release_langs(title, toks, indexer_id, categories):
         return by_category
     if ENGLISH_STYLE_RE.search(fold(title)):
         return {"en"}
-    return {DEFAULT_LANG}
+    return set(default)
 
 
 def usenet_hash(raw) -> str:

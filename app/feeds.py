@@ -109,6 +109,28 @@ async def open_url(url: str, method: str = "GET", headers: dict | None = None) -
     raise Refused("too_many_redirects")
 
 
+async def fetch_picture(url: str, hosts, limit: int = 5 * 1024 * 1024) -> bytes:
+    """A picture of at most `limit` bytes, every hop on one of `hosts` and checked like a feed."""
+    for _ in range(4):
+        if urlsplit(url).hostname not in hosts:
+            raise Refused("bad_host")
+        r = await send(url)
+        try:
+            if r.has_redirect_location:
+                url = urljoin(url, r.headers.get("location", ""))
+                continue
+            r.raise_for_status()
+            body = bytearray()
+            async for chunk in r.aiter_bytes():
+                body += chunk
+                if len(body) > limit:
+                    raise Refused("too_big")
+            return bytes(body)
+        finally:
+            await r.aclose()
+    raise Refused("too_many_redirects")
+
+
 async def fetch_page(url: str, etag: str = "", modified: str = "") -> dict:
     """{status, content, etag, modified, url, type} of a feed or index page; status 304 when unchanged."""
     headers = {}
@@ -236,6 +258,9 @@ def item_key(item: dict, numbering: str = parse_mag.NUMBER) -> tuple[int | None,
     """(issue key, hors-série) of a feed item: from its title, else from its file name ('PagedOut_009.pdf',
     'phrack73.tar.gz': the first number of the name). Dated titles use the item's cover month or its date."""
     issue = parse_mag.issue_of(item.get("title") or "")
+    if numbering == parse_mag.DAY:
+        said = issue.days[:1] or [int(d.replace("-", "")) for d in re.findall(r"^\d{4}-\d\d-\d\d", item.get("date") or "")]
+        return (said[0] if said else None), issue.hs
     if numbering == parse_mag.DATE:
         month = issue.months[0] if issue.months else parse_mag.month_of(item.get("date"))
         return month, issue.hs

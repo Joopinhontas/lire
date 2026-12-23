@@ -215,3 +215,50 @@ def test_issue_labels():
     assert pm.issue_label(pm.NUMBER, 130) == {"kind": "number", "n": 130}
     assert pm.issue_label(pm.DATE, 202603) == {"kind": "date", "n": 202603, "year": 2026, "month": 3}
     assert pm.track_title("Byte Notes", True, "en") == "Byte Notes Special"
+
+
+# ---------- Weeklies: issues by day ----------
+
+def test_a_full_date_gives_the_day_of_the_issue():
+    cases = {"17 Décembre 2026": 20261217, "du 17 au 23 Décembre 2026": 20261217, "December 17, 2026": 20261217,
+             "17-12-2026": 20261217, "28 Novembre au 4 Décembre 2026": 20261128, "2026-12-17": 20261217}
+    for text, day in cases.items():
+        assert list(pm.issue_of(f"Byte Notes - {text}").days) == [day], text
+
+
+def test_a_number_before_a_month_is_the_issue_not_a_day():
+    issue = pm.issue_of("N°12 Décembre 2026")
+    assert issue.numbers == {12} and not issue.days
+
+
+def test_month_then_number_in_parentheses():
+    issue = pm.issue_of("12 (313) 2026")
+    assert issue.numbers == {313} and list(issue.months) == [202612]
+
+
+def test_a_weekly_is_numbered_by_day_and_keeps_every_issue_of_a_month():
+    titles = [f"Byte Notes - {d} Décembre 2026" for d in (3, 10, 17)] + ["Byte Notes - 26 Novembre 2026"]
+    info = pm.infer([pm.analyse(raw(t), ALIAS, ()) for t in titles])
+    assert info["numbering"] == pm.DAY and info["cadence_days"] == 7
+    assert keys_of(titles[2], pm.DAY) == (None, {20261217})
+
+
+def test_day_issues_are_named_so_both_readers_keep_them_apart_and_read_back():
+    name = pm.file_name("Byte Notes", 20261217, 3, ".pdf")
+    assert name == "Byte Notes #261217 (2026-12-17).pdf"
+    assert pm.parse_name(name.removesuffix(".pdf")) == ("Byte Notes", 20261217)
+
+
+def test_the_next_weekly_is_expected_a_week_later():
+    nxt = pm.next_issue({20261210: "2026-12-10", 20261217: "2026-12-17"}, pm.DAY, 7)
+    assert nxt["key"] == 20261224 and nxt["date"] == "2026-12-24"
+
+
+# ---------- Which edition ----------
+
+def test_the_language_comes_from_the_tag_then_the_month_and_else_fits_both():
+    langs = {"Byte Notes N°130 Mars 2026": {"fr"}, "Byte Notes Issue 130 March 2026": {"en"},
+             "Byte Notes December 2026 [Pdf] Italian": {"it"}, "Byte Notes 12 (313) 2026": {"fr", "en"}}
+    for title, want in langs.items():
+        assert pm.analyse(raw(title), ALIAS, ()).langs == want, title
+    assert pm.said_langs(["byte", "notes", "usa", "octobre", "fr"]) == {"fr"} and pm.said_langs(["usa"]) == {"en"}

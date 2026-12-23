@@ -92,7 +92,7 @@ def test_kinds_hold_the_settings_category_sets_themselves():
     assert parse.AUDIOBOOK_CATEGORIES == {3030} and parse.MAGAZINE_CATEGORIES == {7010}
     assert kinds.KINDS["comics"].albums and not kinds.KINDS["manga"].albums
     assert {n: k.max_volume for n, k in kinds.KINDS.items()} == {
-        "manga": 400, "comics": 400, "book": 1, "audiobook": 1, "magazine": 999999}
+        "manga": 400, "comics": 400, "book": 1, "audiobook": 1, "magazine": 99_999_999}
 
 
 def test_entry_ref_and_query():

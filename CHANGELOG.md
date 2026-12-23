@@ -2,6 +2,26 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [3.1.0] - 2026-12-24
+
+Magazines, done properly.
+
+### Added
+- **Trending magazines.** Search > Magazines opens on what is being shared now, among the titles on sale at the newsagent's: covers, latest issue, and a filter by shelf (computing and games, science, news...). Built the first time the tab is opened, then twice a day while somebody uses it.
+- **Real covers** of the latest issue: trends, search results, followed magazines and magazine pages. They come from the public lists of journaux.fr (French titles) and newsstand.co.uk (English titles), and are kept by Lire.
+- **Weeklies.** A magazine that comes out several times a month is filed by day, `Title #261217 (2026-12-17).pdf`. Its four issues of a month were one and the same before. A weekly already followed changes by itself; its files stay.
+- **Press categories are found by themselves.** Many indexers keep magazines in a category of their own that Lire never asked for. It now reads their categories from Prowlarr once a day. A list set by hand in Settings still wins.
+- Two magazines of the same name in two languages are shown as two magazines, the one whose issues are found first.
+
+### Changed
+- A magazine nobody shares says so, and one whose sources went quiet gives its last issue instead of promising the next one.
+- Free magazines are folded at the bottom of the tab.
+
+### Fixed
+- Magazines > Search opened the manga search.
+- Issues named `12 (313) 2026` (month, number, year) are read as issue 313 of December.
+- An issue in English was taken for a French one when only its month told them apart (`March 2026`).
+
 ## [3.0.3] - 2026-12-23
 
 ### Fixed

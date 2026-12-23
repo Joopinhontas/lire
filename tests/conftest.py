@@ -2,6 +2,7 @@
 import sys
 from pathlib import Path
 
+import httpx
 import pytest
 
 APP = Path(__file__).resolve().parents[1] / "app"
@@ -25,6 +26,18 @@ def fresh_app(monkeypatch, state_dir, **env):
     import main  # noqa: PLC0415
     main.bootstrap_admin()
     return main
+
+
+@pytest.fixture(autouse=True)
+def no_newsagents(monkeypatch):
+    """No test reads the newsagents' lists: every httpx client answers for them as if they were down."""
+    real = httpx.AsyncClient.send
+
+    async def send(self, request, **kw):
+        if request.url.host.endswith(("journaux.fr", "newsstand.co.uk")):
+            raise httpx.ConnectError("no network in tests", request=request)
+        return await real(self, request, **kw)
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
 
 
 @pytest.fixture()

@@ -224,6 +224,8 @@ def apply():
             if target is not None and key in values:
                 target.clear()  # in place: analyse() holds these very sets as default arguments
                 target.update(int(c) for c in values[key].split(","))
+    import newsstand
+    newsstand.widen({k for k in FIELDS if values[k] != FIELDS[k][3]})  # the press categories the indexers declare
     svc.QBIT_URL, svc.QBIT_USER, svc.QBIT_PASS = (values["download.qbit_url"], values["download.qbit_user"],
                                                   values["download.qbit_password"])
     svc.KAVITA_URL, svc.KAVITA_KEY = values["media.kavita_url"], values["media.kavita_key"]

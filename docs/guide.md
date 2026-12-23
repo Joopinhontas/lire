@@ -122,12 +122,13 @@ Mount the books folder in Lire at `/library/books` (and `/library/books-lang` fo
 
 **Search > Magazines** takes a magazine's name. Lire finds its record (Wikidata and your indexers in parallel), tells you in one line what it found ("21 issues, from #118 to #140, about every two months, in French") and how often it comes out, and you press **Follow**. New issues arrive on their own; **Get the back issues** fetches the old ones, with their count and size shown first.
 
-- **Numbered or dated**: each issue is filed as `Title #130 (2026-03).pdf`, or `Title #202603.pdf` for a magazine numbered by date, names that Kavita and Komga sort correctly.
+- **Numbered or dated**: each issue is filed as `Title #130 (2026-03).pdf`, `Title #202603.pdf` for a magazine numbered by date, or `Title #261217 (2026-12-17).pdf` for a weekly, names that Kavita and Komga sort correctly.
+- **Trends**: before you type anything, the tab shows the magazines being shared now, by shelf. Covers are those of the latest issue on sale, from the public lists of journaux.fr and newsstand.co.uk.
 - **Hors-série** (specials) are their own series, with their own page and their own button, so they never mix with the regular run.
 - **Calendar**: the next issue appears on its expected date with a clock, a dotted outline and the word "expected", then "late" once the date has passed.
 - **Free magazines**: Paged Out!, PoC||GTFO and Phrack (converted to EPUB) come straight from their publishers, back issues included. An admin can add any other free magazine by the address of its feed; Lire checks it every 12 hours.
 
-Mount the magazines folder at `/library/magazines` (and `/library/magazines-lang`), in qBittorrent and in the readers. Lire creates a **Magazines** library (type Comic in Kavita), one per language. Category: `MAGAZINE_CATEGORIES` (`7010`).
+Mount the magazines folder at `/library/magazines` (and `/library/magazines-lang`), in qBittorrent and in the readers. Lire creates a **Magazines** library (type Comic in Kavita), one per language. Category: `MAGAZINE_CATEGORIES` (`7010`), plus the press categories of your indexers, read from Prowlarr once a day; a list set in Settings replaces them.
 
 ## More than one language
 
@@ -221,7 +222,7 @@ A reader may also get their own news (request approved or refused, requested vol
 The generic webhook receives a JSON `POST` (with `Authorization: Bearer <token>` when a token is set):
 
 ```json
-{"app": "lire", "version": "3.0.3", "event": "grabbed", "title": "Download started",
+{"app": "lire", "version": "3.1.0", "event": "grabbed", "title": "Download started",
  "message": "Berserk, volumes 7-9\nBerserk T07-09 [CBZ]", "url": "https://lire.example.org/#/activite",
  "at": "2026-12-12T09:49:04Z", "series": "Berserk", "volumes": "7-9", "release": "Berserk T07-09 [CBZ]",
  "details": {"kind": "manga", "lang": "fr"}}

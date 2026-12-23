@@ -1,17 +1,17 @@
-import { date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=30";
-import * as features from "./features.js?v=30"; // reader features (features.js)
-import * as servarr from "./servarr.js?v=30"; // monitored series, wanted, calendar, profiles (servarr.js)
-import * as ops from "./ops.js?v=30"; // admin operations: activity, settings, system (ops.js)
-import * as nav from "./nav.js?v=30"; // the navigation, one list for every role and screen (nav.js)
-import { activityTabs, activityTitle } from "./activity-tabs.js?v=30";
-import { settingsPage } from "./settings-frame.js?v=30";
-import * as kinds from "./kinds.js?v=30"; // what differs between manga, comics, ... (kinds.js)
-import * as books from "./books.js?v=30"; // book and author pages, the Books search tab (books.js)
-import * as magazines from "./magazines.js?v=30"; // magazines: their search tab and page (magazines.js)
-import * as shelf from "./shelf.js?v=30"; // books in volume: Continue, a series of the library, a series page (shelf.js)
-import { sync as syncCards } from "./dl-card.js?v=30"; // downloads as covers that fill (dl-card.js)
-import { menu as popMenu } from "./pop.js?v=30";
-import { light } from "./rayon.js?v=30"; // the cover on show lights the page
+import { date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=31";
+import * as features from "./features.js?v=31"; // reader features (features.js)
+import * as servarr from "./servarr.js?v=31"; // monitored series, wanted, calendar, profiles (servarr.js)
+import * as ops from "./ops.js?v=31"; // admin operations: activity, settings, system (ops.js)
+import * as nav from "./nav.js?v=31"; // the navigation, one list for every role and screen (nav.js)
+import { activityTabs, activityTitle } from "./activity-tabs.js?v=31";
+import { settingsPage } from "./settings-frame.js?v=31";
+import * as kinds from "./kinds.js?v=31"; // what differs between manga, comics, ... (kinds.js)
+import * as books from "./books.js?v=31"; // book and author pages, the Books search tab (books.js)
+import * as magazines from "./magazines.js?v=31"; // magazines: their search tab and page (magazines.js)
+import * as shelf from "./shelf.js?v=31"; // books in volume: Continue, a series of the library, a series page (shelf.js)
+import { sync as syncCards } from "./dl-card.js?v=31"; // downloads as covers that fill (dl-card.js)
+import { menu as popMenu } from "./pop.js?v=31";
+import { light } from "./rayon.js?v=31"; // the cover on show lights the page
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");
@@ -346,7 +346,13 @@ function trackDepth() {
   booted = true;
 }
 
-function backLink(fallback = "#/chercher") {
+let lastKind = kinds.DEFAULT; // the kind of the last library or search page: links to search stay on it
+function keepKind(kind) {
+  lastKind = kind;
+  nav.keepKind(kinds.get(kind).type);
+}
+
+function backLink(fallback = homeHash(lastKind, "")) {
   return `<a class="back" href="${esc(fallback)}" data-back>${ICON.back}${esc(t("common.back"))}</a>`;
 }
 
@@ -650,6 +656,7 @@ function segScroll(seg) {
 
 async function renderHome(token, params) {
   const kind = kinds.fromType(params.get("type"));
+  keepKind(kind);
   const words = kinds.get(kind).home; // the strings of this kind's search page
   const initial = params.get("q") || "";
   setView(`
@@ -1554,7 +1561,7 @@ async function renderDownloads(token) {
       : esc(data.groups.length ? t("dl.summaryIdle") : "");
     if (!data.groups.length) {
       built = false;
-      box.innerHTML = stateHtml({ icon: ICON.down, title: t("dl.nothing"), body: t("dl.nothingHint"), actions: `<a class="btn btn-secondary" href="#/chercher">${ICON.search} ${esc(t("dl.search"))}</a>` });
+      box.innerHTML = stateHtml({ icon: ICON.down, title: t("dl.nothing"), body: t("dl.nothingHint"), actions: `<a class="btn btn-secondary" href="${homeHash(lastKind, "")}">${ICON.search} ${esc(t("dl.search"))}</a>` });
     } else {
       if (!built) {
         box.innerHTML = `<section id="dl-active"><div class="section-head"><h2>${esc(t("dl.active"))}</h2><span class="count"></span></div><ul class="dls"></ul></section>
@@ -1667,6 +1674,7 @@ async function deleteSeries({ id, kind, lang: shelfLang, name }) {
 }
 
 async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {}) {
+  keepKind(kind);
   const tabs = `<nav class="seg" aria-label="${esc(t("home.kind"))}">
     ${kinds.TABS.map((k) => `<a href="#/${k.type ? `?type=${k.type}` : ""}"${k.name === kind ? ' aria-current="page"' : ""}>${esc(t(k.label))}</a>`).join("\n    ")}</nav>`;
   const deck = storageGet(localStorage, "lire:deck") === "1"; // something to continue last time: keep its place while it loads
@@ -1706,7 +1714,7 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
       : `<button class="btn btn-icon round" type="button" id="lib-more" aria-haspopup="menu" aria-label="${esc(t("sh.lib.more"))}">${shelf.ICON.more}</button>`;
     box.innerHTML = data.series.length
       ? `<div class="covers stagger">${data.series.map((s, i) => libraryCard(s, i, { manage })).join("")}</div>`
-      : stateHtml({ title: t(kinds.libKey(kind, "empty")), body: t(kinds.libKey(kind, "emptyHint")), actions: `<a class="btn btn-secondary" href="#/chercher">${ICON.search} ${esc(t("dl.search"))}</a><a class="btn btn-quiet" href="#/importer">${esc(t("imp.nav"))}</a>` });
+      : stateHtml({ title: t(kinds.libKey(kind, "empty")), body: t(kinds.libKey(kind, "emptyHint")), actions: `<a class="btn btn-secondary" href="${homeHash(kind, "")}">${ICON.search} ${esc(t("dl.search"))}</a><a class="btn btn-quiet" href="#/importer">${esc(t("imp.nav"))}</a>` });
     applyStagger(box);
     features.libraryDrawn({ box, data }); // hook: filters and search
     tools.querySelector("#manage")?.addEventListener("click", () => { manage = false; draw(); });
@@ -1921,7 +1929,7 @@ ops.init({ // hook: helpers handed to ops.js
 });
 magazines.init({ // hook: helpers handed to magazines.js
   api, esc, t, tn, has, toast, setView, loadingLine, applyStagger, fmtSize, ICON, AuthError, token: () => renderToken,
-  errText, stateHtml, showError, backLink, main: () => main,
+  errText, stateHtml, showError, backLink, keepKind, main: () => main,
 });
 document.getElementById("lang").addEventListener("click", switchLang);
 document.getElementById("menu-reader").addEventListener("click", (event) => {

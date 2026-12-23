@@ -1,20 +1,26 @@
 // Magazines (2.6.0): the Magazines search tab and the magazine page (#/magazine/<ref>). The server side is
 // app/magazines.py. One obvious path: type the name, pick the magazine, Follow. What Lire inferred (numbering,
 // cadence, language) can be corrected under Advanced; a free magazine can be added by its feed address.
-import { lang as uiLang } from "./i18n.js?v=30";
-import * as kinds from "./kinds.js?v=30";
+import { lang as uiLang } from "./i18n.js?v=31";
+import * as kinds from "./kinds.js?v=31";
 
 let c; // helpers handed by app.js (init)
 
 export function init(helpers) {
   c = helpers;
   // Every list that shows a volume number (series, wanted, activity, queue, approvals) reads an issue as
-  // "#130", "03/2026" or "Hors-série 24", the same as the calendar, never "T202603".
-  kinds.LABELERS.magazine = (n, ref) => (n >= 100000 ? `${String(n % 100).padStart(2, "0")}/${Math.floor(n / 100)}`
+  // "#130", "03/2026", "17/12/2026" or "Hors-série 24", the same as the calendar, never "T202603".
+  kinds.LABELERS.magazine = (n, ref) => (n >= DAY_KEY
+    ? `${String(n % 100).padStart(2, "0")}/${String(Math.floor(n / 100) % 100).padStart(2, "0")}/${Math.floor(n / 10000)}`
+    : n >= MONTH_KEY ? `${String(n % 100).padStart(2, "0")}/${Math.floor(n / 100)}`
     : ref.endsWith(":hs") ? c.t("mag.hsN", { n }) : `#${n}`);
 }
 
 const esc = (v) => c.esc(v);
+const DAY_KEY = 10000000; // issue keys from here on are days (YYYYMMDD), from MONTH_KEY on months (parse_mag.py)
+const MONTH_KEY = 100000;
+const SHELVES = ["tech", "science", "news", "culture", "auto", "sport", "home", "style", "kids", "other"];
+let chosenShelf = ""; // the shelf picked in this session: going back from a magazine finds it again
 const locale = () => (uiLang === "en" ? "en-GB" : "fr-FR");
 const CADENCES = [7, 14, 30, 61, 91, 182, 365];
 const enc = (ref) => encodeURIComponent(ref);
@@ -31,9 +37,16 @@ function monthText(key, style = "long") {
   return new Date(Math.floor(key / 100), (key % 100) - 1, 1).toLocaleDateString(locale(), { month: style, year: "numeric" });
 }
 
-/** "#130", or "March 2026" for a dated issue. */
+/** "March 2026", or "17 December 2026" for the issue of a weekly. */
+function dateText(key, style = "long") {
+  if (key < DAY_KEY) return monthText(key, style);
+  return new Date(Math.floor(key / 10000), (Math.floor(key / 100) % 100) - 1, key % 100)
+    .toLocaleDateString(locale(), { day: "numeric", month: style, year: "numeric" });
+}
+
+/** "#130", or the date of a dated issue. */
 export function issueText(numbering, key) {
-  return numbering === "date" || key >= 100000 ? monthText(key) : c.t("mag.issue", { n: key });
+  return key >= MONTH_KEY ? dateText(key) : c.t("mag.issue", { n: key });
 }
 
 /** The one line: "38 issues found, #92 to #140, about every 2 months, in French". */
@@ -41,8 +54,8 @@ function summaryLine(s, numbering, noun = "mag.n.issue") {
   if (!s || !s.count) return "";
   const parts = [c.t("mag.found", { issues: c.tn(s.count, noun) })];
   if (s.count > 1) {
-    parts.push(numbering === "date"
-      ? c.t("mag.rangeDate", { a: monthText(s.first), b: monthText(s.last) })
+    parts.push(numbering !== "number"
+      ? c.t(numbering === "day" ? "mag.rangeDay" : "mag.rangeDate", { a: dateText(s.first), b: dateText(s.last) })
       : c.t("mag.rangeNum", { a: s.first, b: s.last }));
   }
   if (s.cadence_days) parts.push(c.t("mag.about", { cadence: cadenceText(s.cadence_days) }));
@@ -51,19 +64,30 @@ function summaryLine(s, numbering, noun = "mag.n.issue") {
   return parts.join(", ");
 }
 
-function coverBox(title, logo) {
-  return logo
-    ? `<div class="cover mag-cover"><img src="${esc(logo)}" alt="" loading="lazy" decoding="async"></div>`
-    : `<div class="cover mag-cover" aria-hidden="true"><span class="mag-mast">${esc(title)}</span></div>`;
+/** The cover of the latest issue on sale, else the logo, else the title as a masthead. The masthead is always under
+ * the picture: one that does not load leaves it in view. */
+function coverBox(title, cover, logo) {
+  const img = cover ? `<img src="${esc(cover)}" alt="" loading="lazy" decoding="async">`
+    : logo ? `<img class="mag-logo" src="${esc(logo)}" alt="" loading="lazy" decoding="async">` : "";
+  return `<div class="cover mag-cover" aria-hidden="true"><span class="mag-mast">${esc(title)}</span>${img}</div>`;
 }
 
-function freeCard(p) {
-  return `<a class="cover-link mag-card" href="${esc(pageHash(p.ref, p.title, p.lang))}">
-      ${coverBox(p.title)}
-      <div class="cover-title">${esc(p.title)}</div>
-      <div class="cover-meta">${esc(c.t(p.about))}</div>
-      <div class="cover-meta mag-tags"><span class="tag">${esc(c.t("mag.free"))}</span>${p.followed ? `<span class="tag state">${c.ICON.check}${esc(c.t("mag.following"))}</span>` : ""}</div>
+/** One magazine as a card: its cover, its title and a line about it. */
+function magCard(m, meta, q = m.title) {
+  return `<a class="cover-link mag-card" href="${esc(pageHash(m.ref, q, m.lang))}">
+      ${coverBox(m.title, m.cover, m.logo)}
+      <div class="cover-title">${esc(m.title)}</div>
+      ${meta ? `<div class="cover-meta">${esc(meta)}</div>` : ""}
+      ${m.followed ? `<div class="cover-meta mag-tags"><span class="tag state">${c.ICON.check}${esc(c.t("mag.following"))}</span></div>` : ""}
     </a>`;
+}
+
+/** "n°63, sept. 2026", "17 déc. 2026": the latest issue of a trending magazine. */
+function issueMeta(issue) {
+  const parts = [];
+  if (issue.n) parts.push(c.t("mag.issue", { n: issue.n }));
+  if (issue.date) parts.push(dateText(issue.date, "short"));
+  return parts.join(", ");
 }
 
 /* ---------- Search tab ---------- */
@@ -127,31 +151,71 @@ export async function wireHome(token, { input, spin, clear, results, extra, keep
   extra.innerHTML = `
     ${home.followed.length ? `<section class="section" aria-labelledby="h-mag-mine">
       <div class="section-head"><h2 id="h-mag-mine">${esc(c.t("mag.followed"))}</h2></div>
-      <div class="list">${home.followed.map((f) => `<a class="row row-go" href="${esc(pageHash(f.ref, f.title, f.lang))}">
-        <span class="row-lead" aria-hidden="true">${c.ICON.book}</span>
-        <div class="row-main"><div class="row-title">${esc(f.title)}</div><div class="row-meta">${esc(f.free ? c.t("mag.src.free") : c.t("mag.src.indexers"))}</div></div>
-        <div class="row-side">${c.ICON.arrow}</div></a>`).join("")}</div></section>` : ""}
-    <section class="section" aria-labelledby="h-mag-free">
-      <div class="section-head"><h2 id="h-mag-free">${esc(c.t("mag.freeTitle"))}</h2></div>
-      <p class="hint mag-lead">${esc(c.t("mag.freeHint"))}</p>
-      <div class="rail">${home.free.map(freeCard).join("")}</div>
-    </section>
-    ${home.can_add_feed ? feedFold() : ""}`;
+      <div class="rail">${home.followed.map((f) => magCard(f, f.free ? c.t("mag.free") : "")).join("")}</div></section>` : ""}
+    <section class="section" id="mag-trends" aria-labelledby="h-mag-trends"></section>
+    ${freeFold(home)}`;
+  drawTrends(extra.querySelector("#mag-trends"), home);
   c.applyStagger(extra);
   wireFeedFold(extra);
+  for (let tries = 0; home.building && !home.trends.length && tries < 40; tries += 1) { // the very first list: a minute or so
+    await new Promise((done) => { setTimeout(done, 4000); });
+    if (token !== c.token() || !extra.isConnected) return;
+    try {
+      home = await c.api("/api/magazines/home");
+    } catch {
+      continue;
+    }
+    if (token !== c.token()) return;
+    if (home.trends.length || !home.building) drawTrends(extra.querySelector("#mag-trends"), home);
+  }
+}
+
+const FIRST = 24; // cards shown before "see all"
+
+/** Trending: what the indexers share the most among this month's issues, by shelf. */
+function drawTrends(box, home) {
+  const all = home.trends;
+  const head = `<div class="section-head"><h2 id="h-mag-trends">${esc(c.t("mag.trends"))}</h2></div>`;
+  if (!all.length) {
+    box.innerHTML = head + (home.building ? `${c.loadingLine()}<p class="hint">${esc(c.t("mag.trendsBuilding"))}</p>` : `<p class="hint">${esc(c.t("mag.trendsNone"))}</p>`);
+    return;
+  }
+  const count = {};
+  for (const m of all) count[m.shelf] = (count[m.shelf] || 0) + 1;
+  const shelves = SHELVES.filter((x) => count[x] >= 2);
+  let shelf = shelves.includes(chosenShelf) ? chosenShelf : "";
+  let whole = false;
+  const draw = () => {
+    const list = shelf ? all.filter((m) => m.shelf === shelf) : all;
+    const shown = whole ? list : list.slice(0, FIRST);
+    box.innerHTML = `${head}
+      ${shelves.length > 1 ? `<div class="chips mag-shelves" role="group" aria-label="${esc(c.t("mag.shelves"))}">${["", ...shelves].map((x) => `<button class="chip" type="button" data-shelf="${x}" aria-pressed="${x === shelf}">${esc(c.t(`mag.shelf.${x || "all"}`))}</button>`).join("")}</div>` : ""}
+      <div class="covers">${shown.map((m) => magCard(m, issueMeta(m.issue))).join("")}</div>
+      ${shown.length < list.length ? `<button class="btn btn-secondary mag-all" type="button" data-all>${esc(c.t("mag.seeAll", { n: list.length }))}</button>` : ""}`;
+  };
+  draw();
+  box.onclick = (event) => {
+    const chip = event.target.closest("[data-shelf]");
+    if (chip) {
+      shelf = chosenShelf = chip.dataset.shelf;
+      whole = false;
+      draw();
+      box.querySelector(`[data-shelf="${shelf}"]`).focus({ preventScroll: true });
+    } else if (event.target.closest("[data-all]")) {
+      whole = true;
+      draw();
+      box.querySelectorAll(".mag-card")[FIRST]?.focus({ preventScroll: true });
+    }
+  };
 }
 
 function searchResults(data) {
   const line = data.summary ? summaryLine(data.summary, data.summary.numbering) : "";
-  const rows = data.candidates.map((m) => `<a class="row row-go" href="${esc(pageHash(m.ref, data.query, m.lang))}">
-      <span class="row-lead" aria-hidden="true">${c.ICON.book}</span>
-      <div class="row-main"><div class="row-title">${esc(m.title)}</div>
-        <div class="row-meta">${esc([m.publisher, m.cadence_days ? cadenceText(m.cadence_days) : "", (m.issn || [])[0] ? `ISSN ${m.issn[0]}` : ""].filter(Boolean).join(" · "))}</div></div>
-      <div class="row-side">${c.ICON.arrow}</div></a>`);
-  const free = data.free.map((p) => `<a class="row row-go" href="${esc(pageHash(p.ref, p.title))}">
-      <span class="row-lead" aria-hidden="true">${c.ICON.book}</span>
-      <div class="row-main"><div class="row-title">${esc(p.title)}</div><div class="row-meta"><span class="tag">${esc(c.t("mag.free"))}</span></div></div>
-      <div class="row-side">${c.ICON.arrow}</div></a>`);
+  const plain = (m) => m.title.toLowerCase();
+  const twin = (m) => data.candidates.some((o) => o !== m && plain(o) === plain(m)); // same name: the language tells them apart
+  const about = (m) => [twin(m) && m.lang ? (c.has(`mag.in.${m.lang}`) ? c.t(`mag.in.${m.lang}`) : m.lang.toUpperCase()) : "", m.publisher, m.cadence_days ? cadenceText(m.cadence_days) : ""];
+  const cards = data.candidates.map((m) => magCard(m, about(m).filter(Boolean).join(" · "), m.ref.startsWith("m:") ? m.title : data.query));
+  const free = data.free.map((p) => magCard(p, c.t("mag.free")));
   const asIs = `<a class="row row-go" href="${esc(pageHash(data.slug, data.query))}">
       <span class="row-lead" aria-hidden="true">${c.ICON.search}</span>
       <div class="row-main"><div class="row-title">${esc(c.t("mag.asIs", { q: data.query }))}</div><div class="row-meta">${esc(c.t("mag.asIsHint"))}</div></div>
@@ -160,22 +224,33 @@ function searchResults(data) {
   return `<section class="section" aria-label="${esc(c.t("home.results"))}">
       ${line ? `<p class="mag-summary">${c.ICON.check}<span>${esc(c.t("mag.onIndexers", { line }))}</span></p>` : ""}
       ${notes.map((n) => `<p class="hint">${esc(n)}</p>`).join("")}
-      <div class="list">${[...free, ...rows, asIs].join("")}</div>
-      ${rows.length ? `<p class="hint">${esc(c.t("mag.pickHint"))}</p>` : ""}
+      ${cards.length || free.length ? `<div class="covers mag-found">${[...cards, ...free].join("")}</div>` : ""}
+      <div class="list mag-asis">${asIs}</div>
     </section>`;
 }
 
-function feedFold() {
+/** Free magazines, folded: the three Lire knows and, for an admin, any other by its feed address. */
+function freeFold(home) {
   return `<section class="section"><details class="more mag-feed">
-      <summary><span>${esc(c.t("mag.feed.title"))}</span>${c.ICON.chevron}</summary>
+      <summary><span>${esc(c.t("mag.freeTitle"))}</span>${c.ICON.chevron}</summary>
+      <p class="note">${esc(c.t("mag.freeHint"))}</p>
+      <div class="list">${home.free.map((p) => `<a class="row row-go" href="${esc(pageHash(p.ref, p.title, p.lang))}">
+        <span class="row-lead" aria-hidden="true">${c.ICON.book}</span>
+        <div class="row-main"><div class="row-title">${esc(p.title)}</div><div class="row-meta">${esc(c.t(p.about))}</div></div>
+        <div class="row-side">${p.followed ? `<span class="tag state">${c.ICON.check}${esc(c.t("mag.following"))}</span>` : c.ICON.arrow}</div></a>`).join("")}</div>
+      ${home.can_add_feed ? feedForm() : ""}
+    </details></section>`;
+}
+
+function feedForm() {
+  return `<h3 class="mag-feed-title">${esc(c.t("mag.feed.title"))}</h3>
       <p class="note">${esc(c.t("mag.feed.hint"))}</p>
       <form class="mag-feed-form" novalidate>
         <label class="visually-hidden" for="mag-feed-url">${esc(c.t("mag.feed.label"))}</label>
         <input class="input" id="mag-feed-url" type="url" inputmode="url" placeholder="https://…" autocomplete="off" spellcheck="false" required>
         <button class="btn" type="submit">${esc(c.t("mag.feed.check"))}</button>
       </form>
-      <div class="mag-feed-out" aria-live="polite"></div>
-    </details></section>`;
+      <div class="mag-feed-out" aria-live="polite"></div>`;
 }
 
 function wireFeedFold(root) {
@@ -189,7 +264,7 @@ function wireFeedFold(root) {
     out.innerHTML = c.loadingLine();
     try {
       const p = await c.api("/api/admin/magazines/feed/preview", { method: "POST", body: { url } });
-      const range = p.count > 1 ? `, ${p.numbering === "date" ? c.t("mag.rangeDate", { a: monthText(p.first), b: monthText(p.last) }) : c.t("mag.rangeNum", { a: p.first, b: p.last })}` : "";
+      const range = p.count > 1 ? `, ${p.numbering !== "number" ? c.t("mag.rangeDate", { a: dateText(p.first), b: dateText(p.last) }) : c.t("mag.rangeNum", { a: p.first, b: p.last })}` : "";
       out.innerHTML = `<p class="mag-summary">${c.ICON.check}<span><strong>${esc(p.title || url)}</strong> : ${esc(c.tn(p.count, "mag.n.issue"))}${esc(range)}${p.size ? ` · ${esc(c.t("mag.about", { cadence: c.fmtSize(p.size) }))}` : ""}</span></p>
         <button class="btn btn-primary" type="button" data-feed-add ${p.count ? "" : "disabled"}>${c.ICON.down} ${esc(c.t("mag.feed.add"))}</button>`;
       out.querySelector("[data-feed-add]").addEventListener("click", async (e) => {
@@ -214,8 +289,8 @@ function wireFeedFold(root) {
 const STATES = ["owned", "downloading", "planned", "expected", "missing", "dead"];
 
 function spine(numbering, i, n) {
-  const dated = numbering === "date" || i.key >= 100000;
-  const short = dated ? new Date(Math.floor(i.key / 100), (i.key % 100) - 1, 1).toLocaleDateString(locale(), { month: "short" }) : String(i.key);
+  const short = i.key >= DAY_KEY ? `${i.key % 100}/${Math.floor(i.key / 100) % 100}`
+    : i.key >= MONTH_KEY ? new Date(Math.floor(i.key / 100), (i.key % 100) - 1, 1).toLocaleDateString(locale(), { month: "short" }) : String(i.key);
   const label = c.t("mag.spine", { issue: issueText(numbering, i.key), state: c.t(`mag.state.${i.state}`) });
   return `<li><span class="spine mag-spine" role="img" aria-label="${esc(label)}" data-state="${i.state}" data-i="${Math.min(n, 90)}" title="${esc(label)}"><span aria-hidden="true">${esc(short)}</span></span></li>`;
 }
@@ -241,11 +316,13 @@ function issuesHtml(data) {
 
 function expectedHtml(data) {
   const e = data.expected;
+  if (data.unshared) return `<p class="mag-next">${esc(c.t("mag.unshared"))}</p>`;
+  if (data.quiet) return `<p class="mag-next">${esc(c.t("mag.quiet", { issue: issueText(data.card.numbering, data.quiet.key) + (data.quiet.key < MONTH_KEY && data.quiet.date ? `, ${monthText(Number(data.quiet.date.slice(0, 7).replace("-", "")))}` : "") }))}</p>`;
   if (!e) return "";
   const when = new Date(`${e.date}T12:00:00`).toLocaleDateString(locale(), { day: "numeric", month: "long", year: "numeric" });
   const d = new Date();
   const late = e.date < `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  const key = late ? "mag.nextLate" : data.card.numbering === "date" ? "mag.nextDated" : "mag.next";
+  const key = late ? "mag.nextLate" : data.card.numbering === "day" ? "mag.nextDay" : data.card.numbering === "date" ? "mag.nextDated" : "mag.next";
   return `<p class="mag-next"><span class="mag-next-mark" aria-hidden="true"></span><span>${esc(c.t(key, { issue: issueText(data.card.numbering, e.key), date: when }))}</span></p>`;
 }
 
@@ -258,7 +335,7 @@ function advancedHtml(data) {
       <p class="note">${esc(c.t("mag.adv.hint"))}</p>
       <form class="mag-adv-form">
         <label>${esc(c.t("mag.adv.numbering"))}
-          <select class="input" name="numbering"><option value="number"${card.numbering !== "date" ? " selected" : ""}>${esc(c.t("mag.adv.byNumber"))}</option><option value="date"${card.numbering === "date" ? " selected" : ""}>${esc(c.t("mag.adv.byDate"))}</option></select></label>
+          <select class="input" name="numbering"><option value="number"${card.numbering === "number" ? " selected" : ""}>${esc(c.t("mag.adv.byNumber"))}</option><option value="date"${card.numbering === "date" ? " selected" : ""}>${esc(c.t("mag.adv.byDate"))}</option><option value="day"${card.numbering === "day" ? " selected" : ""}>${esc(c.t("mag.adv.byDay"))}</option></select></label>
         <label>${esc(c.t("mag.adv.cadence"))}<select class="input" name="cadence">${cad}</select></label>
         <label>${esc(c.t("mag.adv.lang"))}
           <select class="input" name="lang">${["fr", "en"].map((l) => `<option value="${l}"${card.lang === l ? " selected" : ""}>${esc(c.t(`lang.${l}`))}</option>`).join("")}</select></label>
@@ -276,6 +353,7 @@ export async function renderMagazine(token, ref, params) {
   c.setView(`<div class="page">${c.backLink()}<div class="section">${c.loadingLine()}<p class="hint">${esc(c.t("mag.loading"))}</p></div></div>`, { nav: "series" });
   const qs = new URLSearchParams({ q, rlang });
   if (refresh) qs.set("refresh", "true");
+  c.keepKind("magazine");
   const data = await c.api(`/api/magazines/${enc(ref)}?${qs}`);
   if (token !== c.token()) return;
   draw(token, ref, q, data);
@@ -283,7 +361,7 @@ export async function renderMagazine(token, ref, params) {
 
 function draw(token, ref, q, data) {
   const card = data.card;
-  const facts = [card.publisher, card.cadence_days ? cadenceText(card.cadence_days) : "", c.t(`mag.numbering.${card.numbering === "date" ? "date" : "number"}`)].filter(Boolean).map(esc); // HTML
+  const facts = [card.publisher, card.cadence_days ? cadenceText(card.cadence_days) : "", c.t(`mag.numbering.${card.numbering || "number"}`)].filter(Boolean).map(esc); // HTML
   const source = data.source === "free" ? c.t("mag.src.free") : c.t("mag.src.indexers");
   const follow = data.follow;
   const parent = data.parent; // the hors-série page: its magazine
@@ -302,7 +380,7 @@ function draw(token, ref, q, data) {
       ${c.backLink(parent ? pageHash(parent.ref, q, data.lang) : "#/chercher?type=magazines")}
       <div class="series mag-page">
         <aside class="series-cover">
-          ${coverBox(card.title, card.logo)}
+          ${coverBox(card.title, card.cover, card.logo)}
           <div class="series-actions">
             ${data.can_edit ? `<button class="btn ${follow ? "btn-follow" : "btn-primary"}" type="button" data-mag-follow aria-pressed="${Boolean(follow)}">${follow ? c.ICON.check : c.ICON.bell} <span>${esc(c.t(follow ? "mag.followingBtn" : "mag.follow"))}</span></button>` : ""}
             ${back}

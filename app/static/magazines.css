@@ -61,7 +61,9 @@
 }
 
 .mag-cover { position: relative; aspect-ratio: 3 / 4; display: grid; place-items: center; overflow: hidden; background: linear-gradient(160deg, var(--surface-2), var(--surface)); }
-.mag-cover img { width: 78%; height: 78%; object-fit: contain; }
+.mag-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.mag-cover img.mag-logo { inset: 11%; width: 78%; height: 78%; object-fit: contain; }
+.mag-cover:has(img.mag-logo) .mag-mast, .mag-cover .cover-fallback { display: none; } /* the masthead shows again when a cover fails */
 .mag-mast {
   padding: 14px; text-align: center; font-weight: 860; font-stretch: 118%; letter-spacing: -0.02em; line-height: 0.95;
   font-size: clamp(1.1rem, 0.8rem + 1.4vw, 2rem); color: var(--ink); overflow-wrap: break-word; -webkit-hyphens: auto; hyphens: auto;
@@ -72,10 +74,19 @@
 .mag-card .cover-meta .tag { margin-top: 4px; }
 .mag-card .mag-tags { flex-wrap: wrap; row-gap: 0; } /* "Free" and "Following" go on two lines when the card is narrow */
 .mag-page .series-cover { min-width: 0; }
-.mag-page .facts span.tag { margin-left: 12px; }
+.mag-page .facts span.tag { margin-left: 12px; justify-self: start; }
+@media (max-width: 699px) { .mag-page .facts span.tag { margin: 4px 0 0; } }
 .mag-page .facts span.tag::before { content: none; }
 .mag-page .series-actions .btn { white-space: normal; text-align: start; line-height: 1.25; padding-block: 10px; }
-.mag-lead { margin: calc(-1 * var(--s-2)) 0 var(--s-4); max-width: 68ch; }
+.mag-shelves { margin-bottom: var(--s-5); }
+.mag-all { margin-top: var(--s-5); }
+.mag-asis, .mag-summary + .mag-found { margin-top: var(--s-5); }
+.mag-feed-title { font-size: var(--fs-3); font-weight: 700; margin: var(--s-4) var(--s-1) 0; }
+@media (max-width: 699px) { /* one line of shelves that scrolls, never three lines before the covers */
+  .mag-shelves { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: calc(-1 * var(--pad-r)); padding-inline: var(--pad-l) var(--pad-r); }
+  .mag-shelves::-webkit-scrollbar { display: none; }
+  .mag-shelves .chip { flex: none; }
+}
 
 .mag-summary { display: flex; gap: 10px; align-items: flex-start; margin-top: var(--s-4); font-size: var(--fs-4); font-weight: 620; color: var(--ink); max-width: 70ch; }
 .mag-summary svg { width: 20px; height: 20px; flex: none; margin-top: 2px; color: var(--signal); }

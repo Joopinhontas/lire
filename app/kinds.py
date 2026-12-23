@@ -110,7 +110,7 @@ KINDS = {k.name: k for k in (
          service="abs"),
     Kind(name="magazine", source=WIKIDATA, loader="load_magazine", tag="lire-m-", cache="m:",
          categories=parse.MAGAZINE_CATEGORIES, search=parse.MAGAZINE_SEARCH, category="magazines",
-         route="#/magazine/{ref}", folder=TITLE, max_volume=999999, formats=("pdf", "cbz", "epub"),
+         route="#/magazine/{ref}", folder=TITLE, max_volume=99_999_999, formats=("pdf", "cbz", "epub"),
          profile="Magazine", library=COMIC, dir="magazines", required=False),
 )}
 NAMES = tuple(KINDS)  # every kind, enabled or not: database columns, settings fields, tag parsing
