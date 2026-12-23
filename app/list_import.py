@@ -132,7 +132,7 @@ def status_of(value) -> str | None:
 
 
 def from_mal(root) -> list[dict]:
-    """A MyAnimeList manga export (the format several trackers write)."""
+    """A MyAnimeList manga export (the format several reading apps write)."""
     rows = []
     for e in root.iter("manga"):
         def get(tag, e=e):
