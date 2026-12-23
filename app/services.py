@@ -743,10 +743,11 @@ class Kavita:
         web = await self.web_base()
         if not web.startswith("/"):
             return None
-        r = await self.client.get("/settings/oidc", timeout=5)
-        if r.status_code == 200 and r.json().get("enabled"):
-            return f"{web}/oidc/login?{urlencode({'returnUrl': return_url})}"
-        return None
+        if time.time() - _kavita_oidc["at"] >= 120:  # asked on every /api/session: Kavita is not asked each time
+            r = await self.client.get("/settings/oidc", timeout=5)
+            data = r.json() if r.status_code == 200 else {}
+            _kavita_oidc.update(at=time.time(), on=isinstance(data, dict) and bool(data.get("enabled")))
+        return f"{web}/oidc/login?{urlencode({'returnUrl': return_url})}" if _kavita_oidc["on"] else None
 
 
 kavita = Kavita()
@@ -797,6 +798,7 @@ pocket = PocketID()
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "").rstrip("/")
 KAVITA_PUBLIC_URL = os.environ.get("KAVITA_PUBLIC_URL", "").rstrip("/") or KAVITA_URL
 _kavita_web = {"at": 0.0, "base": KAVITA_PUBLIC_URL}
+_kavita_oidc = {"at": 0.0, "on": False}
 
 
 async def kavita_web_base():

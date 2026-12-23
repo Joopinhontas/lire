@@ -164,9 +164,20 @@ location /komga/ {
     # aussi la connexion unique de Lire vers Komga (voir plus bas) : garde-le sur /komga/ si tu utilises le SSO.
     proxy_set_header Accept-Encoding "";
     sub_filter_once on;
-    sub_filter '</body>' '<a id="lire-back" href="/" aria-label="Revenir à Lire">Lire</a><link rel="stylesheet" href="/static/kavita-overlay.css?v=1"><script src="/static/kavita-overlay.js?v=1" defer></script></body>';
+    sub_filter '<head>' '<head><script src="/static/reader-next.js?v=2"></script>';    # /komga/ seulement : droit au livre après une connexion
+    sub_filter '</body>' '<a id="lire-back" href="/" aria-label="Revenir à Lire">Lire</a><link rel="stylesheet" href="/static/kavita-overlay.css?v=2"><script src="/static/kavita-overlay.js?v=2" defer></script></body>';
+    # sub_filter a besoin des pages non compressées par la liseuse : les recompresser à la sortie (les scripts des
+    # liseuses deviennent environ quatre fois plus légers). Les server-sent events et les images restent tels quels.
+    gzip on;
+    gzip_proxied any;
+    gzip_min_length 1024;
+    gzip_comp_level 5;
+    gzip_vary on;
+    gzip_types text/css text/javascript application/javascript application/json application/manifest+json image/svg+xml font/ttf;
 }
 ```
+
+Lire sert ces trois fichiers en `Cache-Control: no-cache` : le navigateur les revérifie à chaque page et ne garde jamais une ancienne copie, quel que soit le `?v=` de ton proxy.
 
 Donne à Komga `SERVER_FORWARD_HEADERS_STRATEGY=framework` pour qu'il construise ses adresses de connexion avec l'hôte et le schéma publics.
 
@@ -178,7 +189,7 @@ Lire et Kavita peuvent partager une seule connexion via n'importe quel fournisse
 2. Renseigne `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` et `OIDC_NAME` dans `lire.env`.
 3. Active OpenID Connect dans Kavita (paramètres admin) avec le même fournisseur ; Kavita rattache les comptes existants par e-mail, donc donne à chacun la même adresse des deux côtés.
 
-Les comptes à mot de passe continuent de fonctionner. Une personne connue du fournisseur obtient un compte Lire à sa première connexion. Avec Pocket ID et `POCKET_ID_API_KEY`, **Réglages > Comptes** crée aussi le compte de connexion de chaque ami et te donne un lien d'enrôlement à usage unique à lui envoyer, et se connecter à Lire connecte à Kavita dans la même étape. Quand Kavita est servi sous le domaine de Lire, Lire relie la progression de lecture de chacun automatiquement à la première ouverture de Kavita.
+Les comptes à mot de passe continuent de fonctionner. Une personne connue du fournisseur obtient un compte Lire à sa première connexion. Avec Pocket ID et `POCKET_ID_API_KEY`, **Réglages > Comptes** crée aussi le compte de connexion de chaque ami et te donne un lien d'enrôlement à usage unique à lui envoyer, et se connecter à Lire connecte à Kavita dans la même étape. Quand Kavita est servi sous le domaine de Lire, Lire relie la progression de lecture de chacun automatiquement à la première ouverture de Kavita. Quand la session Kavita de quelqu'un a expiré, ouvrir un livre depuis Lire le reconnecte par le fournisseur et arrive sur ce livre (les personnes qui se connectent à Kavita avec un mot de passe ne sont pas concernées).
 
 **Komga** rejoint la même connexion quand il est servi sous le domaine de Lire (`/komga/` ci-dessus, avec les lignes du bouton) :
 
@@ -210,7 +221,7 @@ Un lecteur peut aussi recevoir ses propres nouvelles (demande acceptée ou refus
 Le webhook générique reçoit un JSON en `POST` (avec `Authorization: Bearer <jeton>` si un jeton est renseigné) :
 
 ```json
-{"app": "lire", "version": "3.0.0", "event": "grabbed", "title": "Téléchargement lancé",
+{"app": "lire", "version": "3.0.1", "event": "grabbed", "title": "Téléchargement lancé",
  "message": "Berserk, tomes 7-9\nBerserk T07-09 [CBZ]", "url": "https://lire.example.org/#/activite",
  "at": "2026-12-12T09:49:04Z", "series": "Berserk", "volumes": "7-9", "release": "Berserk T07-09 [CBZ]",
  "details": {"kind": "manga", "lang": "fr"}}

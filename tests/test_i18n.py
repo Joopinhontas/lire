@@ -131,3 +131,17 @@ def test_changelog_opens_on_the_running_version():
     root = Path(__file__).resolve().parent.parent
     version = re.search(r'^VERSION = "([^"]+)"', (root / "app" / "system.py").read_text(), re.M).group(1)
     assert re.search(r"^## \[([^\]]+)\]", (root / "CHANGELOG.md").read_text(), re.M).group(1) == version
+
+
+def test_files_injected_into_the_readers_pages_never_stay_stale(app_module):  # noqa: F811
+    """The proxy's `?v=` rarely follows Lire's versions: a year in the browser cache kept a script without the way
+    back to the book. Checked again on every load (ETag), and left out of the offline cache."""
+    from fastapi.testclient import TestClient
+    c = TestClient(app_module.app)
+    for name in ("kavita-overlay.js", "kavita-overlay.css", "reader-next.js"):
+        r = c.get(f"/static/{name}?v=2")
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-cache" and r.headers["etag"], name
+        assert c.get(f"/static/{name}?v=2", headers={"If-None-Match": r.headers["etag"]}).status_code == 304, name
+    assert "immutable" in c.get("/static/app.js?v=1").headers["cache-control"]
+    sw = (Path(__file__).resolve().parents[1] / "app" / "static" / "sw.js").read_text()
+    assert all(f'"{path}"' in sw for path in app_module.PROXY_INJECTED)

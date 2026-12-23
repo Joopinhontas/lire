@@ -2,6 +2,16 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [3.0.1] - 2026-12-23
+
+### Fixed
+- **Kavita**: when the Kavita session had expired, opening a book from Lire went through Kavita's sign-in and ended on its home page. People who sign in with the shared provider now land on the volume they picked. People who sign in to Kavita with a password are never sent to the provider.
+- **Komga**: after a sign-in, Komga goes to the book straight away. A new script, `reader-next.js`, does it at the top of Komga's page, before Komga loads its own 4 MB; the overlay still does it for proxies without the new line.
+- The files the proxy injects into the readers' pages (`kavita-overlay.js`, `kavita-overlay.css`, `reader-next.js`) are served with `Cache-Control: no-cache` and left out of Lire's offline cache, so a browser never keeps an old copy any more.
+
+### Changed
+- Proxy example in the guide: the overlay is `?v=2`, `/komga/` gets the `<head>` line, and both locations compress the readers' scripts again (`gzip_types`), about four times smaller.
+
 ## [3.0.0] - 2026-12-23
 
 A new interface. Everything Lire did is still there, at the same addresses, in fewer places.

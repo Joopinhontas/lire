@@ -3,8 +3,8 @@
 //   list   (everyone) an export of another tool or plain titles, turned into followed series and wanted books.
 // Uploads and the reader's ticks live in this module, not in the page: moving around Lire loses neither.
 // Server side: uploads.py, list_import.py. Strings live in import-i18n.js.
-import { h, ICON, badge, busy, params } from "./ops-core.js?v=27";
-import * as kinds from "./kinds.js?v=27";
+import { h, ICON, badge, busy, params } from "./ops-core.js?v=28";
+import * as kinds from "./kinds.js?v=28";
 
 const esc = (v) => h.esc(v);
 const t = (key, values) => esc(h.t(key, values));

@@ -1,17 +1,17 @@
-import { date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=27";
-import * as features from "./features.js?v=27"; // reader features (features.js)
-import * as servarr from "./servarr.js?v=27"; // monitored series, wanted, calendar, profiles (servarr.js)
-import * as ops from "./ops.js?v=27"; // admin operations: activity, settings, system (ops.js)
-import * as nav from "./nav.js?v=27"; // the navigation, one list for every role and screen (nav.js)
-import { activityTabs, activityTitle } from "./activity-tabs.js?v=27";
-import { settingsPage } from "./settings-frame.js?v=27";
-import * as kinds from "./kinds.js?v=27"; // what differs between manga, comics, ... (kinds.js)
-import * as books from "./books.js?v=27"; // book and author pages, the Books search tab (books.js)
-import * as magazines from "./magazines.js?v=27"; // magazines: their search tab and page (magazines.js)
-import * as shelf from "./shelf.js?v=27"; // books in volume: Continue, a series of the library, a series page (shelf.js)
-import { sync as syncCards } from "./dl-card.js?v=27"; // downloads as covers that fill (dl-card.js)
-import { menu as popMenu } from "./pop.js?v=27";
-import { light } from "./rayon.js?v=27"; // the cover on show lights the page
+import { date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=28";
+import * as features from "./features.js?v=28"; // reader features (features.js)
+import * as servarr from "./servarr.js?v=28"; // monitored series, wanted, calendar, profiles (servarr.js)
+import * as ops from "./ops.js?v=28"; // admin operations: activity, settings, system (ops.js)
+import * as nav from "./nav.js?v=28"; // the navigation, one list for every role and screen (nav.js)
+import { activityTabs, activityTitle } from "./activity-tabs.js?v=28";
+import { settingsPage } from "./settings-frame.js?v=28";
+import * as kinds from "./kinds.js?v=28"; // what differs between manga, comics, ... (kinds.js)
+import * as books from "./books.js?v=28"; // book and author pages, the Books search tab (books.js)
+import * as magazines from "./magazines.js?v=28"; // magazines: their search tab and page (magazines.js)
+import * as shelf from "./shelf.js?v=28"; // books in volume: Continue, a series of the library, a series page (shelf.js)
+import { sync as syncCards } from "./dl-card.js?v=28"; // downloads as covers that fill (dl-card.js)
+import { menu as popMenu } from "./pop.js?v=28";
+import { light } from "./rayon.js?v=28"; // the cover on show lights the page
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");
@@ -191,7 +191,7 @@ function storageSet(store, key, value) {
   try { store.setItem(key, value); } catch { /* private mode: nothing to remember */ }
 }
 
-const me = { username: "", role: "", oidc: null, kavitaLinked: true, reader: null };
+const me = { username: "", role: "", oidc: null, kavitaLinked: true, ssoLinked: false, reader: null };
 
 async function loadSession() {
   const s = await api("/api/session");
@@ -199,6 +199,7 @@ async function loadSession() {
   me.role = s.user?.role || "";
   me.oidc = s.oidc || null;
   me.kavitaLinked = Boolean(s.kavita_linked);
+  me.ssoLinked = Boolean(s.sso_linked);
   useReader(s.reader);
   nav.build(me.role);
   document.getElementById("me-name").textContent = me.username;
@@ -393,13 +394,30 @@ async function komgaSession() {
   } catch { return false; }
 }
 
-/** Open a reader page. Komga's session ends on its own: sign in again through the provider first, silently, and
- * land on the page asked for (the overlay script on Komga's page reads lire_next). */
+/** Kavita served under Lire's domain (/kavita): has its single sign-on session ended? Only a plain "false" says so;
+ * an error or any other answer opens the page as it is. */
+async function kavitaSignedOut(web) {
+  try {
+    const r = await fetch(`${web}/api/account/oidc-authenticated`, { credentials: "same-origin", signal: AbortSignal.timeout?.(5000) });
+    return r.ok && (await r.text()).trim() === "false";
+  } catch { return false; }
+}
+
+/** Open a reader page. A reader's session ends on its own: sign in again through the provider first, silently, and
+ * land on the page asked for. Komga always lands on its home page, where the script the proxy injects reads lire_next;
+ * Kavita goes back to returnUrl. People who sign in to Kavita with a password are never sent to the provider. */
 async function goReader(url) {
-  if (me.reader?.sso && url.startsWith("/komga/") && !(await komgaSession())) {
+  const rd = me.reader;
+  if (rd?.sso && rd.name === "komga" && url.startsWith("/komga/") && !(await komgaSession())) {
     const secure = location.protocol === "https:" ? "; secure" : "";
     document.cookie = `lire_next=${encodeURIComponent(url)}; path=/; max-age=300; samesite=lax${secure}`;
-    location.href = me.reader.sso;
+    location.href = rd.sso;
+    return;
+  }
+  if (rd?.sso && rd.name === "kavita" && me.ssoLinked && rd.web.startsWith("/") && url.startsWith(`${rd.web}/`) && (await kavitaSignedOut(rd.web))) {
+    const sso = new URL(rd.sso, location.origin);
+    sso.searchParams.set("returnUrl", url);
+    location.href = `${sso.pathname}${sso.search}`;
     return;
   }
   location.href = url;
@@ -1829,8 +1847,8 @@ document.getElementById("menu-reader").addEventListener("click", (event) => {
   const btn = event.target.closest("[data-reader]");
   if (btn) chooseReader(btn.dataset.reader);
 });
-document.addEventListener("click", (event) => { // a Komga link under Lire's domain: refresh its session first
-  const link = event.target.closest('a[href^="/komga/"]');
+document.addEventListener("click", (event) => { // a reader's link under Lire's domain: refresh its session first
+  const link = event.target.closest('a[href^="/komga/"], a[href^="/kavita/"]');
   if (!link || !me.reader?.sso || event.metaKey || event.ctrlKey || event.shiftKey || event.button) return;
   event.preventDefault();
   goReader(link.getAttribute("href"));

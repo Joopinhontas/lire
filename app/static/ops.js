@@ -1,15 +1,15 @@
 // Operations side for admins, Sonarr style: Activity (queue, history, blocklist), interactive search, Settings
 // and System. app.js hands over its helpers through init() and calls owns()/render().
-import { h, fmtDate, ui } from "./ops-core.js?v=27";
-import { listen } from "./activity-tabs.js?v=27";
-import * as activity from "./ops-activity.js?v=27";
-import * as search from "./ops-search.js?v=27";
-import * as settingsPage from "./ops-settings.js?v=27";
-import * as systemPage from "./ops-system.js?v=27";
-import * as connectPage from "./ops-connect.js?v=27";
-import * as manualImport from "./manual-import.js?v=27";
-import * as bring from "./import.js?v=27";
-import * as kinds from "./kinds.js?v=27";
+import { h, fmtDate, ui } from "./ops-core.js?v=28";
+import { listen } from "./activity-tabs.js?v=28";
+import * as activity from "./ops-activity.js?v=28";
+import * as search from "./ops-search.js?v=28";
+import * as settingsPage from "./ops-settings.js?v=28";
+import * as systemPage from "./ops-system.js?v=28";
+import * as connectPage from "./ops-connect.js?v=28";
+import * as manualImport from "./manual-import.js?v=28";
+import * as bring from "./import.js?v=28";
+import * as kinds from "./kinds.js?v=28";
 
 export { fmtDate, ui }; // for other pages: dates in the chosen format, first day of the week
 export const approvalSwitch = settingsPage.approvalSwitch;

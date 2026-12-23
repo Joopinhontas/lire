@@ -432,6 +432,10 @@ app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
 CSP = ("default-src 'self'; img-src 'self' data: https://s4.anilist.co https://img.anili.st; "
        "style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; worker-src 'self'; "
        "manifest-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+# Loaded by the reverse proxy into Kavita's and Komga's pages (docs/guide.md): their address in the proxy rarely
+# changes with Lire's versions, so they are checked again on every load (ETag) instead of kept for a year.
+PROXY_INJECTED = {"/static/kavita-overlay.js", "/static/kavita-overlay.css", "/static/reader-next.js"}
+
 SECURITY_HEADERS = {
     "Content-Security-Policy": CSP,
     "X-Content-Type-Options": "nosniff",
@@ -470,7 +474,9 @@ async def guard(request: Request, call_next):
         request.state.user = user
     response = await call_next(request)
     response.headers.update(SECURITY_HEADERS)
-    if path.startswith("/static/"):
+    if path in PROXY_INJECTED:  # an old copy kept by a browser would break the sign-in on the readers' pages
+        response.headers["Cache-Control"] = "no-cache"
+    elif path.startswith("/static/"):
         versioned = "v=" in request.url.query or path.startswith("/static/fonts/")
         response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if versioned else "public, max-age=3600"
     elif path.startswith("/api/") and not path.startswith("/api/cover/"):
@@ -535,7 +541,7 @@ async def reader_view(user):
     rd = readers.for_user(user)
     try:
         web = await rd.web_base()
-        sso = await rd.sso_url() if OIDC_ISSUER and rd.name == "komga" else None
+        sso = await rd.sso_url() if OIDC_ISSUER else None
     except (httpx.HTTPError, ValueError):
         web, sso = "", None
     return {"name": rd.name, "label": rd.label, "choice": user["reader_choice"], "linked": bool(user["reader_key"]),

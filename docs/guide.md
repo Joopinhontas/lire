@@ -164,9 +164,20 @@ location /komga/ {
     # single sign-on into Komga (see below), so keep it on /komga/ when you use SSO.
     proxy_set_header Accept-Encoding "";
     sub_filter_once on;
-    sub_filter '</body>' '<a id="lire-back" href="/" aria-label="Back to Lire">Lire</a><link rel="stylesheet" href="/static/kavita-overlay.css?v=1"><script src="/static/kavita-overlay.js?v=1" defer></script></body>';
+    sub_filter '<head>' '<head><script src="/static/reader-next.js?v=2"></script>';    # /komga/ only: straight to the book after a sign-in
+    sub_filter '</body>' '<a id="lire-back" href="/" aria-label="Back to Lire">Lire</a><link rel="stylesheet" href="/static/kavita-overlay.css?v=2"><script src="/static/kavita-overlay.js?v=2" defer></script></body>';
+    # sub_filter needs the pages uncompressed from the reader: compress them again on the way out (the readers'
+    # scripts are about four times smaller). Server-sent events and images stay as they are.
+    gzip on;
+    gzip_proxied any;
+    gzip_min_length 1024;
+    gzip_comp_level 5;
+    gzip_vary on;
+    gzip_types text/css text/javascript application/javascript application/json application/manifest+json image/svg+xml font/ttf;
 }
 ```
+
+Lire serves these three files with `Cache-Control: no-cache`, so a browser checks them again on every page and never keeps an old copy, whatever the `?v=` in your proxy.
 
 Give Komga `SERVER_FORWARD_HEADERS_STRATEGY=framework` so it builds its sign-in addresses with the public host and scheme.
 
@@ -178,7 +189,7 @@ Lire and Kavita can share one login through any OpenID Connect provider (Pocket 
 2. Set `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `OIDC_NAME` in `lire.env`.
 3. Enable OpenID Connect in Kavita (Admin settings), with the same provider; Kavita links existing accounts by email, so give each person the same email in both.
 
-Password accounts keep working. People known to the provider get a Lire account on their first sign-in. With Pocket ID and `POCKET_ID_API_KEY`, **Settings > Accounts** also creates each friend's sign-in account and hands you a one-time enrolment link to send them, and signing in to Lire signs in to Kavita in the same step. When Kavita is served under Lire's domain, Lire links each reader's progress automatically the first time they open Kavita.
+Password accounts keep working. People known to the provider get a Lire account on their first sign-in. With Pocket ID and `POCKET_ID_API_KEY`, **Settings > Accounts** also creates each friend's sign-in account and hands you a one-time enrolment link to send them, and signing in to Lire signs in to Kavita in the same step. When Kavita is served under Lire's domain, Lire links each reader's progress automatically the first time they open Kavita. When someone's Kavita session has expired, opening a book from Lire signs them in again through the provider and lands on that book (people who sign in to Kavita with a password are left alone).
 
 **Komga** joins the same sign-in when it is served under Lire's domain (`/komga/` above, with the overlay lines):
 
@@ -210,7 +221,7 @@ A reader may also get their own news (request approved or refused, requested vol
 The generic webhook receives a JSON `POST` (with `Authorization: Bearer <token>` when a token is set):
 
 ```json
-{"app": "lire", "version": "3.0.0", "event": "grabbed", "title": "Download started",
+{"app": "lire", "version": "3.0.1", "event": "grabbed", "title": "Download started",
  "message": "Berserk, volumes 7-9\nBerserk T07-09 [CBZ]", "url": "https://lire.example.org/#/activite",
  "at": "2026-12-12T09:49:04Z", "series": "Berserk", "volumes": "7-9", "release": "Berserk T07-09 [CBZ]",
  "details": {"kind": "manga", "lang": "fr"}}

@@ -2,7 +2,8 @@
 // a "back to Lire" button, hidden while a book is open; on Komga, the end of Lire's silent sign-in.
 (() => {
   // Lire signed this person in to Komga through the identity provider; Komga always lands on its home page
-  // (?server_redirect=Y). Go where Lire asked instead: a book, or Kavita's own sign-in, or Lire.
+  // (?server_redirect=Y). Go where Lire asked instead: a book, or Kavita's own sign-in, or Lire. reader-next.js,
+  // injected at the top of the page, usually did it already; this is for proxies that only add this script.
   if (location.pathname.startsWith("/komga") && new URLSearchParams(location.search).has("server_redirect")) {
     const cookie = document.cookie.split("; ").find((c) => c.startsWith("lire_next="));
     if (cookie) {

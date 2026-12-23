@@ -248,3 +248,47 @@ def test_identity_already_linked_elsewhere_is_refused(client, monkeypatch):
     provider_says(main, monkeypatch, "sub-ami")
     r = c.get("/api/auth/oidc/callback", params={"code": "x", "state": state})
     assert r.status_code == 409 and sub_of(main, 1) is None
+
+
+def kavita_with_sso(main, monkeypatch, web="/kavita", enabled=True):
+    """Kavita served at `web`, its single sign-on switched on or off; returns the paths Lire asked Kavita."""
+    asked = []
+    get = main.svc.kavita.client.get
+
+    async def web_base():
+        return web
+
+    async def kavita_get(path, **kw):
+        asked.append(path)
+        return FakeResponse({"enabled": enabled}) if path == "/settings/oidc" else await get(path, **kw)
+
+    monkeypatch.setattr(main.svc.kavita, "web_base", web_base)
+    monkeypatch.setattr(main.svc.kavita.client, "get", kavita_get)
+    return asked
+
+
+def test_kavita_readers_learn_the_way_back_through_the_provider(client, monkeypatch):
+    """The page needs Kavita's sign-in path (it adds the book as returnUrl) and whether this person uses the provider:
+    people with a Kavita password are never sent there."""
+    main, c = client
+    asked = kavita_with_sso(main, monkeypatch)
+    r, user = sign_in(main, c, monkeypatch, "sub-lucas", "Lucas")
+    assert r.headers["location"] == "/kavita/oidc/login?returnUrl=%2F%3Fsigned%3D1" and user["username"] == "lucas"
+    session = c.get("/api/session").json()
+    assert session["sso_linked"] is True and session["reader"]["name"] == "kavita"
+    assert session["reader"]["sso"] == "/kavita/oidc/login?returnUrl=%2F%3Fsigned%3D1"
+    c.get("/api/session")
+    assert asked.count("/settings/oidc") == 1  # asked once, not on every page load
+    c.cookies.clear()
+    assert c.post("/api/login", json={"username": "admin", "password": "boot-pass"}).status_code == 200
+    assert c.get("/api/session").json()["sso_linked"] is False
+
+
+def test_no_kavita_sign_in_path_without_its_provider_or_outside_lire(client, monkeypatch):
+    main, c = client
+    kavita_with_sso(main, monkeypatch, enabled=False)
+    c.post("/api/login", json={"username": "admin", "password": "boot-pass"})
+    assert c.get("/api/session").json()["reader"]["sso"] is None
+    main.svc._kavita_oidc.update(at=0.0)
+    kavita_with_sso(main, monkeypatch, web="https://kavita.example")
+    assert c.get("/api/session").json()["reader"]["sso"] is None
