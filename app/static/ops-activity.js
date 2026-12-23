@@ -1,12 +1,12 @@
 // Activity: Now (requests to answer, every download client live with the actions each one can do, missing volumes),
 // History (filtered, paged), Blocklist. The strip that links them is activity-tabs.js.
-import { h, ICON, badge, busy, fmtDate, fmtDuration, fromNow, formDialog, page, params, setParams } from "./ops-core.js?v=26";
-import { activityTabs, activityTitle } from "./activity-tabs.js?v=26";
-import { sync as syncCards } from "./dl-card.js?v=26";
-import { menu } from "./pop.js?v=26";
-import * as features from "./features.js?v=26";
-import * as kinds from "./kinds.js?v=26";
-import * as servarr from "./servarr.js?v=26";
+import { h, ICON, badge, busy, fmtDate, fmtDuration, fromNow, formDialog, page, params, setParams } from "./ops-core.js?v=27";
+import { activityTabs, activityTitle } from "./activity-tabs.js?v=27";
+import { sync as syncCards } from "./dl-card.js?v=27";
+import { menu } from "./pop.js?v=27";
+import * as features from "./features.js?v=27";
+import * as kinds from "./kinds.js?v=27";
+import * as servarr from "./servarr.js?v=27";
 
 /** The volumes tag of a queue, history or blocklist row: "T1-3", a magazine issue "#130" / "03/2026" (2.6.0), or
  *  for a book (one volume per work) its kind instead of "V1". */

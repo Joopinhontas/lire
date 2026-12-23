@@ -24,5 +24,13 @@ Quiet, precise, confident. A tool that feels like a well-kept bookshelf in a dar
 - Honest states: say plainly when a tome does not exist anywhere or has no seeders, instead of pretending it will come.
 - Fast to trust: every action reports what it did (added, skipped, moved) in plain words.
 
+## Structure
+- Four entries at most (three for members): Library, Search, Activity, Settings. A new page lives under one of them, never next to them.
+- The library opens on the book being read, in volume. A series is a shelf: spines cut from the covers, gaps for what is missing, a rising level for what is on its way. Library, search and downloads use the same three signs.
+- Activity starts with what needs a decision, then what moves, then what is missing. What is needed once a month sits behind one "..." button.
+- Settings are six groups. What people change comes first; addresses, keys, folders and categories are folded; the save button exists only when there is something to save.
+- One main button per screen, next to the thing it acts on. The other actions of an item are in its own menu.
+- Light comes from the cover in front. The only signal colour stays for the main action and for what needs attention.
+
 ## Accessibility & Inclusion
 WCAG 2.2 AA contrast on a dark surface, touch targets of at least 48px for finger use on iPad, no hover-only affordances, full keyboard support for the hardware keyboard, and a reduced-motion alternative for every animation. States are never conveyed by color alone (shape, fill pattern and text labels back them up).

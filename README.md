@@ -30,8 +30,8 @@ Sonarr and Radarr made films and TV boring in the best way: ask once, it shows u
 </table>
 
 <p align="center">
-<img src="docs/screenshots/en-series.jpg" alt="A manga series: Berserk, its volumes on a shelf, owned and missing at a glance" width="49%">
-<img src="docs/screenshots/en-book.jpg" alt="A book page: Around the World in Eighty Days, with an Ebook tile and an Audiobook tile with a Listen button" width="49%">
+<img src="docs/screenshots/en-library.jpg" alt="The library: Vinland Saga standing on the shelf as a book in volume, the other series beside it, and the covers below" width="49%">
+<img src="docs/screenshots/en-series.jpg" alt="A manga series: 24 spines on the shelf, volume 25 filling up as it downloads, the missing ones as gaps" width="49%">
 </p>
 
 ## Why it feels different
@@ -56,7 +56,7 @@ A weighted set cover picks the fewest and healthiest releases that fill your gap
 
 ### It shows the shelf
 
-Owned, on the way, missing, not out yet: you see it before you read a word. Every state has a shape and a label, so nothing depends on colour alone.
+Your books stand on it in volume, cut from their own covers. On the way, they fill up; missing, they leave a gap. You see it before you read a word. Every state has a shape and a label, so nothing depends on colour alone.
 
 </td>
 </tr>
@@ -67,7 +67,7 @@ Owned, on the way, missing, not out yet: you see it before you read a word. Ever
 | | |
 | --- | --- |
 | **Bring** | What you already have: drop files or folders from the browser, or a list from Goodreads, MyAnimeList, Babelio, Calibre or a spreadsheet, and Lire follows each series after your last volume |
-| **Watch** | Series, Wanted, a Calendar of the volumes and issues to come, quality profiles, upgrades, honest counts ("70 of 78 known") |
+| **Watch** | Followed series, missing volumes, a calendar of what is to come, quality profiles, upgrades, honest counts ("70 of 78 known") |
 | **Find** | AniList, MangaDex, Open Library, Google Books and Wikidata for the records; Prowlarr for the releases, shown as each indexer answers; free classics from Project Gutenberg and LibriVox; free magazines from their publishers |
 | **Fetch** | qBittorrent, Transmission, Deluge, rTorrent, SABnzbd and NZBGet, side by side |
 | **File** | One folder per series or work, names your reader sorts right, one library per language, nothing ever overwritten or deleted |
@@ -78,16 +78,18 @@ Owned, on the way, missing, not out yet: you see it before you read a word. Ever
 ## A look around
 
 <p align="center">
+<img src="docs/screenshots/en-activity.jpg" alt="Activity: downloads as covers that fill from the bottom" width="49%">
+<img src="docs/screenshots/en-search.jpg" alt="Search: covers found for a title" width="49%">
+</p>
+<p align="center">
+<img src="docs/screenshots/en-book.jpg" alt="A book page: Around the World in Eighty Days, with an Ebook tile and an Audiobook tile with a Listen button" width="49%">
 <img src="docs/screenshots/en-magazine.jpg" alt="A magazine page: issues by year, owned ones ticked, the next issue expected with a clock" width="49%">
-<img src="docs/screenshots/en-search-books.jpg" alt="Search, Books tab: an author and their books with covers" width="49%">
 </p>
 <p align="center">
-<img src="docs/screenshots/en-wanted.jpg" alt="Wanted: missing volumes, searched on a schedule" width="49%">
-<img src="docs/screenshots/en-activity.jpg" alt="Activity: download queue with progress" width="49%">
-</p>
-<p align="center">
+<img src="docs/screenshots/en-phone-library.jpg" alt="The library on iPhone" width="24%">
+<img src="docs/screenshots/en-phone-series.jpg" alt="A series on iPhone" width="24%">
+<img src="docs/screenshots/en-phone-activity.jpg" alt="Downloads on iPhone" width="24%">
 <img src="docs/screenshots/en-phone-book.jpg" alt="A book page on iPhone" width="24%">
-<img src="docs/screenshots/en-phone-magazines.jpg" alt="Magazines on iPhone: yours and the free ones" width="24%">
 </p>
 
 <p align="center"><sub>Every screenshot uses made-up data.</sub></p>

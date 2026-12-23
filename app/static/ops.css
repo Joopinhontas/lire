@@ -27,7 +27,7 @@
 #act-speed { margin-right: auto; }
 .act-asks { margin-bottom: var(--s-6); }
 .ops-page .section-head { align-items: center; }
-@media (max-width: 699px) { .page-head > .act-nav { width: 100%; } .act-nav .seg { flex: 1; } .act-nav .seg > a { flex: 1; padding-inline: 10px; } }
+@media (max-width: 699px) { .page-head > .act-nav { width: 100%; } .act-nav .seg { flex: 1; } .act-nav .seg > a { flex: 1; justify-content: center; padding-inline: 10px; } }
 
 /* History rows */
 .ops-h .rel-raw { max-width: 100%; }

@@ -30,8 +30,8 @@ Sonarr et Radarr ont rendu les films et les séries ennuyeux, au meilleur sens d
 </table>
 
 <p align="center">
-<img src="docs/screenshots/fr-series.jpg" alt="Une série manga : Berserk, ses tomes sur une étagère, ce qui est là et ce qui manque d'un coup d'œil" width="49%">
-<img src="docs/screenshots/fr-book.jpg" alt="La page d'un livre : Le Tour du monde en quatre-vingts jours, avec une tuile Livre numérique et une tuile Livre audio avec un bouton Écouter" width="49%">
+<img src="docs/screenshots/fr-library.jpg" alt="La bibliothèque : Vinland Saga posé sur l'étagère comme un vrai livre, les autres séries à côté, et les couvertures dessous" width="49%">
+<img src="docs/screenshots/fr-series.jpg" alt="Une série manga : 24 dos sur l'étagère, le tome 25 qui se remplit en se téléchargeant, les manquants en creux" width="49%">
 </p>
 
 ## Ce qui change tout
@@ -56,7 +56,7 @@ Une couverture d'ensemble pondérée choisit les sorties les moins nombreuses et
 
 ### Il montre l'étagère
 
-Là, en route, manquant, pas encore sorti : tu le vois avant de lire un mot. Chaque état a sa forme et son libellé, rien ne repose sur la couleur seule.
+Tes livres y sont en volume, taillés dans leurs propres couvertures. En route, ils se remplissent ; manquants, ils laissent un creux. Tu le vois avant de lire un mot. Chaque état a sa forme et son libellé, rien ne repose sur la couleur seule.
 
 </td>
 </tr>
@@ -67,7 +67,7 @@ Là, en route, manquant, pas encore sorti : tu le vois avant de lire un mot. Cha
 | | |
 | --- | --- |
 | **Apporter** | Ce que tu as déjà : dépose des fichiers ou des dossiers depuis le navigateur, ou une liste venue de Goodreads, MyAnimeList, Babelio, Calibre ou d'un tableur, et Lire suit chaque série après ton dernier tome |
-| **Suivre** | Séries, Manquants, un Calendrier des tomes et numéros à venir, profils de qualité, remplacements, comptes honnêtes (« 70 sur 78 connus ») |
+| **Suivre** | Séries suivies, tomes manquants, calendrier des sorties à venir, profils de qualité, remplacements, comptes honnêtes (« 70 sur 78 connus ») |
 | **Trouver** | AniList, MangaDex, Open Library, Google Books et Wikidata pour les fiches ; Prowlarr pour les sorties, affichées dès que chaque indexeur répond ; classiques gratuits de Project Gutenberg et LibriVox ; magazines gratuits chez leurs éditeurs |
 | **Récupérer** | qBittorrent, Transmission, Deluge, rTorrent, SABnzbd et NZBGet, côte à côte |
 | **Ranger** | Un dossier par série ou par œuvre, des noms que ta liseuse trie bien, une bibliothèque par langue, rien n'est jamais écrasé ni supprimé |
@@ -78,16 +78,18 @@ Là, en route, manquant, pas encore sorti : tu le vois avant de lire un mot. Cha
 ## Un tour d'horizon
 
 <p align="center">
+<img src="docs/screenshots/fr-activity.jpg" alt="Activité : les téléchargements sont des couvertures qui se remplissent par le bas" width="49%">
+<img src="docs/screenshots/fr-search.jpg" alt="Chercher : les couvertures trouvées pour un titre" width="49%">
+</p>
+<p align="center">
+<img src="docs/screenshots/fr-book.jpg" alt="La page d'un livre : Le Tour du monde en quatre-vingts jours, avec une tuile Livre numérique et une tuile Livre audio avec un bouton Écouter" width="49%">
 <img src="docs/screenshots/fr-magazine.jpg" alt="La page d'un magazine : les numéros par année, ceux qu'on a cochés, le prochain attendu avec une horloge" width="49%">
-<img src="docs/screenshots/fr-search-books.jpg" alt="Chercher, onglet Livres : un auteur et ses livres avec leurs couvertures" width="49%">
 </p>
 <p align="center">
-<img src="docs/screenshots/fr-wanted.jpg" alt="Manquants : les tomes à trouver, cherchés à intervalle régulier" width="49%">
-<img src="docs/screenshots/fr-activity.jpg" alt="Activité : la file de téléchargement et sa progression" width="49%">
-</p>
-<p align="center">
+<img src="docs/screenshots/fr-phone-library.jpg" alt="La bibliothèque sur iPhone" width="24%">
+<img src="docs/screenshots/fr-phone-series.jpg" alt="Une série sur iPhone" width="24%">
+<img src="docs/screenshots/fr-phone-activity.jpg" alt="Les téléchargements sur iPhone" width="24%">
 <img src="docs/screenshots/fr-phone-book.jpg" alt="La page d'un livre sur iPhone" width="24%">
-<img src="docs/screenshots/fr-phone-magazines.jpg" alt="Les magazines sur iPhone : les tiens et les gratuits" width="24%">
 </p>
 
 <p align="center"><sub>Toutes les captures utilisent des données inventées.</sub></p>
