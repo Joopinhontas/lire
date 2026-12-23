@@ -27,7 +27,10 @@ from parse import fmt_volumes
 
 log = logging.getLogger("lire")
 SCANNED_TAG = "lire-scanned"
-scan = {"tick": 0, "rescan": False}
+SOON = 8  # seconds between two passes while a download is on the way (else main.LOOP_PLAN decides)
+COVERS_EVERY = 450
+FULL_EVERY = 45
+scan = {"tick": 0, "rescan": False, "covers": 0.0, "full": 0.0}
 cover_tries: dict[str, float] = {}
 
 
@@ -235,10 +238,13 @@ async def import_folder(kind, lang, folder, torrents):
 
 
 async def scanner_pass():
+    """One look at the download clients. Returns SOON while something is on the way: a volume that takes thirty
+    seconds to download no longer waits as long again to be seen."""
     m = core()
     if scan["tick"] == 0:
         await start()
-    if scan["tick"] % 10 == 0:
+    if scan["tick"] == 0 or (scan["covers"] and time.time() - scan["covers"] > COVERS_EVERY):
+        scan["covers"] = time.time()
         try:
             await ensure_covers()
         except Exception as exc:  # noqa: BLE001  covers are cosmetic, never break the scanner
@@ -259,7 +265,13 @@ async def scanner_pass():
             continue
         await import_folder(kind, lang, folder, found)
         scan["rescan"] = True
-    if scan["rescan"] and not any(t.get("state") == "moving" for t in torrents):
+    busy = any("lire" in m.torrent_tags(t) and (t.get("dlspeed", 0) > 0 or t.get("state") in ("moving", "metaDL"))
+               for t in torrents if t.get("progress", 0) < 1 or t.get("state") == "moving")
+    # Whole libraries are read once the downloads are over, or every FULL_EVERY while they last: each series folder was
+    # already scanned on its own.
+    if (scan["rescan"] and not any(t.get("state") == "moving" for t in torrents)
+            and (not busy or time.time() - scan["full"] >= FULL_EVERY)):
+        scan["full"] = time.time()
         for rd in readers.configured() or [readers.index()]:
             for sh in m.shelves():
                 try:  # a reader that is down scans on its own when it comes back
@@ -267,3 +279,4 @@ async def scanner_pass():
                 except httpx.HTTPError as exc:
                     log.warning("%s scan of %s failed: %r", rd.name, rd.lib_name(sh), exc)
         scan["rescan"] = False
+    return SOON if busy or scan["rescan"] else None

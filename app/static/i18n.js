@@ -1,11 +1,11 @@
 // Interface strings. French is the reference; every key must exist in both languages.
 // Values are plain strings with {placeholders}, or {one, other} objects for counted nouns.
 
-import OPS from "./ops-i18n.js?v=23";
-import SERVARR from "./servarr-i18n.js?v=23";
-import MANUAL_IMPORT from "./manual-import-i18n.js?v=23";
-import BOOKS from "./books-i18n.js?v=23";
-import MAGAZINES from "./magazines-i18n.js?v=23";
+import OPS from "./ops-i18n.js?v=24";
+import SERVARR from "./servarr-i18n.js?v=24";
+import MANUAL_IMPORT from "./manual-import-i18n.js?v=24";
+import BOOKS from "./books-i18n.js?v=24";
+import MAGAZINES from "./magazines-i18n.js?v=24";
 
 const DICT = {
   fr: {
@@ -99,7 +99,6 @@ const DICT = {
     "status.CANCELLED": "arrêté",
     "status.NOT_YET_RELEASED": "à paraître",
 
-    "series.steps": "On cherche la série sous tous ses noms|On interroge les indexeurs|On compte les tomes|On choisit les meilleures sources",
     "series.read": "Lire",
     "series.refresh": "Relancer la recherche",
     "series.more": "Lire la suite",
@@ -108,6 +107,18 @@ const DICT = {
     "series.edition": "Édition",
     "series.shelf": "Étagère",
     "series.shelfLabel": "Étagère : {n} tomes",
+    "series.opening": "La fiche s'ouvre",
+    "series.asking": "On interroge les indexeurs",
+    "series.asked": "{done} sur {total}",
+    "series.stale": "Tes indexeurs ne répondent pas : voici les sources de la dernière recherche.",
+    "series.getAll": "Tout récupérer",
+    "series.getAllHint": "Lire prendra les meilleures sources.",
+    "series.wanted": "Demandé",
+    "series.wantedTitle": "Ça part dès la fin de la recherche",
+    "series.wantedSub": "Tu peux quitter la page.",
+    "series.wantedToast": "C'est noté. Le téléchargement part tout seul dès que la recherche est finie.",
+    "verdict.searching": "Recherche des tomes en cours.",
+    "verdict.searchingSub": "Ils apparaissent ici au fur et à mesure.",
     "series.noVolumes": "Aucun tome identifié",
     "series.noVolumesHint": "Les sorties trouvées ne donnent pas de numéros de tomes exploitables.",
     "series.picks": "Sources choisies",
@@ -299,9 +310,6 @@ const DICT = {
     "acc.people": "Qui a accès",
     "home.clear": "Effacer la recherche",
     "home.suggestGo": "Chercher « {q} » sur les indexeurs",
-    "series.elapsed": "{s} s",
-    "series.slow": "Plus long que d'habitude : certains indexeurs sont lents.",
-    "series.cancel": "Annuler",
     "series.live": "Téléchargement en cours : {pct}",
     "series.liveDone": "Téléchargé, {readers} ajoute les tomes…",
     "series.spineLive": "Tome {n}, en route, {pct}",
@@ -652,7 +660,6 @@ const DICT = {
     "status.CANCELLED": "cancelled",
     "status.NOT_YET_RELEASED": "upcoming",
 
-    "series.steps": "Looking the series up under every name|Asking the indexers|Counting volumes|Picking the best sources",
     "series.read": "Read",
     "series.refresh": "Search again",
     "series.more": "Read more",
@@ -661,6 +668,18 @@ const DICT = {
     "series.edition": "Edition",
     "series.shelf": "Shelf",
     "series.shelfLabel": "Shelf: {n} volumes",
+    "series.opening": "Opening the series",
+    "series.asking": "Asking the indexers",
+    "series.asked": "{done} of {total}",
+    "series.stale": "Your indexers are not answering: these are the sources of the last search.",
+    "series.getAll": "Get everything",
+    "series.getAllHint": "Lire will pick the best sources.",
+    "series.wanted": "Requested",
+    "series.wantedTitle": "It starts as soon as the search ends",
+    "series.wantedSub": "You can leave this page.",
+    "series.wantedToast": "Noted. The download starts on its own once the search is over.",
+    "verdict.searching": "Looking for volumes.",
+    "verdict.searchingSub": "They show up here as they are found.",
     "series.noVolumes": "No volume identified",
     "series.noVolumesHint": "The releases found carry no usable volume numbers.",
     "series.picks": "Chosen sources",
@@ -852,9 +871,6 @@ const DICT = {
     "acc.people": "Who has access",
     "home.clear": "Clear the search",
     "home.suggestGo": "Search the indexers for \"{q}\"",
-    "series.elapsed": "{s} s",
-    "series.slow": "Slower than usual: some indexers are slow.",
-    "series.cancel": "Cancel",
     "series.live": "Downloading: {pct}",
     "series.liveDone": "Downloaded, {readers} is adding the volumes…",
     "series.spineLive": "Volume {n}, on the way, {pct}",

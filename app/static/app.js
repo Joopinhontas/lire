@@ -1,11 +1,11 @@
-import { date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=23";
-import * as features from "./features.js?v=23"; // reader features (features.js)
-import * as servarr from "./servarr.js?v=23"; // monitored series, wanted, calendar, profiles (servarr.js)
-import * as ops from "./ops.js?v=23"; // admin operations: activity, settings, system (ops.js)
-import * as nav from "./nav.js?v=23"; // the navigation, one list for every role and screen (nav.js)
-import * as kinds from "./kinds.js?v=23"; // what differs between manga, comics, ... (kinds.js)
-import * as books from "./books.js?v=23"; // book and author pages, the Books search tab (books.js)
-import * as magazines from "./magazines.js?v=23"; // magazines: their search tab and page (magazines.js)
+import { date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=24";
+import * as features from "./features.js?v=24"; // reader features (features.js)
+import * as servarr from "./servarr.js?v=24"; // monitored series, wanted, calendar, profiles (servarr.js)
+import * as ops from "./ops.js?v=24"; // admin operations: activity, settings, system (ops.js)
+import * as nav from "./nav.js?v=24"; // the navigation, one list for every role and screen (nav.js)
+import * as kinds from "./kinds.js?v=24"; // what differs between manga, comics, ... (kinds.js)
+import * as books from "./books.js?v=24"; // book and author pages, the Books search tab (books.js)
+import * as magazines from "./magazines.js?v=24"; // magazines: their search tab and page (magazines.js)
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");
@@ -607,29 +607,48 @@ async function renderHome(token, params) {
 
   let timer = null;
   let searchToken = 0;
+  let shownIds = "";
+  const draw = (data, q) => {
+    data.results.forEach((c) => seen.set(String(c.id), c));
+    extra.hidden = true;
+    const ids = data.results.map((c) => c.id).join();
+    if (ids && ids === shownIds) { // one more letter, same series: nothing moves
+      results.querySelectorAll("a.cover-link").forEach((a, i) => { a.href = `#/serie/${data.results[i].id}?q=${encodeURIComponent(q)}`; });
+      return;
+    }
+    shownIds = ids;
+    results.innerHTML = partialBanner(data) + (data.results.length
+      ? `<section class="section" aria-label="${esc(t("home.results"))}"><div class="covers stagger">${data.results.map((c, i) => resultCard(c, q).replace('class="cover-link"', `class="cover-link" data-i="${Math.min(i, 20)}"`)).join("")}</div></section>`
+      : `<div class="section">${stateHtml({ icon: ICON.search, title: t("home.noResult", { q }), body: t("home.noResultHint") })}</div>`);
+    applyStagger(results);
+  };
 
   async function runSearch(q) {
     keepQuery(q);
     clear.hidden = !q;
     const mine = ++searchToken;
     if (q.trim().length < 2) {
-      results.innerHTML = "";
+      results.innerHTML = shownIds = "";
       extra.hidden = false;
       spin.hidden = true;
       return;
+    }
+    const known = answers.get(fold(q.trim()));
+    if (known) {
+      spin.hidden = true;
+      return draw(known, q.trim());
     }
     spin.hidden = false;
     clear.hidden = true;
     try {
       const data = await api(`/api/search?q=${encodeURIComponent(q.trim())}`);
       if (mine !== searchToken || token !== renderToken) return;
-      extra.hidden = true;
-      results.innerHTML = partialBanner(data) + (data.results.length
-        ? `<section class="section" aria-label="${esc(t("home.results"))}"><div class="covers stagger">${data.results.map((c, i) => resultCard(c, q.trim()).replace('class="cover-link"', `class="cover-link" data-i="${Math.min(i, 20)}"`)).join("")}</div></section>`
-        : `<div class="section">${stateHtml({ icon: ICON.search, title: t("home.noResult", { q }), body: t("home.noResultHint") })}</div>`);
-      applyStagger(results);
+      if (answers.size > 200) answers.clear();
+      answers.set(fold(q.trim()), data);
+      draw(data, q.trim());
     } catch (err) {
       if (err instanceof AuthError || mine !== searchToken) return;
+      shownIds = "";
       results.innerHTML = '<div class="section"></div>';
       showError(results.firstElementChild, err, () => runSearch(input.value));
     } finally {
@@ -643,7 +662,7 @@ async function renderHome(token, params) {
   input.addEventListener("input", () => {
     clearTimeout(timer);
     clear.hidden = !input.value;
-    timer = setTimeout(() => runSearch(input.value), 380);
+    timer = setTimeout(() => runSearch(input.value), answers.has(fold(input.value.trim())) ? 0 : 260);
   });
   main.querySelector("form").addEventListener("submit", (event) => {
     event.preventDefault();
@@ -656,6 +675,7 @@ async function renderHome(token, params) {
   loadHomeExtra(token, extra, kind);
 }
 
+const answers = new Map(); // searches of this session: going back or deleting a letter shows them at once
 const isActive = (g) => g.status !== "done";
 
 function pickCard(p, kind) {
@@ -775,20 +795,54 @@ function spineLabel(n, state, p) {
   return state === "downloading" && p != null ? t("series.spineLive", { n, pct: percent(Math.floor(p * 100)) }) : t("series.spine", { n, state: t(`shelf.${state}`) });
 }
 
-function shelfHtml(data) {
-  const prog = volumeProgress(data);
-  const spines = data.shelf.map((s, i) => {
-    const p = s.state === "downloading" ? prog.get(s.n) ?? 0 : null;
-    return `<li><span class="spine" data-state="${s.state}" data-n="${s.n}" data-i="${Math.min(i, 90)}"${p != null ? ` data-p="${p}"` : ""}><span class="visually-hidden">${esc(spineLabel(s.n, s.state, p))}</span><span aria-hidden="true">${s.n}</span></span></li>`;
-  }).join("");
+function spineHtml(s, i, prog) {
+  const p = s.state === "downloading" ? prog.get(s.n) ?? 0 : null;
+  return `<li><span class="spine" data-state="${s.state}" data-n="${s.n}" data-i="${Math.min(i, 90)}"${p != null ? ` data-p="${p}"` : ""}><span class="visually-hidden">${esc(spineLabel(s.n, s.state, p))}</span><span aria-hidden="true">${s.n}</span></span></li>`;
+}
+
+function legendHtml(data) {
   const c = data.counts;
-  const legend = [
+  return [
     ["owned", c.owned], ["downloading", c.downloading], ["planned", c.planned],
     ["missing", Math.max(0, c.missing - c.dead)], ["dead", c.dead],
   ].filter(([, n]) => n > 0)
     .map(([state, n]) => `<span><i data-state="${state}" aria-hidden="true"></i><b>${n}</b> ${esc(t(`shelf.${state}`))}</span>`).join("");
-  return `<div class="shelf-wrap"><ol class="shelf" aria-label="${esc(t("series.shelfLabel", { n: data.shelf.length }))}">${spines}</ol></div><div class="legend">${legend}</div>`;
 }
+
+function shelfHtml(data) {
+  const prog = volumeProgress(data);
+  return `<div class="shelf-wrap"><ol class="shelf" aria-label="${esc(t("series.shelfLabel", { n: data.shelf.length }))}">${data.shelf.map((s, i) => spineHtml(s, i, prog)).join("")}</ol></div><div class="legend">${legendHtml(data)}</div>`;
+}
+
+/** The shelf after new results: only the spines that changed move, so the reader keeps their place. */
+function patchShelf(box, data) {
+  const spines = [...box.querySelectorAll(".spine")];
+  if (!spines.length || spines.length > data.shelf.length) {
+    box.innerHTML = data.shelf.length ? shelfHtml(data) : data.search?.running ? skelShelf(data.card.volumes) : stateHtml({ title: t("series.noVolumes"), body: t("series.noVolumesHint") });
+    box.querySelectorAll(".shelf").forEach((el) => shelfFit.observe(el));
+    return applyStagger(box);
+  }
+  const prog = volumeProgress(data);
+  const shelf = box.querySelector(".shelf");
+  data.shelf.forEach((s, i) => {
+    const el = spines[i];
+    if (!el) return shelf.insertAdjacentHTML("beforeend", spineHtml(s, 0, prog));
+    const p = s.state === "downloading" ? prog.get(s.n) ?? 0 : null;
+    if (p != null) el.dataset.p = p;
+    if (el.dataset.state === s.state) return;
+    el.dataset.state = s.state;
+    el.firstElementChild.textContent = spineLabel(s.n, s.state, p);
+    el.dataset.i = Math.min(i % 12, 12);
+    el.style.animation = "none"; // play the arrival again for this one only
+    void el.offsetWidth;
+    el.style.animation = "";
+  });
+  shelf.setAttribute("aria-label", t("series.shelfLabel", { n: data.shelf.length }));
+  box.querySelector(".legend").innerHTML = legendHtml(data);
+  applyStagger(box);
+}
+
+const skelShelf = (n) => `<div class="skel-shelf" aria-hidden="true">${Array.from({ length: Math.min(n || 24, 60) }, (_, i) => `<i data-i="${i}"></i>`).join("")}</div>`;
 
 /** Shelf rows of equal length: as many spines per row as fit, then spread evenly so no tome sits alone on a row. */
 const shelfFit = new ResizeObserver((entries) => entries.forEach(({ target }) => {
@@ -802,6 +856,8 @@ const shelfFit = new ResizeObserver((entries) => entries.forEach(({ target }) =>
 function verdict(data) {
   const c = data.counts;
   const picks = data.plan.picks;
+  if (data.search?.running && !picks.length && !(c.horizon && c.owned >= c.horizon)) return [t("verdict.searching"), t("verdict.searchingSub")];
+  if (data.search?.error && !data.found) return [t(`err.${data.search.error}`), t(`err.${data.search.error}.body`)];
   if (!data.found) return [t("verdict.nothing"), t("verdict.nothingSub")];
   if (picks.length) {
     const vols = picks.flatMap((p) => p.volumes).filter((n) => n >= 1);
@@ -825,67 +881,37 @@ function seriesUrl(sp, qs) {
 }
 
 const SERIES_TIMEOUT = 90000;
+const seen = new Map(); // cards of the last searches: a series page shows its cover and title before the server answers
 
 async function renderSeries(token, sp, params) {
   const query = params.get("q") || "";
   const variant = params.get("edition") || "";
-  const refresh = params.get("refresh") === "1";
   const rlang = params.get("rlang") || storageGet(localStorage, "lire:rlang");
-  const steps = t("series.steps").split("|");
+  const card = sp.ref == null ? { title: query } : seen.get(String(sp.ref));
   setView(`
     <div class="page">
       ${backLink()}
       <div class="series">
-        <div class="series-cover"><div class="cover skel"></div></div>
-        <div>
-          <div class="skel skel-title"></div>
-          <div class="skel skel-sub"></div>
-          <div class="loading" role="status">
-            <p class="loading-step">${spinner}<span id="load-step">${esc(steps[0])}</span></p>
-            <div class="loading-meta">
-              <span class="loading-steps" aria-hidden="true">${steps.map(() => "<i></i>").join("")}</span>
-              <span id="load-time">${esc(t("series.elapsed", { s: 0 }))}</span>
-              <button class="btn btn-small btn-quiet" type="button" data-cancel>${ICON.x} ${esc(t("series.cancel"))}</button>
-            </div>
-            <p class="hint" id="load-slow" hidden>${esc(t("series.slow"))}</p>
-          </div>
-          <div class="skel-shelf" aria-hidden="true">${Array.from({ length: 24 }, (_, i) => `<i data-i="${i}"></i>`).join("")}</div>
-        </div>
+        <div class="series-cover"><div class="cover${card?.cover ? "" : " skel"}">${card?.cover ? coverHtml(card.cover, card.title, "(max-width: 699px) 120px, (max-width: 900px) 160px, 300px") : ""}</div></div>
+        <article>
+          <header class="series-head">
+            ${card?.title ? `<h1 class="series-title">${esc(card.title)}</h1>` : '<div class="skel skel-title"></div>'}
+            ${card?.authors?.length ? `<p class="facts"><span>${esc(card.authors.join(", "))}</span>${card.year ? `<span>${esc(card.year)}</span>` : ""}</p>` : '<div class="skel skel-sub"></div>'}
+          </header>
+          <div class="skel-shelf" role="status" aria-label="${esc(t("series.opening"))}">${Array.from({ length: Math.min(card?.volumes || 24, 60) }, (_, n) => `<i data-i="${n}"></i>`).join("")}</div>
+        </article>
       </div>
     </div>`, { nav: "series" });
   applyStagger(main);
 
   const controller = new AbortController();
   inflight = controller;
-  const started = Date.now();
-  const bars = [...main.querySelectorAll(".loading-steps i")];
-  const tickLoading = () => {
-    const s = Math.floor((Date.now() - started) / 1000);
-    const step = Math.min(Math.floor(s / 3), steps.length - 1);
-    const stepEl = document.getElementById("load-step");
-    if (!stepEl) return;
-    stepEl.textContent = steps[step];
-    document.getElementById("load-time").textContent = t("series.elapsed", { s });
-    document.getElementById("load-slow").hidden = s < 20;
-    bars.forEach((b, i) => {
-      b.toggleAttribute("data-done", i < step);
-      b.toggleAttribute("data-now", i === step);
-    });
-  };
-  tickLoading();
-  const clock = setInterval(tickLoading, 1000);
   const timeout = setTimeout(() => controller.abort("timeout"), SERIES_TIMEOUT);
-  main.querySelector("[data-cancel]").addEventListener("click", () => {
-    controller.abort("cancel");
-    if (depth > 0) history.back();
-    else location.hash = "#/chercher";
-  });
-
   let data;
   try {
-    const qs = new URLSearchParams({ q: query });
+    const qs = new URLSearchParams({ q: query, progressive: "true" });
     if (variant) qs.set("variant", variant);
-    if (refresh) qs.set("refresh", "true");
+    if (params.get("refresh") === "1") qs.set("refresh", "true");
     if (rlang) qs.set("rlang", rlang);
     data = await api(seriesUrl(sp, qs), { signal: controller.signal });
   } catch (err) {
@@ -895,7 +921,6 @@ async function renderSeries(token, sp, params) {
     }
     throw err;
   } finally {
-    clearInterval(clock);
     clearTimeout(timeout);
     if (inflight === controller) inflight = null;
   }
@@ -949,8 +974,9 @@ function followTranslation(token, root, fetcher) {
 
 const squash = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 
-/** Real progress on the shelf while tomes are on the way; redraw from the server once they land. */
-function watchSeriesDownloads(token, sp, query, data, qsFor) {
+/** Real progress on the shelf while tomes are on the way; the page updates from the server once they land. */
+function watchSeriesDownloads(token, page) {
+  const { data } = page;
   const releases = [...data.plan.picks, ...data.others].filter((r) => r.state === "downloading");
   if (!data.counts.downloading && !releases.length) return;
   const box = main.querySelector("#live-progress");
@@ -962,8 +988,10 @@ function watchSeriesDownloads(token, sp, query, data, qsFor) {
     if (!g || g.progress >= 1) {
       box.hidden = false;
       box.innerHTML = `<p class="status" data-tone="live">${spinner}${esc(t("series.liveDone"))}</p>`;
-      const fresh = await api(seriesUrl(sp, qsFor()));
-      if (token === renderToken) drawSeries(token, sp, query, fresh);
+      const fresh = await page.fetch();
+      if (token !== renderToken) return null;
+      box.hidden = true;
+      page.apply(fresh);
       return null;
     }
     const byName = new Map(g.items.map((i) => [squash(i.name), i.progress]));
@@ -985,37 +1013,133 @@ function watchSeriesDownloads(token, sp, query, data, qsFor) {
     box.innerHTML = `<div class="row-meta">${statusHtml(state)}<strong class="tnum">${esc(t("series.live", { pct: percent(pct) }))}</strong>${detail ? `<span>${esc(detail)}</span>` : ""}</div>
       <div class="bar" role="progressbar" aria-label="${esc(data.folder)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" data-tone="${STATUS[state].tone}"><span data-p="${g.progress}"></span></div>`;
     applyStagger(box);
-    return state === "downloading" || state === "moving" ? 4000 : 15000;
+    return state === "downloading" || state === "moving" ? 2000 : 15000;
   };
   tick().then((next) => { if (next && token === renderToken) poll(token, next, tick); }).catch(() => poll(token, 15000, tick));
 }
 
-function drawSeries(token, sp, query, data) {
-  const card = data.card;
-  const title = data.fr[0] || card.title;
-  const subtitle = [card.romaji, card.english].filter((x) => x && x !== title)[0] || "";
-  const facts = [card.authors.join(", "), card.year, statusLabel(card.status),
-    card.volumes ? t("series.publishedJp", { n: tn(card.volumes, "n.volumePublished") }) : null].filter(Boolean);
-  const [headline, sub] = verdict(data);
-  const dead = data.shelf.filter((s) => s.state === "dead").map((s) => s.n);
-  const deadNote = dead.length ? t("series.deadNote", { vols: humanVolumes(dead) }) : "";
+/** What a grab answered, in one message. */
+function grabToast(res) {
+  features.grabbed(res); // hook: request held for approval
+  const bits = [];
+  if (res.added.length) bits.push(tn(res.added.length, "n.started"));
+  if (res.skipped.length) bits.push(tn(res.skipped.length, "n.present"));
+  if (res.moved) bits.push(t("grab.moved", { torrents: tn(res.moved, "n.torrentFiled"), folder: res.folder }));
+  if (bits.length) toast(`${bits.join(", ")}.`);
+  for (const e of res.errors) toast(t("grab.error", { title: e.title || t("grab.unknown"), error: e.error }), true);
+  refreshBadge();
+}
+
+/** The parts of a series page that change while the indexers answer: name -> html. The rest is drawn once. */
+function seriesParts(data, chosen) {
+  const row = (r, picked) => releaseRow(r, { checked: r.state === "available" && (chosen.get(r.key) ?? picked), disabled: !picked && r.state !== "available" });
   const editions = data.variants.length > 1
     ? `<div class="block"><h2 class="block-title">${esc(t("series.edition"))}</h2><div class="seg" role="group" aria-label="${esc(t("series.edition"))}">${data.variants.map((v) =>
       `<button type="button" data-edition="${esc(v.name)}" aria-pressed="${v.active}">${esc(variantName(v.name))}<small>${v.volumes}</small></button>`).join("")}</div></div>`
     : "";
-  const others = data.others.filter((r) => r.volumes.length);
-  const rejected = data.rejected.map(([reason, n]) => `${t(`reject.${reason}`)} (${n})`).join(", ");
-  const kavita = data.kavita[0];
-  const qsFor = (extra = {}) => {
-    const qs = new URLSearchParams({ q: query, rlang: data.lang, ...extra });
-    if (data.variant !== "Standard") qs.set("variant", data.variant);
-    return qs;
-  };
   const languages = data.languages.length // one language still says which one, like before the redesign
     ? `<div class="block"><h2 class="block-title">${esc(t("series.languages"))}</h2><div class="seg" role="group" aria-label="${esc(t("series.languages"))}">${data.languages.map((l) =>
       `<button type="button" data-rlang="${esc(l.code)}" aria-pressed="${l.code === data.lang}" aria-label="${esc(t(`lang.${l.code}`))}, ${esc(tn(l.volumes, "n.volume"))}">${esc(l.code === "ja" ? "JP" : l.code.toUpperCase())}<small>${l.volumes}</small></button>`).join("")}</div></div>`
     : "";
+  const [headline, sub] = verdict(data);
+  const dead = data.shelf.filter((s) => s.state === "dead").map((s) => s.n);
+  const deadNote = dead.length && !data.search?.running ? t("series.deadNote", { vols: humanVolumes(dead) }) : "";
+  const others = data.others.filter((r) => r.volumes.length);
+  const rejected = data.rejected.map(([reason, n]) => `${t(`reject.${reason}`)} (${n})`).join(", ");
+  const down = data.search?.error;
+  return {
+    banner: down && data.found ? `<div class="banner banner-warn" role="status">${ICON.alert}<p>${esc(t("series.stale"))}</p></div>` : partialBanner(data),
+    choices: languages || editions ? `<div class="choices">${languages}${editions}</div>` : "",
+    verdict: `<div class="verdict-box"><p class="verdict">${esc(headline)}</p><p class="verdict-sub">${esc(sub + deadNote)}</p>${down && !data.found ? `<p><button class="btn btn-secondary" type="button" data-refresh>${ICON.refresh} ${esc(t("err.retry"))}</button></p>` : ""}</div>`,
+    plan: data.plan.picks.length > 5 ? `
+      <details class="more">
+        <summary><span>${esc(t("series.picks"))} <span class="hint">(${data.plan.picks.length}, ${esc(t("series.picksHint"))})</span></span>${ICON.chevron}</summary>
+        <div class="releases">${data.plan.picks.map((r) => row(r, true)).join("")}</div>
+      </details>` : data.plan.picks.length ? `
+      <section class="block" aria-labelledby="h-plan">
+        <h2 class="block-title" id="h-plan">${esc(t("series.picks"))} <small>${esc(t("series.picksHint"))}</small></h2>
+        <div class="releases">${data.plan.picks.map((r) => row(r, true)).join("")}</div>
+      </section>` : "",
+    others: others.length ? `
+      <details class="more">
+        <summary><span>${esc(t("series.others"))} <span class="hint">(${others.length})</span></span>${ICON.chevron}</summary>
+        <p class="note">${esc(t("series.othersHint"))}${rejected ? ` ${esc(t("series.rejected", { list: rejected }))}` : ""}</p>
+        <div class="releases">${others.map((r) => row(r, false)).join("")}</div>
+      </details>` : "",
+  };
+}
+
+/** Follow a running search: the server answers as soon as an indexer brought something. */
+async function followSearch(token, page) {
+  let failures = 0;
+  let wanted = false;
+  while (page.data.search?.running || page.data.search?.wanted) {
+    wanted ||= page.data.search.wanted;
+    const controller = new AbortController();
+    inflight = controller; // leaving the page ends the wait
+    try {
+      const qs = page.qs({ since: page.data.search.rev });
+      page.apply(await api(`/api/live/${page.data.kind}/${encodeURIComponent(page.data.slug ?? page.data.card.id)}?${qs}`, { signal: controller.signal }), token);
+      failures = 0;
+    } catch (err) {
+      if (token !== renderToken || err instanceof AuthError || controller.signal.aborted) return;
+      if (err.status === 409) return route(); // the server restarted meanwhile: open the page again
+      if (++failures > 5) return showError(main.querySelector("#search-state"), err, () => followSearch(token, page), { compact: true });
+      await new Promise((done) => setTimeout(done, 1000 * failures));
+    } finally {
+      if (inflight === controller) inflight = null;
+    }
+    if (token !== renderToken) return;
+    wanted ||= page.data.search?.wanted;
+  }
+  if (wanted && page.data.search?.result) {
+    grabToast(page.data.search.result);
+    try { page.apply(await page.fetch(), token); } catch { /* the next visit shows it */ }
+  }
+  if (token === renderToken) watchSeriesDownloads(token, page);
+}
+
+function drawSeries(token, sp, query, first) {
+  const card = first.card;
+  const title = first.fr[0] || card.title;
+  const subtitle = [card.romaji, card.english].filter((x) => x && x !== title)[0] || "";
+  const facts = [card.authors.join(", "), card.year, statusLabel(card.status),
+    card.volumes ? t("series.publishedJp", { n: tn(card.volumes, "n.volumePublished") }) : null].filter(Boolean);
+  const chosen = new Map(); // what the reader ticked or unticked, kept while results keep coming
+  const shown = seriesParts(first, chosen);
+  const part = (name) => `<div class="part" data-part="${name}">${shown[name]}</div>`;
+  const kavita = first.kavita[0];
   const ambient = card.cover ? `<div class="ambient" aria-hidden="true"><img src="${esc(card.cover.replace("/cover/large/", "/cover/medium/"))}" alt="" referrerpolicy="no-referrer"></div>` : "";
+
+  const page = {
+    data: first,
+    qs(extra = {}) {
+      const qs = new URLSearchParams({ q: query, rlang: page.data.lang, ...extra });
+      if (page.data.variant !== "Standard") qs.set("variant", page.data.variant);
+      return qs;
+    },
+    fetch: () => api(seriesUrl(sp, page.qs({ progressive: "true" }))),
+    apply(data) {
+      if (token !== renderToken) return;
+      page.data = data;
+      const parts = seriesParts(data, chosen);
+      for (const [name, html] of Object.entries(parts)) {
+        if (html === shown[name]) continue;
+        shown[name] = html;
+        const box = main.querySelector(`[data-part="${name}"]`);
+        const at = box.contains(document.activeElement) ? document.activeElement : null;
+        const open = box.querySelector("details")?.open;
+        box.innerHTML = html;
+        if (open) box.querySelector("details")?.setAttribute("open", "");
+        if (at?.name === "rel") box.querySelector(`input[value="${CSS.escape(at.value)}"]`)?.focus({ preventScroll: true });
+        else if (at?.dataset.edition != null || at?.dataset.rlang != null) box.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+      }
+      patchShelf(main.querySelector("#shelf-box"), data);
+      main.querySelector("#h-shelf small").textContent = data.counts.horizon ? tn(data.counts.horizon, "n.volume") : "";
+      drawState();
+      updateBar();
+    },
+  };
 
   setView(`
     <div class="page">
@@ -1025,9 +1149,9 @@ function drawSeries(token, sp, query, data) {
         <aside class="series-cover">
           <div class="cover">${coverHtml(card.cover, title, "(max-width: 699px) 120px, (max-width: 900px) 160px, 300px")}</div>
           <div class="series-actions">
-            ${kavita ? `<a class="btn btn-secondary" ${kavitaLink(kavita.url, data.kavita_same_app)}>${data.kavita_same_app ? ICON.book : ICON.open} ${esc(t("series.read"))}</a>` : ""}
-            <button class="btn btn-follow" type="button" data-follow aria-pressed="${Boolean(data.follow)}">${data.follow ? ICON.check : ICON.bell} <span>${esc(t(data.follow ? "follow.on" : "follow.off"))}</span></button>
-            <p class="hint follow-hint" ${data.follow ? "" : "hidden"}>${followHintHtml(data.follow)}</p>
+            ${kavita ? `<a class="btn btn-secondary" ${kavitaLink(kavita.url, first.kavita_same_app)}>${first.kavita_same_app ? ICON.book : ICON.open} ${esc(t("series.read"))}</a>` : ""}
+            <button class="btn btn-follow" type="button" data-follow aria-pressed="${Boolean(first.follow)}">${first.follow ? ICON.check : ICON.bell} <span>${esc(t(first.follow ? "follow.on" : "follow.off"))}</span></button>
+            <p class="hint follow-hint" ${first.follow ? "" : "hidden"}>${followHintHtml(first.follow)}</p>
             <button class="btn btn-quiet" type="button" data-refresh>${ICON.refresh} ${esc(t("series.refresh"))}</button>
           </div>
         </aside>
@@ -1037,30 +1161,19 @@ function drawSeries(token, sp, query, data) {
             ${subtitle ? `<p class="series-sub">${esc(subtitle)}</p>` : ""}
             <p class="facts">${facts.map((f) => `<span>${esc(f)}</span>`).join("")}</p>
           </header>
-          ${data.synopsis ? `<div class="series-synopsis">${synopsisHtml(data.synopsis, data.synopsis_lang, data.translating)}</div>` : ""}
-          ${partialBanner(data)}
-          ${languages || editions ? `<div class="choices">${languages}${editions}</div>` : ""}
+          ${first.synopsis ? `<div class="series-synopsis">${synopsisHtml(first.synopsis, first.synopsis_lang, first.translating)}</div>` : ""}
+          ${part("banner")}
+          ${part("choices")}
           <section class="block" aria-labelledby="h-shelf">
-            <h2 class="block-title" id="h-shelf">${esc(t("series.shelf"))} <small>${esc(tn(data.counts.horizon, "n.volume"))}</small></h2>
-            ${data.shelf.length ? shelfHtml(data) : stateHtml({ title: t("series.noVolumes"), body: t("series.noVolumesHint") })}
-            <div class="verdict-box">
-              <p class="verdict">${esc(headline)}</p>
-              <p class="verdict-sub">${esc(sub + deadNote)}</p>
-            </div>
+            <h2 class="block-title" id="h-shelf">${esc(t("series.shelf"))} <small>${first.counts.horizon ? esc(tn(first.counts.horizon, "n.volume")) : ""}</small></h2>
+            <div id="shelf-box"></div>
+            <div class="search-state" id="search-state" hidden></div>
+            ${part("verdict")}
             <div class="live-progress" id="live-progress" aria-live="polite" hidden></div>
           </section>
           <form id="grab-form">
-            ${data.plan.picks.length ? `
-              <section class="block" aria-labelledby="h-plan">
-                <h2 class="block-title" id="h-plan">${esc(t("series.picks"))} <small>${esc(t("series.picksHint"))}</small></h2>
-                <div class="releases">${data.plan.picks.map((r) => releaseRow(r, { checked: true })).join("")}</div>
-              </section>` : ""}
-            ${others.length ? `
-              <details class="more">
-                <summary><span>${esc(t("series.others"))} <span class="hint">(${others.length})</span></span>${ICON.chevron}</summary>
-                <p class="note">${esc(t("series.othersHint"))}${rejected ? ` ${esc(t("series.rejected", { list: rejected }))}` : ""}</p>
-                <div class="releases">${others.map((r) => releaseRow(r, { disabled: r.state !== "available" })).join("")}</div>
-              </details>` : ""}
+            ${part("plan")}
+            ${part("others")}
             <div class="actionbar" id="actionbar" hidden>
               <div class="actionbar-text" aria-live="polite"><strong id="ab-title"></strong><span id="ab-sub"></span></div>
               <button class="btn btn-primary" type="submit" id="ab-go">${ICON.down} ${esc(t("series.download"))}</button>
@@ -1069,23 +1182,86 @@ function drawSeries(token, sp, query, data) {
         </article>
       </div>
     </div>`, { nav: "series" });
-  applyStagger(main);
-  main.querySelectorAll(".shelf").forEach((el) => shelfFit.observe(el));
-  wireSynopsis(main);
-  features.seriesDrawn(token, data); // hook: request status, "ask" button for members
-  ops.seriesDrawn(token, data, query); // hook: interactive search link
-  if (data.translating) followTranslation(token, main, () => api(seriesUrl(sp, qsFor())));
-  watchSeriesDownloads(token, sp, query, data, qsFor);
 
-  main.querySelectorAll("[data-edition]").forEach((btn) => btn.addEventListener("click", () => {
-    location.hash = `${seriesHash(sp)}?${new URLSearchParams({ q: query, rlang: data.lang, edition: btn.dataset.edition })}`;
-  }));
-  main.querySelectorAll("[data-rlang]").forEach((btn) => btn.addEventListener("click", () => {
-    storageSet(localStorage, "lire:rlang", btn.dataset.rlang);
-    location.hash = `${seriesHash(sp)}?${new URLSearchParams({ q: query, rlang: btn.dataset.rlang })}`;
-  }));
+  const form = main.querySelector("#grab-form");
+  const bar = main.querySelector("#actionbar");
+  const abTitle = main.querySelector("#ab-title");
+  const abSub = main.querySelector("#ab-sub");
+  const go = main.querySelector("#ab-go");
+  const stateBox = main.querySelector("#search-state");
+  let sending = false;
+
+  /** One quiet line under the shelf while indexers are still answering. */
+  function drawState() {
+    const s = page.data.search;
+    stateBox.hidden = !s?.running;
+    if (!s?.running) { stateBox.innerHTML = ""; return; }
+    if (!stateBox.firstElementChild) {
+      stateBox.innerHTML = `<p class="status" role="status" data-tone="live">${spinner}<span>${esc(t("series.asking"))}</span></p><span class="tnum" aria-hidden="true"></span>
+        <div class="bar" role="progressbar" aria-label="${esc(t("series.asking"))}" aria-valuemin="0"><span></span></div>`;
+    }
+    stateBox.querySelector(".tnum").textContent = s.total ? t("series.asked", { done: s.done, total: s.total }) : "";
+    const meter = stateBox.querySelector(".bar");
+    meter.setAttribute("aria-valuemax", String(s.total || 1));
+    meter.setAttribute("aria-valuenow", String(s.done));
+    meter.firstElementChild.style.setProperty("--p", String(s.total ? s.done / s.total : 0));
+  }
+
+  const label = (icon, text) => { const html = `${icon} ${esc(text)}`; if (go.dataset.html !== html) { go.dataset.html = html; go.innerHTML = html; } };
+
+  /* The bar only exists when there is something to decide: a complete series shows no dead button. */
+  function updateBar() {
+    const { data } = page;
+    const running = Boolean(data.search?.running);
+    const boxes = [...form.querySelectorAll('input[name="rel"]:checked:not(:disabled)')];
+    const vols = boxes.flatMap((b) => b.dataset.vols.split(",").filter(Boolean).map(Number)).filter((n) => n >= 1);
+    const size = boxes.reduce((sum, b) => sum + Number(b.dataset.size || 0), 0);
+    const complete = data.counts.horizon && data.counts.owned >= data.counts.horizon;
+    bar.hidden = !boxes.length && !data.plan.picks.length && !(running && !complete);
+    document.body.classList.toggle("has-actionbar", !bar.hidden);
+    if (sending) return;
+    if (data.search?.wanted) {
+      go.disabled = true;
+      label(spinner, t("series.wanted"));
+      abTitle.textContent = t("series.wantedTitle");
+      abSub.textContent = t("series.wantedSub");
+      return;
+    }
+    label(ICON.down, go.dataset.featLabel || t(running ? "series.getAll" : "series.download"));
+    abTitle.textContent = boxes.length ? humanVolumes(vols) || tn(boxes.length, "n.release") : t(running ? "series.asking" : "series.noneSelected");
+    abSub.textContent = boxes.length ? `${tn(boxes.length, "n.torrent")} · ${fmtSize(size)}` : t(running ? "series.getAllHint" : "series.tickOne");
+    go.disabled = !boxes.length && !running;
+  }
+
+  patchShelf(main.querySelector("#shelf-box"), first);
+  applyStagger(main);
+  drawState();
+  updateBar();
+  wireSynopsis(main);
+  features.seriesDrawn(token, first); // hook: request status, "ask" button for members
+  ops.seriesDrawn(token, first, query); // hook: interactive search link
+  if (first.translating) followTranslation(token, main, () => page.fetch());
+  followSearch(token, page);
+
+  main.firstElementChild.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-edition], [data-rlang], [data-refresh]");
+    if (!btn) return;
+    const { data } = page;
+    const qs = new URLSearchParams({ q: query, rlang: data.lang });
+    if (btn.dataset.rlang) {
+      storageSet(localStorage, "lire:rlang", btn.dataset.rlang);
+      qs.set("rlang", btn.dataset.rlang);
+    } else if (btn.dataset.edition) qs.set("edition", btn.dataset.edition);
+    else {
+      qs.set("refresh", "1");
+      if (data.variant !== "Standard") qs.set("edition", data.variant);
+    }
+    const hash = `${seriesHash(sp)}?${qs}`;
+    if (location.hash === hash) route(); else location.hash = hash;
+  });
   const followBtn = main.querySelector("[data-follow]");
   followBtn.addEventListener("click", async () => {
+    const { data } = page;
     followBtn.disabled = true;
     try {
       if (data.follow) {
@@ -1110,62 +1286,44 @@ function drawSeries(token, sp, query, data) {
       followBtn.disabled = false;
     }
   });
-  main.querySelector("[data-refresh]").addEventListener("click", () => {
-    const qs = new URLSearchParams({ q: query, rlang: data.lang, refresh: "1" });
-    if (data.variant !== "Standard") qs.set("edition", data.variant);
-    location.hash = `${seriesHash(sp)}?${qs}`;
+
+  form.addEventListener("change", (event) => {
+    if (event.target.name === "rel") chosen.set(event.target.value, event.target.checked);
+    updateBar();
   });
-
-  const form = main.querySelector("#grab-form");
-  const bar = main.querySelector("#actionbar");
-  const abTitle = main.querySelector("#ab-title");
-  const abSub = main.querySelector("#ab-sub");
-  const go = main.querySelector("#ab-go");
-
-  /* The bar only exists when there is something to decide: a complete series shows no dead button. */
-  function updateBar() {
-    const boxes = [...form.querySelectorAll('input[name="rel"]:checked:not(:disabled)')];
-    const vols = boxes.flatMap((b) => b.dataset.vols.split(",").filter(Boolean).map(Number)).filter((n) => n >= 1);
-    const size = boxes.reduce((sum, b) => sum + Number(b.dataset.size || 0), 0);
-    bar.hidden = !boxes.length && !data.plan.picks.length;
-    document.body.classList.toggle("has-actionbar", !bar.hidden);
-    if (!boxes.length) {
-      abTitle.textContent = t("series.noneSelected");
-      abSub.textContent = t("series.tickOne");
-      go.disabled = true;
-      return;
-    }
-    abTitle.textContent = humanVolumes(vols) || tn(boxes.length, "n.release");
-    abSub.textContent = `${tn(boxes.length, "n.torrent")} · ${fmtSize(size)}`;
-    go.disabled = false;
-  }
-  form.addEventListener("change", updateBar);
-  updateBar();
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (go.disabled) return;
+    const { data } = page;
+    const live = `/api/live/${data.kind}/${encodeURIComponent(data.slug ?? card.id)}`;
     const keys = [...form.querySelectorAll('input[name="rel"]:checked:not(:disabled)')].map((b) => b.value);
-    if (!keys.length) return;
+    if (!keys.length && !data.search?.running) return;
+    sending = true;
     go.disabled = true;
-    go.innerHTML = `${spinner} ${esc(t("series.sending"))}`;
+    label(spinner, t("series.sending"));
     try {
-      const res = await api(kinds.grabApi(sp.kind, data.slug ?? sp.ref), { method: "POST", body: { keys, lang: data.lang } });
-      features.grabbed(res); // hook: request held for approval
-      const bits = [];
-      if (res.added.length) bits.push(tn(res.added.length, "n.started"));
-      if (res.skipped.length) bits.push(tn(res.skipped.length, "n.present"));
-      if (res.moved) bits.push(t("grab.moved", { torrents: tn(res.moved, "n.torrentFiled"), folder: res.folder }));
-      if (bits.length) toast(`${bits.join(", ")}.`);
-      for (const e of res.errors) toast(t("grab.error", { title: e.title || t("grab.unknown"), error: e.error }), true);
-      refreshBadge();
-      const fresh = await api(seriesUrl(sp, qsFor()));
-      if (token === renderToken) drawSeries(token, sp, query, fresh);
+      if (data.search?.running) { // the best sources may still be on their way: Lire picks them once all answered
+        const said = (on) => [...chosen].filter(([, v]) => v === on).map(([k]) => k);
+        try {
+          await api(`${live}/want`, { method: "POST", body: { lang: data.lang, variant: data.variant, skip: said(false), extra: said(true) } });
+          data.search.wanted = true;
+          toast(t("series.wantedToast"));
+          return;
+        } catch (err) { // the search ended in between: a normal download
+          if (err.status !== 409 || !keys.length) throw err;
+        }
+      }
+      grabToast(await api(kinds.grabApi(sp.kind, data.slug ?? sp.ref), { method: "POST", body: { keys, lang: data.lang } }));
+      page.apply(await page.fetch());
+      if (token === renderToken) watchSeriesDownloads(token, page);
     } catch (err) {
       if (err instanceof AuthError) return;
       const info = errorInfo(err);
       toast(`${info.title}. ${info.body}`, true);
-      go.disabled = false;
-      go.innerHTML = `${ICON.down} ${esc(t("series.download"))}`;
+    } finally {
+      sending = false;
+      if (token === renderToken) updateBar();
     }
   });
 }
@@ -1205,7 +1363,7 @@ function statusHtml(state) {
 
 /** Poll fast only while bytes are moving; idle lists refresh every 30 s. */
 function nextDelay(groups) {
-  return groups.some((g) => ["downloading", "moving", "checking", "importing"].includes(groupState(g))) ? 4000 : 30000;
+  return groups.some((g) => ["downloading", "moving", "checking", "importing"].includes(groupState(g))) ? 2500 : 30000;
 }
 
 const dlKey = (g) => `${g.kind}|${g.lang}|${g.folder}`;

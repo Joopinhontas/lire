@@ -12,6 +12,7 @@ import shutil
 import time
 from collections import Counter
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -37,6 +38,7 @@ import i18n
 import importer
 import kinds
 import komga
+import live
 import magazines
 import manual_import
 import monitor
@@ -378,15 +380,17 @@ async def nap(state, seconds):
 
 
 async def run_forever(name, step, every, delay=0):
-    """Run `step` every `every` seconds for ever. A failed pass is logged and backed off, never fatal."""
+    """Run `step` every `every` seconds for ever. A failed pass is logged and backed off, never fatal. A step may
+    return a shorter wait before its next pass (the importer, while downloads are on the way)."""
     state = LOOPS.setdefault(name, {})
     failures = 0
     state["next"] = time.time() + delay
     await nap(state, delay)
     while True:
         state.update(running=True, started=time.time())
+        sooner = None
         try:
-            await step()
+            sooner = await step()
             failures = 0
             state["error"] = None
         except Exception as exc:  # an upstream outage or a bug in one pass must not end the loop
@@ -394,6 +398,8 @@ async def run_forever(name, step, every, delay=0):
             state["error"] = repr(exc)[:300]
             log.warning("%s loop: pass failed (%d in a row): %r", name, failures, exc, exc_info=failures == 1)
         pause = min(every * 2 ** min(failures, 5), max(every, 300))
+        if not failures and isinstance(sooner, (int, float)) and 0 < sooner < every:
+            pause = sooner
         state.update(beat=time.time(), finished=time.time(), duration=time.time() - state["started"],
                      running=False, forced=False, next=time.time() + pause)
         await nap(state, pause)
@@ -889,27 +895,52 @@ def release_key(raw):
     return hashlib.sha1(base.encode()).hexdigest()[:16]
 
 
-async def load_series(anilist_id: int, query: str, refresh: bool):
+def fresh_series(anilist_id: int, query: str, refresh: bool):
     hit = cache.get(anilist_id)
     if hit and not refresh and time.time() - hit["at"] < CACHE_TTL and (not query or query in hit["queries"]):
         return hit
+    return None
+
+
+async def joined(key):
+    """Wait for the live search of this series when one runs (live.py): its indexers are never asked twice."""
+    if job := live.running(key):
+        await job.task
+        return not job.error
+    return False
+
+
+async def series_base(anilist_id: int, query: str):
+    """(entry without its releases, search terms, release reader) of one manga."""
+    hit = cache.get(anilist_id)
     card = await svc.series_card(anilist_id)
     fr, _ = await svc.french_titles(card)
     synopsis_fr = await svc.french_synopsis(card)
     queries = set((hit or {}).get("queries", set())) | ({query} if query else set())
     names = svc.match_aliases(card, fr, query)
-    raws, failed = await svc.prowlarr_many(svc.search_terms(card, fr, query))
     aliases = [alias_tokens(a) for a in names]
     loose = svc.loose_aliases(card, fr, names)
     authors = {t for name in card.get("authors") or [] for t in tokens(name) if len(t) > 2}
     complete = card.get("volumes") if card.get("status") == "FINISHED" else None
-    releases = [analyse(r, aliases, lang=None, loose=loose, authors=authors, complete=complete) for r in raws]
-    entry = {"at": time.time(), "card": card, "fr": fr, "names": names, "queries": queries,
-             "releases": releases, "by_key": {release_key(r.raw): r for r in releases},
+    entry = {"at": time.time(), "card": card, "fr": fr, "names": names, "queries": queries, "releases": [], "by_key": {},
              "folder": svc.folder_name(card, fr), "kind": "manga", "tag": kinds.tag("manga", anilist_id),
-             "anilist_id": anilist_id, "synopsis_fr": synopsis_fr, "partial": failed > 0}
-    cache[anilist_id] = entry
+             "anilist_id": anilist_id, "synopsis_fr": synopsis_fr, "partial": False}
+    return entry, svc.search_terms(card, fr, query), partial(analyse, aliases=aliases, lang=None, loose=loose,
+                                                             authors=authors, complete=complete)
+
+
+async def filled(entry, terms, read):
+    """Search every term, wait for all the indexers and cache the entry."""
+    raws, failed = await svc.prowlarr_many(terms)
+    releases = [read(r) for r in raws]
+    entry.update(at=time.time(), releases=releases, by_key={release_key(r.raw): r for r in releases}, partial=failed > 0)
+    cache[kinds.get(entry["kind"]).cache_key(kinds.entry_ref(entry))] = entry
     return entry
+
+
+async def load_series(anilist_id: int, query: str, refresh: bool):
+    refresh = not await joined(anilist_id) and refresh
+    return fresh_series(anilist_id, query, refresh) or await filled(*await series_base(anilist_id, query))
 
 
 async def load_manga(ref, query, refresh, title=""):
@@ -921,24 +952,30 @@ def comics_slug(query: str) -> str:
     return svc.slug(query) or "bd"
 
 
-async def load_comics(slug: str, query: str, refresh: bool):
-    key = kinds.KINDS["comics"].cache_key(slug)
-    hit = cache.get(key)
-    if hit and not refresh and time.time() - hit["at"] < CACHE_TTL:
-        return hit
+def fresh_comics(slug: str, refresh: bool):
+    hit = cache.get(kinds.KINDS["comics"].cache_key(slug))
+    return hit if hit and not refresh and time.time() - hit["at"] < CACHE_TTL else None
+
+
+def comics_base(slug: str, query: str):
+    """(entry without its releases, search terms, release reader) of one comic: its words are all there is."""
+    hit = cache.get(kinds.KINDS["comics"].cache_key(slug))
     title = query.strip() or (hit or {}).get("card", {}).get("title") or slug.replace("-", " ")
-    raws, _ = await svc.prowlarr_many([title])
-    releases = [analyse(r, [alias_tokens(title)], categories=kinds.KINDS["comics"].categories, lang=None) for r in raws]
     display = " ".join(w if w.isupper() else w[:1].upper() + w[1:] for w in title.split())
     card = {"id": slug, "title": display, "romaji": None, "english": None, "synonyms": [], "format": "COMIC",
             "status": None, "volumes": None, "chapters": None, "year": None, "cover": None, "color": None,
             "authors": [], "description": "", "country": None}
     entry = {"at": time.time(), "card": card, "fr": [], "names": [title], "queries": {title},
-             "releases": releases, "by_key": {release_key(r.raw): r for r in releases},
+             "releases": [], "by_key": {}, "partial": False,
              "folder": svc.folder_name({"id": slug, "english": display}, []), "kind": "comics",
              "tag": kinds.tag("comics", slug), "anilist_id": None}
-    cache[key] = entry
-    return entry
+    return entry, [title], partial(analyse, aliases=[alias_tokens(title)], categories=kinds.KINDS["comics"].categories,
+                                   lang=None)
+
+
+async def load_comics(slug: str, query: str, refresh: bool):
+    refresh = not await joined(kinds.KINDS["comics"].cache_key(slug)) and refresh
+    return fresh_comics(slug, refresh) or await filled(*comics_base(slug, query))
 
 
 async def load_comics_entry(ref, query, refresh, title=""):
@@ -1030,9 +1067,17 @@ def release_view(key, r, vols, by_hash):
 
 @app.get("/api/series/{anilist_id}")
 async def series(anilist_id: int, request: Request, q: str = "", variant: str = "", refresh: bool = False,
-                 rlang: str = ""):
+                 rlang: str = "", progressive: bool = False):
+    """`progressive`: answer at once with what is known; GET /api/live/manga/<id> then brings the rest (live.py)."""
+    q = q.strip()[:120]
     try:
-        entry = await load_series(anilist_id, q.strip()[:120], refresh)
+        if progressive:
+            job, entry = live.running(anilist_id), fresh_series(anilist_id, q, refresh)
+            if not job and not entry:
+                base = await series_base(anilist_id, q)
+                job = live.running(anilist_id) or live.start(*base, previous=cache.get(anilist_id))
+            return await live.view(job, job.entry if job else entry, variant, rlang, request.state.user)
+        entry = await load_series(anilist_id, q, refresh)
     except svc.ProwlarrDown:
         raise
     except httpx.HTTPError as exc:
@@ -1041,10 +1086,18 @@ async def series(anilist_id: int, request: Request, q: str = "", variant: str = 
 
 
 @app.get("/api/comics")
-async def comics(q: str, request: Request, variant: str = "", refresh: bool = False, rlang: str = ""):
+async def comics(q: str, request: Request, variant: str = "", refresh: bool = False, rlang: str = "",
+                 progressive: bool = False):
     q = q.strip()[:120]
     if len(q) < 2:
         raise HTTPException(400, tr("two_letters"))
+    if progressive:
+        slug = comics_slug(q)
+        key = kinds.KINDS["comics"].cache_key(slug)
+        job, entry = live.running(key), fresh_comics(slug, refresh)
+        if not job and not entry:
+            job = live.start(*comics_base(slug, q), previous=cache.get(key))
+        return await live.view(job, job.entry if job else entry, variant, rlang, request.state.user)
     try:
         entry = await load_comics(comics_slug(q), q, refresh)
     except svc.ProwlarrDown:
@@ -1123,12 +1176,13 @@ class Grab(BaseModel):
     lang: str = Field(default="", max_length=8)
 
 
-async def add_release(entry, r, user_id, lang=DEFAULT_LANG, override=False):
-    """Hand one release to its download client, remember the grab and record the event."""
+async def add_release(entry, r, user_id, lang=DEFAULT_LANG, override=False, fetched=None):
+    """Hand one release to its download client, remember the grab and record the event. `fetched`: its download link
+    already read (fetch_all)."""
     target = shelf(entry["kind"], lang)
     folder = folder_for(entry, lang)
     save = f"{target['save']}/{folder}"
-    kind, payload = await svc.fetch_torrent(r.raw["downloadUrl"])
+    kind, payload = fetched or await svc.fetch_torrent(r.raw["downloadUrl"])
     extra = conf.get("download.extra_tags").strip(" ,")
     # An audiobook lands straight in its work folder (no release folder) when that folder is still empty: nothing
     # there can be written over. Otherwise its release folder is lifted on import (book_tidy).
@@ -1178,6 +1232,27 @@ async def grab_comics(slug: str, body: Grab, request: Request):
     return await grab_entry(entry, body.keys, request.state.user["id"], pick_lang(body.lang))
 
 
+async def fetch_all(releases) -> dict:
+    """{release id: its download link read, or the exception}, a few at a time: a series of forty volumes used to
+    read them one after the other."""
+    gate = asyncio.Semaphore(4)
+
+    async def one(r):
+        async with gate:
+            try:
+                return await svc.fetch_torrent(r.raw["downloadUrl"])
+            except Exception as exc:  # noqa: BLE001  reported for that release alone
+                return exc
+
+    return dict(zip([id(r) for r in releases], await asyncio.gather(*(one(r) for r in releases))))
+
+
+def wake_scanner():
+    """A download just started: the importer looks now, then often while something is on the way."""
+    if wake := LOOPS.get("scanner", {}).get("wake"):
+        wake.set()
+
+
 async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG, override=False):
     target = shelf(entry["kind"], lang)
     rd = readers.index()
@@ -1199,6 +1274,9 @@ async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG, override=False):
     torrents = await svc.qbit.torrents()
     have = {t["hash"].lower() for t in torrents}
     added, skipped, errors = [], [], []
+    chosen = [r for r in (entry["by_key"].get(k) for k in dict.fromkeys(keys))
+              if r is not None and (override or not r.reject) and not (r.info_hash and r.info_hash in have)]
+    links = await fetch_all(chosen)
     for key in dict.fromkeys(keys):
         r = entry["by_key"].get(key)
         if r is None or (r.reject and not override):
@@ -1208,7 +1286,9 @@ async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG, override=False):
             skipped.append(r.title)
             continue
         try:
-            await add_release(entry, r, user_id, lang, override=override)
+            if isinstance(links[id(r)], Exception):
+                raise links[id(r)]
+            await add_release(entry, r, user_id, lang, override=override, fetched=links[id(r)])
             added.append(r.title)
         except Exception as exc:
             log.warning("grab %s: %s", r.title, exc)
@@ -1224,6 +1304,8 @@ async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG, override=False):
         except httpx.HTTPError as exc:
             log.warning("move: %s", exc)
             stray = []
+    if added:
+        wake_scanner()
     return {"added": added, "skipped": skipped, "moved": len(stray), "errors": errors, "folder": folder}
 
 
@@ -1384,9 +1466,9 @@ _shelved: dict[tuple, tuple[float, set]] = {}
 
 
 async def shelved_folders(kind, lang=DEFAULT_LANG):
-    """Top-level folders the index reader has already indexed on one shelf, refreshed every 20 seconds."""
+    """Top-level folders the index reader has already indexed on one shelf, refreshed every 8 seconds."""
     hit = _shelved.get((kind, lang))
-    if hit and time.time() - hit[0] < 20:
+    if hit and time.time() - hit[0] < 8:
         return hit[1]
     sh, rd = shelf(kind, lang), readers.index()
     root = rd.root(sh).rstrip("/") + "/"
@@ -1977,7 +2059,7 @@ async def healthz():
 
 
 for router in (features.router, notify.router, tidy.router, wrapped.router, anilist.router, *monitor.ROUTERS,
-               activity.router, conf.router, dlclients.router, system.router, connect.router,
+               activity.router, live.router, conf.router, dlclients.router, system.router, connect.router,
                manual_import.router, *books.ROUTERS, magazines.router):  # before the SPA catch-all below
     app.include_router(router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")

@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 from dlclients import USENET, ClientDown, Config, Downloads, ItemStore, NoClient, QBittorrent, Unsupported  # noqa: F401
 from parse import alias_tokens, fold, parse_volumes, tokens
 
+log = logging.getLogger("lire")
 PROWLARR_URL = os.environ["PROWLARR_URL"].rstrip("/")
 PROWLARR_KEY = os.environ["PROWLARR_API_KEY"]
 QBIT_URL = os.environ.get("QBIT_URL", "").rstrip("/")  # the first download client, when there is one
@@ -268,13 +269,18 @@ def match_aliases(card, fr, query):
     return out
 
 
-async def prowlarr_search(term, categories=None):
-    """One indexer search; `categories` (a kind's search set) replaces the shared PROWLARR_CATEGORIES."""
+async def prowlarr_search(term, categories=None, indexer=None):
+    """One indexer search; `categories` (a kind's search set) replaces the shared PROWLARR_CATEGORIES; `indexer`: that
+    one only, else all of them."""
     params = [("query", term), ("type", "search"), ("limit", "100")]
     cats = [str(c) for c in sorted(categories)] if categories else PROWLARR_CATEGORIES.split(",")
     params += [("categories", c.strip()) for c in cats if c.strip()]
+    if indexer is not None:
+        params.append(("indexerIds", str(indexer)))
     r = await http.get(f"{PROWLARR_URL}/api/v1/search", params=params, headers={"X-Api-Key": PROWLARR_KEY},
                        timeout=90)
+    if indexer is not None and r.status_code == 400:  # Prowlarr set this one aside for a while: the others count
+        return None
     r.raise_for_status()
     data = r.json()
     if not isinstance(data, list):
@@ -311,6 +317,48 @@ async def prowlarr_many(terms, categories=None):
             seen.add(key)
             merged.append(r)
     return merged, len(errors)
+
+
+_indexers: tuple[float, list] = (0.0, [])
+
+
+async def prowlarr_indexers():
+    """Ids of the indexers Prowlarr searches, kept ten minutes; [] when it does not say (then ask them all at once)."""
+    global _indexers
+    if time.time() - _indexers[0] < 600:
+        return _indexers[1]
+    try:
+        r = await http.get(f"{PROWLARR_URL}/api/v1/indexer", headers={"X-Api-Key": PROWLARR_KEY}, timeout=10)
+        r.raise_for_status()
+        ids = [i["id"] for i in r.json() if i.get("enable") and i.get("supportsSearch", True)
+               and (i.get("protocol") != USENET or qbit.accepts(USENET))]
+    except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+        log.warning("indexer list: %s", exc.__class__.__name__)
+        return []
+    _indexers = (time.time(), ids)
+    return ids
+
+
+async def prowlarr_stream(terms, categories=None):
+    """The searches of prowlarr_many, one indexer at a time and as they land: yields (number of searches, releases, the
+    exception of that search, or None for an indexer Prowlarr set aside). A slow indexer only delays its own releases. The requests an indexer receives are
+    the same as with prowlarr_many, in the order of `terms`, under Prowlarr's own rate limits."""
+    ids = await prowlarr_indexers() or [None]
+    extra = {} if categories is None else {"categories": categories}
+
+    async def one(term, i):
+        try:
+            return await prowlarr_search(term, **extra, **({} if i is None else {"indexer": i}))
+        except Exception as exc:  # noqa: BLE001  handed to the caller, which counts it
+            return exc
+
+    tasks = [asyncio.create_task(one(term, i)) for term in terms for i in ids]
+    try:
+        for next_done in asyncio.as_completed(tasks):
+            yield len(tasks), await next_done
+    finally:
+        for task in tasks:
+            task.cancel()
 
 
 async def fetch_torrent(download_url):
@@ -526,17 +574,19 @@ class Kavita:
         lib = await self.library(library_name)
         wanted = {" ".join(tokens(a)) for a in aliases}
         owned, series = set(), {}
-        for alias in list(dict.fromkeys(aliases))[:4]:
-            try:
-                res = (await self.request("GET", "/Search/search", params={"queryString": alias})).json()
-            except httpx.HTTPError:
+        found = await asyncio.gather(*(self.request("GET", "/Search/search", params={"queryString": alias})
+                                       for alias in list(dict.fromkeys(aliases))[:4]), return_exceptions=True)
+        for res in found:
+            if isinstance(res, httpx.HTTPError):
                 continue
-            for s in res.get("series", []):
+            if isinstance(res, BaseException):
+                raise res
+            for s in res.json().get("series", []):
                 names = {" ".join(tokens(s.get(k) or "")) for k in ("name", "localizedName", "originalName")}
                 if s.get("libraryId") == lib and names & wanted:
                     series[s["seriesId"]] = s.get("name")
-        for sid in series:
-            owned |= owned_numbers((await self.request("GET", "/Series/volumes", params={"seriesId": sid})).json(), albums)
+        for res in await asyncio.gather(*(self.request("GET", "/Series/volumes", params={"seriesId": sid}) for sid in series)):
+            owned |= owned_numbers(res.json(), albums)
         return owned, series
 
     async def create_library(self, name, template, folder):

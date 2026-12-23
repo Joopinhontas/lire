@@ -2,6 +2,23 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [2.7.0] - 2026-12-23
+
+### Added
+- "Get everything" can be asked while the search is still running: Lire picks the best sources once every indexer has answered, then downloads them, even if you have left the page. Members' requests still wait for approval.
+
+### Changed
+- A manga or comics page opens at once and fills in while the indexers answer. Each indexer is asked on its own, so a slow one no longer holds the others back. The number of requests they receive does not change.
+- Opening a series again after a while shows its last sources while Lire refreshes them, and keeps them when the indexers are down.
+- Two people opening the same series share one search.
+- Downloads of many volumes start faster: their links are read four at a time instead of one by one.
+- A finished download reaches the library sooner: the importer looks every 8 seconds while something is on the way, instead of every 45.
+- Search: going back or deleting a letter shows known results at once, and the page no longer blinks when they have not changed.
+- Series page: more than five chosen sources are folded into one line.
+
+### Fixed
+- Phone: the size of a source sits next to its volume instead of on a line of its own.
+
 ## [2.6.3] - 2026-12-23
 
 ### Fixed

@@ -664,6 +664,11 @@ main { overflow-x: clip; }
 .legend i[data-state="dead"] { border-style: dashed; }
 .legend i[data-state="dead"]::after { background: var(--ink-3); mask: var(--ico-x) center / contain no-repeat; -webkit-mask: var(--ico-x) center / contain no-repeat; }
 .legend i[data-state="missing"] { border-style: dotted; }
+/* A slice of the series page redrawn on its own while results come in (app.js, seriesParts): no box of its own. */
+.part { display: contents; }
+.search-state { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: var(--s-2) var(--s-4); margin-top: var(--s-4); color: var(--ink-2); font-size: var(--fs-3); }
+.search-state[hidden] { display: none; }
+.search-state .bar { grid-column: 1 / -1; height: 4px; }
 .legend b { color: var(--ink); font-variant-numeric: tabular-nums; font-weight: 760; }
 
 .verdict-box { margin-top: var(--s-5); display: grid; gap: 6px; }
@@ -844,7 +849,8 @@ body.has-actionbar { --toast-lift: 96px; }
   .series-actions .btn { width: auto; flex: 1 1 auto; justify-content: center; padding: 0 18px; }
   .series-actions .follow-hint { flex-basis: 100%; }
   .series > article > :not(.series-head) { grid-column: 1 / -1; min-width: 0; }
-  .series > article > .block, .series > article > form > .block { margin-top: var(--s-4); }
+  .series .part > * { grid-column: 1 / -1; min-width: 0; }
+  .series > article > .block, .series > article > form > .block, .series .part > .block { margin-top: var(--s-4); }
   .series-title { font-size: clamp(1.5rem, 1rem + 3vw, 3rem); font-stretch: 100%; }
 }
 @media (max-width: 699px) {
@@ -857,6 +863,7 @@ body.has-actionbar { --toast-lift: 96px; }
   .series-actions .btn-quiet { flex: 0 0 auto; }
   .release { grid-template-columns: 28px 1fr auto; padding: var(--s-3); gap: 4px var(--s-3); }
   .rel-main { grid-column: 2 / -1; }
+  .rel-size { grid-column: 3; grid-row: 1; }
   .shelf-wrap { padding: var(--s-4) var(--s-3) 0; }
   .shelf { --spine-min: 30px; }
   .shelf > li { height: 92px; padding: 10px 2px 0; margin-bottom: var(--s-4); }
