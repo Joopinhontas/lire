@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 import abs as audiobookshelf
 import activity
 import anilist
+import art
 import book_tidy
 import books
 import connect
@@ -1493,8 +1494,9 @@ async def downloads():
     for t in torrents:
         folder, lang = series_folder(t), torrent_lang(t)
         g = groups.setdefault((folder, lang), {"folder": folder, "kind": CATEGORY_KIND[t["category"]], "lang": lang,
-                                               "size": 0, "done": 0, "speed": 0, "items": [], "added": 0, "eta": 0})
+                                               "cover": None, "mine": False, "size": 0, "done": 0, "speed": 0, "items": [], "added": 0, "eta": 0})
         progress = t.get("progress", 0)
+        g["mine"] |= "lire" in torrent_tags(t)
         g["size"] += t.get("size", 0)
         g["done"] += t.get("size", 0) * progress
         g["speed"] += t.get("dlspeed", 0)
@@ -1511,11 +1513,13 @@ async def downloads():
         states = {i["state"] for i in g["items"]}
         if g["progress"] >= 1:
             known = shelved.get((g["kind"], g["lang"]))
-            g["status"] = "importing" if known is not None and g["folder"] not in known else "done"
+            # Only what Lire started is on its way to the library: it neither moves nor announces other torrents.
+            g["status"] = "importing" if g["mine"] and known is not None and g["folder"] not in known else "done"
         else:
             g["status"] = ("moving" if "moving" in states else "downloading" if g["speed"] > 0
                            else "searching" if states == {"searching"} else "waiting")
-        del g["done"]
+        g["cover"] = await art.cover_for(g["kind"], g["lang"], g["folder"])
+        del g["done"], g["mine"]
         out.append(g)
     out.sort(key=lambda g: (g["status"] == "done", g["progress"] >= 1, -g["added"]))
     return {"groups": out}
@@ -1728,6 +1732,13 @@ def user_reader(request: Request, series_id: str):
     return rd, user["reader_key"]
 
 
+def library_shelf(rd, series, kind):
+    """The shelf (kind and language) a series of a reader stands on, from its folder."""
+    path = (series.get("folderPath") or "").rstrip("/") + "/"
+    found = [sh for sh in shelves() if sh["kind"] == kind and path.startswith(rd.root(sh).rstrip("/") + "/")]
+    return max(found, key=lambda sh: len(rd.root(sh)), default=shelf(kind))
+
+
 @app.get("/api/library/{series_id}/details")
 async def library_details(series_id: str, request: Request, kind: str = kinds.DEFAULT):
     rd, key = user_reader(request, series_id)
@@ -1750,7 +1761,7 @@ async def library_details(series_id: str, request: Request, kind: str = kinds.DE
     return {**info, "id": series["id"], "name": series["name"], "pages": series.get("pages", 0),
             "cover": readers.cover_url(series), "url": f"{web}{rd.series_path(lib, series['id'])}",
             "reader": {"name": rd.name, "label": rd.label}, "progress": progress_view(series, state, web),
-            "listen": listen}
+            "listen": listen, **await art.shelf_around(rd, series, library_shelf(rd, series, kind), info)}
 
 
 def _within(path: str, base: str) -> bool:
@@ -1961,11 +1972,12 @@ async def pick_cover(cover_id: int):
     return FileResponse(path, media_type="image/webp", headers={"Cache-Control": "public, max-age=2592000, immutable"})
 
 
-def volume_view(v, has_key):
+def volume_view(v, has_key, reader="kavita"):
     chapters = sorted(v.get("chapters") or [], key=lambda c: c.get("minNumber") or 0)
     number = v.get("minNumber") or 0
     return {"volumeId": v["id"], "number": number if 0 < number < 100000 else None, "name": v.get("name"),
             "pages": v.get("pages", 0), "read": v.get("pagesRead", 0) if has_key else 0,
+            "cover": readers.volume_cover_url(v, reader),
             "chapters": [{"id": c["id"], "pages": c.get("pages", 0)} for c in chapters]}
 
 
@@ -1976,7 +1988,7 @@ async def library_volumes(series_id: str, request: Request):
         vols = await rd.volumes(series_id, key)
     except httpx.HTTPError as exc:
         raise reader_down(rd, exc) from exc
-    out = [volume_view(v, bool(key)) for v in vols if v.get("chapters")]
+    out = [volume_view(v, bool(key), rd.name) for v in vols if v.get("chapters")]
     out.sort(key=lambda v: (v["number"] is None, v["number"] or 0, v["name"] or ""))
     return {"volumes": out}
 
@@ -2027,31 +2039,6 @@ async def reset_progress(series_id: str, request: Request):
     return {"ok": True}
 
 
-@app.get("/api/cover/{series_id}")
-async def cover(series_id: str, v: str = "", r: str = ""):
-    """Cover of a series as a small WebP, cached on disk per version (`r=komga` for a Komga series)."""
-    rd = readers.cover_reader(r)
-    if not rd.valid_id(series_id):
-        raise HTTPException(404)
-    version = hashlib.sha1(v.encode()).hexdigest()[:12]
-    prefix = readers.cover_file_prefix(rd)
-    path = COVER_DIR / f"{prefix}{series_id}-{version}.webp"
-    if not path.exists():
-        try:
-            content, _ = await rd.cover(series_id)
-            thumbnail = await asyncio.to_thread(make_thumbnail, content)
-        except (httpx.HTTPError, OSError):
-            raise HTTPException(404)
-        COVER_DIR.mkdir(parents=True, exist_ok=True)
-        for old in COVER_DIR.glob(f"{prefix}{series_id}-*.webp"):
-            old.unlink(missing_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_bytes(thumbnail)
-        tmp.replace(path)
-    cache_control = "private, max-age=31536000, immutable" if v and v != "none" else "private, max-age=600"
-    return FileResponse(path, media_type="image/webp", headers={"Cache-Control": cache_control})
-
-
 @app.get("/healthz")
 async def healthz():
     problems = loop_problems()
@@ -2060,7 +2047,7 @@ async def healthz():
     return {"ok": True}
 
 
-for router in (features.router, notify.router, tidy.router, wrapped.router, anilist.router, *monitor.ROUTERS,
+for router in (art.router, features.router, notify.router, tidy.router, wrapped.router, anilist.router, *monitor.ROUTERS,
                activity.router, live.router, conf.router, dlclients.router, system.router, connect.router,
                manual_import.router, uploads.router, list_import.router, *books.ROUTERS, magazines.router):  # before the SPA catch-all below
     app.include_router(router)

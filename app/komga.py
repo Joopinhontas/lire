@@ -96,7 +96,7 @@ def volumes_of(books, series_name):
             lo = hi = LOOSE
             key = ("loose",)
         volume = groups.setdefault(key, {"id": book["id"], "minNumber": lo, "maxNumber": hi, "name": str(lo),
-                                         "chapters": []})
+                                         "lastModified": book.get("lastModified"), "chapters": []})
         volume["chapters"].append(chapter)
     out = []
     for volume in groups.values():
@@ -330,6 +330,11 @@ class Komga:
 
     async def cover(self, series_id):
         r = await self.request("GET", f"/v1/series/{series_id}/thumbnail")
+        return r.content, r.headers.get("content-type", "image/jpeg")
+
+    async def volume_cover(self, volume_id):
+        """A volume of Lire is named after its first Komga book (volumes_of): that book's own thumbnail."""
+        r = await self.request("GET", f"/v1/books/{volume_id}/thumbnail")
         return r.content, r.headers.get("content-type", "image/jpeg")
 
     async def set_cover_url(self, series_id, url):

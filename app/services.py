@@ -705,6 +705,11 @@ class Kavita:
         r = await self.request("GET", "/image/series-cover", params=params)
         return r.content, r.headers.get("content-type", "image/png")
 
+    async def volume_cover(self, volume_id):
+        params = {"volumeId": volume_id, **({"apiKey": KAVITA_KEY} if self.legacy else {})}
+        r = await self.request("GET", "/image/volume-cover", params=params)
+        return r.content, r.headers.get("content-type", "image/png")
+
     # ---------- What the reader interface adds (readers.py): same calls on Kavita and Komga ----------
 
     def series_path(self, library_id, series_id):

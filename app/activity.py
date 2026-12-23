@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+import art
 import events
 import kinds
 import settings as conf
@@ -182,7 +183,8 @@ def queue_state(t, tags):
     if m.STALLED_TAG in tags:
         return "set_aside"
     if t.get("progress", 0) >= 1 and t.get("state") in DONE_STATES:
-        return "done" if "lire-scanned" in tags else "importing"
+        # A torrent Lire did not start never gets the "scanned" tag: it is simply finished, not stuck importing.
+        return "importing" if "lire" in tags and "lire-scanned" not in tags else "done"
     return m.STATE_CODES.get(t.get("state"), "waiting")
 
 
@@ -206,9 +208,10 @@ async def queue(all: bool = False):
         h = t["hash"].lower()
         series, volumes, anilist_id, uid = grabs.get(h, (None, None, None, None))
         eta = t.get("eta", 0)
+        kind, lang, ref = m.CATEGORY_KIND[t["category"]], m.torrent_lang(t), anilist_id or tag_ref(tags)
         items.append({
-            "hash": h, "name": t.get("name"), "series": series or m.series_folder(t), "volumes": volumes,
-            "kind": m.CATEGORY_KIND[t["category"]], "lang": m.torrent_lang(t), "ref": anilist_id or tag_ref(tags),
+            "hash": h, "cover": await art.cover_for(kind, lang, m.series_folder(t), ref), "name": t.get("name"), "series": series or m.series_folder(t), "volumes": volumes,
+            "kind": kind, "lang": lang, "ref": ref,
             "lire": m.series_tag(tags) is not None, "state": state, "qb_state": t.get("state"),
             "progress": round(t.get("progress", 0), 4), "size": t.get("size", 0), "left": t.get("amount_left", 0),
             "dlspeed": t.get("dlspeed", 0), "upspeed": t.get("upspeed", 0),

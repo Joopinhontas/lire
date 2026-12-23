@@ -244,6 +244,17 @@ def test_queue_lists_lire_torrents(fake_qb):
     assert [i["state"] for i in every] == ["downloading", "done"] and every[0]["eta"] == 60
 
 
+def test_a_finished_download_started_elsewhere_is_done(fake_qb):
+    """Only Lire's own torrents get the "scanned" tag: one added by hand must not stay "importing" at 100 % forever."""
+    (main, *_), torrents, _ = fake_qb
+    mine, other = "e" * 40, "f" * 40
+    for h, tags in ((mine, "lire, lire-30002"), (other, "")):
+        torrents.append({"hash": h, "name": "Akira T01", "category": "manga", "tags": tags, "progress": 1,
+                         "state": "queuedUP", "save_path": "/data/manga/Akira", "size": 10, "added_on": 4})
+    states = {i["hash"]: i["state"] for i in admin(main).get("/api/admin/queue?all=true").json()["items"]}
+    assert (states[mine], states[other]) == ("importing", "done")
+
+
 def test_a_magazine_download_carries_its_ref_for_its_label(fake_qb):
     """Grabs keep an AniList id only: a magazine issue's queue row, removal and blocklist take the ref from its Lire
     tag, so the page reads it 'Hors-série 24' (the ':hs' track), not '#24'."""

@@ -21,9 +21,11 @@ def test_language_pick_and_messages(app_module):  # noqa: F811
 def test_finished_download_waits_for_kavita(app_module, monkeypatch):  # noqa: F811
     main = app_module
     torrents = [
-        {"hash": "a", "name": "Akira T01-T06", "category": "manga", "save_path": "/data/manga/Akira",
+        {"hash": "a", "name": "Akira T01-T06", "category": "manga", "save_path": "/data/manga/Akira", "tags": "lire, lire-1",
          "progress": 1, "state": "stalledUP", "size": 10, "dlspeed": 0, "added_on": 2},
         {"hash": "b", "name": "Berserk T01", "category": "manga", "save_path": "/data/manga/Berserk",
+         "progress": 1, "state": "stalledUP", "size": 10, "dlspeed": 0, "added_on": 1},
+        {"hash": "d", "name": "Monster T01", "category": "manga", "save_path": "/data/manga/Monster",
          "progress": 1, "state": "stalledUP", "size": 10, "dlspeed": 0, "added_on": 1},
         {"hash": "c", "name": "Kingdom T01-T70", "category": "manga", "save_path": "/data/manga/Kingdom",
          "progress": 0.4, "state": "stalledDL", "size": 10, "dlspeed": 0, "added_on": 3},
@@ -40,6 +42,7 @@ def test_finished_download_waits_for_kavita(app_module, monkeypatch):  # noqa: F
     groups = {g["folder"]: g for g in asyncio.run(main.downloads())["groups"]}
     assert groups["Akira"]["status"] == "importing"
     assert groups["Berserk"]["status"] == "done"
+    assert groups["Monster"]["status"] == "done"  # started outside Lire: it will never be announced as indexed
     assert groups["Kingdom"]["status"] == "waiting"
     assert groups["Kingdom"]["items"][0]["state"] == "waiting"
 

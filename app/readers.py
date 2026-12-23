@@ -56,6 +56,13 @@ def cover_url(s):
     return f"/api/cover/{s['id']}?v={quote(s.get('coverImage') or 'none')}{extra}"
 
 
+def volume_cover_url(v, reader):
+    """Lire's own cover URL for one volume; its last change is its version."""
+    extra = "&r=komga" if reader == "komga" else ""
+    stamp = v.get("lastModifiedUtc") or v.get("lastModified") or v.get("createdUtc") or "1"
+    return f"/api/cover/volume/{v['id']}?v={quote(str(stamp))}{extra}"
+
+
 def cover_reader(value):
     return komga_module.komga if value == "komga" else svc.kavita
 

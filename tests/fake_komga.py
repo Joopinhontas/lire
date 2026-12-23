@@ -129,6 +129,8 @@ class FakeKomga:
         if (hit := re.fullmatch(r"/v1/series/(\w+)/thumbnail", path)) and m == "GET":
             return httpx.Response(200, content=self.thumbs.get(hit.group(1)) or jpeg(),
                                   headers={"content-type": "image/jpeg"})
+        if (hit := re.fullmatch(r"/v1/books/(\w+)/thumbnail", path)) and m == "GET" and hit.group(1) in self.books:
+            return httpx.Response(200, content=jpeg(), headers={"content-type": "image/jpeg"})
         if (hit := re.fullmatch(r"/v1/series/(\w+)/thumbnails", path)) and m == "POST":
             assert b'name="file"' in request.content and request.url.params.get("selected") == "true"
             self.thumbs[hit.group(1)] = request.content
