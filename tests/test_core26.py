@@ -131,6 +131,49 @@ def test_book_and_magazine_libraries_are_made_from_scratch_once_their_folder_is_
     assert run(main.ensure_library(main.shelf("audiobook"))) is None and len(calls) == before  # no reader library
 
 
+def test_kavita_092_gets_the_metadata_provider_it_requires(app_module, monkeypatch, tmp_path):
+    main = app_module
+    calls = fake_kavita(main, monkeypatch, [{"id": 1, "name": "Mangas"}])
+    for kind in ("book", "magazine"):
+        monkeypatch.setitem(main.KINDS[kind], "local", tmp_path / kind)
+        (tmp_path / kind).mkdir()
+        run(main.ensure_library(main.shelf(kind)))
+    assert [b["metadataProvider"] for b in created(calls)] == [2, 4]  # Hardcover, ComicBookRoundup
+
+
+def test_a_refused_library_says_why_instead_of_blaming_the_folder(app_module, monkeypatch, tmp_path):
+    main = app_module
+    monkeypatch.setitem(main.KINDS["book"], "local", tmp_path / "books")
+    (tmp_path / "books").mkdir()
+
+    async def request(method, path, api_key=None, **kw):
+        if path == "/Library/create":
+            r = httpx.Response(400, json={"title": "One or more validation errors occurred.",
+                                          "errors": {"MetadataProvider": ["The field MetadataProvider is invalid."]}},
+                               request=httpx.Request(method, "http://x" + path))
+            r.raise_for_status()
+        return httpx.Response(200, json=[])
+    monkeypatch.setattr(main.svc.kavita, "request", request)
+    main.svc.kavita.libraries.clear()
+    entry = {"kind": "book", "by_key": {}}
+    with pytest.raises(main.HTTPException) as caught:
+        run(main.grab_entry(entry, [], 1))
+    assert caught.value.status_code == 409
+    assert "The field MetadataProvider is invalid." in caught.value.detail and "/books" not in caught.value.detail
+
+
+@pytest.mark.parametrize(("answer", "text"), [
+    ({"text": "Library name already exists."}, "Library name already exists."),
+    ({"json": {"violations": [{"fieldName": "root", "message": "must not be blank"}]}}, "must not be blank"),
+    ({"json": {"status": 500, "message": "invalid-metadata-provider"}}, "invalid-metadata-provider"),
+    ({"text": "<html>Bad gateway</html>"}, "HTTP 400"),
+    ({"text": ""}, "HTTP 400"),
+])
+def test_refusal_reads_what_each_reader_answers(app_module, answer, text):
+    r = httpx.Response(400, request=httpx.Request("POST", "http://x"), **answer)
+    assert app_module.svc.refusal(httpx.HTTPStatusError("x", request=r.request, response=r)) == text
+
+
 def test_manga_libraries_still_copy_the_admin_ones(app_module, monkeypatch, tmp_path):
     main = app_module
     calls = fake_kavita(main, monkeypatch, [{"id": 1, "name": "Mangas", "type": 0, "libraryFileTypes": [1, 4]}])

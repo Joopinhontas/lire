@@ -294,9 +294,10 @@ def torrent_shelf(t):
     return shelf(CATEGORY_KIND.get(t.get("category"), kinds.DEFAULT), torrent_lang(t))
 
 
-async def ensure_library(sh):
+async def ensure_library(sh, refused=None):
     """The library of a language shelf in every reader, created on first use. Returns the index reader's (None when
-    it cannot see the folder); another reader failing only logs, it never blocks a download.
+    it cannot see the folder); another reader failing only logs, it never blocks a download. When the index reader
+    refuses to create it, its reason is added to the refused list.
 
     Manga and comics copy the default-language library the admin made (kinds.TEMPLATE). Books and magazines are
     created from scratch as a Kavita Book or Comic library (a plain one in Komga), the default language included,
@@ -324,7 +325,10 @@ async def ensure_library(sh):
                     lib = await rd.new_library(rd.lib_name(sh), rd.root(sh), k.library)
                 log.info("%s library %s created on %s", rd.name, rd.lib_name(sh), rd.root(sh))
             except (OSError, httpx.HTTPError) as exc:
-                log.warning("library %s: %s", rd.lib_name(sh), exc)
+                reason = svc.refusal(exc) if isinstance(exc, httpx.HTTPStatusError) else str(exc)
+                log.warning("%s library %s not created: %s", rd.name, rd.lib_name(sh), reason)
+                if primary and refused is not None and isinstance(exc, httpx.HTTPStatusError):
+                    refused.append(reason)
                 lib = None
         if primary:
             result = lib
@@ -1182,9 +1186,12 @@ async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG, override=False):
             raise HTTPException(409, tr("no_books_folder"))
     else:
         try:
-            library = await ensure_library(target)
+            refused = []
+            library = await ensure_library(target, refused)
         except httpx.HTTPError as exc:
             raise reader_down(rd, exc) from exc
+        if library is None and refused:
+            raise HTTPException(409, tr("library_refused", reader=rd.label, library=rd.lib_name(target), reason=refused[0]))
         if library is None:
             raise HTTPException(409, tr("no_library", reader=rd.label, library=rd.lib_name(target), folder=rd.root(target)))
     folder = folder_for(entry, lang)

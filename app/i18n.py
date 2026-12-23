@@ -44,6 +44,8 @@ MESSAGES = {
                       "en": "The folder \"{folder}\" also holds: {names}. Nothing was deleted."},
     "no_library": {"fr": "{reader} ne voit pas le dossier {folder} : monte-le dans le conteneur {reader} pour créer la bibliothèque « {library} ».",
                    "en": "{reader} cannot see the folder {folder}: mount it in the {reader} container so the \"{library}\" library can be created."},
+    "library_refused": {"fr": "{reader} a refusé de créer la bibliothèque « {library} » : {reason}",
+                        "en": "{reader} refused to create the \"{library}\" library: {reason}"},
     "no_kavita_account": {"fr": "Ton compte n'est pas encore relié à Kavita : reconnecte-toi à Lire.",
                           "en": "Your account is not linked to Kavita yet: sign in to Lire again."},
     "no_reader_account": {"fr": "Ton compte n'est pas encore relié à {reader} : reconnecte-toi à Lire.",

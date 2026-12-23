@@ -27,7 +27,7 @@ KAVITA_LIBRARY = os.environ.get("KAVITA_LIBRARY", "Mangas")
 KAVITA_COMICS_LIBRARY = os.environ.get("KAVITA_COMICS_LIBRARY", "Comics & BD")
 # kinds.BOOK / kinds.COMIC -> (Kavita LibraryType, FileTypeGroup list): Book = 2, Comic = 1; Archive = 1, Epub = 2,
 # Pdf = 3 (Images = 4 is left out: Lire packs loose images)
-KAVITA_LIBRARY_TYPES = {"book": (2, [2, 3]), "comic": (1, [1, 2, 3])}
+KAVITA_LIBRARY_TYPES = {"book": (2, [2, 3], 2), "comic": (1, [1, 2, 3], 4)}
 PROWLARR_CATEGORIES = os.environ.get("PROWLARR_CATEGORIES", "7000")
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "").rstrip("/")
@@ -417,6 +417,28 @@ def resume_point(volumes):
             "pages": chapter.get("pages") or 0, "chapter": chapter["id"]}
 
 
+def refusal(exc) -> str:
+    """What a reader answered when it refused a request, in one short line: ASP.NET validation errors or plain text
+    from Kavita, violations or a message from Komga, else the status code."""
+    r = exc.response
+    try:
+        data = r.json()
+    except ValueError:
+        data = r.text.strip()
+    parts = []
+    if isinstance(data, dict):
+        errors = data.get("errors")
+        if isinstance(errors, dict):
+            parts = [str(m) for v in errors.values() for m in (v if isinstance(v, list) else [v])]
+        elif isinstance(data.get("violations"), list):
+            parts = [str(v.get("message") or "") for v in data["violations"] if isinstance(v, dict)]
+        parts = parts or [str(data.get("message") or data.get("title") or "")]
+    elif isinstance(data, str) and not data.startswith("<"):  # an HTML error page says nothing useful
+        parts = [data]
+    text = " ".join(" ".join(p for p in parts if p).split())
+    return text[:200] or f"HTTP {r.status_code}"
+
+
 class Kavita:
     name, label = "kavita", "Kavita"
 
@@ -531,12 +553,13 @@ class Kavita:
         """A library made from scratch for books (Kavita type Book: EPUB and PDF) or magazines (type Comic: archives,
         PDF and EPUB), open to every reader; returns its id. Nothing is copied from the manga library: its type and
         file groups would read a book folder wrongly."""
-        kind_type, groups = KAVITA_LIBRARY_TYPES[kind_library]
+        kind_type, groups, provider = KAVITA_LIBRARY_TYPES[kind_library]
         body = {"id": 0, "name": name, "type": kind_type, "folders": [folder], "folderWatching": True,
                 "includeInDashboard": True, "includeInRecommended": True, "includeInSearch": True,
                 "manageCollections": True, "manageReadingLists": True, "allowScrobbling": False,
                 "allowMetadataMatching": False, "enableMetadata": True, "removePrefixForSortName": False,
-                "inheritWebLinksFromFirstChapter": False, "fileGroupTypes": groups, "excludePatterns": []}
+                "inheritWebLinksFromFirstChapter": False, "fileGroupTypes": groups, "excludePatterns": [],
+                "metadataProvider": provider}  # required since Kavita 0.9.2, ignored before
         await self.request("POST", "/Library/create", json=body)
         return await self._opened(name)
 

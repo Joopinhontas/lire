@@ -2,6 +2,12 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [2.6.3] - 2026-12-23
+
+### Fixed
+- Books and magazines with Kavita 0.9.2: Lire can create their libraries again. This Kavita refuses a new library without a metadata provider, so every first book or magazine download failed.
+- When a reader refuses to create a library, the message gives its reason instead of saying the folder is not mounted.
+
 ## [2.6.2] - 2026-12-13
 
 ### Changed
