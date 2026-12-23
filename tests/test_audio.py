@@ -242,7 +242,7 @@ def test_continue_mixes_reading_and_listening_most_recent_first(sso, monkeypatch
     heard = cards[1]
     assert heard["listen"] and heard["seconds_left"] == 5400 and heard["ratio"] == 0.25
     assert heard["url"] == f"https://listen.example/item/{item['id']}"
-    assert heard["cover"] == f"/api/books/listen/cover/{item['id']}"
+    assert heard["cover"] == f"/api/books/listen/cover?id={item['id']}"
     assert c.get(heard["cover"]).headers["content-type"] == "image/webp"
     fake.down = True  # Audiobookshelf down: the reading cards still show
     from importlib import import_module
@@ -365,7 +365,7 @@ def test_the_free_audiobooks_row_reads_librivox_by_popular_authors(bk, monkeypat
     row = as_user(main, "admin").get("/api/books/free/audio?lang=fr").json()
     assert row["shown"] and not row["loading"]
     assert row["books"] == [{"id": 486, "title": TOUR["title"], "authors": ["Jules Verne"],
-                             "cover": "/api/books/cover/ia/tour_du_monde_en_80_jours_librivox", "minutes": 485,
+                             "cover": "/api/books/cover/ia?id=tour_du_monde_en_80_jours_librivox", "minutes": 485,
                              "owned": False, "state": None}]
 
 

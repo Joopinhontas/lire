@@ -2,9 +2,9 @@
 //   drawNow      the library page, "Continue": what this person is reading or listening to
 //   render       #/etagere/<id>: a series of the library, its real volumes, what is missing around them
 //   SeriesShelf  the volumes of a series page, while indexers answer and downloads move
-import * as kinds from "./kinds.js?v=28";
-import { menu } from "./pop.js?v=28";
-import { Rayon, glowOf, land, light, stripOf, takeOff } from "./rayon.js?v=28";
+import * as kinds from "./kinds.js?v=29";
+import { menu } from "./pop.js?v=29";
+import { Rayon, glowOf, land, light, stripOf, takeOff } from "./rayon.js?v=29";
 
 let c = null; // helpers from app.js: api, esc, t, tn, toast, ...
 let shown = null; // the shelf on screen, stopped when the page changes
@@ -236,7 +236,7 @@ export async function render(token, id, params) {
     const { v } = b;
     const alone = kinds.isSingle(kind) || (all.length === 1 && !(v.number > 0));
     const num = alone ? "" : kinds.LABELERS[kind] ? kinds.volumeLabel(kind, v.number) : v.number > 0 ? v.number : "HS";
-    return { state: "own", front: v.cover, strip: stripOf(v.cover), slice, at, num, title: alone ? title() : "", read: isRead(v), mark: isOpen(v), label: `${nameOf(v, kind, title())}, ${stateText(v)}` };
+    return { state: "own", front: v.cover, strip: v.strip || stripOf(v.cover), slice, at, num, title: alone ? title() : "", read: isRead(v), mark: isOpen(v), label: `${nameOf(v, kind, title())}, ${stateText(v)}` };
   }
 
   const stateText = (v) => (isRead(v) ? c.t("sh.read") : isOpen(v) ? c.t("sh.page", { page: v.read, pages: v.pages }) : `${c.t("sh.unread")}${v.pages ? ` · ${c.tn(v.pages, "n.page")}` : ""}`);
@@ -401,7 +401,7 @@ export class SeriesShelf {
   item(s, i, n, p = 1) {
     const state = STATE[s.state] || "wait", v = this.covers.get(s.n);
     const small = this.cover?.replace("/cover/large/", "/cover/medium/");
-    return { n: s.n, state, p, front: v?.cover || this.cover, strip: v && stripOf(v.cover), slice: small, at: n > 1 ? 0.04 + (0.9 * i) / (n - 1) : 0.1, num: s.n, plate: v || state === "wait" || n < 2 ? "" : s.n,
+    return { n: s.n, state, p, front: v?.cover || this.cover, strip: v && (v.strip || stripOf(v.cover)), slice: small, at: n > 1 ? 0.04 + (0.9 * i) / (n - 1) : 0.1, num: s.n, plate: v || state === "wait" || n < 2 ? "" : s.n,
       read: v && isRead(v), mark: v && isOpen(v), label: state === "wait" ? c.t("sh.wait") : this.label(s.n, s.state, p), was: s.state };
   }
 

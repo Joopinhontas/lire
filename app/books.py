@@ -123,19 +123,24 @@ def cover_path(url) -> str | None:
     """Lire's own address of a known cover (the page's CSP only allows Lire's images), None for anything else."""
     if not url:
         return None
-    if url.startswith("/api/books/cover/"):
-        return url
+    if url.startswith("/api/books/cover/"):  # already Lire's (before 3.0.2, the id was in the path)
+        return re.sub(r"^(/api/books/cover/[a-z]+)/([^/?]+)$", r"\1?id=\2", url)
     for source, rx in (("ol", r"covers\.openlibrary\.org/b/id/(\d+)-"), ("ola", r"covers\.openlibrary\.org/a/id/(\d+)-"),
                        ("gb", r"books\.google\.com/books/(?:content|publisher/content)\?(?:[^#]*&)?id=([A-Za-z0-9_-]+)"),
                        ("pg", r"gutenberg\.org/cache/epub/(\d+)/"),
                        ("ia", r"archive\.org/(?:compress|services/img|details|download)/([A-Za-z0-9][A-Za-z0-9._-]{2,99})")):
         m = re.search(rx, url)
         if m:
-            return f"/api/books/cover/{source}/{m.group(1)}"
+            return f"/api/books/cover/{source}?id={m.group(1)}"  # the id in the query: see art.py
     return None
 
 
-@router.get("/api/books/cover/{source}/{cover_id}")
+@router.get("/api/books/cover/{source}")
+async def one_book_cover(source: str, id: str):
+    return await book_cover(source, id)
+
+
+@router.get("/api/books/cover/{source}/{cover_id}")  # its address before 3.0.2, kept for the ones already stored
 async def book_cover(source: str, cover_id: str):
     """A cover of Open Library, Google Books, Project Gutenberg or archive.org (LibriVox), fetched once and kept as a
     WebP thumbnail (make_thumbnail), sent as such."""
@@ -1241,7 +1246,7 @@ async def listening_cards(user) -> list:
             continue
         left = max(0, round(p["duration"] - p["time"])) if p["duration"] else None
         out.append({"id": p["item"], "name": p["title"], "kind": AUDIO, "listen": True,
-                    "cover": f"/api/books/listen/cover/{p['item']}", "url": audiobookshelf.client.item_url(p["item"]),
+                    "cover": f"/api/books/listen/cover?id={p['item']}", "url": audiobookshelf.client.item_url(p["item"]),
                     "seconds_left": left, "ratio": round(min(1.0, p["progress"] or 0), 3), "at": p["at"] / 1000})
     return out
 
@@ -1282,6 +1287,11 @@ async def listen_link(series, rd) -> dict | None:
     except httpx.HTTPError as exc:
         log.info("audiobookshelf items: %r", exc)
     return None
+
+
+@router.get("/api/books/listen/cover")
+async def one_listen_cover(id: str):
+    return await listen_cover(id)
 
 
 @router.get("/api/books/listen/cover/{item_id}")

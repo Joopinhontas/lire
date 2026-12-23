@@ -2,22 +2,33 @@
 blurred swatch that lights the room. All three come from the same small WebP, fetched once from the reader and kept
 on disk; the strip and the swatch are cut from it on demand (a few KB each).
 
+A series page shows every volume at once: its strips travel together, on sheets of SHEET volumes (`spines`), one
+request instead of one per volume. The id of a picture is in the query of its address, never in the path: security
+tools in front of Lire (CrowdSec's http-crawl-non_statics...) count the different paths a visitor asks for, take a
+page of covers for a robot, and lock the reader out of the whole server.
+
 Also `Covers`, which finds the artwork of a download from its folder: a torrent only knows where it saves."""
 import asyncio
 import hashlib
 import io
+import re
+import secrets
 import time
+from urllib.parse import parse_qsl, urlsplit
 
 import httpx
 import kinds
 import readers
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import FileResponse, Response
 from PIL import Image, ImageFilter
 
 router = APIRouter()
 SHAPES = ("spine", "glow")
-_gate: asyncio.Semaphore | None = None
+STRIP = (44, 300)
+SHEET = 60  # strips per sheet: 60 are 2880 px wide, far under what WebP and browsers take
+EDGE = 2  # px repeated on each side of a strip on a sheet: scaled down, a spine never shows its neighbour's colour
+_gate: tuple | None = None  # (event loop, semaphore)
 _folders: dict[tuple, tuple[float, dict]] = {}
 
 
@@ -33,9 +44,10 @@ def db():
 def gate() -> asyncio.Semaphore:
     """Three images at once at most: a long series asks for all its spines together, and the container is small."""
     global _gate
-    if _gate is None:
-        _gate = asyncio.Semaphore(3)
-    return _gate
+    loop = asyncio.get_running_loop()
+    if _gate is None or _gate[0] is not loop:
+        _gate = (loop, asyncio.Semaphore(3))
+    return _gate[1]
 
 
 def cut(content: bytes, shape: str) -> bytes:
@@ -48,7 +60,7 @@ def cut(content: bytes, shape: str) -> bytes:
         else:
             strip = max(1, min(width, round(height * 0.1)))
             left = min(width - strip, round(width * 0.06))
-            image = image.crop((left, 0, left + strip, height)).resize((44, 300), Image.Resampling.LANCZOS)
+            image = image.crop((left, 0, left + strip, height)).resize(STRIP, Image.Resampling.LANCZOS)
         out = io.BytesIO()
         image.save(out, "WEBP", quality=72, method=4)
     return out.getvalue()
@@ -59,34 +71,138 @@ def store(path, stem, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     for old in path.parent.glob(f"{stem}-*.webp"):
         old.unlink(missing_ok=True)
-    tmp = path.with_suffix(".tmp")
+    tmp = path.with_suffix(f".{secrets.token_hex(4)}.tmp")  # two readers may draw the same picture at once
     tmp.write_bytes(data)
     tmp.replace(path)
 
 
-async def picture(stem, v, shape, fetch):
-    """The file of one picture in one shape, made when it is not on disk yet. 404 when there is no artwork."""
+async def made(stem, v, shape, fetch):
+    """The file of one picture in one shape, made when it is not on disk yet. Raises when there is no artwork."""
     m = core()
     version = hashlib.sha1(v.encode()).hexdigest()[:12]
     full = m.COVER_DIR / f"{stem}-{version}.webp"
     path = m.COVER_DIR / f"{shape}-{stem}-{version}.webp" if shape in SHAPES else full
     if not path.exists():
         async with gate():
-            try:
-                if not full.exists():
-                    store(full, stem, await asyncio.to_thread(m.make_thumbnail, await fetch()))
-                if path != full and not path.exists():
-                    store(path, f"{shape}-{stem}", await asyncio.to_thread(cut, full.read_bytes(), shape))
-            except (httpx.HTTPError, OSError) as exc:
-                raise HTTPException(404) from exc
-    kept = "private, max-age=31536000, immutable" if v and v != "none" else "private, max-age=600"
+            if not full.exists():
+                store(full, stem, await asyncio.to_thread(m.make_thumbnail, await fetch()))
+            if path != full and not path.exists():
+                store(path, f"{shape}-{stem}", await asyncio.to_thread(cut, full.read_bytes(), shape))
+    return path
+
+
+def sent(path, lasting):
+    kept = "private, max-age=31536000, immutable" if lasting else "private, max-age=600"
     return FileResponse(path, media_type="image/webp", headers={"Cache-Control": kept})
+
+
+async def picture(stem, v, shape, fetch):
+    """One picture, as an answer. 404 when there is no artwork."""
+    try:
+        return sent(await made(stem, v, shape, fetch), v and v != "none")
+    except (httpx.HTTPError, OSError) as exc:
+        raise HTTPException(404) from exc
+
+
+# ---------- The strips of a whole series ----------
+
+def sheet_version(volumes) -> str:
+    """What the sheets of a series were drawn from: its volumes, in order, and the version of each cover."""
+    return hashlib.sha1("|".join(v["cover"] for v in volumes).encode()).hexdigest()[:12]
+
+
+def place_strips(series_id, rd, volumes):
+    """Tell each volume of a series where its strip is: `src` (its sheet), `w` and `x` (background-size and
+    background-position, in % of the spine)."""
+    if len(volumes) < 2:  # a lone book keeps the strip of its own cover
+        return volumes
+    version, extra = sheet_version(volumes), "&r=komga" if rd.name == "komga" else ""
+    cell = STRIP[0] + 2 * EDGE
+    for i, volume in enumerate(volumes):
+        page, at = divmod(i, SHEET)
+        width = cell * min(SHEET, len(volumes) - page * SHEET)
+        volume["strip"] = {"src": f"/api/cover/spines?id={series_id}&v={version}&p={page}{extra}",
+                           "w": round(100 * width / STRIP[0], 3), "x": round(100 * (at * cell + EDGE) / (width - STRIP[0]), 4)}
+    return volumes
+
+
+def lay_out(paths) -> bytes:
+    """The strips side by side, each with its edges repeated. No file: left transparent (the page has a picture of
+    the series behind)."""
+    cell = STRIP[0] + 2 * EDGE
+    sheet = Image.new("RGBA", (cell * len(paths), STRIP[1]))
+    for i, path in enumerate(paths):
+        if path is None:
+            continue
+        with Image.open(path) as strip:
+            strip = strip.convert("RGBA")
+            for x, at in ((0, 0), (STRIP[0] - 1, EDGE + STRIP[0])):
+                sheet.paste(strip.crop((x, 0, x + 1, STRIP[1])).resize((EDGE, STRIP[1])), (i * cell + at, 0))
+            sheet.paste(strip, (i * cell + EDGE, 0))
+    out = io.BytesIO()
+    sheet.save(out, "WEBP", quality=72, method=4)
+    return out.getvalue()
+
+
+@router.get("/api/cover/spines")
+async def spines(id: str, v: str = "", p: int = Query(default=0, ge=0, le=999), r: str = ""):
+    """One sheet of the strips of a series (place_strips says where each one is)."""
+    m, rd = core(), readers.cover_reader(r)
+    if not rd.valid_id(id) or not re.fullmatch(r"[0-9a-f]{12}", v):
+        raise HTTPException(404)
+    stem = f"sheet-{readers.cover_file_prefix(rd)}{id}-{p}"
+    path = m.COVER_DIR / f"{stem}-{v}.webp"
+    if path.exists():
+        return sent(path, True)
+    try:
+        volumes = await m.volume_list(rd, id)
+    except httpx.HTTPError as exc:
+        raise HTTPException(404) from exc
+    page = volumes[p * SHEET:(p + 1) * SHEET]
+    if sheet_version(volumes) != v or not page:  # the series changed since the page was drawn: it asks again
+        raise HTTPException(404)
+
+    async def strip(volume):
+        query = dict(parse_qsl(urlsplit(volume["cover"]).query))
+
+        async def fetch():
+            return (await rd.volume_cover(volume["volumeId"]))[0]
+
+        try:
+            return await made(volume_stem(rd, volume["volumeId"]), query.get("v", ""), "spine", fetch)
+        except (httpx.HTTPError, OSError):
+            return None
+
+    paths = await asyncio.gather(*map(strip, page))
+    data = await asyncio.to_thread(lay_out, paths)
+    if None in paths:  # a cover missing for now: shown without it, not kept
+        return Response(data, media_type="image/webp", headers={"Cache-Control": "private, max-age=600"})
+    store(path, stem, data)
+    return sent(path, True)
+
+
+# ---------- One picture ----------
+
+def volume_stem(rd, volume_id) -> str:
+    return f"vol-{readers.cover_file_prefix(rd)}{volume_id}"
+
+
+@router.get("/api/cover/series")
+async def series_cover(id: str, v: str = "", r: str = "", s: str = ""):
+    """Cover of a series as a small WebP, cached on disk per version (`r=komga` for a Komga series, `s=spine` or
+    `s=glow` for the strip or the swatch cut from it)."""
+    return await cover(id, v, r, s)
+
+
+@router.get("/api/cover/volume")
+async def one_volume_cover(id: str, v: str = "", r: str = "", s: str = ""):
+    """Cover of one volume, same rules as a series."""
+    return await volume_cover(id, v, r, s)
 
 
 @router.get("/api/cover/{series_id}")
 async def cover(series_id: str, v: str = "", r: str = "", s: str = ""):
-    """Cover of a series as a small WebP, cached on disk per version (`r=komga` for a Komga series, `s=spine` or
-    `s=glow` for the strip or the swatch cut from it)."""
+    """The address of a series cover before 3.0.2: kept for the ones already stored and for pages still open."""
     rd = readers.cover_reader(r)
     if not rd.valid_id(series_id):
         raise HTTPException(404)
@@ -99,7 +215,7 @@ async def cover(series_id: str, v: str = "", r: str = "", s: str = ""):
 
 @router.get("/api/cover/volume/{volume_id}")
 async def volume_cover(volume_id: str, v: str = "", r: str = "", s: str = ""):
-    """Cover of one volume, same rules as a series."""
+    """The address of a volume cover before 3.0.2."""
     rd = readers.cover_reader(r)
     if not rd.valid_id(volume_id):
         raise HTTPException(404)
@@ -107,7 +223,7 @@ async def volume_cover(volume_id: str, v: str = "", r: str = "", s: str = ""):
     async def fetch():
         return (await rd.volume_cover(volume_id))[0]
 
-    return await picture(f"vol-{readers.cover_file_prefix(rd)}{volume_id}", v, s, fetch)
+    return await picture(volume_stem(rd, volume_id), v, s, fetch)
 
 
 # ---------- What a library page shows besides the volumes owned ----------

@@ -43,13 +43,13 @@ def test_year_in_review_aggregates_one_year_only(app_module):  # noqa: F811
     assert out["started"] == 2  # Kingdom and Berserk; Akira was started in 2025
     assert out["finished"] == 1  # Akira
     assert out["top"]["name"] == "Kingdom" and out["top"]["pages"] == 250 and out["top"]["volumes"] == 2
-    assert out["top"]["cover"] == "/api/cover/2?v=k"
+    assert out["top"]["cover"] == "/api/cover/series?id=2&v=k"
     assert out["longest"] is None  # Kingdom is both the top and the longest
     assert out["genres"][0] == {"name": "Action", "share": 50}  # 450 of 900 weighted pages
     assert [g["name"] for g in out["genres"]] == ["Action", "Historical", "Sci-Fi"]
     assert out["months"][1] == 200 and out["months"][2] == 250 and out["months"][11] == 50
     assert out["busiest"] == {"month": 3, "pages": 250}
-    assert out["first"] == {"id": 1, "name": "Akira", "cover": "/api/cover/1?v=a", "date": "2026-02-01", "volume": 2}
+    assert out["first"] == {"id": 1, "name": "Akira", "cover": "/api/cover/series?id=1&v=a", "date": "2026-02-01", "volume": 2}
     assert out["last"]["name"] == "Berserk" and out["last"]["volume"] is None and out["last"]["date"] == "2026-12-03"
 
 

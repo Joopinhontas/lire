@@ -549,9 +549,9 @@ def test_cover_proxy_only_fetches_known_sources(bk):
     admin = as_user(main, "admin")
     assert admin.get("/api/books/cover/evil/1").status_code == 404
     assert admin.get("/api/books/cover/ol/12a").status_code == 404
-    assert books.cover_path("https://covers.openlibrary.org/b/id/240727-L.jpg") == "/api/books/cover/ol/240727"
+    assert books.cover_path("https://covers.openlibrary.org/b/id/240727-L.jpg") == "/api/books/cover/ol?id=240727"
     assert books.cover_path("https://books.google.com/books/content?id=zyTCAlFPjgYC&printsec=frontcover") == \
-        "/api/books/cover/gb/zyTCAlFPjgYC"
+        "/api/books/cover/gb?id=zyTCAlFPjgYC"
     assert books.cover_path("https://evil.example.org/x.jpg") is None
 
 

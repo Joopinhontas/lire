@@ -1,13 +1,13 @@
 // Interface strings. French is the reference; every key must exist in both languages.
 // Values are plain strings with {placeholders}, or {one, other} objects for counted nouns.
 
-import OPS from "./ops-i18n.js?v=28";
-import SERVARR from "./servarr-i18n.js?v=28";
-import MANUAL_IMPORT from "./manual-import-i18n.js?v=28";
-import BRING from "./import-i18n.js?v=28";
-import BOOKS from "./books-i18n.js?v=28";
-import MAGAZINES from "./magazines-i18n.js?v=28";
-import SHELF from "./shelf-i18n.js?v=28";
+import OPS from "./ops-i18n.js?v=29";
+import SERVARR from "./servarr-i18n.js?v=29";
+import MANUAL_IMPORT from "./manual-import-i18n.js?v=29";
+import BRING from "./import-i18n.js?v=29";
+import BOOKS from "./books-i18n.js?v=29";
+import MAGAZINES from "./magazines-i18n.js?v=29";
+import SHELF from "./shelf-i18n.js?v=29";
 
 const DICT = {
   fr: {
@@ -30,6 +30,7 @@ const DICT = {
     "lang.label": "Passer l'interface en anglais",
 
     "err.offline": "Le serveur ne répond pas. Vérifie ta connexion.",
+    "err.offlineWait": "Le serveur ne répond pas. La page se rechargera toute seule dès qu'il revient.",
     "err.status": "Erreur {status}",
     "err.title": "Ça n'a pas marché",
     "err.retry": "Réessayer",
@@ -550,6 +551,7 @@ const DICT = {
     "lang.label": "Passer l'interface en français",
 
     "err.offline": "The server is not answering. Check your connection.",
+    "err.offlineWait": "The server is not answering. The page will reload by itself as soon as it is back.",
     "err.status": "Error {status}",
     "err.title": "That did not work",
     "err.retry": "Try again",

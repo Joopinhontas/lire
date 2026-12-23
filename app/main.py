@@ -1642,7 +1642,7 @@ async def discover(kind: str = kinds.DEFAULT):
     if kinds.get(kind).source not in (kinds.QUERY, kinds.ANILIST):  # no other source yet
         return {}
     if kinds.get(kind).source == kinds.QUERY:  # no catalogue: curated picks and the latest uploads
-        picks = [{**p, "cover": f"/api/picks/cover/{p['cover']}"} for p in svc.COMICS_PICKS]
+        picks = [{**p, "cover": f"/api/picks/cover?id={p['cover']}"} for p in svc.COMICS_PICKS]
         try:
             news = await svc.latest_releases(kinds.get(kind).categories)
         except httpx.HTTPError as exc:
@@ -1963,7 +1963,12 @@ def make_thumbnail(content: bytes) -> bytes:
 PICK_COVERS = {p["cover"] for p in svc.COMICS_PICKS}
 
 
-@app.get("/api/picks/cover/{cover_id}")
+@app.get("/api/picks/cover")
+async def one_pick_cover(id: int):
+    return await pick_cover(id)
+
+
+@app.get("/api/picks/cover/{cover_id}")  # its address before 3.0.2
 async def pick_cover(cover_id: int):
     """Open Library artwork for the curated comics, cached as WebP (only ids from the list, never an open proxy)."""
     if cover_id not in PICK_COVERS:
@@ -1990,16 +1995,20 @@ def volume_view(v, has_key, reader="kavita"):
             "chapters": [{"id": c["id"], "pages": c.get("pages", 0)} for c in chapters]}
 
 
+async def volume_list(rd, series_id, key=None):
+    """The volumes of a series in the order of its shelf."""
+    out = [volume_view(v, bool(key), rd.name) for v in await rd.volumes(series_id, key) if v.get("chapters")]
+    out.sort(key=lambda v: (v["number"] is None, v["number"] or 0, v["name"] or ""))
+    return out
+
+
 @app.get("/api/library/{series_id}/volumes")
 async def library_volumes(series_id: str, request: Request):
     rd, key = user_reader(request, series_id)
     try:
-        vols = await rd.volumes(series_id, key)
+        return {"volumes": art.place_strips(series_id, rd, await volume_list(rd, series_id, key))}
     except httpx.HTTPError as exc:
         raise reader_down(rd, exc) from exc
-    out = [volume_view(v, bool(key), rd.name) for v in vols if v.get("chapters")]
-    out.sort(key=lambda v: (v["number"] is None, v["number"] or 0, v["name"] or ""))
-    return {"volumes": out}
 
 
 class OpenAt(BaseModel):

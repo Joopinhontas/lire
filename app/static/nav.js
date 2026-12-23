@@ -1,8 +1,8 @@
 // The navigation: four entries at most, the same on every screen. A pill in the top bar, a tab bar on phones.
 // Every other page belongs to one of them (AREA) and is reached from it.
 // app.js calls build() once the session is known (and after a language change) and mark() on every view.
-import { t } from "./i18n.js?v=28";
-import { ICON } from "./ops-core.js?v=28";
+import { t } from "./i18n.js?v=29";
+import { ICON } from "./ops-core.js?v=29";
 
 // `badge` lists the counts an entry carries: "dl" downloads in progress, "req" requests waiting for an admin.
 const NAV = [

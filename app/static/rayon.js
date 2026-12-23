@@ -1,7 +1,8 @@
 // The shelf: books in volume, stood on their spine. The one in the middle is pulled out and turned to the reader.
 // One gesture everywhere (drag, arrows, tap): resume a book on the library page, pick a volume on a series page.
 //   items: { front, strip, slice, at, label, title, num, plate, state, p, mark, read }
-//     front   cover of the book; strip: narrow picture of its spine (both optional)
+//     front   cover of the book; strip: narrow picture of its spine (both optional). A strip is an address, or its
+//             place on a sheet shared by the whole series: { src, w, x } (background size and position, in %)
 //     slice   the series cover, behind both: a spine without its own picture shows the part of it named by `at` (0 to 1)
 //     plate   number written on the front of a volume shown with the cover of its series
 //     state   own, wait (not known yet), dl (on the way, p from 0 to 1), plan, soon, miss, dead
@@ -54,16 +55,17 @@ export class Rayon {
       <span class="bx"><span class="ba"></span><span class="pg"></span><span class="sp"><i class="art gh"></i><i class="art"></i>${it.title ? `<b>${esc(it.title)}</b>` : ""}${it.num ? `<em>${esc(it.num)}</em>` : ""}</span><span class="fr"><i class="in"></i>${it.front || it.slice ? "" : `<b>${esc(it.title || it.label)}</b>`}${it.plate ? `<em>${esc(it.plate)}</em>` : ""}</span><span class="en"></span>${it.mark ? '<span class="mark" aria-hidden="true"></span>' : ""}</span></div>`;
   }
 
-  /** The spine's picture, asked for the first time the book is on screen: a long series never loads all at once. */
+  /** The spine's picture, asked for the first time the book is on screen. */
   paint(i) {
     const el = this.els[i], it = this.items[i];
     if (el.dataset.painted) return;
     el.dataset.painted = "1";
     const at = `${(100 * (it.at ?? 0.1)).toFixed(1)}% 0`;
+    const strip = typeof it.strip === "string" ? it.strip && { src: it.strip, w: 100, x: 0 } : it.strip;
     for (const art of el.querySelectorAll(".art")) {
-      art.style.backgroundImage = layers(it.strip, it.slice);
-      art.style.backgroundSize = it.strip ? "100% 100%, auto 100%" : "auto 100%";
-      art.style.backgroundPosition = it.strip ? `0 0, ${at}` : at;
+      art.style.backgroundImage = layers(strip?.src, it.slice);
+      art.style.backgroundSize = strip ? `${strip.w}% 100%, auto 100%` : "auto 100%";
+      art.style.backgroundPosition = strip ? `${strip.x}% 0, ${at}` : at;
     }
   }
 
@@ -332,7 +334,7 @@ export function glowOf(src) {
   return src.replace("/cover/large/", "/cover/medium/");
 }
 
-/** The strip of a cover served by the reader, for the spine of its book. */
+/** The strip of one cover served by the reader (a whole series has its strips on a sheet: volume.strip). */
 export const stripOf = (src) => (src && /^\/api\/cover\/.*[?&]v=/.test(src) ? `${src}&s=spine` : "");
 
 /* ---------- From a cover in a grid to the book on its shelf ---------- */

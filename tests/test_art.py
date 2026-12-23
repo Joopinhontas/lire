@@ -48,29 +48,99 @@ def size_of(res):
 
 def test_one_fetch_makes_the_cover_its_strip_and_its_swatch(shelf_app):
     _, client, calls = shelf_app
-    assert size_of(client.get("/api/cover/volume/12?v=a&s=spine")) == (44, 300)
-    assert size_of(client.get("/api/cover/volume/12?v=a")) == (320, 455)
-    assert size_of(client.get("/api/cover/volume/12?v=a&s=glow")) == (24, 36)
+    assert size_of(client.get("/api/cover/volume?id=12&v=a&s=spine")) == (44, 300)
+    assert size_of(client.get("/api/cover/volume?id=12&v=a")) == (320, 455)
+    assert size_of(client.get("/api/cover/volume?id=12&v=a&s=glow")) == (24, 36)
     assert calls == [("volume", "12")]
-    res = client.get("/api/cover/volume/12?v=a")
+    res = client.get("/api/cover/volume?id=12&v=a")
     assert "immutable" in res.headers["cache-control"]
 
 
 def test_a_new_version_replaces_the_old_files_and_nothing_else(shelf_app):
     main, client, _ = shelf_app
-    for url in ("/api/cover/1?v=a", "/api/cover/1?v=a&s=spine", "/api/cover/volume/1?v=a", "/api/cover/11?v=a"):
+    for url in ("/api/cover/series?id=1&v=a", "/api/cover/series?id=1&v=a&s=spine", "/api/cover/volume?id=1&v=a", "/api/cover/series?id=11&v=a"):
         assert client.get(url).status_code == 200
     assert len(list(main.COVER_DIR.glob("*.webp"))) == 4
-    client.get("/api/cover/1?v=b&s=spine")
+    client.get("/api/cover/series?id=1&v=b&s=spine")
     names = sorted(p.name.rsplit("-", 1)[0] for p in main.COVER_DIR.glob("*.webp"))
     assert names == ["1", "11", "spine-1", "vol-1"]
 
 
 def test_odd_ids_shapes_and_missing_artwork(shelf_app):
     _, client, _ = shelf_app
-    assert client.get("/api/cover/volume/abc?v=a").status_code == 404
-    assert client.get("/api/cover/volume/404?v=a&s=spine").status_code == 404
-    assert size_of(client.get("/api/cover/volume/12?v=a&s=poster")) == (320, 455)  # an unknown shape is the cover
+    assert client.get("/api/cover/volume?id=abc&v=a").status_code == 404
+    assert client.get("/api/cover/volume?id=404&v=a&s=spine").status_code == 404
+    assert size_of(client.get("/api/cover/volume?id=12&v=a&s=poster")) == (320, 455)  # an unknown shape is the cover
+
+
+def test_addresses_stored_before_still_answer(shelf_app):
+    _, client, calls = shelf_app
+    assert size_of(client.get("/api/cover/12?v=a")) == (320, 455)
+    assert size_of(client.get("/api/cover/volume/12?v=a&s=spine")) == (44, 300)
+    client.get("/api/cover/series?id=12&v=a")
+    assert calls == [("series", "12"), ("volume", "12")]  # one file whatever the address
+
+
+def volumes(numbers):
+    return [{"id": n, "minNumber": n, "name": str(n), "pages": 200, "lastModifiedUtc": f"2026-01-{n % 28 + 1:02d}",
+             "chapters": [{"id": n, "pages": 200, "minNumber": n}]} for n in numbers]
+
+
+def test_a_long_series_shows_its_spines_in_two_requests(shelf_app, monkeypatch):
+    main, client, calls = shelf_app
+    vols = volumes(range(1, 74))
+
+    async def listed(series_id, key=None):
+        return vols
+
+    async def volume_cover(volume_id):
+        calls.append(("volume", str(volume_id)))
+        if int(volume_id) == 5 and "5" not in healed:
+            raise httpx.HTTPStatusError("404", request=httpx.Request("GET", "http://x"), response=httpx.Response(404))
+        return png(color=(int(volume_id) * 3, 0, 0)), "image/png"
+
+    healed = set()
+    monkeypatch.setattr(main.svc.kavita, "volumes", listed)
+    monkeypatch.setattr(main.svc.kavita, "volume_cover", volume_cover)
+    got = client.get("/api/library/9/volumes").json()["volumes"]
+    sheets = list(dict.fromkeys(v["strip"]["src"] for v in got))
+    assert len(got) == 73 and len(sheets) == 2
+    first, second = client.get(sheets[0]), client.get(sheets[1])
+    assert size_of(first) == (48 * 60, 300) and size_of(second) == (48 * 13, 300)
+    assert "immutable" in second.headers["cache-control"] and "max-age=600" in first.headers["cache-control"]
+    sheet = Image.open(io.BytesIO(first.content)).convert("RGBA")
+    assert sheet.getpixel((4 * 48 + 24, 150))[3] == 0  # volume 5 has no cover: the series' own shows through
+    for at in (0, 1, 24, 46, 47):  # the edges are the strip's own colour, up to the next one
+        assert abs(sheet.getpixel((49 * 48 + at, 150))[0] - 150) < 12
+    # what the page computes from w and x falls on the volume's own strip
+    for i in (0, 30, 59, 60, 72):
+        strip, wide = got[i]["strip"], 48 * (60 if i < 60 else 13)
+        assert abs(strip["w"] / 100 * 44 - wide) < 0.1
+        assert abs(strip["x"] / 100 * (wide - 44) - ((i % 60) * 48 + 2)) < 0.1
+    healed.add("5")
+    calls.clear()
+    assert "immutable" in client.get(sheets[0]).headers["cache-control"] and calls == [("volume", "5")]
+    calls.clear()
+    client.get(sheets[0])
+    assert calls == []
+    assert client.get(sheets[0].replace("id=9", "id=x/9")).status_code == 404
+    vols.append(volumes([74])[0])  # a volume arrives: another address, the old one is not drawn again
+    fresh = client.get("/api/library/9/volumes").json()["volumes"][0]["strip"]["src"]
+    assert fresh != sheets[0] and size_of(client.get(fresh)) == (48 * 60, 300)
+    assert len(list(main.COVER_DIR.glob("sheet-9-0-*.webp"))) == 1
+
+
+def test_a_page_of_covers_does_not_look_like_a_robot():
+    """CrowdSec's http-crawl-non_statics bans whoever asks for more than 40 different file names in a burst (the last
+    part of the path, without the query): every picture of a kind has the same one."""
+    import books
+    import main
+    import readers
+    paths = {readers.cover_url({"id": n, "coverImage": "x"}).split("?")[0] for n in range(99)}
+    paths |= {readers.volume_cover_url({"id": n}, "komga").split("?")[0] for n in range(99)}
+    paths |= {books.cover_path(f"https://covers.openlibrary.org/b/id/{n}-L.jpg").split("?")[0] for n in range(99)}
+    paths |= {v["strip"]["src"].split("?")[0] for v in main.art.place_strips(9, main.svc.kavita, [{"cover": str(n)} for n in range(99)])}
+    assert paths == {"/api/cover/series", "/api/cover/volume", "/api/books/cover/ol", "/api/cover/spines"}
 
 
 def test_the_shelf_shows_what_is_known_and_not_owned(shelf_app, monkeypatch):

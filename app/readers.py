@@ -53,14 +53,14 @@ def for_user(user):
 def cover_url(s):
     """Lire's own cover URL for a series of either reader (the reader is part of the URL: ids can collide)."""
     extra = "&r=komga" if s.get("reader") == "komga" else ""
-    return f"/api/cover/{s['id']}?v={quote(s.get('coverImage') or 'none')}{extra}"
+    return f"/api/cover/series?id={s['id']}&v={quote(s.get('coverImage') or 'none')}{extra}"
 
 
 def volume_cover_url(v, reader):
     """Lire's own cover URL for one volume; its last change is its version."""
     extra = "&r=komga" if reader == "komga" else ""
     stamp = v.get("lastModifiedUtc") or v.get("lastModified") or v.get("createdUtc") or "1"
-    return f"/api/cover/volume/{v['id']}?v={quote(str(stamp))}{extra}"
+    return f"/api/cover/volume?id={v['id']}&v={quote(str(stamp))}{extra}"
 
 
 def cover_reader(value):

@@ -221,7 +221,7 @@ Un lecteur peut aussi recevoir ses propres nouvelles (demande acceptée ou refus
 Le webhook générique reçoit un JSON en `POST` (avec `Authorization: Bearer <jeton>` si un jeton est renseigné) :
 
 ```json
-{"app": "lire", "version": "3.0.1", "event": "grabbed", "title": "Téléchargement lancé",
+{"app": "lire", "version": "3.0.2", "event": "grabbed", "title": "Téléchargement lancé",
  "message": "Berserk, tomes 7-9\nBerserk T07-09 [CBZ]", "url": "https://lire.example.org/#/activite",
  "at": "2026-12-12T09:49:04Z", "series": "Berserk", "volumes": "7-9", "release": "Berserk T07-09 [CBZ]",
  "details": {"kind": "manga", "lang": "fr"}}
@@ -281,6 +281,8 @@ Les livres et les magazines suivent la même règle : `BOOKS_SAVE_ROOT` et `MAGA
 - Conteneur : racine en lecture seule, toutes les capabilities retirées, `no-new-privileges`, utilisateur non privilégié, dépendances figées et auditées.
 
 Une faille ? Ouvre une [alerte de sécurité privée](https://github.com/Joopinhontas/lire/security/advisories/new) plutôt qu'une issue.
+
+**CrowdSec, fail2ban ou un autre outil de sécurité devant Lire.** Depuis la 3.0.2, une page de couvertures ou une longue série ne ressemble plus à un robot. Si Lire dit « Le serveur ne répond pas » alors que le serveur va bien, vérifie d'abord que l'adresse n'est pas bannie (`cscli decisions list`), puis débloque-la (`cscli decisions delete --ip <adresse>`).
 
 ## Développement
 

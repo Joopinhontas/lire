@@ -282,7 +282,7 @@ def test_stats_from_the_readers_own_progress(lire, monkeypatch):
     member, _ = as_user(main, "ami")
     stats = member.get("/api/stats").json()
     assert stats == {"available": True, "volumes_month": 2, "pages": 400, "series_done": 1, "reading": 1,
-                     "top": {"id": 1, "name": "Berserk", "pct": 50, "volume": 2, "cover": "/api/cover/1?v=c1"}}
+                     "top": {"id": 1, "name": "Berserk", "pct": 50, "volume": 2, "cover": "/api/cover/series?id=1&v=c1"}}
     assert keys == {"member-key"}
 
 
@@ -306,7 +306,7 @@ def test_resume_offers_next_volume_and_missing_ones(lire, monkeypatch):
     berserk_next = series[0]
     assert berserk_next["finished"] == 2 and berserk_next["at"]
     assert {k: berserk_next["next"][k] for k in ("volumeId", "number")} == {"volumeId": 14, "number": 4}
-    assert berserk_next["next"]["cover"].startswith("/api/cover/volume/14?")
+    assert berserk_next["next"]["cover"].startswith("/api/cover/volume?id=14&")
     assert berserk_next["missing"] == [3, 6]
     assert berserk_next["complete"].startswith("#/serie/30002?")
 

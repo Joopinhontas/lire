@@ -221,7 +221,7 @@ A reader may also get their own news (request approved or refused, requested vol
 The generic webhook receives a JSON `POST` (with `Authorization: Bearer <token>` when a token is set):
 
 ```json
-{"app": "lire", "version": "3.0.1", "event": "grabbed", "title": "Download started",
+{"app": "lire", "version": "3.0.2", "event": "grabbed", "title": "Download started",
  "message": "Berserk, volumes 7-9\nBerserk T07-09 [CBZ]", "url": "https://lire.example.org/#/activite",
  "at": "2026-12-12T09:49:04Z", "series": "Berserk", "volumes": "7-9", "release": "Berserk T07-09 [CBZ]",
  "details": {"kind": "manga", "lang": "fr"}}
@@ -281,6 +281,8 @@ Books and magazines follow the same rule: `BOOKS_SAVE_ROOT` and `MAGAZINES_SAVE_
 - Container: read-only root, every capability dropped, `no-new-privileges`, unprivileged user, pinned and audited dependencies.
 
 Found a vulnerability? Open a private [security advisory](https://github.com/Joopinhontas/lire/security/advisories/new) rather than an issue.
+
+**CrowdSec, fail2ban or another security tool in front of Lire.** Since 3.0.2 a page of covers or a long series no longer looks like a crawl. If Lire says "The server is not answering" while the server is fine, check first that the address is not banned (`cscli decisions list`), then lift it (`cscli decisions delete --ip <address>`).
 
 ## Development
 

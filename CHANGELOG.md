@@ -2,6 +2,14 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [3.0.2] - 2026-12-23
+
+### Fixed
+- **Opening a long series could get you locked out of your own server.** The shelf of 3.0.0 asked for one picture per volume, each at its own address. Behind CrowdSec, more than 40 different addresses in a burst count as a robot (`http-crawl-non_statics`) and the visitor is banned for hours, from every site of the server. The spines of a series now come together, one picture for 60 volumes, and covers keep their id in the query (`/api/cover/series?id=...`), so a page of covers is no longer mistaken for a crawl. The old addresses still answer. If you added an exception for Lire, you can remove it.
+- **A connection that hangs no longer leaves a page loading for ever.** After 10 seconds of silence Lire asks the server for a sign of life; without one, the page says so and loads again by itself when the server is back. Slow searches are not cut short.
+- Without a connection, starting Lire says that the server does not answer instead of showing the sign-in form, and the copy kept on the device opens after 6 seconds instead of minutes.
+- **Volumes shipped as folders of chapters** (`Volume 70/Chapter 758/01.jpg`) are packed into one CBZ per volume. They were left as loose images, so the volume was missing from the readers.
+
 ## [3.0.1] - 2026-12-23
 
 ### Fixed

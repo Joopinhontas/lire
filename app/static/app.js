@@ -1,17 +1,17 @@
-import { date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=28";
-import * as features from "./features.js?v=28"; // reader features (features.js)
-import * as servarr from "./servarr.js?v=28"; // monitored series, wanted, calendar, profiles (servarr.js)
-import * as ops from "./ops.js?v=28"; // admin operations: activity, settings, system (ops.js)
-import * as nav from "./nav.js?v=28"; // the navigation, one list for every role and screen (nav.js)
-import { activityTabs, activityTitle } from "./activity-tabs.js?v=28";
-import { settingsPage } from "./settings-frame.js?v=28";
-import * as kinds from "./kinds.js?v=28"; // what differs between manga, comics, ... (kinds.js)
-import * as books from "./books.js?v=28"; // book and author pages, the Books search tab (books.js)
-import * as magazines from "./magazines.js?v=28"; // magazines: their search tab and page (magazines.js)
-import * as shelf from "./shelf.js?v=28"; // books in volume: Continue, a series of the library, a series page (shelf.js)
-import { sync as syncCards } from "./dl-card.js?v=28"; // downloads as covers that fill (dl-card.js)
-import { menu as popMenu } from "./pop.js?v=28";
-import { light } from "./rayon.js?v=28"; // the cover on show lights the page
+import { date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=29";
+import * as features from "./features.js?v=29"; // reader features (features.js)
+import * as servarr from "./servarr.js?v=29"; // monitored series, wanted, calendar, profiles (servarr.js)
+import * as ops from "./ops.js?v=29"; // admin operations: activity, settings, system (ops.js)
+import * as nav from "./nav.js?v=29"; // the navigation, one list for every role and screen (nav.js)
+import { activityTabs, activityTitle } from "./activity-tabs.js?v=29";
+import { settingsPage } from "./settings-frame.js?v=29";
+import * as kinds from "./kinds.js?v=29"; // what differs between manga, comics, ... (kinds.js)
+import * as books from "./books.js?v=29"; // book and author pages, the Books search tab (books.js)
+import * as magazines from "./magazines.js?v=29"; // magazines: their search tab and page (magazines.js)
+import * as shelf from "./shelf.js?v=29"; // books in volume: Continue, a series of the library, a series page (shelf.js)
+import { sync as syncCards } from "./dl-card.js?v=29"; // downloads as covers that fill (dl-card.js)
+import { menu as popMenu } from "./pop.js?v=29";
+import { light } from "./rayon.js?v=29"; // the cover on show lights the page
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");
@@ -108,14 +108,73 @@ function humanVolumes(nums, withWord = true, kind = "", ref = "") {
   return withWord ? `${tn(list.length, "n.Volume", false)} ${text}` : text;
 }
 
+/* A connection that hangs (changed network, address blocked by a firewall) fails after minutes in a browser. Some
+   answers are slow for good reasons (indexers), so no fixed limit: after 10 s of silence the server is asked for a
+   sign of life, and only its silence ends the request. */
+const SILENCE = 10000;
+const SIGN_OF_LIFE = 8000;
+let asking = null;
+
+/** Does the server answer at all? One question at a time, shared by everyone waiting. */
+function alive() {
+  asking ??= (async () => {
+    const gate = new AbortController();
+    const timer = setTimeout(() => gate.abort(), SIGN_OF_LIFE);
+    try {
+      await fetch("/healthz", { cache: "no-store", credentials: "omit", signal: gate.signal });
+      return true; // whatever it says
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+      asking = null;
+    }
+  })();
+  return asking;
+}
+
+/** Follow a request: `signal` ends it when the caller gives up or when the server is gone (`lost`). */
+function follow(signal) {
+  const gate = new AbortController();
+  const watch = { signal: gate.signal, lost: false, stop };
+  const giveUp = () => gate.abort(signal.reason);
+  let timer = setTimeout(check, SILENCE);
+  async function check() {
+    const up = await alive();
+    if (!timer) return;
+    if (up) timer = setTimeout(check, SILENCE);
+    else {
+      watch.lost = true;
+      gate.abort();
+    }
+  }
+  function stop() {
+    clearTimeout(timer);
+    timer = null;
+    signal?.removeEventListener("abort", giveUp);
+  }
+  if (signal?.aborted) giveUp();
+  else signal?.addEventListener("abort", giveUp);
+  return watch;
+}
+
 /** JSON API call. Errors carry the HTTP status and, when the server sends one, a machine code (kavita_down...). */
 async function api(path, { method = "GET", body, signal } = {}) {
+  const watch = follow(signal);
+  try {
+    return await request(path, { method, body, signal, watch });
+  } finally {
+    watch.stop();
+  }
+}
+
+async function request(path, { method, body, signal, watch }) {
   const headers = { "X-Lire-Lang": lang };
   if (method !== "GET") headers["X-Lire"] = "1";
   if (body !== undefined) headers["Content-Type"] = "application/json";
   let response;
   try {
-    response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: "same-origin", signal });
+    response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: "same-origin", signal: watch.signal });
   } catch (err) {
     if (signal?.aborted) throw err;
     throw new ApiError(t("err.offline"), 0, "offline");
@@ -125,7 +184,11 @@ async function api(path, { method = "GET", body, signal } = {}) {
     throw new AuthError();
   }
   let data = null;
-  try { data = await response.json(); } catch { data = null; }
+  try { data = await response.json(); } catch (err) {
+    if (signal?.aborted) throw err;
+    if (watch.lost) throw new ApiError(t("err.offline"), 0, "offline");
+    data = null;
+  }
   if (!response.ok) {
     // Server contract: {"detail": readable message, "error": stable code} (code only for services that are down).
     const message = typeof data?.detail === "string" ? data.detail : "";
@@ -159,8 +222,25 @@ function stateHtml({ error = false, icon = "", title, body = "", actions = "", c
 
 function errorState(err, { retry = true, compact = false, extra = "" } = {}) {
   const info = errorInfo(err);
-  const again = retry ? `<button class="btn btn-secondary" type="button" data-retry>${ICON.refresh} ${esc(t("err.retry"))}</button>` : "";
-  return stateHtml({ error: true, title: info.title, body: info.body, compact, actions: again + extra });
+  const lost = retry && err?.code === "offline";
+  const again = retry ? `<button class="btn btn-secondary" type="button" data-retry${lost ? " data-lost" : ""}>${ICON.refresh} ${esc(t("err.retry"))}</button>` : "";
+  if (lost) comeBack();
+  return stateHtml({ error: true, title: info.title, body: lost ? t("err.offlineWait") : info.body, compact, actions: again + extra });
+}
+
+/** The server went silent: ask it again now and then, and press "Retry" for the person once it answers. */
+let back = 0; // the timer of the next question
+let tries = 0; // questions since the last time a page came back for good
+function comeBack(delay = Math.min(60000, 5000 * 2 ** tries)) {
+  clearTimeout(back);
+  back = setTimeout(async () => {
+    const waiting = () => document.querySelectorAll("[data-lost]");
+    if (!waiting().length) { tries = 0; return; }
+    tries++;
+    if (document.hidden || !(await alive())) return comeBack();
+    waiting().forEach((button) => button.click()); // still failing: the new error block calls comeBack() again
+    comeBack();
+  }, delay);
 }
 
 /** Put an error block in a container, with a working "Réessayer". */
@@ -1874,11 +1954,17 @@ document.getElementById("logout").addEventListener("click", async () => {
   me.role = "";
   renderLogin();
 });
-(async () => {
+const wake = () => { if (document.querySelector("[data-lost]")) { tries = 0; comeBack(0); } };
+window.addEventListener("online", wake);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); });
+(async function boot() {
   try {
     if (!(await loadSession())) return renderLogin();
-  } catch {
-    return renderLogin();
+  } catch (err) {
+    if (err?.code !== "offline") return renderLogin();
+    main.innerHTML = `<div class="page">${errorState(err)}</div>`; // signed in or not: nobody knows yet
+    main.querySelector("[data-retry]").addEventListener("click", boot);
+    return;
   }
   if (new URLSearchParams(location.search).has("signed")) history.replaceState(history.state, "", location.pathname + location.hash);
   await Promise.all([linkKavitaFromSession(), linkKomgaFromSession()]);

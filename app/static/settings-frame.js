@@ -1,6 +1,6 @@
 // The frame of Settings: six groups on the left, one page on the right. On a phone the list comes first, then the
 // page. Sections, profiles, accounts and system pages keep their addresses; this file only says where each one lives.
-import { h, ICON } from "./ops-core.js?v=28";
+import { h, ICON } from "./ops-core.js?v=29";
 
 const BELL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5h4"/></svg>';
 const GROUPS = [

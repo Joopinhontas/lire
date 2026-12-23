@@ -29,6 +29,28 @@ def image_dirs(root: Path):
             yield folder, sorted(images, key=natural_key)
 
 
+def named_volume(name: str):
+    """The volume a folder says it is ('Tome 64', 'Kingdom T07'), None for a bare number, chapters or a range."""
+    volumes, chapters_only, _ = parse_volumes(name)
+    return next(iter(volumes)) if len(volumes) == 1 and not chapters_only else None
+
+
+def volume_dirs(root: Path):
+    """(volume number, images in reading order) of each volume shipped as images: one folder of pages, or one
+    folder per volume holding one folder per chapter ('Tome 70/Chapitre 758/01.jpg')."""
+    groups: dict[Path, tuple[int, list]] = {}
+    for folder, images in image_dirs(root):
+        inside = [folder, *(p for p in folder.parents if p == root or root in p.parents)]
+        home = next((p for p in inside if named_volume(p.name)), None)  # the nearest that names its volume
+        volume = named_volume(home.name) if home else volume_of(folder.name)
+        if volume is None or (home and home != folder and len(parse_volumes(folder.name)[0]) > 1):
+            continue
+        groups.setdefault(home or folder, (volume, []))[1].append((folder, images))
+    for home, (volume, parts) in sorted(groups.items(), key=lambda group: group[1][0]):  # stable: first folder first
+        parts.sort(key=lambda part: [natural_key(home.joinpath(p)) for p in part[0].relative_to(home).parts])
+        yield volume, [image for _, images in parts for image in images]
+
+
 def volume_of(name: str):
     """Single volume number named by a folder ('Tome 64', 'T07', '12'); None for chapters or ranges."""
     volumes, chapters_only, _ = parse_volumes(name)
@@ -54,15 +76,14 @@ def volume_name(series: str, volume: int, ext: str = ".cbz", width: int = 2) -> 
 
 
 def pack_images(content: Path, series_dir: Path, series: str) -> list[str]:
-    """Write '<series> T<nn>.cbz' for every image folder naming one volume the series has no archive for yet."""
+    """Write '<series> T<nn>.cbz' for every volume shipped as images the series has no archive for yet."""
     have = set()
     for archive in series_dir.rglob("*"):
         if archive.is_file() and archive.suffix.lower() in ARCHIVES:
             have |= parse_volumes(archive.stem)[0]
     made = []
-    for folder, images in image_dirs(content):
-        volume = volume_of(folder.name)
-        if volume is None or volume in have:
+    for volume, images in volume_dirs(content):
+        if volume in have:
             continue
         target = series_dir / volume_name(series, volume, width=3 if volume >= 100 else 2)
         partial = target.with_name(target.name + ".part")

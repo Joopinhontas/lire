@@ -540,7 +540,7 @@ def test_library_import_links_and_adds_unmonitored(lire, monkeypatch):
     assert rows["Les Carnets"]["ref"] == "700"  # known under its French title
     assert rows["Akira - Edition Originale"]["ref"] == "664"  # found again under its short name
     assert rows["Blacksad"]["kind"] == "comics" and rows["Blacksad"]["ref"] == "blacksad"
-    assert rows["Blacksad"]["cover"].startswith("/api/cover/20")
+    assert rows["Blacksad"]["cover"].startswith("/api/cover/series?id=20")
     assert asyncio.run(monitor.import_library()) == 0 and len(monitor.series_rows()) == 7  # idempotent
     # a tidy merged series in Kavita: the stray volume's series is gone, Berserk has a new id
 
