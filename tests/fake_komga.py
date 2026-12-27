@@ -151,6 +151,9 @@ class FakeKomga:
                 self.set_progress(uid, book["id"], completed=True)
             else:
                 assert body["page"] >= 1
+                media = self.book_dto(book, uid)["media"]
+                if media["mediaProfile"] == "EPUB" and not media["epubDivinaCompatible"]:
+                    return httpx.Response(400, json={"message": "epub book is not Divina compatible"})
                 self.set_progress(uid, book["id"], page=body["page"])
             return httpx.Response(204)
         if path == "/v2/users/me" and m == "GET":
