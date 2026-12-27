@@ -1,10 +1,10 @@
 // Settings: one page per section, fields built from /api/admin/settings. What people change stands first; the rest
 // (addresses, keys, folders, categories) is folded. A field says where its value comes from when it is not the
 // default (saved here, environment); secrets are write-only ("set" / "not set").
-import { h, ICON, badge, busy, fmtDate, ui } from "./ops-core.js?v=31";
-import { settingsPage } from "./settings-frame.js?v=31";
-import * as connections from "./ops-connect.js?v=31";
-import * as kinds from "./kinds.js?v=31";
+import { h, ICON, badge, busy, fmtDate, ui } from "./ops-core.js?v=32";
+import { settingsPage } from "./settings-frame.js?v=32";
+import * as connections from "./ops-connect.js?v=32";
+import * as kinds from "./kinds.js?v=32";
 
 // [section, slug, groups]; group: [name, keys, service to test, advanced keys].
 const SECTIONS = [
@@ -24,7 +24,7 @@ const SECTIONS = [
       "indexers.book_categories", "indexers.book_search_categories", "indexers.audiobook_categories",
       "indexers.audiobook_search_categories", "indexers.magazine_categories", "indexers.magazine_search_categories"]]]],
   ["download", "client", [["clients", []],
-    ["watchdog", ["download.top_priority", "download.stall_hours"], "", ["download.blocklist_days"]],
+    ["watchdog", ["download.top_priority", "download.stall_hours"], "", ["download.grab_max", "download.blocklist_days"]],
     ["categories", ["download.manga_category", "download.comics_category", "download.book_category",
       "download.audiobook_category", "download.magazine_category"]]]],
   ["lists", "listes", [["anilist", ["lists.anilist_sync_hours"]], ["books", ["lists.google_books_key"]]]],

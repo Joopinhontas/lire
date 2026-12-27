@@ -1182,8 +1182,14 @@ async def series_view(entry, variant, lang="", user=None):
 
 
 class Grab(BaseModel):
-    keys: list[str] = Field(min_length=1, max_length=60)
+    keys: list[str] = Field(min_length=1)  # at most download.grab_max: check_grab_size
     lang: str = Field(default="", max_length=8)
+
+
+def check_grab_size(keys):
+    asked, limit = len(dict.fromkeys(keys)), conf.get("download.grab_max")
+    if asked > limit:
+        raise HTTPException(422, tr("too_many_files", asked=asked, limit=limit))
 
 
 async def add_release(entry, r, user_id, lang=DEFAULT_LANG, override=False, fetched=None):
@@ -1228,6 +1234,7 @@ async def grab(anilist_id: int, body: Grab, request: Request):
     entry = cache.get(anilist_id)
     if not entry:
         raise HTTPException(409, tr("reload_series"))
+    check_grab_size(body.keys)
     if held := features.hold(entry, body.keys, request.state.user, pick_lang(body.lang)):  # member approval
         return held
     return await grab_entry(entry, body.keys, request.state.user["id"], pick_lang(body.lang))
@@ -1238,6 +1245,7 @@ async def grab_comics(slug: str, body: Grab, request: Request):
     entry = cache.get(f"c:{slug}")
     if not entry:
         raise HTTPException(409, tr("reload_page"))
+    check_grab_size(body.keys)
     if held := features.hold(entry, body.keys, request.state.user, pick_lang(body.lang)):  # member approval
         return held
     return await grab_entry(entry, body.keys, request.state.user["id"], pick_lang(body.lang))

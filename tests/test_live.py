@@ -1,5 +1,6 @@
 """Live search (live.py): the page opens before the indexers answered, one search per series, download on arrival."""
 import asyncio
+import json
 import time
 
 import httpx
@@ -154,6 +155,59 @@ def test_get_everything_waits_for_the_last_indexer(web):
         assert [sorted(t[:15] for t in g[0]) for g in grabbed] == [["Berserk - Tome ", "Berserk - Tome "]]
         assert not any("Tome 03" in t for t in grabbed[0][0]) and len(page["search"]["result"]["added"]) == 2
         assert (await c.post("/api/live/manga/30002/want", json={})).status_code == 409  # over: a normal download
+    run(scenario)
+
+
+def test_get_everything_says_what_it_left_out(web):
+    main, monkeypatch, run = web
+    grabbed = []
+
+    async def fake_grab(entry, keys, uid, lang, override=False):
+        grabbed.append(len(keys))
+        return {"added": keys, "skipped": [], "moved": 0, "errors": [], "folder": "Berserk"}
+    monkeypatch.setattr(main, "grab_entry", fake_grab)
+
+    async def scenario(main, c):
+        for limit, sent, left in (("2", 2, 1), ("3", 3, 0)):
+            monkeypatch.setenv("GRAB_MAX", limit)
+            gate, _ = gated(monkeypatch, main, {1: [rel(1), rel(2), rel(3)], 2: []})
+            page = (await c.get("/api/series/30002?progressive=true&refresh=true")).json()
+            await c.post("/api/live/manga/30002/want", json={})
+            gate.set()
+            while page["search"]["running"] or not page["search"]["result"]:
+                page = (await c.get(f"/api/live/manga/30002?since={page['search']['rev']}")).json()
+            result = page["search"]["result"]
+            assert grabbed.pop() == len(result["added"]) == sent
+            assert [e["error"] for e in result["errors"]] == (
+                ["limit of 2 per download, 1 of 3 files left: start again for the rest"] if left else [])
+        with main.db() as con:  # what was sent did not fail
+            assert con.execute("SELECT count(*) FROM notifications WHERE kind = 'failed'").fetchone()[0] == 0
+    run(scenario)
+
+
+def test_a_member_over_the_limit_can_ask_for_the_rest(web):
+    main, monkeypatch, run = web
+    monkeypatch.setenv("GRAB_MAX", "2")
+    monkeypatch.delenv("MEMBER_APPROVAL", raising=False)
+    with main.db() as con:
+        uid = con.execute("INSERT INTO users (username, pw_hash, role, created_at) VALUES ('ami', 'x', 'member', 0)").lastrowid
+
+    async def scenario(main, c):
+        c.cookies.set(main.COOKIE_PLAIN, main.make_session(uid, 1))
+        gate, _ = gated(monkeypatch, main, {1: [rel(1), rel(2), rel(3)], 2: []})
+        page = (await c.get("/api/series/30002?progressive=true")).json()
+        await c.post("/api/live/manga/30002/want", json={})
+        gate.set()
+        while page["search"]["running"] or not page["search"]["result"]:
+            page = (await c.get(f"/api/live/manga/30002?since={page['search']['rev']}")).json()
+        result = page["search"]["result"]
+        assert result["request"]["volumes"] == [1, 2] and [e["error"] for e in result["errors"]] == [
+            "limit of 2 per request, 1 of 3 files not asked for: tick only those not requested yet, then ask again"]
+        with main.db() as con:
+            asked = json.loads(con.execute("SELECT keys FROM requests").fetchone()[0])
+        rest = [r["key"] for r in page["plan"]["picks"] if r["state"] == "available" and r["key"] not in asked]
+        again = (await c.post("/api/series/30002/grab", json={"keys": rest})).json()  # what the message advises
+        assert again["request"]["id"] == result["request"]["id"] and again["request"]["volumes"] == [1, 2, 3]
     run(scenario)
 
 
