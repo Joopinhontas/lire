@@ -304,10 +304,15 @@ class Komga:
 
     async def save_progress(self, api_key, series_id, library_id, volume_id, chapter_id, page):
         """`page` counts pages read, like Kavita's (from 0); Komga keeps the page on screen (from 1) and marks a
-        book read to the end as completed."""
+        book read to the end as completed. It refuses a page number for an EPUB made of text (400), whose reader
+        resumes at its own position: that one is left alone."""
         book = (await self.request("GET", f"/v1/books/{chapter_id}", api_key)).json()
-        total = (book.get("media") or {}).get("pagesCount") or 0
-        body = {"completed": True} if total and page >= total else {"page": max(1, page + 1)}
+        media = book.get("media") or {}
+        total = media.get("pagesCount") or 0
+        done = total and page >= total
+        if not done and media.get("mediaProfile") == "EPUB" and not media.get("epubDivinaCompatible"):
+            return
+        body = {"completed": True} if done else {"page": max(1, page + 1)}
         await self.request("PATCH", f"/v1/books/{chapter_id}/read-progress", api_key, json=body)
 
     async def mark_unread(self, series_id, api_key):

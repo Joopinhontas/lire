@@ -221,6 +221,24 @@ def test_open_at_a_page_and_mark_unread(komga_only):
     assert c.get("/api/library/bad.id/volumes").status_code == 404
 
 
+def test_a_text_epub_opens_where_komga_left_it(komga_only):
+    main, fake = komga_only
+    import komga
+    fake.add_series("E1", "LIBM", "Roman", [("E10", "Roman T01.epub", 10)])
+    key = run(komga.komga.create_user("ami", "pw"))
+    fake.set_progress(fake.keys[key], "E10", page=4)
+    c, _ = member(main, komga_key=key)
+    r = c.post("/api/library/E1/open", json={"volumeId": "E10", "page": 1}, headers=CSRF)
+    assert r.status_code == 200 and r.json()["url"].startswith(f"{BASE}/book/E10/read-epub")
+    assert fake.progress[(fake.keys[key], "E10")]["page"] == 4  # Komga takes no page number here: its own stays
+    fake.books["E10"]["media"]["epubDivinaCompatible"] = True  # made of images: it has pages, like a comic
+    run(komga.komga.save_progress(key, "E1", "LIBM", "E10", "E10", 1))
+    assert fake.progress[(fake.keys[key], "E10")]["page"] == 2
+    fake.books["E10"]["media"]["epubDivinaCompatible"] = False
+    run(komga.komga.save_progress(key, "E1", "LIBM", "E10", "E10", 10))
+    assert fake.progress[(fake.keys[key], "E10")]["completed"] is True
+
+
 def test_stats_and_year_in_review_read_komga(komga_only):
     main, fake = komga_only
     import komga
