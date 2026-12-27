@@ -4,6 +4,7 @@ tidy of a book folder, the import that keeps one format, the free books download
 Open Library, Google Books and the indexers are replaced by a small made-up catalogue (FakeCatalogue)."""
 import asyncio
 import json
+import shutil
 import sqlite3
 import time
 from pathlib import Path
@@ -314,6 +315,31 @@ def test_numbered_series_downloads_keep_three_folders(bk):
     assert main.series_folder(t) == "Paul Ravel/Les Veilleurs/02 - Le Fleuve noir"
     t = {"category": "books", "save_path": "/data/books/Paul Ravel/Le Fleuve noir/extra"}
     assert main.series_folder(t) == "Paul Ravel/Le Fleuve noir"
+
+
+def test_a_folder_holding_several_books_shows_the_one_named_like_the_work(bk):
+    main, books, cat, root, grabbed = bk
+    folder = "Claire Vautrin/Les Veilleurs/01 - The House of Mists"
+
+    def owned(*names):
+        work = root / folder
+        shutil.rmtree(work, ignore_errors=True)
+        for name in names:
+            (work / name).parent.mkdir(parents=True, exist_ok=True)
+            (work / name).write_bytes(b"PK")
+        return books.disk_file("fr", folder).relative_to(work).as_posix()
+    assert owned("pack/A Glass Harbour - Claire Vautrin.epub", "pack/The House of Mists - Claire Vautrin.epub",
+                 "pack/The Salt Gate - Claire Vautrin.epub") == "pack/The House of Mists - Claire Vautrin.epub"
+    assert owned("pack/The House of Mists 1 - The House of Mists.epub", "pack/The House of Mists 0 - Salt Gate.epub") \
+        == "pack/The House of Mists 1 - The House of Mists.epub"  # a series named after its first book
+    assert owned("01 - The House of Mists+2.epub", "01 - The House of Mists.epub") == "01 - The House of Mists.epub"
+    french = "Claire Vautrin/La Maison des Brumes"
+    for name in ("La Valse des Ombres.epub", "Brumes - Claire Vautrin.epub"):
+        (root / french).mkdir(parents=True, exist_ok=True)
+        (root / french / name).write_bytes(b"PK")
+    assert books.disk_file("fr", french).name == "Brumes - Claire Vautrin.epub"  # "la" and "des" say nothing
+    assert owned("The House of Mists.mobi", "x/book.epub") == "x/book.epub"  # the best format still comes first
+    assert owned("b.epub", "a.epub") == "a.epub"  # no name says anything: the first one, as before
 
 
 # ---------- Tidy and import: one file per work ----------
