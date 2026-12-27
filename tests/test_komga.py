@@ -409,6 +409,29 @@ def test_tidy_keeps_progress_in_both_readers(both, monkeypatch):
         assert con.execute("SELECT COUNT(*) FROM tidy_restore").fetchone()[0] == 0
 
 
+def test_a_novel_in_progress_does_not_hold_back_the_other_series(both, monkeypatch):
+    main, fake = both
+    import komga
+    import tidy
+    fake.add_series("E1", "LIBM", "Atelier", [("E10", "Atelier T01.epub", 300)])
+    key = run(komga.komga.create_user("ami", "pw"))
+    member(main, kavita_key="k-ami", komga_key=key)
+    fake.set_progress(fake.keys[key], "E10", page=40)
+    fake.set_progress(fake.keys[key], "B2", page=42)
+
+    async def kavita_library(name="Mangas"):
+        return 0
+
+    monkeypatch.setattr(main.svc.kavita, "library", kavita_library)
+    for folder in ("Atelier", "Berserk"):
+        assert run(tidy.snapshot(main.shelf("manga"), folder)) == 1
+    fake.progress.clear()
+    run(tidy.restore_pass())  # Komga takes no page number for the novel: the series after it still gets its own back
+    assert fake.progress[(fake.keys[key], "B2")]["page"] == 42
+    with main.db() as con:
+        assert con.execute("SELECT COUNT(*) FROM tidy_restore").fetchone()[0] == 0
+
+
 def test_import_scans_the_folder_in_every_reader(both, monkeypatch):
     main, fake = both
     import importer

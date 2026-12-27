@@ -2,6 +2,12 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [3.1.1] - 2026-12-27
+
+### Fixed
+- **Komga: a novel (an EPUB made of text) opens again from its page.** Lire said "Komga is not answering", because Komga refuses a page number for these books. It now opens them where Komga left them; "from the start" and the page slider have no effect on them. Found and fixed by @nicodarge (#15, #16).
+- After files were renamed, one such novel in progress no longer keeps the reading progress of the other series from being put back.
+
 ## [3.1.0] - 2026-12-24
 
 Magazines, done properly.
