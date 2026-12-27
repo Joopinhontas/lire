@@ -231,6 +231,10 @@ def test_a_text_epub_opens_where_komga_left_it(komga_only):
     r = c.post("/api/library/E1/open", json={"volumeId": "E10", "page": 1}, headers=CSRF)
     assert r.status_code == 200 and r.json()["url"].startswith(f"{BASE}/book/E10/read-epub")
     assert fake.progress[(fake.keys[key], "E10")]["page"] == 4  # Komga takes no page number here: its own stays
+    fake.books["E10"]["media"]["epubDivinaCompatible"] = True  # made of images: it has pages, like a comic
+    run(komga.komga.save_progress(key, "E1", "LIBM", "E10", "E10", 1))
+    assert fake.progress[(fake.keys[key], "E10")]["page"] == 2
+    fake.books["E10"]["media"]["epubDivinaCompatible"] = False
     run(komga.komga.save_progress(key, "E1", "LIBM", "E10", "E10", 10))
     assert fake.progress[(fake.keys[key], "E10")]["completed"] is True
 
