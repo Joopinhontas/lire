@@ -132,7 +132,7 @@ Monte le dossier des magazines en `/library/magazines` (et `/library/magazines-l
 
 ## Plusieurs langues
 
-Le français est la langue par défaut, mais une série peut aussi être récupérée en anglais, japonais (raw), espagnol, italien ou allemand. Lire lit les tags de langue dans les titres ; pour les indexeurs dont les sorties n'en ont pas, déclare leur langue avec `INDEXER_LANGS=5:en` (ids d'indexeurs Prowlarr) ou `CATEGORY_LANGS` (ids de catégories). Les autres langues vont dans `manga-lang/<code>` à côté de ton dossier manga : monte-le dans Kavita (et Komga) en `/manga-lang` (et `comics-lang` en `/comics-lang`), Lire crée « Mangas EN », « Mangas JP »… dans chaque liseuse à la première utilisation et les ouvre à tous les comptes.
+Le français est la langue par défaut, mais une série peut aussi être récupérée en anglais, japonais (raw), espagnol, italien ou allemand. Lire lit les tags de langue dans les titres ; pour les indexeurs dont les sorties n'en ont pas, déclare leur langue avec `INDEXER_LANGS=5:en` (ids d'indexeurs Prowlarr) ou `CATEGORY_LANGS` (ids de catégories). Sauf pour les magazines, une sortie marquée du nom d'une autre langue (« Dutch », « Swedish »...) n'est jamais prise automatiquement, quoi que disent ces réglages : force-la depuis la recherche interactive. Les autres langues vont dans `manga-lang/<code>` à côté de ton dossier manga : monte-le dans Kavita (et Komga) en `/manga-lang` (et `comics-lang` en `/comics-lang`), Lire crée « Mangas EN », « Mangas JP »… dans chaque liseuse à la première utilisation et les ouvre à tous les comptes.
 
 ## Komga (à la place de Kavita, ou à côté)
 

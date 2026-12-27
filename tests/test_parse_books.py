@@ -212,6 +212,35 @@ def test_language_comes_from_tags_then_from_the_title_matched_then_defaults():
     assert pb.analyse(raw("Ana Lys - Dune Rouge [EPUB] ENG"), same).langs == {"en"}
 
 
+def test_a_language_without_a_shelf_is_on_none():
+    lantern = Work(titles=[("The Danish Lantern", "en")], authors=["Aino Finnish"])
+    lessons = Work(titles=[("Finnish Lessons", "en")], authors=["Aino Finnish"])
+    winter = Work(titles=[("Russian Winter: A Novel", "en")], authors=["Nora Quill"])
+    for name, work, langs in (
+            ("Claire.Vautrin.The.House.of.Mists.2025.SWEDiSH.RETAiL.ePub.eBook-GRP", MAISON, set()),
+            ("Claire Vautrin - The House of Mists [Swedish] [EPUB]", MAISON, set()),
+            ("Claire Vautrin - The House of Mists (Polish Edition).epub", MAISON, set()),
+            ("Claire Vautrin - The House of Mists \u2013 Danish (epub)", MAISON, set()),
+            ("Claire.Vautrin.The.House.of.Mists.EPUB.SWEDiSH-GRP", MAISON, set()),
+            ("The.House.of.Mists.Claire.Vautrin.SWEDiSH.EPUB-GRP", MAISON, set()),
+            ("Claire Vautrin - The House of Mists [Brazilian Portuguese] [EPUB]", MAISON, set()),
+            ("Claire Vautrin - The House of Mists [Dutch, Flemish] [EPUB]", MAISON, set()),
+            ("Claire Vautrin - The House of Mists - A Novel SWEDiSH ePub", MAISON, set()),
+            ("Claire Vautrin - The House of Mists (Russian Novel) [EPUB]", MAISON, {"en"}),
+            ("Aino.Finnish.The.Danish.Lantern.2024.DANiSH.ePub-GRP", lantern, set()),
+            ("Aino Finnish - The Danish Lantern (2024) [EPUB]", lantern, {"en"}),
+            ("Aino Finnish - Finnish Lessons [EPUB]", lessons, {"en"}),
+            ("Finnish, Aino - Finnish Lessons [EPUB]", lessons, {"en"}),
+            ("Nora Quill - Russian Winter (Russian Winter) [EPUB]", winter, {"en"}),
+            ("Nora Quill - [Russian Winter] - Russian Winter (retail).epub", winter, {"en"}),
+            ("Vautrin, Claire; Czech, Brian - The House of Mists [EPUB]", MAISON, {"en"}),
+            ("Claire Vautrin - The House of Mists [EPUB]-Greek", MAISON, {"en"}),
+            ("Claire Vautrin - The House of Mists: A Swedish Mystery [EPUB]", MAISON, {"en"}),
+            ("Claire Vautrin - The House of Mists (Greek Islands, 2) [EPUB]", MAISON, {"en"})):
+        assert pb.analyse(raw(name), work).langs == langs, name
+        assert pb.analyse(raw(name), work, lang="en").reject == (None if langs else "wrong_language"), name
+
+
 def test_category_size_and_seeders():
     assert pb.analyse(raw("Claire Vautrin - La Maison des Brumes [EPUB]", cats=(7030,)), MAISON).reject == "wrong_category"
     assert pb.analyse(raw("Claire Vautrin - La Maison des Brumes [EPUB]", cats=(7020,)), MAISON).reject is None

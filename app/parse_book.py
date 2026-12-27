@@ -19,13 +19,14 @@ Refusals (`reject`, translated by the interface as reject.<code>):
 A box set or a collection ('integrale', 'tomes 1 a 3', 'trilogy') is not refused: `collection` is set, automatic
 grabs leave it (monitor.acceptable) and the interactive search offers it.
 
-The release language comes first from explicit tags, then from the title it matched (an edition title belongs to
-one language), then from parse's usual order (indexer, category, RELEASE_LANG)."""
+The release language comes first from explicit tags (none of Lire's when the tag is another language, 'SWEDiSH'),
+then from the title it matched (an edition title belongs to one language), then from parse's usual order (indexer,
+category, RELEASE_LANG)."""
 import re
 from dataclasses import dataclass
 
 from parse import BOOK_CATEGORIES, CATEGORY_LANGS, DEFAULT_LANG, INDEXER_LANGS, LANG_TAGS, LANG_WORDS, Release, \
-    fold, parse_volumes, tokens, usenet_hash
+    fold, other_language, parse_volumes, tokens, usenet_hash
 
 EBOOK_FORMATS = {"epub": "epub", "kepub": "epub", "azw3": "azw3", "azw": "azw3", "kf8": "azw3", "mobi": "mobi",
                  "pdf": "pdf"}
@@ -247,11 +248,13 @@ def is_side_book(title, own_titles=()) -> bool:
     return bool(hit) or any(p in folded and p not in own for p in SIDE_PHRASES) or bool(COUNT_RE.search(folded))
 
 
-def langs_of(title, toks, alias_lang, indexer_id, categories) -> set:
+def langs_of(title, toks, alias_lang, indexer_id, categories, titles, authors) -> set:
     explicit = {lang for lang, words in LANG_WORDS.items() if set(toks) & words}
     explicit |= {lang for lang, rx in LANG_TAGS.items() if rx.search(title)}
     if explicit:
         return explicit
+    if other_language(title, titles, authors):
+        return set()
     if alias_lang:
         return {alias_lang}
     if indexer_id in INDEXER_LANGS:
@@ -288,7 +291,8 @@ def analyse(raw, work: Work, categories=BOOK_CATEGORIES, lang=None, medium=EBOOK
     toks = tokens(title)
     words = set(toks)
     folded = " ".join(toks)
-    r.langs = langs_of(title, toks, None, r.indexer_id, r.categories)  # refusals are counted per shelf too
+    titles, author_toks = [a for a, _ in title_aliases(work)], author_tokens(work.authors)
+    r.langs = langs_of(title, toks, None, r.indexer_id, r.categories, titles, author_toks)  # refusals count per shelf too
     if categories and not (r.categories & categories):
         r.reject = "wrong_category"
         return r
@@ -308,13 +312,12 @@ def analyse(raw, work: Work, categories=BOOK_CATEGORIES, lang=None, medium=EBOOK
         r.bitrate = int(kbps.group(1)) if kbps else None
         r.discs = len({int(n) for n in re.findall(r"\b(?:cds?|dis[ckq]u?e?)\s*(\d{1,2})\b", folded)}) or (
             int(m.group(1)) if (m := re.search(r"\b(\d{1,2})\s*cds?\b", folded)) else None)
-    author_toks = author_tokens(work.authors)
     alias, alias_lang, reason = match_title(title, work, author_toks)
     if alias is None:
         r.reject = reason
         return r
     r.alias_lang = alias_lang
-    r.langs = langs_of(title, toks, alias_lang, r.indexer_id, r.categories)
+    r.langs = langs_of(title, toks, alias_lang, r.indexer_id, r.categories, titles, author_toks)
     for other in work.others:  # a longer title of the same author that holds this one ('Dune Messiah')
         other_toks = tuple(t for t in tokens(other) if t not in {"l", "le", "la", "les", "the", "a", "an"})
         if len(other_toks) > len(alias) and set(alias) <= set(other_toks) and _find(toks, other_toks):
@@ -349,7 +352,7 @@ def analyse(raw, work: Work, categories=BOOK_CATEGORIES, lang=None, medium=EBOOK
     if own and len(numbers) == 1 and next(iter(numbers)) != own and not r.collection:
         r.reject = "other_title"  # another book of the series ('Tome 3' for book 2)
         return r
-    r.langs = langs_of(title, toks, alias_lang, r.indexer_id, r.categories)
+    r.langs = langs_of(title, toks, alias_lang, r.indexer_id, r.categories, titles, author_toks)
     if lang is not None and lang not in r.langs:
         r.reject = "wrong_language"
         return r

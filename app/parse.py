@@ -52,6 +52,14 @@ LANG_TAGS = {
     "de": re.compile(r"(?<![A-Za-z])(?:DE|GER|DEU)(?![A-Za-z])"),
     "ja": re.compile(r"(?<![A-Za-z])(?:JP|JAP|RAW|VO)(?![A-Za-z])"),
 }
+# Languages Lire has no shelf for: a release marked with one belongs to none (other_language).
+OTHER_LANG_WORDS = {
+    "arabic", "brazilian", "bulgarian", "catalan", "chinese", "croatian", "czech", "danish", "dansk", "dutch", "estonian",
+    "finnish", "flemish", "greek", "hebrew", "hindi", "hungarian", "icelandic", "indonesian", "korean", "latvian",
+    "lithuanian", "magyar", "nederlands", "norsk", "norwegian", "polish", "polski", "portugues", "portuguese", "romanian",
+    "russian", "serbian", "slovak", "slovenian", "suomi", "svenska", "swedish", "thai", "turkish", "ukrainian",
+    "vietnamese",
+}
 
 ARTICLES = {"l", "le", "la", "les", "the", "a"}
 NOISE = {
@@ -317,11 +325,42 @@ def match_series(title, aliases, loose=frozenset(), authors=frozenset()):
     return False, "Standard", best_reason, None
 
 
-def release_langs(title, toks, indexer_id, categories, default=frozenset({DEFAULT_LANG})):
+# A mark is one or more language words between separators or words such as a year or a format: "2025.SWEDiSH.RETAiL",
+# "[Brazilian Portuguese]". In a phrase ("a Greek myth") or after a comma ("Czech, Brian") it is none, except in a
+# bracket that holds nothing else ("[Dutch, Flemish]").
+MARK_WORDS = OTHER_LANG_WORDS | {"simplified", "traditional", "language", "bokmal", "br"}
+MARK_SIDES = NOISE | set(FORMATS) | {"abridged", "audiobook", "kepub", "retail", "translation", "unabridged", "web"}
+_WORD, _SIDE = (f"(?:{'|'.join(sorted(words))})" for words in (MARK_WORDS, MARK_SIDES))
+_EDGE = r"[\[\](){}|/+]|\s-\s"
+MARK_RE = re.compile(rf"(?:^|{_EDGE}|\b(?:{_SIDE}|novel|[tv]?\d+)\s)\s*({_WORD}(?:\s+{_WORD})*)"
+                     rf"(?=\s*(?:$|{_EDGE}|\s(?:{_SIDE}|[tv]?\d+)\b))")
+BRACKET_RE = re.compile(r"[\[({]([^\[\](){}|]*)[\])}]")
+
+
+def other_language(title, titles, authors) -> bool:
+    """True when the name is marked with a language of OTHER_LANG_WORDS. `titles` (token lists) and `authors` (tokens)
+    are those looked for: they are set aside first, so their words are never a mark ("The Danish Girl")."""
+    if not OTHER_LANG_WORDS & set(tokens(title)):
+        return False
+    text = re.sub(r"[._]", " ", fold(re.sub("[\u2013\u2014]", "-", title)))
+    for words in sorted([*filter(None, titles), *([a] for a in authors)], key=len, reverse=True):
+        text = re.sub(r"\b" + r"[^a-z0-9]+".join(words) + r"\b", "|", text)
+    text = re.sub(r"(?<!- )\b([a-z0-9]+)-[a-z0-9]+$", r"\1", text)  # the group of "SWEDiSH-GROUP", not "- Greek-Fire"
+    marks = [set(m.split()) for m in MARK_RE.findall(text)]
+    marks += [words for m in BRACKET_RE.findall(text)
+              if (words := {w for w in tokens(m) if not w.isdigit()}) <= MARK_WORDS | MARK_SIDES]
+    return any(OTHER_LANG_WORDS & words for words in marks)
+
+
+def release_langs(title, toks, indexer_id, categories, default=frozenset({DEFAULT_LANG}), titles=(),
+                  authors=frozenset()):
+    """`titles`, `authors` (other_language): without titles, a mark of a language Lire has no shelf for is not looked for."""
     explicit = {lang for lang, words in LANG_WORDS.items() if toks & words}
     explicit |= {lang for lang, rx in LANG_TAGS.items() if rx.search(title)}
     if explicit:
         return explicit
+    if titles and other_language(title, titles, authors):
+        return set()
     if indexer_id in INDEXER_LANGS:
         return {INDEXER_LANGS[indexer_id]}
     by_category = {CATEGORY_LANGS[c] for c in categories if c in CATEGORY_LANGS}
@@ -371,7 +410,7 @@ def analyse(raw, aliases, categories=MANGA_CATEGORIES, lang=DEFAULT_LANG, loose=
         r.reject = "unreadable_format"
         return r
     r.fmt = min(readable, key=lambda f: -FORMAT_WEIGHT[f]) if readable else None
-    r.langs = release_langs(r.title, toks, r.indexer_id, r.categories)
+    r.langs = release_langs(r.title, toks, r.indexer_id, r.categories, titles=aliases, authors=authors)
     if lang is not None and lang not in r.langs:
         r.reject = "wrong_language"
         return r
