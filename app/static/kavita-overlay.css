@@ -1,7 +1,7 @@
 #lire-back {
   position: fixed;
   left: calc(env(safe-area-inset-left) + 14px);
-  bottom: calc(env(safe-area-inset-bottom) + 14px);
+  bottom: calc(max(env(safe-area-inset-bottom), var(--lire-bars, 0px)) + 14px);
   z-index: 2147483000;
   display: inline-flex;
   align-items: center;
@@ -17,7 +17,7 @@
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
   box-shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.8);
-  transition: opacity 180ms ease, transform 180ms ease;
+  transition: opacity 180ms ease, transform 180ms ease, visibility 180ms;
 }
 #lire-back::before {
   content: "";
@@ -30,6 +30,7 @@
 }
 #lire-back[data-hidden="true"] {
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
   transform: translateY(8px);
 }

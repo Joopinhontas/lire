@@ -191,6 +191,8 @@ location /komga/ {
 }
 ```
 
+Pendant la lecture, le bouton se montre quelques secondes à l'ouverture, puis à chaque appui au milieu de la page (avec les barres du lecteur) : il ne couvre jamais le texte.
+
 Lire sert ces trois fichiers en `Cache-Control: no-cache` : le navigateur les revérifie à chaque page et ne garde jamais une ancienne copie, quel que soit le `?v=` de ton proxy.
 
 Donne à Komga `SERVER_FORWARD_HEADERS_STRATEGY=framework` pour qu'il construise ses adresses de connexion avec l'hôte et le schéma publics.

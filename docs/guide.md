@@ -191,6 +191,8 @@ location /komga/ {
 }
 ```
 
+While a book is open, the button shows for a few seconds, then each time you tap the middle of the page (with the reader's own bars), so it never covers the text.
+
 Lire serves these three files with `Cache-Control: no-cache`, so a browser checks them again on every page and never keeps an old copy, whatever the `?v=` in your proxy.
 
 Give Komga `SERVER_FORWARD_HEADERS_STRATEGY=framework` so it builds its sign-in addresses with the public host and scheme.
