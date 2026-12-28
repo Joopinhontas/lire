@@ -215,10 +215,15 @@ def ask(main, job):
     return run(go())
 
 
-def test_tidy_pressed_twice_runs_once(lib):
+def test_tidy_pressed_twice_runs_once(lib, monkeypatch):
     main, _, tidy, root, _, put, _ = lib
     put(*[f"{S}/x/Hana.Saga.T{n:02d}.cbz" for n in range(1, 6)])
-    before = contents(root)
+    before, listed = contents(root), main.svc.qbit.torrents
+
+    async def slow(**p):  # the client takes its time: both presses are there meanwhile
+        await asyncio.sleep(0.05)
+        return await listed(**p)
+    monkeypatch.setattr(main.svc.qbit, "torrents", slow)
 
     async def job(c):
         answers = await asyncio.gather(*[c.post("/api/admin/tidy", json={}) for _ in range(2)])
