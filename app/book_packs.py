@@ -32,7 +32,6 @@ import kinds
 import openlibrary as ol
 import parse_book as pb
 import tidy
-from parse import tokens
 
 log = logging.getLogger("lire")
 KIND = "book"
@@ -74,8 +73,8 @@ def cut_to_series(alias, work, name) -> bool:
 def only_series_name(text, alias, work) -> bool:
     """A file that says the name of the series is the book of that name only when it says nothing else: 'The Lantern
     Road 2 - A Crown of Reeds' is another book, and so is 'The Lantern Road 3'."""
-    authors = {t for a in work.authors for t in pb.norm(tokens(a))}  # initials included
-    rest = set(pb.norm(tokens(text))) - set(alias) - authors - pb.NOISE - pb.STOP
+    authors = {t for a in work.authors for t in pb.words_of(a)}  # initials included
+    rest = set(pb.words_of(text)) - set(alias) - authors - pb.NOISE - pb.STOP
     numbers = {int(w) for w in rest if w.isdigit() and len(w) < 4}
     return not {w for w in rest if not w.isdigit()} and numbers <= {pb._number(work.position)}
 
@@ -86,7 +85,7 @@ def given(files, works, own, series="", lang="") -> dict[str, list]:
     groups = books_of(files)
     if len(groups) < 2:
         return {}
-    known = {w for text in [series, *(t for work in works.values() for t, _ in work.titles)] for w in pb.norm(tokens(text))}
+    known = {w for text in [series, *(t for work in works.values() for t, _ in work.titles)] for w in pb.words_of(text)}
     claims: dict[str, list] = {}
     for rels in groups.values():
         ref = named(PurePosixPath(rels[0]).stem, works, series)
@@ -108,7 +107,7 @@ def given(files, works, own, series="", lang="") -> dict[str, list]:
 def holds_parts(name, known) -> bool:
     """A folder of samples or guides says nothing else but a title ('Samples', 'The Lantern Road Study Guides'). 'The Salt
     Gate (with bonus excerpt)' and 'Complete + Reading Guide' hold the books too. `known`: the words of the titles."""
-    words = set(pb.norm(tokens(name)))
+    words = set(pb.words_of(name))
     rest = words - PART_WORDS - {"study", "reading"}
     if "+" in name or "&" in name or words & {"and", "et"}:  # something else comes with it, unless it is all samples
         rest -= {"and", "et"}
@@ -120,10 +119,10 @@ def holds_parts(name, known) -> bool:
 def mentions_parts(rel, work, series) -> bool:
     """A folder above the file says sample or guide outside the title and the series, whatever else it says. Stricter
     than holds_parts: a sample counted as the book would never be replaced."""
-    titles = [pb.norm(tokens(text)) for text in (series, *(t for t, _ in work.titles))]
+    titles = [pb.words_of(text) for text in (series, *(t for t, _ in work.titles))]
     titles = [tuple(t[1:] if t[:1] == ["the"] else t) for t in titles if set(t) - PART_WORDS - pb.STOP]
     for name in PurePosixPath(rel).parts[:-1]:
-        words = pb.norm(tokens(name))
+        words = pb.words_of(name)
         said = {i + n for title in titles for i in pb._find(words, title) for n in range(len(title))}
         if any(w in PART_WORDS for i, w in enumerate(words) if i not in said):
             return True
@@ -146,10 +145,10 @@ def sure(rel, work, series, lang) -> bool:
     """A file is this book and nothing more: no word its name does not explain, no other number, no other language."""
     stem = PurePosixPath(rel).stem
     alias, _, _ = pb.match_title(stem, work)
-    if not alias or not only_series_name(stem, [*alias, *pb.norm(tokens(series))], work):
+    if not alias or not only_series_name(stem, [*alias, *pb.words_of(series)], work):
         return False
-    titles, authors = [alias, tuple(tokens(series))], pb.author_tokens(work.authors)
-    return all(lang in pb.langs_of(part, tokens(part), lang, None, (), titles, authors) for part in PurePosixPath(rel).parts)
+    named = pb.Work([*work.titles, (series, None)], work.authors)
+    return all(lang in pb.langs_of(part, lang, None, (), named) for part in PurePosixPath(rel).parts)
 
 
 async def elsewhere(s, card) -> Path | None:

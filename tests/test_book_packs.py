@@ -42,7 +42,8 @@ def works():
 @pytest.mark.parametrize(("name", "ref"), [
     ("A Crown of Reeds - Maeve Calloway", "OL72W"), ("02 - A Crown of Reeds", "OL72W"),
     ("Maeve Calloway - The Lantern Road 02 - A Crown of Reeds", "OL72W"), ("The Lantern Road 3 - The Salt Gate", "OL73W"),
-    ("A Crown of Reeds (The Lantern Road #2)", "OL72W"), ("Reeds - Maeve Calloway", "OL74W"),
+    ("A Crown of Reeds (The Lantern Road #2)", "OL72W"), ("The_Lantern_Road_-_A_Crown_of_Reeds_-_Maeve_Calloway", "OL72W"),
+    ("The.Lantern.Road.-.The.Salt.Gate", "OL73W"), ("Reeds - Maeve Calloway", "OL74W"),
     ("01 - The Lantern Road", "OL71W"), ("The Lantern Road - Maeve Calloway", "OL71W"),
     ("The Lantern Road 3", None), ("The Lantern Road 5 - The Last Mile", None), ("The Lantern Road - Omnibus", None),
     ("The Lantern Road Companion", None), ("Summary of The Salt Gate", None), ("Another Book", None)])
