@@ -1513,6 +1513,7 @@ export default {
   "imp.naming": "{done} de {total} consultados",
   "imp.leave": "Puedes salir de la página, Lire sigue trabajando.",
   "imp.n.line": { one: "título", other: "títulos" },
+  "imp.n.left": { one: "línea sin incluir: una lista contiene 3000 títulos como máximo. Ponla en otra lista cuando esta termine.", other: "líneas sin incluir: una lista contiene 3000 títulos como máximo. Ponlas en otra lista cuando esta termine." },
   "imp.again": "Otra lista",
   "imp.againTitle": "¿Cambiar de lista?",
   "imp.againBody": "Esta se olvida. Lo que ya sigues se sigue igual.",

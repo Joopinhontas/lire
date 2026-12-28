@@ -1513,6 +1513,7 @@ export default {
   "imp.naming": "{done} von {total} nachgeschlagen",
   "imp.leave": "Du kannst die Seite verlassen, Lire macht weiter.",
   "imp.n.line": { one: "Titel", other: "Titel" },
+  "imp.n.left": { one: "Zeile ausgelassen: Eine Liste fasst höchstens 3000 Titel. Gib sie in einer weiteren Liste an, wenn diese fertig ist.", other: "Zeilen ausgelassen: Eine Liste fasst höchstens 3000 Titel. Gib sie in einer weiteren Liste an, wenn diese fertig ist." },
   "imp.again": "Andere Liste",
   "imp.againTitle": "Liste wechseln?",
   "imp.againBody": "Diese wird vergessen. Was du schon abonniert hast, bleibt abonniert.",
