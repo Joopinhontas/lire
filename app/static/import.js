@@ -143,7 +143,7 @@ async function sendFile(job, id) {
     else if (r.status === 413 && uid && up.piece > PIECE_MIN) up.piece = Math.max(PIECE_MIN, Math.floor(up.piece / 4)); // a proxy with a small limit
     else if (r.status === 404 && uid && tries < 3) { uid = null; tries += 1; } // Lire restarted
     else if ((r.status === 0 || r.status >= 502) && tries < 6) { tries += 1; uid = null; await pause(1000 * tries); }
-    else throw new Error(typeof r.data?.detail === "string" ? r.data.detail : h.t(r.status === 413 ? "imp.proxyLimit" : r.status ? "err.status" : "err.offline", { status: r.status }));
+    else throw new Error(h.refusal(r.data) || h.t(r.status === 413 ? "imp.proxyLimit" : r.status ? "err.status" : "err.offline", { status: r.status }));
   }
 }
 
@@ -399,7 +399,7 @@ function drawListForm() {
       wish: form.elements["imp-means"].value === "wish" ? "true" : "false" });
     await busy(form.querySelector("[type=submit]"), async () => {
       const r = await sendRaw(`/api/list-import?${qs}`, "POST", file || new Blob([text]));
-      if (r.status !== 200) throw new Error(typeof r.data?.detail === "string" ? r.data.detail : h.t(r.status === 413 ? "imp.proxyLimit" : "err.status", { status: r.status }));
+      if (r.status !== 200) throw new Error(h.refusal(r.data) || h.t(r.status === 413 ? "imp.proxyLimit" : "err.status", { status: r.status }));
       await renderList();
     });
   });

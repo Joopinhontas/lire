@@ -1,4 +1,4 @@
-import { LANGUAGES, date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=35";
+import { LANGUAGES, date, lang, num, percent, refusal, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=35";
 import * as features from "./features.js?v=35"; // reader features (features.js)
 import * as servarr from "./servarr.js?v=35"; // monitored series, wanted, calendar, profiles (servarr.js)
 import * as ops from "./ops.js?v=35"; // admin operations: activity, settings, system (ops.js)
@@ -191,8 +191,7 @@ async function request(path, { method, body, signal, watch }) {
   }
   if (!response.ok) {
     // Server contract: {"detail": readable message, "error": stable code} (code only for services that are down).
-    const message = typeof data?.detail === "string" ? data.detail : "";
-    throw new ApiError(message, response.status, typeof data?.error === "string" ? data.error : null);
+    throw new ApiError(refusal(data), response.status, typeof data?.error === "string" ? data.error : null);
   }
   return data;
 }
@@ -2080,7 +2079,7 @@ books.init({ // hook: helpers handed to books.js
 });
 ops.init({ // hook: helpers handed to ops.js
   api, esc, t, tn, num, percent, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, fmtSize, fmtSpeed, fmtEta,
-  refreshBadge, spinner, ICON, AuthError, me, token: () => renderToken, errText, stateHtml, showError, poll, backLink, has,
+  refreshBadge, spinner, ICON, AuthError, me, token: () => renderToken, errText, stateHtml, showError, poll, backLink, has, refusal,
 });
 magazines.init({ // hook: helpers handed to magazines.js
   api, esc, t, tn, has, toast, setView, loadingLine, applyStagger, fmtSize, ICON, AuthError, token: () => renderToken,

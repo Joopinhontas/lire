@@ -884,6 +884,9 @@ async def series_detail(sid: int, request: Request):
                          "upgrading": v["number"] in pending} for v in vols]}
 
 
+NUMBERS_MAX = 20_000  # volumes, or series, one call may name: more than fifty years of a daily
+
+
 class SeriesEdit(BaseModel):
     monitored: bool | None = None
     monitor_new: bool | None = None
@@ -925,7 +928,7 @@ async def edit_series(sid: int, body: SeriesEdit, request: Request):
 
 
 class Bulk(BaseModel):
-    ids: list[int] = Field(min_length=1, max_length=2000)
+    ids: list[int] = Field(min_length=1, max_length=NUMBERS_MAX)
     monitored: bool | None = None
     profile_id: int | None = None
 
@@ -937,7 +940,7 @@ async def bulk_edit(body: Bulk):
 
 
 class VolumeEdit(BaseModel):
-    numbers: list[int] = Field(min_length=1, max_length=400)
+    numbers: list[int] = Field(min_length=1, max_length=NUMBERS_MAX)
     monitored: bool
 
 
@@ -953,7 +956,7 @@ async def edit_volumes(sid: int, body: VolumeEdit, request: Request):
 
 
 class SearchIn(BaseModel):
-    numbers: list[int] | None = Field(default=None, max_length=400)
+    numbers: list[int] | None = Field(default=None, max_length=NUMBERS_MAX)
 
 
 @router.post("/api/servarr/series/{sid}/search")
