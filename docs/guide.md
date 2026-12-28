@@ -67,6 +67,10 @@ flowchart LR
 
 qBittorrent, the reader(s) and Lire must see the same folders: qBittorrent writes to them, Kavita and Komga read them, Lire mounts them to delete series cleanly.
 
+Lire needs an administrator's key or account in each reader. It creates a library with the first download that needs it, once the folder is mounted, and finds libraries by their name. It never changes, renames or moves a library you made: when yours has another name or stands on another path than Settings say, **System** and the **Test** button say which one, and what to correct.
+
+Removing a member from Lire also removes the accounts Lire created for them in the readers. An account that existed before is never touched: Lire tells you where one is left, so you can remove it there.
+
 ## Configuration
 
 Connections and secrets live in `lire.env`; [`lire.env.example`](../lire.env.example) documents each variable. Most of them only set a default: **Settings** in the app shows every option, where its value comes from, and saves changes without a restart. The ones people usually touch:
@@ -118,7 +122,7 @@ Books work like series, with one book per page. **Search > Books** finds works a
 
 Mount the books folder in Lire at `/library/books` (and `/library/books-lang` for other languages), in qBittorrent and in Kavita/Komga, the same way as manga: the commented lines of `docker-compose.yml` show how. Lire creates a **Books** library in Kavita (type Book) and in Komga on first use. Categories: `BOOK_CATEGORIES` (`7000,7020`) and `AUDIOBOOK_CATEGORIES` (`3030`).
 
-**Audiobookshelf.** In **Settings > Libraries > Media**, give its address and an API key (Audiobookshelf 2.26 or later: Settings > API Keys), then press **Test**. Lire creates an Audiobooks library on the books folder (`ABS_BOOKS_ROOT` when Audiobookshelf sees it under another path), set to audiobooks only so ebook folders stay out of it. After an import, Lire flattens what came in (a single m4b, a folder of MP3, CD1/CD2 folders) into the work folder, moving files that still seed through the download client, then asks Audiobookshelf to scan and match the book against Audible. The book page then shows the narrator and the length, and a **Listen** button that opens the book in Audiobookshelf (`ABS_PUBLIC_URL` when browsers reach it at another address). "Continue" on the library mixes what you read and what you listen to.
+**Audiobookshelf.** In **Settings > Libraries > Media**, give its address and an API key (Audiobookshelf 2.26 or later: Settings > API Keys), then press **Test**. Lire creates an Audiobooks library on the books folder (`ABS_BOOKS_ROOT` when Audiobookshelf sees it under another path), set to audiobooks only so ebook folders stay out of it. An Audiobooks library that is already there is used as it is. After an import, Lire flattens what came in (a single m4b, a folder of MP3, CD1/CD2 folders) into the work folder, moving files that still seed through the download client, then asks Audiobookshelf to scan and match the book against Audible. The book page then shows the narrator and the length, and a **Listen** button that opens the book in Audiobookshelf (`ABS_PUBLIC_URL` when browsers reach it at another address). "Continue" on the library mixes what you read and what you listen to.
 
 ## Magazines
 
@@ -131,6 +135,8 @@ Mount the books folder in Lire at `/library/books` (and `/library/books-lang` fo
 - **Free magazines**: Paged Out!, PoC||GTFO and Phrack (converted to EPUB) come straight from their publishers, back issues included. An admin can add any other free magazine by the address of its feed; Lire checks it every 12 hours.
 
 Mount the magazines folder at `/library/magazines` (and `/library/magazines-lang`), in qBittorrent and in the readers. Lire creates a **Magazines** library (type Comic in Kavita), one per language. Category: `MAGAZINE_CATEGORIES` (`7010`), plus the press categories of your indexers, read from Prowlarr once a day; a list set in Settings replaces them.
+
+**Magazines shown one by one in Kavita, under odd names?** Kavita was naming them after the title written inside each PDF. The Magazines libraries Lire creates now have this switched off; Lire does not change one that already exists, because Kavita then renames its series and may forget how far each reader was. To do it yourself: in Kavita, open the settings of the Magazines library, turn off "Enable Metadata", save, then scan the library with "force". Leave it on for the Books library: Kavita reads the author and the series of an EPUB there (a PDF book with a wrong title inside is better corrected in Kavita, on its series).
 
 ## More than one language
 
