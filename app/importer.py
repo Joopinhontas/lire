@@ -345,7 +345,7 @@ async def scanner_pass():
         if tidy.state["running"]:  # a tidy run is moving files: this folder waits for the next pass
             continue
         try:
-            if await import_folder(kind, lang, folder, found):
+            if await import_folder(kind, lang, folder, found) is not False:  # False: it waits for a later pass
                 scan["rescan"] = True
         except Exception as exc:  # noqa: BLE001  one folder that fails never holds back the others
             log.warning("import %s: %r", folder, exc)
