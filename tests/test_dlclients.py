@@ -38,6 +38,8 @@ def test_hashes_of_torrents_and_magnets():
     info = TORRENT[TORRENT.index(b"4:info") + 6:-1]
     assert dc.torrent_hash(TORRENT) == hashlib.sha1(info).hexdigest()
     assert dc.torrent_hash(b"<?xml") is None and dc.torrent_hash(b"d3:foo") is None
+    for broken in (b"d1:al-3:ee", b"d-3:ae", b"d1:a" + b"l" * 100_000):  # must end, and hold no hash
+        assert dc.torrent_hash(broken) is None
     assert dc.magnet_hash(f"magnet:?xt=urn:btih:{H.upper()}&dn=x") == H
     assert dc.magnet_hash("magnet:?xt=urn:btih:" + base64.b32encode(bytes.fromhex(H)).decode()) == H
 
