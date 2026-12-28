@@ -4,12 +4,15 @@ import logging
 import os
 import re
 import time
+from collections import Counter
+from contextvars import ContextVar
 
 import httpx
 from pathlib import Path
 from urllib.parse import urlencode
 
 from dlclients import USENET, ClientDown, Config, Downloads, ItemStore, NoClient, QBittorrent, Unsupported  # noqa: F401
+import upstream
 from parse import alias_tokens, fold, parse_volumes, tokens
 
 log = logging.getLogger("lire")
@@ -34,7 +37,8 @@ PROWLARR_CATEGORIES = os.environ.get("PROWLARR_CATEGORIES", "7000")
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "").rstrip("/")
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "mistral:7b")
 UA = {"User-Agent": "lire/1.0 (+https://github.com/Joopinhontas/lire)"}
-http = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0), headers=UA, follow_redirects=False)
+http = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0), headers=UA, follow_redirects=False,
+                         event_hooks=upstream.HOOKS)
 
 ANILIST_FIELDS = """
 id format status volumes popularity chapters countryOfOrigin
@@ -83,7 +87,10 @@ async def anilist(query, variables):
             break
         await asyncio.sleep(0.5 * (attempt + 1))  # AniList answers the odd 500 under load
     r.raise_for_status()
-    return r.json()["data"]
+    data = r.json()
+    if not isinstance(data, dict) or not data.get("data"):
+        raise upstream.BadAnswer("no data from AniList")
+    return data["data"]
 
 
 async def kitsu_titles(q):
@@ -201,27 +208,35 @@ async def series_card(anilist_id):
     return anilist_card((await anilist(query, {"id": anilist_id}))["Media"])
 
 
-_mangadex_cache: dict[int, dict] = {}
+_mangadex_cache: dict[int, tuple[float, dict]] = {}
+MANGADEX_NONE = 86400  # an entry that is not there may be added: asked again after a day
 
 
 async def mangadex_entry(card):
-    """MangaDex attributes of the entry linked to this AniList id (French titles and synopsis live there)."""
-    if card["id"] in _mangadex_cache:
-        return _mangadex_cache[card["id"]]
-    found = {}
+    """MangaDex attributes of the entry linked to this AniList id (French titles and synopsis live there); {} when
+    there is none. Raises when MangaDex could not say: kept as "none", one bad minute would hide the French title,
+    and with it the volumes already owned, until the next restart."""
+    at, found = _mangadex_cache.get(card["id"], (0.0, {}))
+    if found or time.time() - at < MANGADEX_NONE:
+        return found
+    failed = None
     for q in filter(None, [card.get("english"), card.get("romaji")]):
         try:
             r = await http.get("https://api.mangadex.org/manga",
                                params={"title": q, "limit": 5, "order[relevance]": "desc"})
             r.raise_for_status()
-        except httpx.HTTPError:
+            rows = r.json().get("data", [])
+        except httpx.HTTPError as exc:
+            failed = exc
             continue
-        match = [m["attributes"] for m in r.json().get("data", [])
+        match = [m["attributes"] for m in rows
                  if str((m["attributes"].get("links") or {}).get("al")) == str(card["id"])]
         if match:
             found = match[0]
             break
-    _mangadex_cache[card["id"]] = found
+    if failed and not found:
+        raise failed
+    _mangadex_cache[card["id"]] = (time.time(), found)
     return found
 
 
@@ -270,10 +285,45 @@ def match_aliases(card, fr, query):
     return out
 
 
+PAGE, MAX_PAGES = 100, 5  # results asked per search, pages read at most
+FULL = 90  # a page counts as full from here: Prowlarr drops a few results itself (duplicates, other categories)
+
+
+class Found(list):
+    """The releases of a search. `cut`: an indexer probably had more than it gave."""
+    cut = False
+
+
 async def prowlarr_search(term, categories=None, indexer=None):
     """One indexer search; `categories` (a kind's search set) replaces the shared PROWLARR_CATEGORIES; `indexer`: that
-    one only, else all of them."""
-    params = [("query", term), ("type", "search"), ("limit", "100")]
+    one only, else all of them.
+
+    Prowlarr hands `limit` and `offset` over to each indexer and most of them know no pages: a next page is asked
+    only of those that do (`supportsPagination`), and only after a full one, as Sonarr does. The others give one page
+    of a size of their own: 50, 75 or 100 results sharp are taken for a full one."""
+    out = await _prowlarr_page(term, categories, indexer)
+    if out is None:
+        return None
+    found = Found(out)
+    if term:
+        for i, n in Counter(x.get("indexerId") for x in out).items():
+            paged, page = n >= FULL and i in await paged_indexers(), 1
+            while paged and n >= FULL and page < MAX_PAGES:
+                try:
+                    more = await _prowlarr_page(term, categories, i, page * PAGE) or []
+                except httpx.HTTPError as exc:  # the pages already read still count
+                    log.warning("next page: %s", upstream.brief(exc))
+                    break
+                n, page = len(more), page + 1
+                found += more
+            found.cut |= n >= FULL if paged else n in (50, 75) or n >= PAGE
+    if not qbit.accepts(USENET):  # newznab results only count once a usenet client can take them
+        found[:] = [x for x in found if x.get("protocol") != USENET]
+    return found
+
+
+async def _prowlarr_page(term, categories, indexer, offset=0):
+    params = [("query", term), ("type", "search"), ("limit", str(PAGE))] + ([("offset", str(offset))] if offset else [])
     cats = [str(c) for c in sorted(categories)] if categories else PROWLARR_CATEGORIES.split(",")
     params += [("categories", c.strip()) for c in cats if c.strip()]
     if indexer is not None:
@@ -285,9 +335,7 @@ async def prowlarr_search(term, categories=None, indexer=None):
     r.raise_for_status()
     data = r.json()
     if not isinstance(data, list):
-        return []
-    if not qbit.accepts(USENET):  # newznab results only count once a usenet client can take them
-        data = [x for x in data if x.get("protocol") != USENET]
+        raise upstream.BadAnswer("no list of releases")
     return data
 
 
@@ -307,10 +355,11 @@ async def prowlarr_many(terms, categories=None):
     errors = [res for res in results if isinstance(res, Exception)]
     if errors and len(errors) == len(results):
         raise ProwlarrDown(errors[0].__class__.__name__) from errors[0]
-    merged, seen = [], set()
+    merged, seen = Found(), set()
     for res in results:
         if isinstance(res, Exception):
             continue
+        merged.cut |= getattr(res, "cut", False)
         for r in res:
             key = (r.get("infoHash") or "").lower() or r.get("guid")
             if key in seen:
@@ -321,22 +370,29 @@ async def prowlarr_many(terms, categories=None):
 
 
 _indexers: tuple[float, list] = (0.0, [])
+_paged: set = set()  # those of them whose results have pages
+
+
+async def paged_indexers():
+    await prowlarr_indexers()
+    return _paged
 
 
 async def prowlarr_indexers():
     """Ids of the indexers Prowlarr searches, kept ten minutes; [] when it does not say (then ask them all at once)."""
-    global _indexers
+    global _indexers, _paged
     if time.time() - _indexers[0] < 600:
         return _indexers[1]
     try:
         r = await http.get(f"{PROWLARR_URL}/api/v1/indexer", headers={"X-Api-Key": PROWLARR_KEY}, timeout=10)
         r.raise_for_status()
-        ids = [i["id"] for i in r.json() if i.get("enable") and i.get("supportsSearch", True)
+        rows = r.json()
+        ids = [i["id"] for i in rows if i.get("enable") and i.get("supportsSearch", True)
                and (i.get("protocol") != USENET or qbit.accepts(USENET))]
     except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
         log.warning("indexer list: %s", exc.__class__.__name__)
         return []
-    _indexers = (time.time(), ids)
+    _indexers, _paged = (time.time(), ids), {i["id"] for i in rows if i.get("supportsPagination")}
     return ids
 
 
@@ -360,6 +416,27 @@ async def prowlarr_stream(terms, categories=None):
     finally:
         for task in tasks:
             task.cancel()
+
+
+# True in work that goes on in the background: a link refused for too many requests is asked again after a pause.
+patient: ContextVar[bool] = ContextVar("patient", default=False)
+TRIES, PAUSE, LONGEST_PAUSE = 3, 15, 60  # per link; seconds, when the service gives no time and at most
+
+
+async def fetch_patiently(download_url, deadline):
+    """fetch_torrent, asked again after a 429 in background work: once the service allows it (Retry-After), when that
+    is soon and before `deadline` (monotonic, shared by a batch: a long limit must not hold it for hours)."""
+    for left in reversed(range(TRIES)):
+        try:
+            return await fetch_torrent(download_url)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 429 or not left or not patient.get():
+                raise
+            asked = upstream.retry_after(exc.response)
+            pause = PAUSE if asked is None else asked
+            if pause > LONGEST_PAUSE or time.monotonic() + pause > deadline:
+                raise
+            await asyncio.sleep(pause)
 
 
 async def fetch_torrent(download_url):
@@ -751,6 +828,7 @@ class Kavita:
 
 
 kavita = Kavita()
+kavita.client.event_hooks = upstream.API_HOOKS
 
 
 class PocketID:

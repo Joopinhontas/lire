@@ -32,6 +32,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 import kinds
+import upstream
 from i18n import tr
 
 log = logging.getLogger("lire")
@@ -189,7 +190,7 @@ class Client:
 
     def __init__(self, cfg: Config):
         self.cfg = cfg
-        self.http = httpx.AsyncClient(timeout=30, headers=UA, follow_redirects=False)
+        self.http = httpx.AsyncClient(timeout=30, headers=UA, follow_redirects=False, event_hooks=upstream.API_HOOKS)
 
     def __repr__(self):
         return self.cfg.name
@@ -198,7 +199,7 @@ class Client:
         try:
             r = await self.http.request(method, url, **kw)
         except httpx.HTTPError as exc:
-            raise ClientDown(exc.__class__.__name__) from exc
+            raise ClientDown(upstream.brief(exc)) from exc
         if r.status_code == 403 and "hostname" in r.text[:300].lower():  # SABnzbd's host name check
             raise ClientDown("host refused, HTTP 403")
         if r.status_code in (401, 403) or r.status_code >= 500:
@@ -260,7 +261,8 @@ class QBittorrent(Client):
     def __init__(self, cfg: Config):
         super().__init__(cfg)
         url = cfg.url.rstrip("/")
-        self.client = httpx.AsyncClient(base_url=f"{url}/api/v2", timeout=30, headers={"Referer": url, **UA})
+        self.client = httpx.AsyncClient(base_url=f"{url}/api/v2", timeout=30, headers={"Referer": url, **UA},
+                                        event_hooks=upstream.API_HOOKS)
         self.lock = asyncio.Lock()
 
     async def login(self):
@@ -275,7 +277,7 @@ class QBittorrent(Client):
                     await self.login()
                 r = await self.client.request(method, path, **kw)
         except httpx.HTTPError as exc:
-            raise ClientDown(exc.__class__.__name__) from exc
+            raise ClientDown(upstream.brief(exc)) from exc
         if r.status_code == 403 and "hostname" in r.text[:300].lower():  # SABnzbd's host name check
             raise ClientDown("host refused, HTTP 403")
         if r.status_code in (401, 403) or r.status_code >= 500:
@@ -1058,7 +1060,7 @@ class Downloads:
         except (ClientDown, NotImplementedError) as exc:
             raise ClientDown(f"{client.cfg.name}, {exc}") from exc
         except httpx.HTTPError as exc:
-            raise ClientDown(f"{client.cfg.name}, {exc.__class__.__name__}") from exc
+            raise ClientDown(f"{client.cfg.name}, {upstream.brief(exc)}") from exc
         meta = self.store.load(client.cfg.id) if self.store and not client.native_tags else {}
         return [self.present(client, it, meta.get(it["remote"])) for it in raw]
 
