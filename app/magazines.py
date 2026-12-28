@@ -311,7 +311,8 @@ def entry(card, aliases, releases, info):
 
 def scan(sh, folder, card) -> dict:
     """{(hors-série, key): path} of the issues in a magazine folder: names Lire gave first, else what the name says
-    once the title is taken off (a single issue only)."""
+    once the title is taken off. A file with several issues ('N°130-131') is there under each of them, after the
+    files that hold one alone."""
     base = sh["local"] / folder
     if not base.is_dir():
         return {}
@@ -321,43 +322,55 @@ def scan(sh, folder, card) -> dict:
     paths = [p for p in sorted(base.rglob("*")) if p.is_file() and p.suffix.lower() in READABLE
              and not any(x.startswith(".") for x in p.relative_to(base).parts)
              and p.stat().st_size]  # an empty file is a copy that failed, not an issue owned
-    for p, found in zip(paths, read_names([p.stem for p in paths], card, toks, hs_name, sh["lang"])):
-        if found:
-            out.setdefault(found, p)
+    read = [(found, p) for p, found in zip(paths, read_names([p.stem for p in paths], card, toks, hs_name, sh["lang"]))
+            if found]
+    for (hs, keys), p in sorted(read, key=lambda x: len(x[0][1])):
+        for key in keys:
+            out.setdefault((hs, key), p)
     return out
 
 
 def read_names(stems, card, toks, hs_name, lang) -> list:
     """issue_from_name of each file of a folder. Lire used to give some double issues another key ('Décembre-Janvier
-    2026' was filed as 202612, it is 202512) and its file names still say so. The release it grabbed for that key, in
-    the history, tells which issue the file is: an owned issue is never taken for a missing one."""
+    2026' was filed as 202612, it is 202512) or the first of their two numbers ('N°130 & 131' as 130), and its file
+    names still say so. The release it grabbed for that key, in the history, tells which issue the file is: an owned
+    issue is never taken for a missing one."""
     found = [issue_from_name(stem, card, toks, hs_name) for stem in stems]
-    given = {f[1] for stem, f in zip(stems, found) if f and not f[0] and f[1] >= parse_mag.MONTH_KEY
-             and parse_mag.parse_name(stem)}
+    given = {f for stem, f in zip(stems, found) if f and len(f[1]) == 1 and parse_mag.parse_names(stem)}
     if not given or not card.get("id"):
         return found
+    ref = base_ref(card["id"])
     with db() as con:
-        grabs = con.execute("SELECT volumes, release FROM history WHERE event = 'grabbed' AND kind = ? AND ref = ? AND "
-                            "lang = ? ORDER BY at", (KIND, base_ref(card["id"]), lang)).fetchall()
-    said: dict = {}  # the key a file was given -> what its releases read as now, oldest first
-    for volumes, release in grabs:
-        if str(volumes or "").isdigit() and int(volumes) in given:
-            ok, _, rest = parse_mag.match_title(release or "", toks)
-            now = parse_mag.keys(parse_mag.issue_of(rest), card.get("numbering"), {}) if ok else set()
-            if len(now) == 1 and not now & set(said.setdefault(int(volumes), [])):
-                said[int(volumes)] += now
-    have = {f for f in found if f}
-    for i, stem in enumerate(stems):
-        key = found[i][1] if found[i] and not found[i][0] and parse_mag.parse_name(stem) else None
-        left = [k for k in said.get(key, ()) if k == key or (False, k) not in have]
-        if left:
-            said[key] = left[1:]
-            found[i] = (False, left[0])
+        grabs = con.execute("SELECT ref, volumes, release FROM history WHERE event = 'grabbed' AND kind = ? AND "
+                            "ref IN (?, ?) AND lang = ? ORDER BY at", (KIND, ref, ref + HS, lang)).fetchall()
+    said: dict = {}  # what a file was given -> the keys its releases have now, oldest first
+    for track, volumes, release in grabs:
+        old = (track.endswith(HS), (int(volumes),)) if str(volumes or "").isdigit() else None
+        if old not in given:
+            continue
+        ok, _, rest = parse_mag.match_title(release or "", toks)
+        issue = parse_mag.issue_of(rest) if ok else parse_mag.Issue()
+        now = tuple(sorted(parse_mag.keys(issue, parse_mag.NUMBER if old[0] else card.get("numbering"), {})))
+        moved = len(now) == 1 and old[1][0] >= parse_mag.MONTH_KEY
+        if (now == old[1] or moved or (issue.double and old[1][0] in now)) and now not in said.setdefault(old, []):
+            said[old].append(now)
+    for old, reads in said.items():  # the issue was also grabbed alone: the file is what its name says
+        if old[1] in reads:
+            said[old] = [now for now in reads if len(now) == 1]
+    have = {(f[0], key) for f in found if f for key in f[1]}
+    for i, old in enumerate(found):
+        if old in given and parse_mag.parse_names(stems[i]):
+            left = [now for now in said.get(old, ()) if not any((old[0], k) in have for k in now if k != old[1][0])]
+            if left:
+                said[old] = left[1:]
+                found[i] = (old[0], left[0])
     return found
 
 
 def issue_from_name(stem, card, toks, hs_name):
-    given = parse_mag.parse_name(stem)
+    """(hors-série, keys) of the issue in a file, None when its name does not say: one key, or the consecutive numbers
+    of a file with several issues ('N°130-131')."""
+    given = parse_mag.parse_names(stem)
     if given:
         return given[0] == hs_name, given[1]
     ok, _, rest = parse_mag.match_title(stem, toks)
@@ -366,10 +379,10 @@ def issue_from_name(stem, card, toks, hs_name):
     issue = parse_mag.issue_of(rest)
     if issue.months:  # one file is one issue: 'Jan-Dec 2025' is the one of January, not a pack
         issue.years.clear()
-    if not issue.numbers and not issue.months and (n := parse_mag.bare_number(rest)) is not None:
-        issue.numbers.add(n)
-    found = parse_mag.keys(issue, parse_mag.NUMBER if issue.hs else card.get("numbering"), {})
-    return (issue.hs, next(iter(found))) if len(found) == 1 and not issue.pack else None
+    if not issue.numbers and not issue.months:
+        issue.numbers |= parse_mag.bare_numbers(rest)
+    found = tuple(sorted(parse_mag.keys(issue, parse_mag.NUMBER if issue.hs else card.get("numbering"), {})))
+    return (issue.hs, found) if found and not issue.years and found[-1] - found[0] == len(found) - 1 else None
 
 
 def tidy_plan(sh, folder, files, held) -> dict:
@@ -388,12 +401,13 @@ def tidy_plan(sh, folder, files, held) -> dict:
             and not any(x.startswith(".") for x in PurePosixPath(rel).parts)]
     for rel, it in zip(rels, read_names([PurePosixPath(rel).stem for rel in rels], card, toks, hs_name, sh["lang"])):
         (issues.append((rel, it)) if it else unmapped.append(rel))
-    digits = {hs: parse_mag.width([k for (h, k) in (i for _, i in issues) if h == hs]) for hs in (False, True)}
+    digits = {hs: parse_mag.width([k for _, (h, keys) in issues if h == hs for k in keys]) for hs in (False, True)}
     taken, given, moves, clean = set(files), set(), [], 0
-    for rel, (hs, key) in sorted(issues, key=lambda x: x[0]):
+    for rel, (hs, keys) in sorted(issues, key=lambda x: x[0]):
+        key = keys[0]
         ext = PurePosixPath(rel).suffix.lower()
         day = dates.get((hs, key)) if card.get("numbering") != parse_mag.DATE or hs else None
-        name = parse_mag.file_name(series_name(card, hs), key, digits[hs], ext, day)
+        name = parse_mag.file_name(series_name(card, hs), key, digits[hs], ext, day, keys[-1])
         stem = name[: -len(ext)]
         for n in range(1, 1000):
             target = name if n == 1 else f"{stem}+{n}{ext}"
@@ -746,12 +760,13 @@ def manual_guess(stem, found, title, sh, series=()):
         return None, found
     if got[0] and found and not found["ref"].endswith(HS):  # a hors-série: its own row
         found = next((s for s in series if s["ref"] == found["ref"] + HS and s["lang"] == found["lang"]), found)
-    return got[1], found
+    return got[1][0], found
 
 
 def manual_plan(p, choice, src, t, sh, files, taken_here, held) -> None:
     """manual_import.PLANNERS hook: a file sent to a magazine takes its issue name, '<Title> #130 (2026-03).pdf', in
-    the main track or the hors-série one; the issue is the one given, else what the file name says."""
+    the main track or the hors-série one; the issue is the one given, else what the file name says. A file with
+    several issues ('N°130-131') keeps them all when the one given is among them."""
     folder, file = t["folder"], manual_import.plain(src)
     same = [r for r in rows(lang=sh["lang"]) if r["folder"] == folder]
     main_row = next((r for r in same if not r["ref"].endswith(HS)), None)
@@ -759,29 +774,31 @@ def manual_plan(p, choice, src, t, sh, files, taken_here, held) -> None:
     target_row = next((r for r in same if r["id"] == t.get("series_id")), None)
     hs = bool(target_row and target_row["ref"].endswith(HS))
     key = choice.volume or None
-    if key is None:
-        found = issue_from_name(file.stem, card, [alias_tokens(a) for a in aliases_of(card)], series_name(card, True))
-        if found:
-            hs, key = hs or found[0], found[1]
+    found = issue_from_name(file.stem, card, [alias_tokens(a) for a in aliases_of(card)], series_name(card, True))
+    if key is None and found:
+        hs, key = hs or found[0], found[1][0]
     if not key:
         p["blocked"] = "no_volume"
         return
-    p.update(volume=key, special=False, label=label(card, key, hs))
+    keys = found[1] if found and key in found[1] else (key,)
+    key = keys[0]
+    p.update(volume=key, special=False, label=label(card, key, hs) + (f"-{keys[-1]}" if len(keys) > 1 else ""))
     existing = scan(sh, folder, card)
     day = None
     for r in same:
         if r["ref"].endswith(HS) == hs:
             day = next((v["release_date"] for v in monitor.volume_rows(r["id"]) if v["number"] == key), None) or day
     ext = file.suffix.lower()
-    name = parse_mag.file_name(series_name(card, hs), key, parse_mag.width([key, *(k for (h, k) in existing if h == hs)]),
-                               ext, day)
+    name = parse_mag.file_name(series_name(card, hs), key, parse_mag.width([*keys, *(k for (h, k) in existing if h == hs)]),
+                               ext, day, keys[-1])
     folder_dir = sh["local"] / folder
     here = src.relative_to(folder_dir).as_posix() if folder_dir in src.parents else None
-    p["owned"] = sorted(path.relative_to(folder_dir).as_posix() for (h, k), path in existing.items()
-                        if (h, k) == (hs, key) and path != src)
-    if p["owned"] and choice.replace:
-        p["replace"] = True
-    elif p["owned"]:
+    owned = {path for (h, k), path in existing.items() if h == hs and k in keys and path != src}
+    # a file that also holds an issue this one lacks is never set aside for it
+    freed = {path for path in owned if all(h == hs and k in keys for (h, k), at in existing.items() if at == path)}
+    p["replace"] = bool(choice.replace and freed)
+    p["owned"] = sorted(path.relative_to(folder_dir).as_posix() for path in (freed if p["replace"] else owned))
+    if owned and not (p["replace"] and freed == owned):
         p["warnings"].append("owned")
     taken = (set(files) - (set(p["owned"]) if p["replace"] else set())) | taken_here
     stem, target = name[: -len(ext)], name

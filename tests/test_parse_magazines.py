@@ -334,3 +334,34 @@ def test_long_names_are_read_quickly():
     for piece in ("mars ", "mars - ", " ", "2026 mars ", "14 mars ", "n° 1 - ", "v1 "):
         pm.issue_of("n°12 " + piece * 400)
     assert time.perf_counter() - start < 2
+
+
+# ---------- Several issues in one ----------
+
+def test_the_numbers_of_a_double_issue_are_all_read():
+    for text in ("N°130-131", "N°130 & 131", "N°130/131", "N°130_131", "N130.131", "N°130 et 131", "N°130 + 131", "130-131",
+                 "Issue 130 and 131", "N°130 & N°131", "N°130-131 Juillet-Août 2026", "N°130/131 Jardin"):
+        assert keys_of(f"Byte Notes {text}", pm.NUMBER) == (None, {130, 131}), text
+    assert keys_of("Byte Notes Issues 120, 121, 122 PDF", pm.NUMBER)[1] == {120, 121, 122}
+    assert keys_of("Byte Notes HS 25-26", pm.NUMBER, hs=True)[1] == {25, 26}
+    assert pm.issue_of("Vol 42 No 3-4").numbers == {4203, 4204}
+    assert pm.issue_of("N°130-131").double and not pm.issue_of("N°130-132").double
+
+
+def test_a_number_that_is_not_the_next_issue_is_left_alone():
+    for text in ("#130-2026", "N°130 - 2026", "N°130, 2026", "N°130 & 7 jeux", "N°130, 131 recettes", "N°130 131 idées",
+                 "N°130 14 mars 2026", "N°130 Mars 2026 131 pages"):
+        assert keys_of(f"Byte Notes {text}", pm.NUMBER) == (None, {130}), text
+    assert keys_of("Byte Notes N°2025, 2026", pm.NUMBER)[1] == {2025}
+    assert keys_of("Byte Notes N°12 13 Décembre 2026", pm.NUMBER)[1] == {12}
+    assert keys_of("Byte Notes Spécial 6-7 ans", pm.NUMBER, hs=True)[1] == {6}
+
+
+def test_a_file_with_two_issues_keeps_both_numbers_in_its_name():
+    name = pm.file_name("Byte Notes", 9, 3, ".pdf", "2026-07-01", 10)
+    assert name == "Byte Notes #009-010 (2026-07).pdf" and kavita(name[:-4])[:2] == ("Byte Notes", "009")
+    assert pm.parse_names(name[:-4]) == ("Byte Notes", (9, 10)) and pm.parse_name(name[:-4]) == ("Byte Notes", 9)
+    assert pm.parse_names("Byte Notes #009-010 (2026-07)+2") == ("Byte Notes", (9, 10))
+    assert pm.parse_names("Byte Notes #130-2026") is None and pm.parse_names("Byte Notes #130-12") is None
+    dated = pm.known_dates(releases(["Byte Notes N°130-131 Juillet-Août 2026"]), pm.NUMBER)
+    assert dated == {130: 202607, 131: 202607}
