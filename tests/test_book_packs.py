@@ -332,6 +332,16 @@ def test_another_edition_in_the_pack_does_not_hide_the_plain_file(packs):
     assert left(plain) == []
 
 
+@pytest.mark.parametrize("folder", ["The Lantern Road and Reeds Samples", "Samples 1", "Maeve Calloway Samples"])
+def test_a_sample_is_never_preferred_to_another_edition(packs, folder):
+    shop, plain = "A Crown of Reeds - Corner Shop Edition.epub", "A Crown of Reeds.epub"
+    for pack in ("", f"{PACK}/", "The Lantern Road (Complete + Reading Guide)/"):
+        first, sample = f"{pack}The Lantern Road.epub", f"{pack}{folder}/{plain}"
+        assert given(packs, first, f"{pack}{shop}", sample) == {}, pack
+        assert given(packs, first, f"{pack}{shop}", f"{pack}Whole/{plain}", sample) == {"OL72W": [f"{pack}Whole/{plain}"]}
+        assert given(packs, first, f"{pack}{shop}", f"{pack}{plain}") == {"OL72W": [f"{pack}{plain}"]}
+
+
 @pytest.mark.parametrize("rename", [True, False])
 def test_the_import_leaves_samples_and_other_editions_in_place(pack, rename):
     main, books, root, qb, land, settings = pack

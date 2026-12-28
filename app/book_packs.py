@@ -96,6 +96,9 @@ def given(files, works, own, series="", lang="") -> dict[str, list]:
     out = {}
     for ref, found in claims.items():
         if len(found) > 1:
+            top = os.path.commonpath([PurePosixPath(r).parent for rels in found for r in rels])
+            found = [[r for r in rels if not mentions_parts(PurePosixPath(r).relative_to(top), works[ref], series)]
+                     for rels in found]  # a sample is never the plain file
             found = [rels for rels in found if any(sure(r, works[ref], series, lang) for r in rels)]
         if len(found) == 1:
             out[ref] = found[0]
