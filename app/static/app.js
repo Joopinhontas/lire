@@ -1,17 +1,17 @@
-import { LANGUAGES, date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=33";
-import * as features from "./features.js?v=33"; // reader features (features.js)
-import * as servarr from "./servarr.js?v=33"; // monitored series, wanted, calendar, profiles (servarr.js)
-import * as ops from "./ops.js?v=33"; // admin operations: activity, settings, system (ops.js)
-import * as nav from "./nav.js?v=33"; // the navigation, one list for every role and screen (nav.js)
-import { activityTabs, activityTitle } from "./activity-tabs.js?v=33";
-import { settingsPage } from "./settings-frame.js?v=33";
-import * as kinds from "./kinds.js?v=33"; // what differs between manga, comics, ... (kinds.js)
-import * as books from "./books.js?v=33"; // book and author pages, the Books search tab (books.js)
-import * as magazines from "./magazines.js?v=33"; // magazines: their search tab and page (magazines.js)
-import * as shelf from "./shelf.js?v=33"; // books in volume: Continue, a series of the library, a series page (shelf.js)
-import { sync as syncCards } from "./dl-card.js?v=33"; // downloads as covers that fill (dl-card.js)
-import { menu as popMenu } from "./pop.js?v=33";
-import { light } from "./rayon.js?v=33"; // the cover on show lights the page
+import { LANGUAGES, date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=34";
+import * as features from "./features.js?v=34"; // reader features (features.js)
+import * as servarr from "./servarr.js?v=34"; // monitored series, wanted, calendar, profiles (servarr.js)
+import * as ops from "./ops.js?v=34"; // admin operations: activity, settings, system (ops.js)
+import * as nav from "./nav.js?v=34"; // the navigation, one list for every role and screen (nav.js)
+import { activityTabs, activityTitle } from "./activity-tabs.js?v=34";
+import { settingsPage } from "./settings-frame.js?v=34";
+import * as kinds from "./kinds.js?v=34"; // what differs between manga, comics, ... (kinds.js)
+import * as books from "./books.js?v=34"; // book and author pages, the Books search tab (books.js)
+import * as magazines from "./magazines.js?v=34"; // magazines: their search tab and page (magazines.js)
+import * as shelf from "./shelf.js?v=34"; // books in volume: Continue, a series of the library, a series page (shelf.js)
+import { sync as syncCards } from "./dl-card.js?v=34"; // downloads as covers that fill (dl-card.js)
+import { menu as popMenu } from "./pop.js?v=34";
+import { light } from "./rayon.js?v=34"; // the cover on show lights the page
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");
@@ -962,7 +962,7 @@ async function renderSeries(token, sp, params) {
       </form>
     </div>`, { nav: "series" });
   // The shelf is up at once, its volumes still blank: they take their place when the server answers.
-  const rack = new shelf.SeriesShelf(token, main.querySelector("#sr-ray"), { cover: card?.cover, count: card?.volumes, label: spineLabel });
+  const rack = new shelf.SeriesShelf(token, main.querySelector("#sr-ray"), { cover: card?.cover, title: card?.title, count: card?.volumes, label: spineLabel });
 
   const controller = new AbortController();
   inflight = controller;
@@ -1231,7 +1231,7 @@ function drawSeries(token, sp, query, first, rack) {
       <div class="actionbar-text" aria-live="polite"><strong id="ab-title"></strong><span id="ab-sub"></span></div>
       <button class="btn btn-primary" type="submit" id="ab-again"></button>
     </div>`;
-  rack.ready(card.cover, { tome: main.querySelector("#sr-tome"), legend: main.querySelector("#sr-legend") });
+  rack.ready(card.cover, card.title, { tome: main.querySelector("#sr-tome"), legend: main.querySelector("#sr-legend") });
 
   const form = main.querySelector("#grab-form");
   const bar = main.querySelector("#actionbar");

@@ -2,9 +2,9 @@
 //   drawNow      the library page, "Continue": what this person is reading or listening to
 //   render       #/etagere/<id>: a series of the library, its real volumes, what is missing around them
 //   SeriesShelf  the volumes of a series page, while indexers answer and downloads move
-import * as kinds from "./kinds.js?v=33";
-import { menu } from "./pop.js?v=33";
-import { Rayon, glowOf, land, light, stripOf, takeOff } from "./rayon.js?v=33";
+import * as kinds from "./kinds.js?v=34";
+import { menu } from "./pop.js?v=34";
+import { Rayon, glowOf, land, light, stripOf, takeOff } from "./rayon.js?v=34";
 
 let c = null; // helpers from app.js: api, esc, t, tn, toast, ...
 let shown = null; // the shelf on screen, stopped when the page changes
@@ -218,7 +218,7 @@ export async function render(token, id, params) {
   let cur = -1;
   let moved = false;
   light(glowOf(card?.cover));
-  const rayon = put($("ray"), [{ state: card ? "own" : "wait", front: card?.cover, slice: card?.cover, label: card?.name || "", title: card?.cover ? "" : card?.name }],
+  const rayon = put($("ray"), [{ state: card ? "own" : "wait", front: card?.cover, slice: card?.cover, label: card?.name || "", title: card?.name }],
     { spread: false, onFocus: (i) => { cur = i; if (books.length) tell(); }, onOpen: () => primary() });
   land(rayon);
 
@@ -227,16 +227,15 @@ export async function render(token, id, params) {
   const title = () => details?.name || card?.name || "";
 
   function item(b, i, all) {
-    const at = all.length > 1 ? 0.04 + (0.9 * i) / (all.length - 1) : 0.1;
     const slice = card?.cover || details?.cover;
     if (b.gap) {
       const n = kinds.volumeLabel(kind, b.gap.n) ?? b.gap.n;
-      return { state: GAP[b.gap.state] || "miss", p: 0.35, slice, at, num: n, plate: n, label: `${c.t("detail.volumeN", { n })}, ${gapText(b.gap, details?.follow)}` };
+      return { state: GAP[b.gap.state] || "miss", p: 0.35, slice, num: n, title: title(), plate: n, label: `${c.t("detail.volumeN", { n })}, ${gapText(b.gap, details?.follow)}` };
     }
     const { v } = b;
     const alone = kinds.isSingle(kind) || (all.length === 1 && !(v.number > 0));
     const num = alone ? "" : kinds.LABELERS[kind] ? kinds.volumeLabel(kind, v.number) : v.number > 0 ? v.number : "HS";
-    return { state: "own", front: v.cover, strip: v.strip || stripOf(v.cover), slice, at, num, title: alone ? title() : "", read: isRead(v), mark: isOpen(v), label: `${nameOf(v, kind, title())}, ${stateText(v)}` };
+    return { state: "own", front: v.cover, strip: v.strip || stripOf(v.cover), slice, num, title: title(), read: isRead(v), mark: isOpen(v), label: `${nameOf(v, kind, title())}, ${stateText(v)}` };
   }
 
   const stateText = (v) => (isRead(v) ? c.t("sh.read") : isOpen(v) ? c.t("sh.page", { page: v.read, pages: v.pages }) : `${c.t("sh.unread")}${v.pages ? ` · ${c.tn(v.pages, "n.page")}` : ""}`);
@@ -336,12 +335,28 @@ export async function render(token, id, params) {
     }
   }
 
+  /** The server is looking for the printed spines in the files (once per series): they replace the drawn ones. */
+  async function spines(tries = 20) {
+    await new Promise((done) => setTimeout(done, 3000));
+    if (token !== c.token() || !tries) return;
+    let data;
+    try { data = await c.api(`/api/library/${encodeURIComponent(id)}/volumes`); } catch { return; }
+    if (token !== c.token()) return;
+    if (data.looking) return spines(tries - 1);
+    if (!data.volumes[0]?.strip?.real || rayon.drag || rayon.reading) return;
+    const found = new Map(data.volumes.map((v) => [v.volumeId, v.strip]));
+    vols.forEach((v) => { v.strip = found.get(v.volumeId); });
+    draw(false);
+  }
+
   let vols = [];
   const fetchDetails = () => c.api(`/api/library/${encodeURIComponent(id)}/details?kind=${encodeURIComponent(kind)}`);
   const about = fetchDetails();
   about.catch(() => {});
   try {
-    vols = (await c.api(`/api/library/${encodeURIComponent(id)}/volumes`)).volumes;
+    const got = await c.api(`/api/library/${encodeURIComponent(id)}/volumes`);
+    vols = got.volumes;
+    if (got.looking) spines();
   } catch (err) {
     if (err instanceof c.AuthError || token !== c.token()) return;
     c.showError($("error"), err, () => c.route());
@@ -373,9 +388,9 @@ const STATE = { owned: "own", downloading: "dl", planned: "plan", missing: "miss
 const TEXT = { own: "sh.on", dl: "sh.gap.downloading", plan: "sh.planned", miss: "sh.missing", dead: "sh.dead", wait: "sh.wait" };
 
 export class SeriesShelf {
-  /** Blank volumes while the server answers. root: the shelf's box; label(n, state, p): what a book is called. */
-  constructor(token, root, { cover, count, label }) {
-    Object.assign(this, { token, cover, count, label, box: null });
+  /** Blank volumes while the server answers. root: the shelf's box; title: written on the spines; label(n, state, p): what a book is called. */
+  constructor(token, root, { cover, title, count, label }) {
+    Object.assign(this, { token, cover, title, count, label, box: null });
     this.covers = new Map(); // number -> the reader's volume, once the series is known to the library
     this.library = null;
     this.waiting = true;
@@ -390,10 +405,10 @@ export class SeriesShelf {
   }
 
   /** The page around the shelf is drawn. box: { tome, legend }, the elements that speak for the book pulled out. */
-  ready(cover, box) {
+  ready(cover, title, box) {
     this.box = box;
-    if (cover === this.cover) return;
-    this.cover = cover;
+    if (cover === this.cover && title === this.title) return;
+    Object.assign(this, { cover, title });
     light(glowOf(cover));
     if (this.waiting) this.rayon.replace(this.ghosts(), this.rayon.focus);
   }
@@ -401,7 +416,7 @@ export class SeriesShelf {
   item(s, i, n, p = 1) {
     const state = STATE[s.state] || "wait", v = this.covers.get(s.n);
     const small = this.cover?.replace("/cover/large/", "/cover/medium/");
-    return { n: s.n, state, p, front: v?.cover || this.cover, strip: v && (v.strip || stripOf(v.cover)), slice: small, at: n > 1 ? 0.04 + (0.9 * i) / (n - 1) : 0.1, num: s.n, plate: v || state === "wait" || n < 2 ? "" : s.n,
+    return { n: s.n, state, p, front: v?.cover || this.cover, strip: v && (v.strip || stripOf(v.cover)), slice: small, num: s.n, title: state === "wait" ? "" : this.title, plate: v || state === "wait" || n < 2 ? "" : s.n,
       read: v && isRead(v), mark: v && isOpen(v), label: state === "wait" ? c.t("sh.wait") : this.label(s.n, s.state, p), was: s.state };
   }
 
@@ -412,7 +427,7 @@ export class SeriesShelf {
     if (!shelf.length) {
       if (!running && this.waiting) {
         this.waiting = false;
-        this.rayon.replace([{ state: "own", front: this.cover, slice: this.cover, label: "", title: "" }], 0);
+        this.rayon.replace([{ state: "own", front: this.cover, slice: this.cover, label: "", title: this.title }], 0);
         this.tell();
       }
       return this.legend();

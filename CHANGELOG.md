@@ -2,6 +2,12 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [3.3.0] - 2026-12-28
+
+### Changed
+- **A shelf looks like one collection.** Spines used to be strips cut out of the covers, with letters and faces cut anywhere. Each one is now drawn the same way: a plain colour taken from its cover, a small picture of it, the title and the number always at the same place and always readable. Missing volumes keep the same layout, dashed.
+- **The printed spines, when your files have them.** Some volumes come with the scan of their whole jacket (back, spine and front on one picture). Lire finds it by itself, the first time a series is opened, and shows the real spines. All the volumes of the series need theirs, otherwise the whole shelf keeps the drawn ones. CBZ files only, nothing to set, and your files are only read.
+
 ## [3.2.0] - 2026-12-28
 
 ### Added

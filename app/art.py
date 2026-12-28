@@ -1,6 +1,10 @@
-"""Artwork of the shelf: the cover of a series or of one volume, the strip of it a book shows on its spine, and the
-blurred swatch that lights the room. All three come from the same small WebP, fetched once from the reader and kept
-on disk; the strip and the swatch are cut from it on demand (a few KB each).
+"""Artwork of the shelf: the cover of a series or of one volume, the spine drawn from it, and the blurred swatch that
+lights the room. All three come from the same small WebP, fetched once from the reader and kept on disk; the spine and
+the swatch are made from it on demand (a few KB each).
+
+Every spine is laid out the same way, so a shelf looks like one collection: a plain colour taken from the cover, dark
+enough for white text, and a small picture at the top. The page writes the title and the number on it (rayon.js). When
+the files hold the whole jackets, the real spines are shown instead, for the whole series (jackets.py).
 
 A series page shows every volume at once: its strips travel together, on sheets of SHEET volumes (`spines`), one
 request instead of one per volume. The id of a picture is in the query of its address, never in the path: security
@@ -9,6 +13,7 @@ page of covers for a robot, and lock the reader out of the whole server.
 
 Also `Covers`, which finds the artwork of a download from its folder: a torrent only knows where it saves."""
 import asyncio
+import colorsys
 import hashlib
 import io
 import re
@@ -17,6 +22,7 @@ import time
 from urllib.parse import parse_qsl, urlsplit
 
 import httpx
+import jackets
 import kinds
 import readers
 from fastapi import APIRouter, HTTPException, Query
@@ -25,8 +31,10 @@ from PIL import Image, ImageFilter
 
 router = APIRouter()
 SHAPES = ("spine", "glow")
-STRIP = (44, 300)
-SHEET = 60  # strips per sheet: 60 are 2880 px wide, far under what WebP and browsers take
+STRIP = (72, 272)  # a drawn spine: its picture, and enough plain colour under it for the page to stretch
+PICTURE = (7, 20, 58, 186)  # x, y, width and height of the picture on it
+STYLE = "2"  # part of the version of every spine: raised when they are drawn differently
+SHEET = 60  # strips per sheet: 60 are 4560 px wide, far under what WebP and browsers take
 EDGE = 2  # px repeated on each side of a strip on a sheet: scaled down, a spine never shows its neighbour's colour
 _gate: tuple | None = None  # (event loop, semaphore)
 _folders: dict[tuple, tuple[float, dict]] = {}
@@ -50,19 +58,75 @@ def gate() -> asyncio.Semaphore:
     return _gate[1]
 
 
+def contrast_with_white(colour) -> float:
+    r, g, b = (c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in colour)
+    return 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05)
+
+
+def tone(cover):
+    """The colour of a spine: the main hue of its cover, dark enough for white text (5.5:1). Grey when the cover has
+    none. Skin counts little, or every manga would be beige."""
+    weight, total = [0.0] * 24, [[0.0, 0.0, 0.0] for _ in range(24)]
+    data = cover.resize((28, 40), Image.Resampling.BOX).tobytes()
+    for i in range(0, len(data), 3):
+        h, s, v = colorsys.rgb_to_hsv(*(c / 255 for c in data[i:i + 3]))
+        if s < 0.25 or v < 0.15:
+            continue
+        w, k = s * v * (0.25 if 0.02 < h < 0.12 and s < 0.6 else 1), int(h * 24) % 24
+        weight[k] += w
+        for j, x in enumerate((h, s, v)):
+            total[k][j] += w * x
+    h, s, v = 0.0, 0.0, 0.22
+    if sum(weight) > 0.03 * len(data) / 3:
+        k = max(range(24), key=lambda i: weight[i] + 0.5 * (weight[i - 1] + weight[(i + 1) % 24]))
+        h, s, v = (x / weight[k] for x in total[k])
+        s, v = min(0.78, max(0.45, s)), min(0.62, max(0.34, v * 0.8))
+    while contrast_with_white(colorsys.hsv_to_rgb(h, s, v)) < 5.5:
+        v *= 0.96
+    return tuple(round(255 * x) for x in colorsys.hsv_to_rgb(h, s, v))
+
+
+def best_part(cover):
+    """The box of the cover shown on the spine: where there is most skin with something drawn on it, so a face when there
+    is one, else the middle. The top of a cover is avoided, titles are there; so is flat white, most of them are."""
+    high = 60
+    wide = max(1, round(high * cover.width / cover.height))
+    small = cover.resize((wide, high), Image.Resampling.BILINEAR).tobytes()
+    tall = high // 2
+    part = min(wide, max(1, round(tall * PICTURE[2] / PICTURE[3])))
+    column = [[0.0] * wide for _ in range(high + 1)]  # sums from the top, to weigh a box at once
+    drawn = [[0.0] * wide for _ in range(high + 1)]  # how much changes from one pixel to the next: a plain background, little
+    for y in range(high):
+        for x in range(wide):
+            at = 3 * (y * wide + x)
+            h, s, v = colorsys.rgb_to_hsv(*(c / 255 for c in small[at:at + 3]))
+            skin = 1 if 0.015 < h < 0.12 and 0.12 < s < 0.62 and v > 0.5 else -1 if s < 0.12 and v > 0.85 else 0
+            column[y + 1][x] = column[y][x] + skin
+            drawn[y + 1][x] = drawn[y][x] + (sum(abs(small[at + i] - small[at + i - 3]) for i in range(3)) / 765 if x else 0)
+
+    def worth(box):
+        x, y = box
+        skin, lines = (sum(kept[y + tall][i] - kept[y][i] for i in range(x, x + part)) / (part * tall) for kept in (column, drawn))
+        return skin + 1.2 * min(1, lines / 0.08) - 0.0013 * abs(x + part / 2 - wide / 2) - 0.0004 * abs(y + tall / 2 - 28)
+
+    x, y = max(((x, y) for y in range(12, high - tall - 2, 2) for x in range(wide - part + 1)), key=worth)
+    k = cover.height / high
+    return round(x * k), round(y * k), max(round(x * k) + 1, min(cover.width, round((x + part) * k))), round((y + tall) * k)
+
+
 def cut(content: bytes, shape: str) -> bytes:
-    """The strip a spine shows (44 x 300, taken near the binding), or the swatch behind the page (24 x 36)."""
+    """The spine drawn from a cover (STRIP), or the swatch behind the page (24 x 36)."""
     with Image.open(io.BytesIO(content)) as image:
         image = image.convert("RGB")
-        width, height = image.size
         if shape == "glow":
             image = image.resize((24, 36), Image.Resampling.BILINEAR).filter(ImageFilter.GaussianBlur(2))
         else:
-            strip = max(1, min(width, round(height * 0.1)))
-            left = min(width - strip, round(width * 0.06))
-            image = image.crop((left, 0, left + strip, height)).resize(STRIP, Image.Resampling.LANCZOS)
+            x, y, *size = PICTURE
+            spine = Image.new("RGB", STRIP, tone(image))
+            spine.paste(image.crop(best_part(image)).resize(size, Image.Resampling.LANCZOS), (x, y))
+            image = spine
         out = io.BytesIO()
-        image.save(out, "WEBP", quality=72, method=4)
+        image.save(out, "WEBP", quality=80 if shape == "spine" else 72, method=4)
     return out.getvalue()
 
 
@@ -82,6 +146,8 @@ async def made(stem, v, shape, fetch):
     version = hashlib.sha1(v.encode()).hexdigest()[:12]
     full = m.COVER_DIR / f"{stem}-{version}.webp"
     path = m.COVER_DIR / f"{shape}-{stem}-{version}.webp" if shape in SHAPES else full
+    if shape == "spine":
+        path = path.with_name(f"spine-{stem}-{hashlib.sha1(f'{v}#{STYLE}'.encode()).hexdigest()[:12]}.webp")
     if not path.exists():
         async with gate():
             if not full.exists():
@@ -106,47 +172,51 @@ async def picture(stem, v, shape, fetch):
 
 # ---------- The strips of a whole series ----------
 
-def sheet_version(volumes) -> str:
+def sheet_version(volumes, real) -> str:
     """What the sheets of a series were drawn from: its volumes, in order, and the version of each cover."""
-    return hashlib.sha1("|".join(v["cover"] for v in volumes).encode()).hexdigest()[:12]
+    drawn = "jackets" if real else STYLE
+    return hashlib.sha1("|".join([drawn, *(v["cover"] for v in volumes)]).encode()).hexdigest()[:12]
 
 
 def place_strips(series_id, rd, volumes):
-    """Tell each volume of a series where its strip is: `src` (its sheet), `w` and `x` (background-size and
-    background-position, in % of the spine)."""
-    if len(volumes) < 2:  # a lone book keeps the strip of its own cover
+    """Tell each volume of a series where its spine is: `src` (its sheet), `w` and `x` (background-size and
+    background-position, in % of the spine), and `real` when it is the one of its jacket."""
+    real = bool(jackets.real(rd, volumes))
+    if len(volumes) < 2 and not real:  # a lone book keeps the spine of its own cover
         return volumes
-    version, extra = sheet_version(volumes), "&r=komga" if rd.name == "komga" else ""
-    cell = STRIP[0] + 2 * EDGE
+    version, extra = sheet_version(volumes, real), "&r=komga" if rd.name == "komga" else ""
+    spine = (jackets.SIZE if real else STRIP)[0]
+    cell = spine + 2 * EDGE
     for i, volume in enumerate(volumes):
         page, at = divmod(i, SHEET)
         width = cell * min(SHEET, len(volumes) - page * SHEET)
-        volume["strip"] = {"src": f"/api/cover/spines?id={series_id}&v={version}&p={page}{extra}",
-                           "w": round(100 * width / STRIP[0], 3), "x": round(100 * (at * cell + EDGE) / (width - STRIP[0]), 4)}
+        volume["strip"] = {"src": f"/api/cover/spines?id={series_id}&v={version}&p={page}{extra}", "real": real,
+                           "w": round(100 * width / spine, 3), "x": round(100 * (at * cell + EDGE) / (width - spine), 4)}
     return volumes
 
 
-def lay_out(paths) -> bytes:
-    """The strips side by side, each with its edges repeated. No file: left transparent (the page has a picture of
-    the series behind)."""
-    cell = STRIP[0] + 2 * EDGE
-    sheet = Image.new("RGBA", (cell * len(paths), STRIP[1]))
+def lay_out(paths, size=STRIP) -> bytes:
+    """The spines side by side, each with its edges repeated. No file: left transparent (the page has a plain colour
+    behind)."""
+    wide, high = size
+    cell = wide + 2 * EDGE
+    sheet = Image.new("RGBA", (cell * len(paths), high))
     for i, path in enumerate(paths):
         if path is None:
             continue
         with Image.open(path) as strip:
             strip = strip.convert("RGBA")
-            for x, at in ((0, 0), (STRIP[0] - 1, EDGE + STRIP[0])):
-                sheet.paste(strip.crop((x, 0, x + 1, STRIP[1])).resize((EDGE, STRIP[1])), (i * cell + at, 0))
+            for x, at in ((0, 0), (wide - 1, EDGE + wide)):
+                sheet.paste(strip.crop((x, 0, x + 1, high)).resize((EDGE, high)), (i * cell + at, 0))
             sheet.paste(strip, (i * cell + EDGE, 0))
     out = io.BytesIO()
-    sheet.save(out, "WEBP", quality=72, method=4)
+    sheet.save(out, "WEBP", quality=80, method=4)
     return out.getvalue()
 
 
 @router.get("/api/cover/spines")
 async def spines(id: str, v: str = "", p: int = Query(default=0, ge=0, le=999), r: str = ""):
-    """One sheet of the strips of a series (place_strips says where each one is)."""
+    """One sheet of the spines of a series (place_strips says where each one is)."""
     m, rd = core(), readers.cover_reader(r)
     if not rd.valid_id(id) or not re.fullmatch(r"[0-9a-f]{12}", v):
         raise HTTPException(404)
@@ -159,10 +229,13 @@ async def spines(id: str, v: str = "", p: int = Query(default=0, ge=0, le=999), 
     except httpx.HTTPError as exc:
         raise HTTPException(404) from exc
     page = volumes[p * SHEET:(p + 1) * SHEET]
-    if sheet_version(volumes) != v or not page:  # the series changed since the page was drawn: it asks again
+    real = bool(jackets.real(rd, volumes))
+    if sheet_version(volumes, real) != v or not page:  # the series changed since the page was drawn: it asks again
         raise HTTPException(404)
 
     async def strip(volume):
+        if real:
+            return jackets.place(rd, volume)
         query = dict(parse_qsl(urlsplit(volume["cover"]).query))
 
         async def fetch():
@@ -174,7 +247,7 @@ async def spines(id: str, v: str = "", p: int = Query(default=0, ge=0, le=999), 
             return None
 
     paths = await asyncio.gather(*map(strip, page))
-    data = await asyncio.to_thread(lay_out, paths)
+    data = await asyncio.to_thread(lay_out, paths, jackets.SIZE if real else STRIP)
     if None in paths:  # a cover missing for now: shown without it, not kept
         return Response(data, media_type="image/webp", headers={"Cache-Control": "private, max-age=600"})
     store(path, stem, data)
@@ -190,7 +263,7 @@ def volume_stem(rd, volume_id) -> str:
 @router.get("/api/cover/series")
 async def series_cover(id: str, v: str = "", r: str = "", s: str = ""):
     """Cover of a series as a small WebP, cached on disk per version (`r=komga` for a Komga series, `s=spine` or
-    `s=glow` for the strip or the swatch cut from it)."""
+    `s=glow` for the spine or the swatch made from it)."""
     return await cover(id, v, r, s)
 
 

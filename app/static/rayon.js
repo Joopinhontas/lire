@@ -1,9 +1,11 @@
 // The shelf: books in volume, stood on their spine. The one in the middle is pulled out and turned to the reader.
 // One gesture everywhere (drag, arrows, tap): resume a book on the library page, pick a volume on a series page.
-//   items: { front, strip, slice, at, label, title, num, plate, state, p, mark, read }
-//     front   cover of the book; strip: narrow picture of its spine (both optional). A strip is an address, or its
-//             place on a sheet shared by the whole series: { src, w, x } (background size and position, in %)
-//     slice   the series cover, behind both: a spine without its own picture shows the part of it named by `at` (0 to 1)
+//   items: { front, strip, slice, label, title, num, plate, state, p, mark, read }
+//     front   cover of the book; strip: its spine, drawn by the server (both optional). A strip is an address, or its
+//             place on a sheet shared by the whole series: { src, w, x, real } (background size and position, in %).
+//             real: the spine of the printed book, shown as it is; the title and the number are already on it
+//     slice   the series cover: the small picture of a spine without a strip, on a plain colour
+//     title, num   written on every drawn spine, always at the same place
 //     plate   number written on the front of a volume shown with the cover of its series
 //     state   own, wait (not known yet), dl (on the way, p from 0 to 1), plan, soon, miss, dead
 //   mode: "loop" (the book pulled out on the left, the others follow) or "clamp" (the whole shelf, edge to edge)
@@ -30,6 +32,7 @@ export class Rayon {
     this.bind();
     this.ro = new ResizeObserver(() => this.measure());
     this.ro.observe(root);
+    document.fonts?.ready.then(() => { if (root.isConnected && this.items) this.measure(); }); // titles were measured with another font
     this.replace(items, start);
   }
 
@@ -43,7 +46,10 @@ export class Rayon {
     this.focus = -1;
     this.stage.innerHTML = items.map((it, i) => this.html(it, i)).join("");
     this.els = [...this.stage.children];
-    items.forEach((it, i) => this.els[i].style.setProperty("--p", it.p ?? 1));
+    items.forEach((it, i) => {
+      this.els[i].style.setProperty("--p", it.p ?? 1);
+      this.els[i].style.setProperty("--len", String(it.num ?? "").length || 1);
+    });
     this.measure();
     this.setFocus(this.index(Math.round(this.p)));
     if (inside) this.els[this.focus]?.focus({ preventScroll: true });
@@ -52,7 +58,7 @@ export class Rayon {
 
   html(it, i) {
     return `<div role="button" class="bk" data-i="${i}" data-state="${esc(it.state || "own")}"${it.read ? " data-read" : ""} tabindex="-1" aria-label="${esc(it.label)}">
-      <span class="bx"><span class="ba"></span><span class="pg"></span><span class="sp"><i class="art gh"></i><i class="art"></i>${it.title ? `<b>${esc(it.title)}</b>` : ""}${it.num ? `<em>${esc(it.num)}</em>` : ""}</span><span class="fr"><i class="in"></i>${it.front || it.slice ? "" : `<b>${esc(it.title || it.label)}</b>`}${it.plate ? `<em>${esc(it.plate)}</em>` : ""}</span><span class="en"></span>${it.mark ? '<span class="mark" aria-hidden="true"></span>' : ""}</span></div>`;
+      <span class="bx"><span class="ba"></span><span class="pg"></span><span class="sp"><i class="art gh"></i><i class="art"></i>${it.title && !it.strip?.real ? `<b>${esc(it.title)}</b>` : ""}${it.num && !it.strip?.real ? `<em>${esc(it.num)}</em>` : ""}</span><span class="fr"><i class="in"></i>${it.front || it.slice ? "" : `<b>${esc(it.title || it.label)}</b>`}${it.plate ? `<em>${esc(it.plate)}</em>` : ""}</span><span class="en"></span>${it.mark ? '<span class="mark" aria-hidden="true"></span>' : ""}</span></div>`;
   }
 
   /** The spine's picture, asked for the first time the book is on screen. */
@@ -60,12 +66,16 @@ export class Rayon {
     const el = this.els[i], it = this.items[i];
     if (el.dataset.painted) return;
     el.dataset.painted = "1";
-    const at = `${(100 * (it.at ?? 0.1)).toFixed(1)}% 0`;
     const strip = typeof it.strip === "string" ? it.strip && { src: it.strip, w: 100, x: 0 } : it.strip;
     for (const art of el.querySelectorAll(".art")) {
-      art.style.backgroundImage = layers(strip?.src, it.slice);
-      art.style.backgroundSize = strip ? `${strip.w}% 100%, auto 100%` : "auto 100%";
-      art.style.backgroundPosition = strip ? `${strip.x}% 0, ${at}` : at;
+      if (!strip) {
+        art.classList.add("plain");
+        if (it.slice) art.style.setProperty("--slice", url(it.slice));
+      } else if (strip.real) {
+        Object.assign(art.style, { backgroundImage: url(strip.src), backgroundSize: `${strip.w}% 100%`, backgroundPosition: `${strip.x}% 0` });
+      } else { // the picture keeps its shape whatever the size of the book, the colour under it is stretched to the foot
+        Object.assign(art.style, { backgroundImage: layers(strip.src, strip.src), backgroundSize: `${strip.w}% auto, ${strip.w}% 3000%`, backgroundPosition: `${strip.x}% 0, ${strip.x}% 100%` });
+      }
     }
   }
 
@@ -84,14 +94,33 @@ export class Rayon {
     this.h = Math.round(Math.min(H - 58, W * 0.95));
     this.w = Math.round(this.h * 0.677);
     const css = getComputedStyle(this.root);
-    const min = parseFloat(css.getPropertyValue("--t-min")) || 24, max = parseFloat(css.getPropertyValue("--t-max")) || 46;
+    const min = parseFloat(css.getPropertyValue("--t-min")) || 24, thick = parseFloat(css.getPropertyValue("--t-max")) || 46;
+    const max = this.items.some((it) => it.strip?.real) ? Math.min(thick, this.h * 0.085) : thick; // printed letters are not stretched
     this.pad = parseFloat(css.getPropertyValue("--rayon-pad")) || 24;
     const a = (FACE * Math.PI) / 180, face = this.w * Math.cos(a), sides = this.mode === "loop" ? 1 : 2;
     this.gap = Math.round(clamp(W * 0.022, 12, 30));
     this.t = clamp((W - face - this.gap * 3 - this.pad * sides) / Math.max(1, this.items.length - 1), min, max);
     this.open = face + this.t * Math.sin(a) + this.gap * 2;
     for (const [k, v] of [["--w", this.w], ["--h", this.h], ["--t", this.t]]) this.root.style.setProperty(k, `${v}px`);
+    this.fitTitles();
     this.draw();
+  }
+
+  /** Titles as large as their spine allows, the same size for the same title: a shelf reads as one collection. */
+  fitTitles() {
+    const above = this.t * 3, sizes = new Map(), probe = document.createElement("span");
+    probe.className = "sp-probe";
+    this.root.append(probe);
+    this.items.forEach((it, i) => {
+      const b = it.title && this.els[i].querySelector(".sp > b");
+      if (!b) return;
+      if (!sizes.has(it.title)) {
+        probe.textContent = it.title;
+        sizes.set(it.title, clamp(((this.h - above - (this.items.some((x) => x.num) ? 52 : 24)) / probe.offsetWidth) * 100, 11, Math.min(28, this.t * 0.72)));
+      }
+      b.style.fontSize = `${sizes.get(it.title).toFixed(1)}px`;
+    });
+    probe.remove();
   }
 
   /** Distance to the book pulled out; on a loop, a book passed goes back to the end of the shelf. */
@@ -334,8 +363,9 @@ export function glowOf(src) {
   return src.replace("/cover/large/", "/cover/medium/");
 }
 
-/** The strip of one cover served by the reader (a whole series has its strips on a sheet: volume.strip). */
-export const stripOf = (src) => (src && /^\/api\/cover\/.*[?&]v=/.test(src) ? `${src}&s=spine` : "");
+/** The spine drawn from one cover served by the reader (a whole series has its spines on a sheet: volume.strip). `k`
+    is only there to leave behind the spines browsers kept from before 3.3.0. */
+export const stripOf = (src) => (src && /^\/api\/cover\/.*[?&]v=/.test(src) ? `${src}&s=spine&k=2` : "");
 
 /* ---------- From a cover in a grid to the book on its shelf ---------- */
 

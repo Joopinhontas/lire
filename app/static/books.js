@@ -8,7 +8,7 @@
 // up) is built the same way; the page keeps ONE primary button: the audiobook's action turns secondary when the
 // ebook tile already has the primary one. Its Listen link opens the Audiobookshelf page of the work.
 
-import { locale } from "./i18n.js?v=33";
+import { locale } from "./i18n.js?v=34";
 
 let c = null;
 

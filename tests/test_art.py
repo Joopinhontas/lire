@@ -1,4 +1,4 @@
-"""Artwork of the shelf (art.py): covers per series and per volume, the strips cut from them, what surrounds the
+"""Artwork of the shelf (art.py): covers per series and per volume, the spines drawn from them, what surrounds the
 volumes owned, and the cover of a download."""
 import asyncio
 import io
@@ -48,7 +48,7 @@ def size_of(res):
 
 def test_one_fetch_makes_the_cover_its_strip_and_its_swatch(shelf_app):
     _, client, calls = shelf_app
-    assert size_of(client.get("/api/cover/volume?id=12&v=a&s=spine")) == (44, 300)
+    assert size_of(client.get("/api/cover/volume?id=12&v=a&s=spine")) == (72, 272)
     assert size_of(client.get("/api/cover/volume?id=12&v=a")) == (320, 455)
     assert size_of(client.get("/api/cover/volume?id=12&v=a&s=glow")) == (24, 36)
     assert calls == [("volume", "12")]
@@ -76,9 +76,28 @@ def test_odd_ids_shapes_and_missing_artwork(shelf_app):
 def test_addresses_stored_before_still_answer(shelf_app):
     _, client, calls = shelf_app
     assert size_of(client.get("/api/cover/12?v=a")) == (320, 455)
-    assert size_of(client.get("/api/cover/volume/12?v=a&s=spine")) == (44, 300)
+    assert size_of(client.get("/api/cover/volume/12?v=a&s=spine")) == (72, 272)
     client.get("/api/cover/series?id=12&v=a")
     assert calls == [("series", "12"), ("volume", "12")]  # one file whatever the address
+
+
+@pytest.mark.parametrize("color", [(255, 255, 255), (255, 240, 40), (250, 200, 160), (0, 0, 0), (120, 255, 200)])
+def test_the_title_reads_on_every_spine(color):
+    """White text on a plain colour taken from the cover: 5.5:1 whatever the cover."""
+    import art
+    colour = art.tone(Image.new("RGB", (320, 455), color))
+    assert art.contrast_with_white([c / 255 for c in colour]) > 5.4
+    drawn = Image.open(io.BytesIO(art.cut(png(color=color), "spine"))).convert("RGB")
+    assert all(abs(a - b) < 8 for a, b in zip(drawn.getpixel((36, 265)), colour))  # the foot the page stretches
+
+
+def test_the_picture_of_a_spine_is_the_face_and_not_the_background():
+    import art
+    cover = Image.new("RGB", (320, 455), (60, 60, 160))
+    face = Image.effect_noise((90, 120), 60).convert("RGB")
+    cover.paste(Image.blend(face, Image.new("RGB", face.size, (240, 180, 140)), 0.8), (200, 180))
+    left, top, right, bottom = art.best_part(cover)
+    assert left >= 180 and right <= 310 and top < 240 < bottom
 
 
 def volumes(numbers):
@@ -106,17 +125,18 @@ def test_a_long_series_shows_its_spines_in_two_requests(shelf_app, monkeypatch):
     sheets = list(dict.fromkeys(v["strip"]["src"] for v in got))
     assert len(got) == 73 and len(sheets) == 2
     first, second = client.get(sheets[0]), client.get(sheets[1])
-    assert size_of(first) == (48 * 60, 300) and size_of(second) == (48 * 13, 300)
+    assert size_of(first) == (76 * 60, 272) and size_of(second) == (76 * 13, 272)
     assert "immutable" in second.headers["cache-control"] and "max-age=600" in first.headers["cache-control"]
     sheet = Image.open(io.BytesIO(first.content)).convert("RGBA")
-    assert sheet.getpixel((4 * 48 + 24, 150))[3] == 0  # volume 5 has no cover: the series' own shows through
-    for at in (0, 1, 24, 46, 47):  # the edges are the strip's own colour, up to the next one
-        assert abs(sheet.getpixel((49 * 48 + at, 150))[0] - 150) < 12
+    assert sheet.getpixel((4 * 76 + 38, 250))[3] == 0  # volume 5 has no cover: the plain colour of the page shows
+    middle = sheet.getpixel((49 * 76 + 38, 250))
+    for at in (0, 1, 74, 75):  # the edges are the spine's own colour, up to the next one
+        assert all(abs(a - b) < 12 for a, b in zip(sheet.getpixel((49 * 76 + at, 250)), middle))
     # what the page computes from w and x falls on the volume's own strip
     for i in (0, 30, 59, 60, 72):
-        strip, wide = got[i]["strip"], 48 * (60 if i < 60 else 13)
-        assert abs(strip["w"] / 100 * 44 - wide) < 0.1
-        assert abs(strip["x"] / 100 * (wide - 44) - ((i % 60) * 48 + 2)) < 0.1
+        strip, wide = got[i]["strip"], 76 * (60 if i < 60 else 13)
+        assert abs(strip["w"] / 100 * 72 - wide) < 0.1
+        assert abs(strip["x"] / 100 * (wide - 72) - ((i % 60) * 76 + 2)) < 0.1
     healed.add("5")
     calls.clear()
     assert "immutable" in client.get(sheets[0]).headers["cache-control"] and calls == [("volume", "5")]
@@ -126,7 +146,7 @@ def test_a_long_series_shows_its_spines_in_two_requests(shelf_app, monkeypatch):
     assert client.get(sheets[0].replace("id=9", "id=x/9")).status_code == 404
     vols.append(volumes([74])[0])  # a volume arrives: another address, the old one is not drawn again
     fresh = client.get("/api/library/9/volumes").json()["volumes"][0]["strip"]["src"]
-    assert fresh != sheets[0] and size_of(client.get(fresh)) == (48 * 60, 300)
+    assert fresh != sheets[0] and size_of(client.get(fresh)) == (76 * 60, 272)
     assert len(list(main.COVER_DIR.glob("sheet-9-0-*.webp"))) == 1
 
 
@@ -139,7 +159,7 @@ def test_a_page_of_covers_does_not_look_like_a_robot():
     paths = {readers.cover_url({"id": n, "coverImage": "x"}).split("?")[0] for n in range(99)}
     paths |= {readers.volume_cover_url({"id": n}, "komga").split("?")[0] for n in range(99)}
     paths |= {books.cover_path(f"https://covers.openlibrary.org/b/id/{n}-L.jpg").split("?")[0] for n in range(99)}
-    paths |= {v["strip"]["src"].split("?")[0] for v in main.art.place_strips(9, main.svc.kavita, [{"cover": str(n)} for n in range(99)])}
+    paths |= {v["strip"]["src"].split("?")[0] for v in main.art.place_strips(9, main.svc.kavita, [{"volumeId": n, "cover": f"/api/cover/volume?id={n}&v=1"} for n in range(99)])}
     assert paths == {"/api/cover/series", "/api/cover/volume", "/api/books/cover/ol", "/api/cover/spines"}
 
 

@@ -38,6 +38,7 @@ import events
 import features
 import i18n
 import importer
+import jackets
 import kinds
 import komga
 import list_import
@@ -2038,7 +2039,8 @@ async def volume_list(rd, series_id, key=None):
 async def library_volumes(series_id: str, request: Request):
     rd, key = user_reader(request, series_id)
     try:
-        return {"volumes": art.place_strips(series_id, rd, await volume_list(rd, series_id, key))}
+        volumes = await volume_list(rd, series_id, key)
+        return {"looking": jackets.look(rd, series_id, volumes), "volumes": art.place_strips(series_id, rd, volumes)}
     except httpx.HTTPError as exc:
         raise reader_down(rd, exc) from exc
 

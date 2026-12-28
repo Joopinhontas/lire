@@ -26,7 +26,7 @@ Quiet, precise, confident. A tool that feels like a well-kept bookshelf in a dar
 
 ## Structure
 - Four entries at most (three for members): Library, Search, Activity, Settings. A new page lives under one of them, never next to them.
-- The library opens on the book being read, in volume. A series is a shelf: spines cut from the covers, gaps for what is missing, a rising level for what is on its way. Library, search and downloads use the same three signs.
+- The library opens on the book being read, in volume. A series is a shelf that looks like one collection: every spine has the same layout (small picture, title, number) on a colour taken from its cover, or all of them are the printed ones when the files hold the jackets; gaps for what is missing, a rising level for what is on its way. Library, search and downloads use the same three signs.
 - Activity starts with what needs a decision, then what moves, then what is missing. What is needed once a month sits behind one "..." button.
 - Settings are six groups. What people change comes first; addresses, keys, folders and categories are folded; the save button exists only when there is something to save.
 - One main button per screen, next to the thing it acts on. The other actions of an item are in its own menu.
