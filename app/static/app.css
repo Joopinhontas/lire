@@ -208,6 +208,11 @@ main:focus { outline: none; }
 }
 .menu-item:hover { background: var(--surface-2); }
 .menu-item svg { width: 20px; height: 20px; color: var(--ink-2); }
+.lang-select {
+  min-height: 44px; max-width: 100%; padding: 0 var(--s-3); border: 1px solid var(--line-strong); border-radius: var(--r-s);
+  background: var(--surface-2); color: var(--ink); font-weight: 560; cursor: pointer;
+}
+.menu-item .lang-select { margin-left: auto; }
 .menu-item small { margin-left: auto; color: var(--ink-3); font-weight: 650; letter-spacing: 0.06em; }
 /* Account menu: which reader opens the books (Kavita or Komga). The chosen one carries a check mark and the
    signal outline, the other a book icon: never colour alone. */

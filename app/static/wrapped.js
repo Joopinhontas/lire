@@ -2,11 +2,10 @@
 // Loaded on demand by features.js, which hands over the app helpers. Swipe = native scroll snapping; arrows,
 // Home/End and Escape drive it from a keyboard; off-screen cards are inert so Tab stays on the visible one.
 
-import { lang } from "./i18n.js?v=32";
+import { locale } from "./i18n.js?v=33";
 
 let c = null;
 const MOTION = () => !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-const locale = () => (lang === "fr" ? "fr-FR" : "en-GB");
 const monthName = (m, style = "long") => new Intl.DateTimeFormat(locale(), { month: style, timeZone: "UTC" }).format(Date.UTC(2000, m - 1, 1));
 const dayName = (iso) => new Intl.DateTimeFormat(locale(), { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${iso}T00:00:00Z`));
 const svg = (path) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;

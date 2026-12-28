@@ -8,7 +8,7 @@
 // up) is built the same way; the page keeps ONE primary button: the audiobook's action turns secondary when the
 // ebook tile already has the primary one. Its Listen link opens the Audiobookshelf page of the work.
 
-import { lang as uiLang } from "./i18n.js?v=32";
+import { locale } from "./i18n.js?v=33";
 
 let c = null;
 
@@ -29,9 +29,8 @@ const qs = (o) => new URLSearchParams(Object.fromEntries(Object.entries(o).filte
 
 function dayText(value) {
   if (!value) return "";
-  const locale = uiLang === "en" ? "en-GB" : "fr-FR";
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return new Date(`${value}T12:00:00`).toLocaleDateString(locale, { day: "numeric", month: "long", year: "numeric" });
-  if (/^\d{4}-\d{2}$/.test(value)) return new Date(`${value}-15T12:00:00`).toLocaleDateString(locale, { month: "long", year: "numeric" });
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return new Date(`${value}T12:00:00`).toLocaleDateString(locale(), { day: "numeric", month: "long", year: "numeric" });
+  if (/^\d{4}-\d{2}$/.test(value)) return new Date(`${value}-15T12:00:00`).toLocaleDateString(locale(), { month: "long", year: "numeric" });
   return value;
 }
 

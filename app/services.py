@@ -833,7 +833,8 @@ def slug(text):
 TRANSLATE_PROMPT = {
     "fr": "Traduis en français naturel ce résumé de manga. Réponds uniquement par la traduction, sans guillemets ni commentaire.",
     "en": "Translate this manga synopsis into natural English. Reply with the translation only, no quotes or comments.",
-}
+} | {code: f"Translate this manga synopsis into natural {name}. Reply with the translation only, no quotes or comments."
+     for code, name in (("de", "German"), ("es", "Spanish"), ("it", "Italian"), ("pt", "Brazilian Portuguese"))}
 
 
 async def translate(text, lang):

@@ -1,7 +1,12 @@
-"""Server-side messages in the reader's language (French by default, English on request)."""
+"""Server-side messages in the reader's language (French by default). French and English are written here, the other
+languages of the interface in locales/<code>.json ("messages" for these, "notifications" for connect.py's)."""
+import json
 from contextvars import ContextVar
+from pathlib import Path
 
-LANGS = ("fr", "en")
+LANGS = ("fr", "en", "de", "es", "it", "pt")
+OTHERS = {code: json.loads((Path(__file__).parent / "locales" / f"{code}.json").read_text(encoding="utf-8"))
+          for code in LANGS if code not in ("fr", "en")}
 lang: ContextVar[str] = ContextVar("lang", default="fr")
 
 MESSAGES = {
@@ -172,5 +177,6 @@ def pick(header: str | None) -> str:
 
 
 def tr(key: str, **params) -> str:
-    entry = MESSAGES[key]
-    return entry.get(lang.get(), entry["fr"]).format(**params)
+    entry, code = MESSAGES[key], lang.get()
+    text = entry.get(code) or OTHERS.get(code, {}).get("messages", {}).get(key) or entry["en"]
+    return text.format(**params)

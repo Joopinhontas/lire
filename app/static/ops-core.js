@@ -1,6 +1,8 @@
 // Shared pieces of the operations pages (Activity, Settings, System): the helpers app.js hands over, icons,
 // dates in the chosen format. ops.js wires them; the ops-*.js pages use them.
 
+import { locale } from "./i18n.js?v=33";
+
 export const h = {}; // helpers from app.js (api, esc, t, tn, toast, setView, poll, ...), filled by ops.init()
 export const ui = { date_format: "short", first_day: "monday", language: "" }; // Settings > UI
 
@@ -42,7 +44,6 @@ export const ICON = {
   play2: svg('<circle cx="12" cy="12" r="8.5"/><path d="m10 8.5 5 3.5-5 3.5z"/>'),
 };
 
-const locale = () => (document.documentElement.lang === "en" ? "en-GB" : "fr-FR");
 const pad = (n) => String(n).padStart(2, "0");
 
 /** Date and time in the format chosen in Settings > UI (short, long or iso). ts in seconds. */
@@ -59,7 +60,7 @@ export function fmtDate(ts, { time = true } = {}) {
 export function fromNow(ts) {
   const diff = Math.round(ts - Date.now() / 1000);
   const abs = Math.abs(diff);
-  const rtf = new Intl.RelativeTimeFormat(document.documentElement.lang === "en" ? "en" : "fr", { numeric: "auto" });
+  const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: "auto" });
   if (abs < 60) return rtf.format(Math.round(diff), "second");
   if (abs < 3600) return rtf.format(Math.round(diff / 60), "minute");
   if (abs < 86400) return rtf.format(Math.round(diff / 3600), "hour");

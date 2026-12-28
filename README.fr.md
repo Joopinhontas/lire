@@ -73,7 +73,7 @@ Tes livres y sont en volume, taillés dans leurs propres couvertures. En route, 
 | **Ranger** | Un dossier par série ou par œuvre, des noms que ta liseuse trie bien, une bibliothèque par langue, rien n'est jamais écrasé ni supprimé |
 | **Lire** | « Reprendre » repart où tu t'es arrêté dans Kavita, Komga ou Audiobookshelf, à la bonne page ou à la bonne minute |
 | **Partager** | Comptes pour les amis avec demandes et validations, connexion unique, notifications vers Discord, Telegram, ntfy, e-mail et plus |
-| **Administrer** | Réglages dans l'app, contrôles de santé, sauvegardes, une clé d'API, français et anglais, une PWA pensée pour l'iPad |
+| **Administrer** | Réglages dans l'app, contrôles de santé, sauvegardes, une clé d'API, interface en six langues, une PWA pensée pour l'iPad |
 
 ## Un tour d'horizon
 

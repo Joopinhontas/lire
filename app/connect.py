@@ -165,7 +165,8 @@ TEXT = {
            "loop_stalled": "La tâche « {task} » ne termine plus ses passages.",
            "disk_low": "Peu d'espace libre sur {path} ({free} Go).",
            "library_missing": "Dossier de bibliothèque introuvable : {path}",
-           "backup_old": "Aucune sauvegarde de la base depuis plus de {hours} h."},
+           "backup_old": "Aucune sauvegarde de la base depuis plus de {hours} h.",
+           "downloads": "Le client de téléchargement"},
     "en": {"grabbed": "Download started", "imported": "Added to the library", "upgraded": "Volume upgraded",
            "renamed": "Files renamed", "failed": "Download stuck", "blocklisted": "Source set aside",
            "deleted": "Series deleted", "removed": "Download removed", "request_created": "New request",
@@ -180,12 +181,14 @@ TEXT = {
            "loop_stalled": "The \"{task}\" task has not finished a pass for too long.",
            "disk_low": "Little free space on {path} ({free} GB).",
            "library_missing": "Library folder not found: {path}",
-           "backup_old": "No database backup for more than {hours} h."},
+           "backup_old": "No database backup for more than {hours} h.",
+           "downloads": "The download client"},
 }
+TEXT |= {code: {**TEXT["en"], **words["notifications"]} for code, words in i18n.OTHERS.items()}
 NAMES = {"discord": "Discord", "telegram": "Telegram", "ntfy": "ntfy", "gotify": "Gotify", "pushover": "Pushover",
          "slack": "Slack", "email": "Email", "webhook": "Webhook"}  # a connection saved without a name
 SERVICES = {"prowlarr": "Prowlarr", "qbittorrent": "qBittorrent", "kavita": "Kavita", "komga": "Komga",
-            "downloads": {"fr": "Le client de téléchargement", "en": "The download client"}}
+            "downloads": {code: words["downloads"] for code, words in TEXT.items()}}
 DEFAULT_LINK = {"grabbed": "#/activite", "failed": "#/activite", "removed": "#/activite",
                 "blocklisted": "#/activite/liste-noire", "request_created": "#/approbations",
                 "health_issue": "#/systeme", "health_restored": "#/systeme"}
@@ -211,7 +214,7 @@ def health_text(lang, item: dict) -> str:
     name = SERVICES.get(params.get("service"), params.get("service", ""))
     params["service"] = name.get(lang, name["en"]) if isinstance(name, dict) else name
     if "free" in params:
-        params["free"] = f"{(params['free'] or 0) / 1e9:.1f}".replace(".", "," if lang == "fr" else ".")
+        params["free"] = f"{(params['free'] or 0) / 1e9:.1f}".replace(".", "." if lang == "en" else ",")
     try:
         return say(lang, item["code"], **params)
     except (KeyError, IndexError):
@@ -244,7 +247,7 @@ def message(event, lang, *, series=None, volumes=None, release=None, link="", re
             lines.append(say(lang, "reason", reason=details["reason"]))
         elif event == "failed" and details.get("hours"):
             hours = str(details["hours"])
-            lines.append(say(lang, "stalled", h=hours.replace(".", ",") if lang == "fr" else hours))
+            lines.append(say(lang, "stalled", h=hours if lang == "en" else hours.replace(".", ",")))
         if release and release != head and event in ("grabbed", "failed", "blocklisted", "imported", "removed"):
             lines.append(release)
     base = (getattr(core().svc, "PUBLIC_URL", "") or "").rstrip("/")

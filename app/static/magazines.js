@@ -1,8 +1,8 @@
 // Magazines (2.6.0): the Magazines search tab and the magazine page (#/magazine/<ref>). The server side is
 // app/magazines.py. One obvious path: type the name, pick the magazine, Follow. What Lire inferred (numbering,
 // cadence, language) can be corrected under Advanced; a free magazine can be added by its feed address.
-import { lang as uiLang } from "./i18n.js?v=32";
-import * as kinds from "./kinds.js?v=32";
+import { lang as uiLang, locale } from "./i18n.js?v=33";
+import * as kinds from "./kinds.js?v=33";
 
 let c; // helpers handed by app.js (init)
 
@@ -21,7 +21,6 @@ const DAY_KEY = 10000000; // issue keys from here on are days (YYYYMMDD), from M
 const MONTH_KEY = 100000;
 const SHELVES = ["tech", "science", "news", "culture", "auto", "sport", "home", "style", "kids", "other"];
 let chosenShelf = ""; // the shelf picked in this session: going back from a magazine finds it again
-const locale = () => (uiLang === "en" ? "en-GB" : "fr-FR");
 const CADENCES = [7, 14, 30, 61, 91, 182, 365];
 const enc = (ref) => encodeURIComponent(ref);
 const pageHash = (ref, q, lang) => `#/magazine/${enc(ref)}?${new URLSearchParams({ q: q || "", ...(lang ? { rlang: lang } : {}) })}`;
@@ -110,7 +109,7 @@ export async function wireHome(token, { input, spin, clear, results, extra, keep
     spin.hidden = false;
     clear.hidden = true;
     try {
-      const data = await c.api(`/api/magazines/search?${new URLSearchParams({ q: q.trim(), lang: uiLang })}`);
+      const data = await c.api(`/api/magazines/search?${new URLSearchParams({ q: q.trim(), lang: uiLang === "fr" ? "fr" : "en" })}`);
       if (mine !== searchToken || token !== c.token()) return;
       extra.hidden = true;
       results.innerHTML = searchResults(data);

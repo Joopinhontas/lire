@@ -1,7 +1,7 @@
 """Import: the one path every finished Lire download takes into the library.
 
-    loose images packed into CBZ -> volumes renamed (Settings > Media management) -> the file an upgrade replaces
-    set aside -> each reader (Kavita, Komga) scans the series folder -> events (history, the reader's notification)
+    loose images packed into CBZ -> the books of a pack given to their own folders (book_packs) -> volumes renamed
+    (Settings > Media management) -> the file an upgrade replaces set aside -> each reader (Kavita, Komga) scans the series folder -> events (history, the reader's notification)
 
 The scanner loop looks at qBittorrent every pass and imports each series folder whose downloads are complete and
 not yet tagged 'lire-scanned'. A folder is never imported while a tidy run is moving files: it waits one pass.
@@ -15,6 +15,7 @@ from urllib.parse import quote, urlencode
 
 import httpx
 
+import book_packs
 import events
 import kinds
 import monitor
@@ -208,7 +209,11 @@ async def import_folder(kind, lang, folder, torrents):
     hashes = [t["hash"] for t in torrents]
     for t in torrents:
         await pack_torrent(t)
-    upgraded = []
+    upgraded, given = [], []
+    try:  # a pack of books: each file to the folder of its own book, before anything is renamed
+        given = await tidy.guarded(book_packs.share(sh, folder))
+    except Exception as exc:  # noqa: BLE001  never block an import: the files stay for the manual import
+        log.warning("import %s: pack not shared out: %r", folder, exc)
     try:
         if conf.get("media.rename"):  # clean names before Kavita first sees the files
             await tidy.tidy_folder(kind, lang, folder, scan=False)
@@ -221,7 +226,8 @@ async def import_folder(kind, lang, folder, torrents):
     else:
         for rd in readers.configured() or [readers.index()]:
             try:
-                await rd.scan_folder(f"{rd.root(sh)}/{folder}")
+                for path in (folder, *given):
+                    await rd.scan_folder(f"{rd.root(sh)}/{path}")
             except httpx.HTTPError:
                 if rd is readers.index():
                     raise  # the folder is tried again next pass

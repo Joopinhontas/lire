@@ -28,6 +28,7 @@ import abs as audiobookshelf
 import activity
 import anilist
 import art
+import book_packs
 import book_tidy
 import books
 import connect
@@ -1267,9 +1268,11 @@ async def fetch_all(releases) -> dict:
 
 
 def wake_scanner():
-    """A download just started: the importer looks now, then often while something is on the way."""
-    if wake := LOOPS.get("scanner", {}).get("wake"):
-        wake.set()
+    """A download just started: the importer looks now, then often while something is on the way, and the watchdog
+    reads its file list (a pack of books says which other books it brings before the next one is searched)."""
+    for name in ("scanner", "watchdog"):
+        if wake := LOOPS.get(name, {}).get("wake"):
+            wake.set()
 
 
 async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG, override=False):
@@ -1360,7 +1363,8 @@ def twin_documents(files) -> list[int]:
 
 
 async def skip_twin_documents(torrents):
-    """Once per Lire download, as soon as its file list is known: never fetch the PDF copy of a CBZ tome."""
+    """Once per Lire download, as soon as its file list is known: never fetch the PDF copy of a CBZ tome, and note
+    the other books of the series a pack of books brings."""
     for t in torrents:
         tags = torrent_tags(t)
         if series_tag(tags) is None or PICKED_TAG in tags or t.get("progress", 0) >= 1:
@@ -1373,7 +1377,8 @@ async def skip_twin_documents(torrents):
             if twins := (book_tidy.extra_formats(files) if book else twin_documents(files)):
                 await svc.qbit.skip_files(t["hash"], twins)
                 log.info("skipped %d PDF/EPUB copies in %s", len(twins), t.get("name"))
-            await svc.qbit.add_tags([t["hash"]], PICKED_TAG)
+            also = await book_packs.coming(series_tag(tags), torrent_lang(t), [f["name"] for f in files]) if book else []
+            await svc.qbit.add_tags([t["hash"]], ",".join([PICKED_TAG, *also]))
         except httpx.HTTPError as exc:
             log.warning("file pick %s: %r", t.get("name"), exc)
 
@@ -1739,8 +1744,8 @@ async def translate_in_background(key, text, lang):
 
 def localized_synopsis(info, lang):
     """Synopsis in the reader's language: native source first, cached local translation next."""
-    if lang == "en" and info.get("synopsis_en"):
-        return info["synopsis_en"], "en", False
+    if lang != "fr" and info.get("synopsis_en"):  # the other languages start from the English text, not the French one
+        info = {**info, "synopsis": info["synopsis_en"], "synopsis_lang": "en"}
     if info.get("synopsis_lang") == lang or not info.get("synopsis"):
         return info.get("synopsis", ""), info.get("synopsis_lang", lang), False
     key = f"{lang}:{hashlib.sha1(info['synopsis'].encode()).hexdigest()}"

@@ -346,6 +346,12 @@ def row_of(ref, lang, kind=KIND):
     return rows[0] if rows else None
 
 
+def row_at(folder, lang, kind=KIND):
+    """The row of a work folder on a shelf."""
+    rows = monitor.series_rows("WHERE kind = ? AND folder = ? AND lang = ?", (kind, folder, lang))
+    return rows[0] if rows else None
+
+
 def rows_by_ref(refs, lang, kind=KIND) -> dict:
     refs = [r for r in refs if r]
     if not refs:

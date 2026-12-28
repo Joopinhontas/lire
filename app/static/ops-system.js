@@ -1,6 +1,6 @@
 // System: status and health, background tasks, database backups, recent events, the app log.
-import { h, ICON, badge, busy, fmtDate, fmtDuration, fromNow, params, setParams } from "./ops-core.js?v=32";
-import { settingsPage } from "./settings-frame.js?v=32";
+import { h, ICON, badge, busy, fmtDate, fmtDuration, fromNow, params, setParams } from "./ops-core.js?v=33";
+import { settingsPage } from "./settings-frame.js?v=33";
 
 const TABS = { "": "status", taches: "tasks", sauvegardes: "backups", evenements: "events", journaux: "logs" };
 const LEVEL = { ERROR: [ICON.x, "bad"], CRITICAL: [ICON.x, "bad"], WARNING: [ICON.alert, "bad"], INFO: [ICON.info, "idle"], DEBUG: [ICON.info, "idle"] };

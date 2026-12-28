@@ -1,17 +1,17 @@
-import { date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=32";
-import * as features from "./features.js?v=32"; // reader features (features.js)
-import * as servarr from "./servarr.js?v=32"; // monitored series, wanted, calendar, profiles (servarr.js)
-import * as ops from "./ops.js?v=32"; // admin operations: activity, settings, system (ops.js)
-import * as nav from "./nav.js?v=32"; // the navigation, one list for every role and screen (nav.js)
-import { activityTabs, activityTitle } from "./activity-tabs.js?v=32";
-import { settingsPage } from "./settings-frame.js?v=32";
-import * as kinds from "./kinds.js?v=32"; // what differs between manga, comics, ... (kinds.js)
-import * as books from "./books.js?v=32"; // book and author pages, the Books search tab (books.js)
-import * as magazines from "./magazines.js?v=32"; // magazines: their search tab and page (magazines.js)
-import * as shelf from "./shelf.js?v=32"; // books in volume: Continue, a series of the library, a series page (shelf.js)
-import { sync as syncCards } from "./dl-card.js?v=32"; // downloads as covers that fill (dl-card.js)
-import { menu as popMenu } from "./pop.js?v=32";
-import { light } from "./rayon.js?v=32"; // the cover on show lights the page
+import { LANGUAGES, date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=33";
+import * as features from "./features.js?v=33"; // reader features (features.js)
+import * as servarr from "./servarr.js?v=33"; // monitored series, wanted, calendar, profiles (servarr.js)
+import * as ops from "./ops.js?v=33"; // admin operations: activity, settings, system (ops.js)
+import * as nav from "./nav.js?v=33"; // the navigation, one list for every role and screen (nav.js)
+import { activityTabs, activityTitle } from "./activity-tabs.js?v=33";
+import { settingsPage } from "./settings-frame.js?v=33";
+import * as kinds from "./kinds.js?v=33"; // what differs between manga, comics, ... (kinds.js)
+import * as books from "./books.js?v=33"; // book and author pages, the Books search tab (books.js)
+import * as magazines from "./magazines.js?v=33"; // magazines: their search tab and page (magazines.js)
+import * as shelf from "./shelf.js?v=33"; // books in volume: Continue, a series of the library, a series page (shelf.js)
+import { sync as syncCards } from "./dl-card.js?v=33"; // downloads as covers that fill (dl-card.js)
+import { menu as popMenu } from "./pop.js?v=33";
+import { light } from "./rayon.js?v=33"; // the cover on show lights the page
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");
@@ -404,12 +404,16 @@ async function route() {
 
 /* ---------- Language ---------- */
 
-function langButton(id) {
-  return `<button class="btn btn-quiet btn-small" type="button" id="${id}" lang="${lang === "fr" ? "en" : "fr"}" aria-label="${esc(t("lang.label"))}">${esc(t("lang.switch"))}</button>`;
-}
+/** The languages, each under its own name: whoever landed in the wrong one still finds theirs. */
+const langOptions = () => Object.entries(LANGUAGES)
+  .map(([code, l]) => `<option value="${code}" lang="${code}"${code === lang ? " selected" : ""}>${esc(l.name)}</option>`).join("");
 
-function switchLang() {
-  setLang(lang === "fr" ? "en" : "fr");
+async function chooseLang(event) {
+  if (!(await setLang(event.target.value))) {
+    event.target.value = lang;
+    toast(t("err.offline"), "err");
+    return;
+  }
   translateDom();
   syncLangButton();
   nav.build(me.role);
@@ -422,10 +426,7 @@ function switchLang() {
 }
 
 function syncLangButton() {
-  const label = document.getElementById("lang-label");
-  label.textContent = t("lang.label");
-  label.lang = lang === "fr" ? "en" : "fr";
-  document.getElementById("lang-code").textContent = t("lang.switch");
+  document.getElementById("lang").innerHTML = langOptions();
 }
 
 /* ---------- Login ---------- */
@@ -571,7 +572,7 @@ function renderLogin() {
           <p class="form-error" id="pw-error" aria-live="assertive"></p>
           <button class="btn ${me.oidc ? "btn-secondary" : "btn-primary"}" type="submit">${esc(t("login.submit"))}</button>
         </form>
-        <div class="login-foot">${langButton("login-lang")}</div>
+        <div class="login-foot"><select class="lang-select" id="login-lang" aria-label="${esc(t("lang.label"))}">${langOptions()}</select></div>
       </div>
     </div>`;
   applyStagger(main);
@@ -580,7 +581,7 @@ function renderLogin() {
   const input = form.querySelector("#pw");
   const error = form.querySelector("#pw-error");
   const button = form.querySelector('button[type="submit"]');
-  main.querySelector("#login-lang").addEventListener("click", switchLang);
+  main.querySelector("#login-lang").addEventListener("change", chooseLang);
   (userInput.value ? input : userInput).focus();
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -1931,7 +1932,7 @@ magazines.init({ // hook: helpers handed to magazines.js
   api, esc, t, tn, has, toast, setView, loadingLine, applyStagger, fmtSize, ICON, AuthError, token: () => renderToken,
   errText, stateHtml, showError, backLink, keepKind, main: () => main,
 });
-document.getElementById("lang").addEventListener("click", switchLang);
+document.getElementById("lang").addEventListener("change", chooseLang);
 document.getElementById("menu-reader").addEventListener("click", (event) => {
   const btn = event.target.closest("[data-reader]");
   if (btn) chooseReader(btn.dataset.reader);

@@ -1,4 +1,4 @@
-// Numbers the interface writes differently in French and English: percentages ("92 %" / "92%") and the volume of a
+// Numbers each language writes its own way: percentages ("92 %" / "92%") and the volume of a
 // release on the calendar ("T70" / "Vol. 70"). Run by tests/test_i18n.py with Node.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -19,17 +19,21 @@ const expect = (what, got, want) => { if (got !== want) problems.push(`${what}: 
 const cases = {
   fr: { pct: "92\u202f%", decimal: "12,5\u202f%", top: "Tome 27 · 92\u202f% de la série", vol: "T70" },
   en: { pct: "92%", decimal: "12.5%", top: "Volume 27 · 92% of the series", vol: "Vol. 70" },
+  de: { pct: "92\u00a0%", decimal: "12,5\u00a0%" },
+  es: { pct: "92\u00a0%", decimal: "12,5\u00a0%" },
+  it: { pct: "92%", decimal: "12,5%" },
+  pt: { pct: "92%", decimal: "12,5%" },
 };
 for (const [code, want] of Object.entries(cases)) {
-  i18n.setLang(code);
+  if (!(await i18n.setLang(code)) || i18n.lang !== code) problems.push(`${code} does not load`);
   expect(`${code} percent`, i18n.percent(92), want.pct);
   expect(`${code} percent with a decimal`, i18n.percent(12.5), want.decimal);
-  expect(`${code} topVolume`, i18n.t("feat.stats.topVolume", { v: 27, pct: i18n.percent(92) }), want.top);
-  expect(`${code} calendar volume`, servarr.issueOf({ kind: "manga", number: 70 }), want.vol);
+  if (want.top) expect(`${code} topVolume`, i18n.t("feat.stats.topVolume", { v: 27, pct: i18n.percent(92) }), want.top);
+  if (want.vol) expect(`${code} calendar volume`, servarr.issueOf({ kind: "manga", number: 70 }), want.vol);
   expect(`${code} calendar magazine issue`, servarr.issueOf({ kind: "magazine", number: 141, label: "#141" }), "#141");
   expect(`${code} calendar book`, servarr.issueOf({ kind: "book", number: 1 }), "");
   // The sign comes from percent(): a string that writes its own would print it twice, or with the French space.
-  for (const key of i18n.KEYS[code]) {
+  for (const key of i18n.KEYS.fr) {
     const value = i18n.t(key, { pct: "{pct}" });
     if (/\{pct\}\s*%/.test(value)) problems.push(`${code} ${key} writes its own % sign`);
   }

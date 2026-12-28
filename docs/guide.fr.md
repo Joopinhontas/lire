@@ -114,6 +114,7 @@ Les livres marchent comme les séries, avec un livre par page. **Chercher > Livr
 - **Suivre un auteur** : les livres publiés à partir d'aujourd'hui sont récupérés tout seuls. Livres numériques seulement par défaut ; coche Livre audio dans la même fenêtre pour avoir les deux. Les livres que tu as déjà ne sont pas touchés.
 - **Livres gratuits** : les livres du domaine public de Project Gutenberg (trouvés via Gutendex) et les livres audio de LibriVox sont téléchargés directement chez eux, sans indexeur.
 - **Un dossier par œuvre** : `<Auteur>/<Titre>/`, pour le livre numérique comme pour le livre audio, pour qu'Audiobookshelf les montre comme un seul élément. « Renommer et ranger les tomes à l'import » s'applique aussi aux livres.
+- **Un pack est réparti** : quand une sortie contient plusieurs livres d'une série, chaque fichier va dans le dossier de son livre, et ces livres ne sont plus cherchés. Le téléchargement garde ses fichiers et continue de partager ; ceux qui ont été donnés y prennent le suffixe `.extra`, pour que ta liseuse ne les montre pas deux fois. Seules les correspondances sûres bougent ; le reste attend dans l'[import manuel](#import-manuel).
 
 Monte le dossier des livres dans Lire en `/library/books` (et `/library/books-lang` pour les autres langues), dans qBittorrent et dans Kavita/Komga, comme pour les mangas : les lignes commentées de `docker-compose.yml` montrent comment. Lire crée une bibliothèque **Books** dans Kavita (type Book) et dans Komga au premier usage. Catégories : `BOOK_CATEGORIES` (`7000,7020`) et `AUDIOBOOK_CATEGORIES` (`3030`).
 
@@ -132,6 +133,8 @@ Monte le dossier des livres dans Lire en `/library/books` (et `/library/books-la
 Monte le dossier des magazines en `/library/magazines` (et `/library/magazines-lang`), dans qBittorrent et dans les liseuses. Lire crée une bibliothèque **Magazines** (type Comic dans Kavita), une par langue. Catégorie : `MAGAZINE_CATEGORIES` (`7010`), plus les catégories presse de tes indexeurs, lues dans Prowlarr une fois par jour ; une liste réglée à la main dans Réglages les remplace.
 
 ## Plusieurs langues
+
+L'interface existe en français, anglais, allemand, espagnol, italien et portugais : chacun choisit la sienne dans le menu du compte ou sur la page de connexion, et **Réglages > Interface** contient celle par défaut. Ce choix est indépendant de la langue des livres, ci-dessous.
 
 Le français est la langue par défaut, mais une série peut aussi être récupérée en anglais, japonais (raw), espagnol, italien ou allemand. Lire lit les tags de langue dans les titres ; pour les indexeurs dont les sorties n'en ont pas, déclare leur langue avec `INDEXER_LANGS=5:en` (ids d'indexeurs Prowlarr) ou `CATEGORY_LANGS` (ids de catégories). Sauf pour les magazines, une sortie marquée du nom d'une autre langue (« Dutch », « Swedish »...) n'est jamais prise automatiquement, quoi que disent ces réglages : force-la depuis la recherche interactive. Les autres langues vont dans `manga-lang/<code>` à côté de ton dossier manga : monte-le dans Kavita (et Komga) en `/manga-lang` (et `comics-lang` en `/comics-lang`), Lire crée « Mangas EN », « Mangas JP »… dans chaque liseuse à la première utilisation et les ouvre à tous les comptes.
 
@@ -223,7 +226,7 @@ Un lecteur peut aussi recevoir ses propres nouvelles (demande acceptée ou refus
 Le webhook générique reçoit un JSON en `POST` (avec `Authorization: Bearer <jeton>` si un jeton est renseigné) :
 
 ```json
-{"app": "lire", "version": "3.1.2", "event": "grabbed", "title": "Téléchargement lancé",
+{"app": "lire", "version": "3.2.0", "event": "grabbed", "title": "Téléchargement lancé",
  "message": "Berserk, tomes 7-9\nBerserk T07-09 [CBZ]", "url": "https://lire.example.org/#/activite",
  "at": "2026-12-12T09:49:04Z", "series": "Berserk", "volumes": "7-9", "release": "Berserk T07-09 [CBZ]",
  "details": {"kind": "manga", "lang": "fr"}}

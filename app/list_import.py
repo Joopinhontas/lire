@@ -49,18 +49,21 @@ def core():
 
 COLUMNS = {
     "title": ("title", "titre", "book title", "series title", "titre de la serie", "nom", "name", "serie", "series",
-              "manga", "oeuvre"),
-    "author": ("author", "authors", "auteur", "auteurs", "auteur s", "primary author", "author s"),
+              "manga", "oeuvre", "titel", "titulo", "titolo"),
+    "author": ("author", "authors", "auteur", "auteurs", "auteur s", "primary author", "author s", "autor",
+               "autores", "autore", "autori", "autoren"),
     "isbn": ("isbn13", "isbn 13", "isbn", "isbn uid", "isbns", "ean", "ean13", "isbn ean"),
-    "volume": ("volume", "tome", "numero", "volume number", "numero de tome", "vol", "n"),
+    "volume": ("volume", "tome", "numero", "volume number", "numero de tome", "vol", "n", "band", "tomo"),
     "volumes": ("volumes", "tomes", "owned volumes", "volumes owned", "tomes possedes", "volumes possedes",
-                "read volumes", "volumes read", "tomes lus"),
-    "status": ("exclusive shelf", "status", "statut", "read status", "reading status", "shelf", "etat"),
+                "read volumes", "volumes read", "tomes lus", "bande", "tomos", "volumi"),
+    "status": ("exclusive shelf", "status", "statut", "read status", "reading status", "shelf", "etat", "estado",
+               "stato"),
     "kind": ("type", "kind", "genre", "format", "categorie", "category", "media"),
     "owned": ("owned", "owned copies", "possede"),
 }
 WISH = {"to read", "want to read", "plan to read", "planning", "a lire", "wishlist", "wish list", "wanted", "envie",
-        "envies", "pense bete", "souhait", "souhaits", "wish"}
+        "envies", "pense bete", "souhait", "souhaits", "wish", "zu lesen", "will ich lesen", "por leer", "quiero leer", "da leggere", "voglio leggere",
+        "para ler", "quero ler"}
 DROPPED = {"dropped", "abandonne", "did not finish", "dnf", "abandoned"}
 SERIAL = re.compile(r"(?i)^(.+?)[\s,:;\-(]*\b(?:t|tomes?|vols?\.?|volumes?|v)\s*\.?\s*(\d{1,3})\b")
 SHELF_NOTE = re.compile(r"\s*\([^()]*#\s*[\d.]+[^()]*\)\s*$")  # Goodreads: 'Dune (Dune, #1)'

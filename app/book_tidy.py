@@ -9,8 +9,9 @@ Lire choose files (extra_formats, at the start of the download), and when they a
 aside with an '.extra' suffix: a reader would list them as more books. Nothing is deleted.
 
 A file of the same format found again (a second release of the same work) becomes '<Title>+2.epub', like a second
-manga volume. Book files with another name in the same release folder (a collection) are left where they are and
-listed as unmapped. The plan has the shape of tidy.plan_folder's, so tidy.run and the admin's tidy page apply it.
+manga volume. A release that holds several books, in one folder or in a folder each, is a pack: the one named like
+the work is kept, the others are left where they are and listed as unmapped (book_packs.py gives them to their own
+books before that, when it knows them). The plan has the shape of tidy.plan_folder's, so tidy.run and the admin's tidy page apply it.
 
 Audiobooks share the work folder (one folder per work: Audiobookshelf shows the ebook and the audiobook as one
 item). Their release folder is flattened: its audio files are lifted into the work folder, keeping their track names
@@ -28,6 +29,7 @@ import re
 from pathlib import PurePosixPath
 
 import parse_book as pb
+from parse import tokens
 
 EXTRA = ".extra"
 IGNORED = (".!qb", ".part", ".parts", ".replaced", EXTRA)
@@ -81,18 +83,19 @@ def plan_book(folder: str, files, held=None, formats=pb.EBOOK_ORDER) -> dict:
         if is_audio(rel):
             releases.setdefault(release_of(rel), []).append(rel)
     audio_dirs = {r for r in releases if r}  # an ebook inside one of these came with an audiobook
-    by_book: dict[tuple, list] = {}
+    by_release: dict[tuple, dict] = {}  # one release: what one download holds, else one folder of the work's
+    came_with = {rel.split("/")[0]: h for rel, h in held.items() if "/" in rel}
     for rel in sorted(files):
         if is_book(rel):
-            path = PurePosixPath(rel)
-            by_book.setdefault((str(path.parent), stem_of(rel)), []).append(rel)
+            top = rel.split("/")[0] if "/" in rel else ""
+            download = held.get(rel) or came_with.get(top)
+            by_release.setdefault(("held", download) if download else ("dir", top), {}).setdefault(
+                stem_of(rel), []).append(rel)
     keepers, extras, unmapped = [], [], []
-    by_dir: dict[str, list] = {}
-    for (parent, _), rels in by_book.items():
-        by_dir.setdefault(parent, []).append(rels)
-    for parent, groups in by_dir.items():
-        if len(groups) > 1 and parent != ".":  # several books in one release folder: keep the one named like the
-            chosen = main_book(groups, name, formats)  # work, leave the others (a collection is left whole)
+    for release, books in by_release.items():
+        groups = list(books.values())
+        if len(groups) > 1 and release != ("dir", ""):  # several books in one release: keep the one named like the
+            chosen = main_book(groups, folder, formats)  # work, leave the others (a collection is left whole)
             unmapped += [r for rels in groups if rels is not chosen for r in rels]
             groups = [chosen] if chosen else []
         for rels in groups:
@@ -100,6 +103,10 @@ def plan_book(folder: str, files, held=None, formats=pb.EBOOK_ORDER) -> dict:
             keep = next(r for r in rels if PurePosixPath(r).name == best)
             keepers.append(keep)
             extras += [r for r in rels if r != keep]
+    alike = [r for r in keepers if shared_words(r, name)]
+    if alike:  # one file says the work's title: another that shares no word with it is another book, not a double
+        unmapped += [r for r in keepers if r not in alike and not inside(r, audio_dirs)]
+        keepers = [r for r in keepers if r in alike or inside(r, audio_dirs)]
     companions = [r for r in keepers if inside(r, audio_dirs)]
     if companions and len(keepers) > len(companions):  # the work has its ebook: the audiobook's copy is set aside
         keepers = [r for r in keepers if r not in companions]
@@ -178,16 +185,38 @@ def plan_audio(name, releases, held, taken, given, formats) -> tuple[list, int, 
     return moves, clean, sorted(r for r in releases if r != chosen)
 
 
-def main_book(groups, name, formats):
-    """The book of a release folder holding several: the one whose file name shares the most words with the work,
-    else, between two, the one in the best format; None for a collection nothing singles out."""
-    from parse import tokens
-    wanted = set(tokens(re.sub(r"^\d{1,3} - ", "", name)))
-    scores = [len(set(tokens(PurePosixPath(rels[0]).stem)) & wanted) for rels in groups]
+def title_words(name) -> set:
+    """The words of a work's name that say something ('02 - La Maison des Brumes': maison, brumes)."""
+    words = set(tokens(re.sub(r"^\d{1,3} - ", "", name)))
+    return words - pb.STOP or words
+
+
+def shared_words(rel, name) -> int:
+    return len(set(tokens(PurePosixPath(rel).stem)) & title_words(name))
+
+
+def main_book(groups, folder, formats):
+    """The book of a release holding several: the one whose file name shares the most words with the work and adds
+    the fewest others ('The Lantern Road 2 - A Crown of Reeds' is not 'The Lantern Road'), then the one with its
+    number in the series; else, between two of different formats, the best one; None when nothing singles one out."""
+    name = kinds_name(folder)
+    wanted, position = title_words(name), re.match(r"^(\d{1,3}) - ", name)
+    known = wanted | pb.STOP | pb.NOISE | set(tokens(folder.split("/")[0]))
+
+    def score(rels):
+        words = set(tokens(PurePosixPath(rels[0]).stem))
+        numbers = {int(w) for w in words if w.isdigit()}
+        return (len(words & wanted), -len({w for w in words - known if not w.isdigit()}),
+                bool(position and int(position[1]) in numbers))
+    scores = [score(rels) for rels in groups]
     top = max(scores)
-    if top and scores.count(top) == 1:
-        return groups[scores.index(top)]
-    if len(groups) == 2:
+    tied = [rels for rels, s in zip(groups, scores) if s == top]
+    same = top[0] == len(wanted) and not top[1] and not any(
+        w.isdigit() for rels in tied for w in tokens(PurePosixPath(rels[0]).stem))  # two copies of the work itself
+    if top[0] and (len(tied) == 1 or same):
+        return tied[0]
+    kinds_held = [{pb.EBOOK_FORMATS.get(ext_of(r)) for r in rels} for rels in groups]
+    if len(groups) == 2 and kinds_held[0] != kinds_held[1]:
         best = pick([PurePosixPath(r).name for rels in groups for r in rels], formats)
         return next(rels for rels in groups if any(PurePosixPath(r).name == best for r in rels))
     return None

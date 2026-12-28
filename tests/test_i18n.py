@@ -6,7 +6,8 @@ def test_language_pick_and_messages(app_module):  # noqa: F811
     import i18n
     assert i18n.pick("en") == "en"
     assert i18n.pick("en-GB,en;q=0.9,fr;q=0.8") == "en"
-    assert i18n.pick("de-DE,de;q=0.9") == "fr"
+    assert i18n.pick("de-DE,de;q=0.9") == "de" and i18n.pick("pt-BR") == "pt"
+    assert i18n.pick("nl-NL,nl;q=0.9") == "fr"
     assert i18n.pick(None) == "fr"
     token = i18n.lang.set("en")
     try:
@@ -16,6 +17,39 @@ def test_language_pick_and_messages(app_module):  # noqa: F811
     assert i18n.tr("user_exists", name="lucas") == "« lucas » existe déjà."
     for key, entry in i18n.MESSAGES.items():
         assert set(entry) == {"fr", "en"}, key
+
+
+def test_every_language_has_every_server_message_and_notification(app_module):  # noqa: F811
+    """app/locales/<code>.json against the French texts of i18n.py and connect.py: same keys, same {placeholders}."""
+    import re
+
+    import connect
+    import i18n
+
+    def holes(text):
+        return sorted(set(re.findall(r"\{\w+\}", str(text))))
+    wanted = {"messages": {k: e["fr"] for k, e in i18n.MESSAGES.items()}, "notifications": connect.TEXT["fr"]}
+    assert set(i18n.OTHERS) == set(i18n.LANGS) - {"fr", "en"}
+    for code, words in i18n.OTHERS.items():
+        for part, texts in wanted.items():
+            assert set(words[part]) == set(texts), (code, part)
+            for key, text in texts.items():
+                assert type(words[part][key]) is type(text) and holes(words[part][key]) == holes(text), (code, key)
+    token = i18n.lang.set("es")
+    try:
+        assert "lucas" in i18n.tr("user_exists", name="lucas") and i18n.tr("admin_only") != i18n.MESSAGES["admin_only"]["en"]
+    finally:
+        i18n.lang.reset(token)
+    low = {"code": "disk_low", "params": {"path": "/x", "free": 1.5e9}}
+    assert "1,5" in connect.health_text("de", low) and "1.5" in connect.health_text("en", low)
+
+
+def test_a_synopsis_in_another_language_starts_from_english(app_module, monkeypatch):  # noqa: F811
+    main = app_module
+    monkeypatch.setattr(main.svc, "OLLAMA_URL", "")
+    info = {"synopsis": "Un voyage.", "synopsis_lang": "fr", "synopsis_en": "A journey."}
+    assert main.localized_synopsis(info, "fr") == ("Un voyage.", "fr", False)
+    assert main.localized_synopsis(info, "en") == main.localized_synopsis(info, "it") == ("A journey.", "en", False)
 
 
 def test_finished_download_waits_for_kavita(app_module, monkeypatch):  # noqa: F811
@@ -70,8 +104,8 @@ def test_latest_release_titles(app_module):  # noqa: F811
     assert all(p["cover"] and p["query"] for p in app_module.svc.COMICS_PICKS)
 
 
-def test_interface_strings_exist_in_both_languages():
-    """Runs tests/i18n_parity.mjs: same keys in French and English, every key the pages name exists."""
+def test_interface_strings_exist_in_every_language():
+    """Runs tests/i18n_parity.mjs: same keys and placeholders in every language, every key the pages name exists."""
     import shutil
     import subprocess
     from pathlib import Path
@@ -145,3 +179,16 @@ def test_files_injected_into_the_readers_pages_never_stay_stale(app_module):  # 
     assert "immutable" in c.get("/static/app.js?v=1").headers["cache-control"]
     sw = (Path(__file__).resolve().parents[1] / "app" / "static" / "sw.js").read_text()
     assert all(f'"{path}"' in sw for path in app_module.PROXY_INJECTED)
+
+
+def test_a_spreadsheet_with_the_columns_the_help_names_is_read_in_every_language(app_module):  # noqa: F811
+    """The help of "Bring my library" names the columns of a CSV: the importer knows them under those names."""
+    import re
+
+    import list_import
+    known = {c: field for field, names in list_import.COLUMNS.items() for c in names}
+    static = Path(__file__).resolve().parents[1] / "app" / "static"
+    for code in ("de", "es", "it", "pt"):
+        text = re.search(r'"imp\.where\.sheet": "([^"]+)"', (static / f"lang-{code}.js").read_text(encoding="utf-8")).group(1)
+        fields = {known[w] for w in (list_import.words(x) for x in re.findall(r"[^\W\d_]+", text)) if w in known}
+        assert {"title", "author", "volume", "status"} <= fields, (code, text)

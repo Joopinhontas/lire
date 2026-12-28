@@ -25,7 +25,8 @@ Running the app needs Prowlarr, qBittorrent and Kavita; copy `lire.env.example` 
 ## Ground rules
 
 - **No build step.** The frontend is plain ES modules in `app/static`. Keep it that way.
-- **Both languages.** Every interface string goes in `app/static/i18n.js` under `fr` and `en`; server messages go in `app/i18n.py`.
+- **Every language.** An interface string goes in `app/static/i18n.js` (or a page's `*-i18n.js`) under `fr` and `en`, and in each `app/static/lang-<code>.js`; a server message goes in `app/i18n.py` and in each `app/locales/<code>.json`. The tests name what is missing. German, Spanish, Italian and Portuguese were machine translated: corrections from people who speak them are very welcome.
+- **A new language** takes those two files, a line in `LANGUAGES` (`app/static/i18n.js`), its code in `LANGS` (`app/i18n.py`) and its name in the setting (`ops.opt.ui.language.<code>`).
 - **Design.** Read [`docs/DESIGN.md`](docs/DESIGN.md) before touching the UI: the shelf is the answer, one tap for the common case, honest states.
 - **Security.** No new external origins without updating the CSP; no secrets in code, tests or fixtures (fixtures carry no real info hashes or download URLs).
 - **Dependencies.** Pinned in `requirements.txt`; CI runs `pip-audit`.

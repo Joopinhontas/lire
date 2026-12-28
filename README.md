@@ -73,7 +73,7 @@ Your books stand on it in volume, cut from their own covers. On the way, they fi
 | **File** | One folder per series or work, names your reader sorts right, one library per language, nothing ever overwritten or deleted |
 | **Read** | "Continue" picks up where you left off in Kavita, Komga or Audiobookshelf, at the right page or minute |
 | **Share** | Accounts for friends with requests and approvals, single sign-on, notifications to Discord, Telegram, ntfy, email and more |
-| **Run** | Settings in the app, health checks, backups, an API key, French and English, a PWA made for the iPad |
+| **Run** | Settings in the app, health checks, backups, an API key, six interface languages, a PWA made for the iPad |
 
 ## A look around
 

@@ -2,6 +2,16 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [3.2.0] - 2026-12-28
+
+### Added
+- **The interface in German, Spanish, Italian and Portuguese**, next to French and English: a list in the account menu and on the sign-in page replaces the FR/EN button, and the default is in Settings > Interface. Messages and notifications follow. These four were machine translated and not yet read by native speakers: corrections are welcome (#5).
+- **A pack of books is shared out.** When a release holds several books of a series, whatever its name says, each file goes to the folder of its own book. Those books show as on their way as soon as the file list is known, are not searched again, and whoever wanted them is told. The download keeps its files and goes on seeding. Only sure matches move, a book that already has its file keeps it, and the rest stays for the manual import (#22).
+
+### Fixed
+- **"Rename and tidy volumes on import" renamed every book of a pack after book 1** when the pack has one folder per book. Only the book named like the work is renamed now, the others keep their names (#22).
+- A second tidy of a folder that still holds the rest of a pack no longer takes that rest for a double of the book.
+
 ## [3.1.2] - 2026-12-28
 
 Three reports and three fixes by @nicodarge.

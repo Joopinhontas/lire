@@ -144,25 +144,30 @@ def searchable(s):
 async def downloading_map(torrents=None):
     """{(series tag, lang): volumes on their way}, from live Lire torrents and the grab history. A download that
     just finished still counts until Kavita has had time to index it (ARRIVING), so it is never searched again."""
+    import book_packs
     m = core()
     if torrents is None:
         try:
             torrents = await m.svc.qbit.torrents()
         except (httpx.HTTPError, RuntimeError):
             return {}
-    live = {}
+    live, also = {}, {}
     for t in torrents:
         tags = m.torrent_tags(t)
         tag = m.series_tag(tags)
         arriving = t.get("progress", 0) < 1 or time.time() - (t.get("completion_on") or 0) < ARRIVING
         if tag and arriving and m.STALLED_TAG not in tags and t.get("category") in m.CATEGORY_KIND:
             live[t["hash"].lower()] = (tag, m.torrent_lang(t))
+            for ref in book_packs.brought(tags):  # a pack: the other books of the series it holds
+                also[(kinds.tag(book_packs.KIND, ref), m.torrent_lang(t))] = {1}
     if not live:
         return {}
     marks = ",".join("?" * len(live))
     with db() as con:
         rows = con.execute(f"SELECT info_hash, volumes FROM grabs WHERE info_hash IN ({marks})", list(live)).fetchall()
     out: dict[tuple, set] = {}
+    for key, vols in also.items():
+        out.setdefault(key, set()).update(vols)
     for h, label in rows:
         out.setdefault(live[h], set()).update(parse_label(label))
     return out

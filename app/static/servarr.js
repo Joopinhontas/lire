@@ -3,16 +3,15 @@
 // app.js hands over its helpers through init() and routes #/series, #/manquants, #/calendrier and #/profils here
 // (profiles are a page of Settings).
 // Strings live in servarr-i18n.js.
-import { lang, t } from "./i18n.js?v=32";
-import { activityTabs, activityTitle } from "./activity-tabs.js?v=32";
-import * as kinds from "./kinds.js?v=32";
-import { settingsPage } from "./settings-frame.js?v=32";
+import { locale, t } from "./i18n.js?v=33";
+import { activityTabs, activityTitle } from "./activity-tabs.js?v=33";
+import * as kinds from "./kinds.js?v=33";
+import { settingsPage } from "./settings-frame.js?v=33";
 
 let c = null; // helpers from app.js: api, esc, t, toast, setView, ...
 
 export const ROUTES = ["series", "manquants", "calendrier", "profils"];
 
-const locale = () => (lang === "en" ? "en-GB" : "fr-FR");
 
 const svg = (body, extra = "") => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"${extra}>${body}</svg>`;
 const ICON = {

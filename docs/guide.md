@@ -114,6 +114,7 @@ Books work like series, with one book per page. **Search > Books** finds works a
 - **Follow an author**: books published from today on are fetched automatically. Ebooks only by default; tick Audiobook in the same sheet to get both. Books you already have are left alone.
 - **Free books**: public domain ebooks from Project Gutenberg (found through Gutendex) and audiobooks from LibriVox are downloaded straight from them, no indexer needed.
 - **One folder per work**: `<Author>/<Title>/`, for the ebook and the audiobook alike, so Audiobookshelf shows both as one item. "Rename and tidy volumes on import" applies to books too.
+- **A pack is shared out**: when one release holds several books of a series, each file goes to the folder of its own book, and those books are not searched again. The download keeps its files and goes on seeding; the ones given away get the `.extra` suffix there, so your reader does not list them twice. Only sure matches move; the rest waits in [Manual import](#manual-import).
 
 Mount the books folder in Lire at `/library/books` (and `/library/books-lang` for other languages), in qBittorrent and in Kavita/Komga, the same way as manga: the commented lines of `docker-compose.yml` show how. Lire creates a **Books** library in Kavita (type Book) and in Komga on first use. Categories: `BOOK_CATEGORIES` (`7000,7020`) and `AUDIOBOOK_CATEGORIES` (`3030`).
 
@@ -132,6 +133,8 @@ Mount the books folder in Lire at `/library/books` (and `/library/books-lang` fo
 Mount the magazines folder at `/library/magazines` (and `/library/magazines-lang`), in qBittorrent and in the readers. Lire creates a **Magazines** library (type Comic in Kavita), one per language. Category: `MAGAZINE_CATEGORIES` (`7010`), plus the press categories of your indexers, read from Prowlarr once a day; a list set in Settings replaces them.
 
 ## More than one language
+
+The interface speaks French, English, German, Spanish, Italian and Portuguese: each person picks theirs in the account menu or on the sign-in page, and **Settings > Interface** holds the default. That choice is separate from the language of the books, below.
 
 French is the default, but a series can be fetched in English, Japanese (raw), Spanish, Italian or German too. Lire reads language tags in release titles; for indexers whose releases carry no tag, declare their language with `INDEXER_LANGS=5:en` (Prowlarr indexer ids) or `CATEGORY_LANGS` (category ids). Except for magazines, a release marked with another language's name ("Dutch", "Swedish"...) is never taken automatically, whatever these settings say: force it from the interactive search. Non-default languages go to `manga-lang/<code>` next to your manga folder: mount it in Kavita (and Komga) as `/manga-lang` (and `comics-lang` as `/comics-lang`) and Lire creates "Mangas EN", "Mangas JP"… in each reader on first use and opens them to every account.
 
@@ -223,7 +226,7 @@ A reader may also get their own news (request approved or refused, requested vol
 The generic webhook receives a JSON `POST` (with `Authorization: Bearer <token>` when a token is set):
 
 ```json
-{"app": "lire", "version": "3.1.2", "event": "grabbed", "title": "Download started",
+{"app": "lire", "version": "3.2.0", "event": "grabbed", "title": "Download started",
  "message": "Berserk, volumes 7-9\nBerserk T07-09 [CBZ]", "url": "https://lire.example.org/#/activite",
  "at": "2026-12-12T09:49:04Z", "series": "Berserk", "volumes": "7-9", "release": "Berserk T07-09 [CBZ]",
  "details": {"kind": "manga", "lang": "fr"}}

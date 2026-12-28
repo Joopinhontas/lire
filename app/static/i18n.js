@@ -1,13 +1,16 @@
-// Interface strings. French is the reference; every key must exist in both languages.
+// Interface strings. French is the reference; every key must exist in every language (tests/i18n_parity.mjs).
+// French and English live here and in the *-i18n.js files; each other language is one file, lang-<code>.js, loaded
+// only by the people who chose it. A new language: that file, a line in LANGUAGES, app/locales/<code>.json for the
+// server's messages and the code in app/i18n.py (LANGS).
 // Values are plain strings with {placeholders}, or {one, other} objects for counted nouns.
 
-import OPS from "./ops-i18n.js?v=32";
-import SERVARR from "./servarr-i18n.js?v=32";
-import MANUAL_IMPORT from "./manual-import-i18n.js?v=32";
-import BRING from "./import-i18n.js?v=32";
-import BOOKS from "./books-i18n.js?v=32";
-import MAGAZINES from "./magazines-i18n.js?v=32";
-import SHELF from "./shelf-i18n.js?v=32";
+import OPS from "./ops-i18n.js?v=33";
+import SERVARR from "./servarr-i18n.js?v=33";
+import MANUAL_IMPORT from "./manual-import-i18n.js?v=33";
+import BRING from "./import-i18n.js?v=33";
+import BOOKS from "./books-i18n.js?v=33";
+import MAGAZINES from "./magazines-i18n.js?v=33";
+import SHELF from "./shelf-i18n.js?v=33";
 
 const DICT = {
   fr: {
@@ -26,8 +29,7 @@ const DICT = {
     "nav.source": "Code source",
     "nav.ssoLink": "Lier mon compte SSO",
     "nav.account": "Compte et réglages",
-    "lang.switch": "EN",
-    "lang.label": "Passer l'interface en anglais",
+    "lang.label": "Langue",
 
     "err.offline": "Le serveur ne répond pas. Vérifie ta connexion.",
     "err.offlineWait": "Le serveur ne répond pas. La page se rechargera toute seule dès qu'il revient.",
@@ -547,8 +549,7 @@ const DICT = {
     "nav.source": "Source code",
     "nav.ssoLink": "Link SSO account",
     "nav.account": "Account and settings",
-    "lang.switch": "FR",
-    "lang.label": "Passer l'interface en français",
+    "lang.label": "Language",
 
     "err.offline": "The server is not answering. Check your connection.",
     "err.offlineWait": "The server is not answering. The page will reload by itself as soon as it is back.",
@@ -1055,25 +1056,50 @@ const DICT = {
 
 const STORE_KEY = "lire:lang";
 
+/** The languages of the interface: their own name, and the locale of their dates and numbers. */
+export const LANGUAGES = {
+  fr: { name: "Français", locale: "fr-FR" },
+  en: { name: "English", locale: "en-GB" },
+  de: { name: "Deutsch", locale: "de-DE" },
+  es: { name: "Español", locale: "es-ES" },
+  it: { name: "Italiano", locale: "it-IT" },
+  pt: { name: "Português", locale: "pt-BR" },
+};
+
+/** Fetch the strings of a language kept in its own file. False when they cannot be had (offline). */
+async function load(code) {
+  if (DICT[code]) return true;
+  if (!LANGUAGES[code]) return false;
+  try {
+    DICT[code] = (await import(`./lang-${code}.js?v=33`)).default;
+    return true;
+  } catch { return false; }
+}
+
 function initialLang() {
   try {
     const saved = localStorage.getItem(STORE_KEY);
-    if (saved && DICT[saved]) return saved;
+    if (saved && LANGUAGES[saved]) return saved;
   } catch { /* private mode */ }
   const prefs = navigator.languages?.length ? navigator.languages : [navigator.language || "fr"];
-  return prefs.some((l) => l.toLowerCase().startsWith("fr")) ? "fr" : "en";
+  const codes = prefs.map((l) => l.toLowerCase().slice(0, 2));
+  const first = codes.find((code) => LANGUAGES[code]) || "en";
+  return first === "en" && codes.includes("fr") ? "fr" : first; // an English system read by a French speaker
 }
 
 export let lang = initialLang();
 let plurals = new Intl.PluralRules(lang);
-const locale = () => (lang === "fr" ? "fr-FR" : "en-GB");
+/** The locale of dates and numbers in the current language. */
+export const locale = () => LANGUAGES[lang].locale;
 
-export function setLang(next) {
-  if (!DICT[next]) return;
+/** Change the interface language. False, and nothing changes, when its strings cannot be loaded. */
+export async function setLang(next) {
+  if (!(await load(next))) return false;
   lang = next;
   plurals = new Intl.PluralRules(lang);
   document.documentElement.lang = lang;
   try { localStorage.setItem(STORE_KEY, lang); } catch { /* private mode */ }
+  return true;
 }
 
 const fill = (text, params) => text.replace(/\{(\w+)\}/g, (m, k) => (k in params ? String(params[k]) : m));
@@ -1089,26 +1115,27 @@ export function setReader(label, labels = [label]) {
 
 const readerParams = () => {
   const [a, b] = readerNames.list;
-  const both = b ? fill(DICT[lang]["reader.and"] ?? DICT.fr["reader.and"], { a, b }) : a;
+  const both = b ? fill(DICT[lang]["reader.and"] ?? DICT.en["reader.and"], { a, b }) : a;
   return { reader: readerNames.reader, readers: both };
 };
 
-/** Translated string; unknown keys fall back to French, then to the key itself. */
+/** Translated string; a key a language lacks falls back to English, then to the key itself. */
 export function t(key, params = {}) {
-  const value = DICT[lang][key] ?? DICT.fr[key];
+  const value = DICT[lang][key] ?? DICT.en[key];
   return typeof value === "string" ? fill(value, { ...readerParams(), ...params }) : key;
 }
 
 /** Counted noun: tn(3, "n.volume") gives "3 tomes" or "3 volumes". */
 export function tn(n, key, withNumber = true) {
-  const forms = DICT[lang][key] ?? DICT.fr[key];
+  const forms = DICT[lang][key] ?? DICT.en[key];
   const word = fill(plurals.select(n) === "one" ? forms.one : forms.other, readerParams());
   return withNumber ? `${num(n)} ${word}` : word;
 }
 
 export const num = (n, opts) => n.toLocaleString(locale(), opts);
-/** A percentage as each language writes it: "92 %" in French (narrow no-break space), "92%" in English. */
-export const percent = (n) => (lang === "fr" ? `${num(n)}\u202f%` : `${num(n)}%`);
+/** A percentage as each language writes it: "92 %" in French (narrow no-break space), German and Spanish, "92%" else. */
+const PERCENT_GAP = { fr: "\u202f", de: "\u00a0", es: "\u00a0" };
+export const percent = (n) => `${num(n)}${PERCENT_GAP[lang] || ""}%`;
 export const date = (ms) => new Date(ms).toLocaleDateString(locale());
 
 /** Translate static markup that carries data-i18n (text) or data-i18n-aria (aria-label). */
@@ -1119,7 +1146,9 @@ export function translateDom(root = document) {
 
 // One dictionary: the pages with many strings keep theirs in a file of their own, merged here.
 for (const more of [OPS, SERVARR, MANUAL_IMPORT, BRING, BOOKS, MAGAZINES, SHELF]) {
-  for (const code of Object.keys(DICT)) Object.assign(DICT[code], more[code]);
+  for (const code of ["fr", "en"]) Object.assign(DICT[code], more[code]);
 }
 export const KEYS = { fr: Object.keys(DICT.fr), en: Object.keys(DICT.en) };
+if (!(await load(lang))) lang = "en"; // a language in its own file, before the first page is drawn
+plurals = new Intl.PluralRules(lang);
 document.documentElement.lang = lang;
