@@ -5,7 +5,8 @@ LABEL org.opencontainers.image.title="Lire" \
       org.opencontainers.image.source="https://github.com/Joopinhontas/lire" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 STATE_DIR=/state
+# MALLOC_ARENA_MAX: glibc otherwise gives each thread its own arena, which keeps the memory of the last big picture
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 STATE_DIR=/state MALLOC_ARENA_MAX=2
 WORKDIR /srv
 
 COPY requirements.txt .
