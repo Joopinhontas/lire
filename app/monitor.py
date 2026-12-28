@@ -30,6 +30,7 @@ from parse import EXTRAS, VARIANTS, alias_tokens, analyse, match_series, tokens
 from plan import build_plan, plausible_cap
 from pydantic import BaseModel, Field
 
+import disk
 import events
 import kinds
 import profiles
@@ -62,6 +63,10 @@ _search_lock = asyncio.Lock()
 # "rss": (s, raws, missing, top, prof, rps)}}. IMPORTERS run after each library import (folders found on disk).
 HOOKS: dict[str, dict] = {}
 IMPORTERS: list = []
+SEEN = "monitor.shelves_seen"  # shelves of manga and comics Lire itself has seen files on
+LISTED = 1000  # series asked to the reader at most: a full page says nothing of what is not on it
+EMPTIED = "monitor.shelves_emptied"  # shelves of manga and comics whose series the reader suddenly stopped listing
+_lost: set = set()  # shelves already told as lost
 
 
 def core():
@@ -228,6 +233,127 @@ def add_volumes(sid, numbers, monitored):
                         [(sid, n, int(monitored)) for n in numbers if 1 <= n <= cap])
 
 
+# ---------- A shelf that is not there ----------
+
+def lost_now(only=None) -> dict:
+    """{(kind, lang): {"path", "files"}} of the shelves Lire knows files on, but whose folder is absent, unreadable or
+    without a single book: far more often a disk that is not mounted than a library someone emptied. What was known is
+    kept and nothing is searched there, until the files are back or an admin says it really is empty (accept_empty).
+
+    What is owned of manga and comics comes from the reader, and Lire works without seeing their folders: only a shelf
+    it has seen files on can be lost from its side. The reader can lose one too (`reader`: its name, see note_listing).
+    `accept`: False while Lire sees files the reader does not list, there is nothing to accept then."""
+    m, out = core(), {}
+    with db() as con:
+        rows = con.execute("SELECT s.kind, s.lang, COUNT(*) FROM series_monitor s JOIN series_volumes v ON "
+                           "v.series_id = s.id WHERE v.has_file = 1 GROUP BY s.kind, s.lang").fetchall()
+    known: dict = {}
+    for kind, lang, n in rows:
+        shelf = (kinds.get(kind).home, lang)
+        known[shelf] = known.get(shelf, 0) + n
+    seen, emptied = conf.get_raw(SEEN, []), conf.get_raw(EMPTIED, [])
+    for shelf, files in known.items():
+        if (only and shelf != only) or shelf[0] not in kinds.homes():
+            continue
+        path, name = Path(m.shelf(*shelf)["local"]), ":".join(shelf)
+        from_reader = kinds.get(shelf[0]).source in (kinds.ANILIST, kinds.QUERY)
+        try:
+            there = disk.holds_media(path)
+        except OSError:
+            there = False
+        if there and from_reader and name not in seen:
+            seen = [*seen, name]
+            conf.put_raw(SEEN, seen)
+        if not there and (not from_reader or name in seen):
+            out[shelf] = {"path": str(path), "files": files, "reader": "", "accept": True}
+        elif from_reader and name in emptied:
+            out[shelf] = {"path": str(path), "files": files, "reader": index_reader().label, "accept": not there}
+        if shelf in out and shelf not in _lost:
+            _lost.add(shelf)
+            log.warning("shelf %s: %s, but Lire knows %d file(s) there: they are kept as owned and nothing is searched "
+                        "for this shelf", name, f"{out[shelf]['reader']} lists nothing any more" if out[shelf]["reader"]
+                        else f"{path} is missing, unreadable or empty", files)
+        elif shelf not in out and shelf in _lost:
+            _lost.discard(shelf)
+            log.info("shelf %s is back", name)
+    return out
+
+
+async def lost_shelves() -> dict:
+    return await asyncio.to_thread(lost_now)
+
+
+async def shelf_lost(kind, lang) -> bool:
+    """True when the shelf of this kind and language is lost: what is not found there may still be owned."""
+    return bool(await asyncio.to_thread(lost_now, (kinds.get(kind).home, lang)))
+
+
+async def accept_empty(kind, lang):
+    """An admin says a lost shelf really is empty: its files are gone, those the reader still lists excepted. When the
+    reader lists its manga or comics as usual, only the folder is no longer waited for."""
+    home = kinds.get(kind).home
+    name, emptied, left = f"{home}:{lang}", conf.get_raw(EMPTIED, []), set()
+    from_reader = kinds.get(home).source in (kinds.ANILIST, kinds.QUERY)
+    if name in emptied:
+        sh, rd = core().shelf(home, lang), index_reader()
+        if lib := await rd.library(rd.lib_name(sh)):
+            left = {str(x["id"]) for x in await rd.recent_series(limit=LISTED, library_id=lib)}
+    if not from_reader or name in emptied:
+        gone = [(r["id"],) for r in series_rows("WHERE lang = ?", (lang,))
+                if kinds.get(r["kind"]).home == home and str(r["kavita_id"]) not in left]
+        with db() as con:
+            con.executemany("UPDATE series_volumes SET has_file = 0, file = NULL, fmt = NULL WHERE series_id = ?", gone)
+    conf.put_raw(SEEN, [x for x in conf.get_raw(SEEN, []) if x != name])
+    conf.put_raw(EMPTIED, [x for x in conf.get_raw(EMPTIED, []) if x != name])
+    _lost.discard((home, lang))
+
+
+def note_listing(sh, listed: int):
+    """Komga marks a whole library as deleted when its storage is empty for a while: a reader that suddenly lists
+    nothing, or next to nothing, of a shelf with known files has lost sight of them, they are not gone."""
+    name, emptied = f"{sh['kind']}:{sh['lang']}", conf.get_raw(EMPTIED, [])
+    with db() as con:
+        known = con.execute("SELECT COUNT(DISTINCT s.id) FROM series_monitor s JOIN series_volumes v ON v.series_id = "
+                            "s.id WHERE v.has_file = 1 AND s.kind = ? AND s.lang = ?", (sh["kind"], sh["lang"])).fetchone()[0]
+    lost = listed < LISTED and listed * 10 < known
+    if lost != (name in emptied):
+        conf.put_raw(EMPTIED, [x for x in emptied if x != name] + ([name] if lost else []))
+
+
+async def check_listing(sh, rd):
+    if lib := await rd.library(rd.lib_name(sh)):
+        note_listing(sh, len(await rd.recent_series(limit=LISTED, library_id=lib)))
+
+
+async def still_owned(s, sh, rd, volumes, files) -> dict | None:
+    """The volumes Lire knew that the reader no longer lists, {number: [file]}, when their file is still on disk: it is
+    the reader that lost it. None when the whole shelf is lost and nobody can tell."""
+    gone = {v["number"]: v["file"] for v in volume_rows(s["id"]) if v["has_file"] and v["number"] not in files}
+    if not gone:
+        return {}
+    if not files:  # the whole series: is it alone?
+        await check_listing(sh, rd)
+    if await shelf_lost(s["kind"], s["lang"]):
+        return None
+    listed = {f.get("filePath") for v in volumes for c in v.get("chapters") or [] for f in c.get("files") or []}
+
+    def there(path):  # a file still listed under another number is only numbered differently
+        local = path and path not in listed and local_file(s["kind"], s["lang"], path)
+        return bool(local) and (local.is_file() or disk.maybe_there(local, sh["local"]))
+
+    return await asyncio.to_thread(lambda: {n: [path] for n, path in gone.items() if there(path)})
+
+
+def known_owned(kind, ref, lang) -> set:
+    """Volumes of a series Lire knows as owned while its shelf is lost, for the pages that ask the reader."""
+    if (kinds.get(kind).home, lang) not in lost_now((kinds.get(kind).home, lang)):
+        return set()
+    with db() as con:
+        return {n for (n,) in con.execute("SELECT v.number FROM series_volumes v JOIN series_monitor s ON s.id = "
+                                          "v.series_id WHERE v.has_file = 1 AND s.kind = ? AND s.ref = ? AND s.lang = ?",
+                                          (kind, str(ref), lang))}
+
+
 # ---------- Following a series, library import ----------
 
 def monitor_series(kind, ref, lang, *, title=None, cover=None, query="", variant=None, user_id=None, baseline=0):
@@ -368,57 +494,80 @@ def forget_lost_series(sh, kavita_ids, linked):
 async def import_library(resolve_max=IMPORT_RESOLVE_MAX):
     """Every series of the libraries Lire manages becomes a (unmonitored) series here. Manga are matched to
     AniList a few per pass; those without a match stay listed but are never searched. Returns how many are left.
-    The listing is the index reader's (Kavita, else Komga); `kavita_id` holds that reader's series id."""
+    The listing is the index reader's (Kavita, else Komga); `kavita_id` holds that reader's series id. A shelf or a
+    kind that fails counts as left and never stops the others."""
     m, rd = core(), index_reader()
     with db() as con:
         linked = {r[0] for r in con.execute("SELECT kavita_id FROM series_monitor WHERE kavita_id IS NOT NULL")}
     resolved, left = 0, 0
     for sh in m.shelves():
-        lib = await rd.library(rd.lib_name(sh))
-        if not lib:
+        try:
+            done, later = await import_shelf(sh, rd, linked, resolve_max - resolved)
+            resolved, left = resolved + done, left + later
+        except httpx.TransportError as exc:  # the reader is down: it would not answer for the next shelf either
+            log.warning("library import: %s: %r", rd.name, exc)
+            left += 1
+            break
+        except Exception as exc:  # noqa: BLE001
+            log.warning("library import, %s in %s: %r", sh["kind"], sh["lang"], exc)
+            left += 1
+    import books
+    for hook in (*IMPORTERS, books.scan_library):  # books are matched from their folders on disk
+        try:
+            left += await hook() or 0
+        except Exception as exc:  # noqa: BLE001
+            log.warning("library import, %s: %r", getattr(hook, "__module__", hook), exc)
+            left += 1
+    return left
+
+
+async def import_shelf(sh, rd, linked, resolve_max) -> tuple[int, int]:
+    """import_library for one shelf: (series looked up on AniList, series left for a later pass)."""
+    m, resolved, left = core(), 0, 0
+    lib = await rd.library(rd.lib_name(sh))
+    if not lib:
+        return 0, 0
+    root = rd.root(sh).rstrip("/") + "/"
+    listed = await rd.recent_series(limit=LISTED, library_id=lib)
+    note_listing(sh, len(listed))
+    # shortcut: a library past 1000 series is never pruned, page the listing then
+    if len(listed) < LISTED and not await shelf_lost(sh["kind"], sh["lang"]):
+        forget_lost_series(sh, {k["id"] for k in listed}, linked)
+    for k in listed:
+        if k["id"] in linked:
             continue
-        root = rd.root(sh).rstrip("/") + "/"
-        listed = await rd.recent_series(limit=1000, library_id=lib)
-        if len(listed) < 1000:  # shortcut: a library past 1000 series is never pruned, page the listing then
-            forget_lost_series(sh, {k["id"] for k in listed}, linked)
-        for k in listed:
-            if k["id"] in linked:
-                continue
-            folder = (k.get("folderPath") or "").removeprefix(root).split("/")[0] or k["name"]
-            with db() as con:
-                hit = con.execute("UPDATE series_monitor SET kavita_id = ?, cover = ? WHERE kind = ? AND lang = ? "
-                                  "AND folder = ? AND kavita_id IS NULL", (k["id"], kavita_cover(k), sh["kind"],
-                                                                         sh["lang"], folder)).rowcount
-            if hit:
-                continue
-            if kinds.get(sh["kind"]).source == kinds.QUERY:  # named by its folder: nothing to match
-                ref = m.svc.slug(k["name"]) or f"k{k['id']}"
-            elif kinds.get(sh["kind"]).source != kinds.ANILIST:  # books and magazines: matched by their own scan
-                continue
-            elif resolved >= resolve_max:
+        folder = (k.get("folderPath") or "").removeprefix(root).split("/")[0] or k["name"]
+        with db() as con:
+            hit = con.execute("UPDATE series_monitor SET kavita_id = ?, cover = ? WHERE kind = ? AND lang = ? "
+                              "AND folder = ? AND kavita_id IS NULL", (k["id"], kavita_cover(k), sh["kind"],
+                                                                     sh["lang"], folder)).rowcount
+        if hit:
+            continue
+        if kinds.get(sh["kind"]).source == kinds.QUERY:  # named by its folder: nothing to match
+            ref = m.svc.slug(k["name"]) or f"k{k['id']}"
+        elif kinds.get(sh["kind"]).source != kinds.ANILIST:  # books and magazines: matched by their own scan
+            continue
+        elif resolved >= resolve_max:
+            left += 1
+            continue
+        else:
+            resolved += 1
+            try:
+                aid = await library_entry(k)
+            except httpx.HTTPError:
                 left += 1
                 continue
-            else:
-                resolved += 1
-                try:
-                    aid = await library_entry(k)
-                except httpx.HTTPError:
-                    left += 1
-                    continue
-                ref = str(aid) if aid else f"k{k['id']}"
-            with db() as con:
-                con.execute("INSERT OR IGNORE INTO series_monitor (kind, ref, lang, title, cover, query, folder, "
-                            "kavita_id, added_at) VALUES (?,?,?,?,?,?,?,?,?)",
-                            (sh["kind"], ref, sh["lang"], k["name"], kavita_cover(k), k["name"], folder, k["id"],
-                             time.time()))
-                con.execute("UPDATE series_monitor SET kavita_id = ?, cover = ?, folder = COALESCE(folder, ?) "
-                            "WHERE kind = ? AND ref = ? AND lang = ? AND kavita_id IS NULL",
-                            (k["id"], kavita_cover(k), folder, sh["kind"], ref, sh["lang"]))
-            linked.add(k["id"])
-    for hook in IMPORTERS:
-        await hook()
-    import books
-    return left + await books.scan_library()  # books are matched from their folders on disk
+            ref = str(aid) if aid else f"k{k['id']}"
+        with db() as con:
+            con.execute("INSERT OR IGNORE INTO series_monitor (kind, ref, lang, title, cover, query, folder, "
+                        "kavita_id, added_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                        (sh["kind"], ref, sh["lang"], k["name"], kavita_cover(k), k["name"], folder, k["id"],
+                         time.time()))
+            con.execute("UPDATE series_monitor SET kavita_id = ?, cover = ?, folder = COALESCE(folder, ?) "
+                        "WHERE kind = ? AND ref = ? AND lang = ? AND kavita_id IS NULL",
+                        (k["id"], kavita_cover(k), folder, sh["kind"], ref, sh["lang"]))
+        linked.add(k["id"])
+    return resolved, left
 
 
 # ---------- Refresh: files, metadata, release dates ----------
@@ -460,6 +609,10 @@ async def refresh_series(s):
     """Owned files and formats from Kavita, metadata and release dates. Volumes are added on evidence only: a file,
     a dated edition in this language, and the original count for the Japanese shelf of a finished series."""
     if hook := HOOKS.get(s["kind"], {}).get("refresh"):
+        if await shelf_lost(s["kind"], s["lang"]):  # these read the folder: what they do not find is not gone
+            with db() as con:
+                con.execute("UPDATE series_monitor SET refreshed_at = ? WHERE id = ?", (time.time(), s["id"]))
+            return {"files": 0, "dates": 0}
         return await hook(s)
     m, k = core(), kinds.get(s["kind"])
     if k.source == kinds.OPENLIBRARY:  # a book: its file on disk and its edition's date
@@ -473,7 +626,10 @@ async def refresh_series(s):
         _, found = await rd.owned_volumes(names, rd.lib_name(sh))
         kavita_id = next(iter(found), None)
     if kavita_id:
-        files, loose = m.svc.volume_files(await rd.volumes(kavita_id), k.albums)
+        volumes = await rd.volumes(kavita_id)
+        files, loose = m.svc.volume_files(volumes, k.albums)
+        kept = await still_owned(s, sh, rd, volumes, files)
+        files, loose = (None, s["loose"]) if kept is None else (files | kept, loose)
     if k.source == kinds.ANILIST and status == "FINISHED" and not total:
         total, _ = await rc.mangaupdates_total((card or {}).get("romaji") or title, (card or {}).get("year"))
     dates = await rc.google_books(title, [alias_tokens(n) for n in names], s["lang"], s["variant"] or "Standard")
@@ -527,8 +683,18 @@ async def drop_lost_upgrades():
 
 async def refresh_pass():
     if time.time() >= _import["due"]:
-        left = await import_library()
+        try:
+            left = await import_library()
+        except Exception as exc:  # noqa: BLE001  what Lire already knows is still refreshed
+            log.warning("library import: %r", exc)
+            left = 1
         _import["due"] = time.time() + (60 if left else IMPORT_EVERY)
+    else:
+        for name in conf.get_raw(EMPTIED, []):  # its files may be back: do not wait for the next import to see it
+            try:
+                await check_listing(core().shelf(*name.split(":")), index_reader())
+            except httpx.HTTPError as exc:
+                log.warning("reader listing of %s: %r", name, exc)
     due = series_rows("WHERE refreshed_at < ? ORDER BY monitored DESC, refreshed_at LIMIT ?",
                       (time.time() - REFRESH_EVERY, REFRESH_MAX))
     for s in due:
@@ -641,7 +807,9 @@ async def in_a_pack(s) -> bool:
 
 async def search_series(s, numbers=None, user=None, entry=None):
     """Search one series now for its missing volumes (or `numbers`) and, when the profile allows it, upgrades of
-    volumes below the cutoff. Learns new volumes the indexers know about."""
+    volumes below the cutoff. Learns new volumes the indexers know about. Refused while its shelf is lost."""
+    if await shelf_lost(s["kind"], s["lang"]):
+        raise HTTPException(409, tr("shelf_lost"))
     if hook := HOOKS.get(s["kind"], {}).get("search"):
         return await hook(s, numbers, user, entry)
     m = core()
@@ -709,9 +877,9 @@ async def search_series(s, numbers=None, user=None, entry=None):
     return result
 
 
-def due_for_search(limit=None):
+def due_for_search(limit=None, lost=()):
     """Monitored series to search, oldest search first: those with wanted volumes, and continuing ones (their next
-    volume may already be out). Series whose last download failed come first."""
+    volume may already be out). Series whose last download failed come first. Those of a `lost` shelf wait."""
     cutoff = time.time() - conf.get("indexers.search_hours") * 3600
     anilist = kinds.by_source(kinds.ANILIST)
     marks, others = ",".join("?" * len(anilist)), ",".join("?" * (len(kinds.NAMES) - len(anilist)))
@@ -726,7 +894,7 @@ def due_for_search(limit=None):
     today = rc.today()
     out = []
     for s in rows:
-        if not searchable(s):
+        if not searchable(s) or (kinds.get(s["kind"]).home, s["lang"]) in lost:
             continue
         if kinds.get(s["kind"]).source == kinds.OPENLIBRARY:
             import books
@@ -746,7 +914,8 @@ async def search_pass(limit=0, gap=None):
     if _search_lock.locked():
         return
     async with _search_lock:
-        for i, s in enumerate(due_for_search(conf.get("indexers.search_max") if limit == 0 else limit)):
+        due = due_for_search(conf.get("indexers.search_max") if limit == 0 else limit, await lost_shelves())
+        for i, s in enumerate(due):
             if i:
                 await asyncio.sleep(SEARCH_GAP if gap is None else gap)
             try:
@@ -795,7 +964,9 @@ async def rss_pass():
     if time.time() - _rss["at"] < conf.get("indexers.rss_minutes") * 60 and not m.LOOPS.get("monitor_rss", {}).get("forced"):
         return
     _rss["at"] = time.time()
-    watched = [s for s in series_rows("WHERE monitored = 1") if searchable(s) and s["refreshed_at"]]
+    lost = await lost_shelves()
+    watched = [s for s in series_rows("WHERE monitored = 1") if searchable(s) and s["refreshed_at"]
+               and (kinds.get(s["kind"]).home, s["lang"]) not in lost]
     if not watched:
         return
     raws = await m.svc.prowlarr_search("")

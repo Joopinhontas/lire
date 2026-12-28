@@ -165,6 +165,8 @@ TEXT = {
            "loop_stalled": "La tâche « {task} » ne termine plus ses passages.",
            "disk_low": "Peu d'espace libre sur {path} ({free} Go).",
            "library_missing": "Dossier de bibliothèque introuvable : {path}",
+           "shelf_lost": "Le dossier {path} est absent, illisible ou vide : ce que Lire y connaît compte toujours comme possédé, rien n'est cherché pour ce rayon.",
+           "reader_empty": "{reader} ne liste plus le contenu de {path} : ce que Lire y connaît compte toujours comme possédé, rien n'est cherché pour ce rayon.",
            "backup_old": "Aucune sauvegarde de la base depuis plus de {hours} h.",
            "downloads": "Le client de téléchargement"},
     "en": {"grabbed": "Download started", "imported": "Added to the library", "upgraded": "Volume upgraded",
@@ -181,6 +183,8 @@ TEXT = {
            "loop_stalled": "The \"{task}\" task has not finished a pass for too long.",
            "disk_low": "Little free space on {path} ({free} GB).",
            "library_missing": "Library folder not found: {path}",
+           "shelf_lost": "The folder {path} is missing, unreadable or empty: what Lire knows there still counts as owned, nothing is searched for this shelf.",
+           "reader_empty": "{reader} no longer lists the content of {path}: what Lire knows there still counts as owned, nothing is searched for this shelf.",
            "backup_old": "No database backup for more than {hours} h.",
            "downloads": "The download client"},
 }

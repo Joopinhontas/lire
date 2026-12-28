@@ -1062,6 +1062,7 @@ async def ownership(entry, lang=DEFAULT_LANG):
     except httpx.HTTPError as exc:
         log.warning("%s: %s", rd.name, exc)
         owned, kseries = set(), {}
+    owned |= await asyncio.to_thread(monitor.known_owned, entry["kind"], entry["card"]["id"], lang)
     by_hash = {t["hash"].lower(): t for t in await svc.qbit.torrents()}
     downloading = set()
     for r in in_lang(entry["releases"], lang):

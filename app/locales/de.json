@@ -95,6 +95,8 @@
   "needs_override": "Einige gewählte Releases wurden abgelehnt: Bestätige, um sie zu erzwingen.",
   "no_such_task": "Unbekannte Aufgabe.",
   "task_running": "Diese Aufgabe läuft schon.",
+  "shelf_lost": "Die bekannten Dateien dieses Regals sind nicht mehr sichtbar (Laufwerk nicht eingebunden?): Es wird nichts gesucht. Siehe System, Zustand.",
+  "shelf_not_lost": "Dieses Regal wird nicht mehr als verloren gemeldet: Lade die Seite neu.",
   "no_such_backup": "Backup nicht gefunden.",
   "bad_backup": "Diese Datei ist kein lesbares Lire-Backup: Nichts wurde wiederhergestellt.",
   "readers_connections_off": "Persönliche Benachrichtigungen wurden vom Admin abgeschaltet.",
@@ -144,6 +146,8 @@
   "loop_stalled": "Die Aufgabe „{task}“ hat schon zu lange keinen Durchlauf abgeschlossen.",
   "disk_low": "Wenig freier Speicher auf {path} ({free} GB).",
   "library_missing": "Bibliotheksordner nicht gefunden: {path}",
+  "shelf_lost": "Der Ordner {path} fehlt, ist nicht lesbar oder leer: Was Lire dort kennt, gilt weiter als vorhanden, für dieses Regal wird nichts gesucht.",
+  "reader_empty": "{reader} listet den Inhalt von {path} nicht mehr auf: Was Lire dort kennt, gilt weiter als vorhanden, für dieses Regal wird nichts gesucht.",
   "backup_old": "Seit mehr als {hours} Std. kein Datenbank-Backup.",
   "downloads": "Der Download-Client"
  }

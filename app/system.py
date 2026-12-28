@@ -19,7 +19,9 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
 import db as database
+import disk
 import kinds
+import monitor
 import settings as conf
 from i18n import tr
 
@@ -194,15 +196,31 @@ async def health(fresh: bool = False):
         if d["free"] < DISK_WARN or d["free"] < 0.05 * d["total"]:
             out.append({"level": "error" if d["free"] < DISK_ERROR else "warning", "code": "disk_low",
                         "params": {"path": d["path"], "free": d["free"]}})
+    lost = await monitor.lost_shelves()
+    for (kind, lang), x in lost.items():
+        out.append({"level": "error", "code": "reader_empty" if x["reader"] else "shelf_lost",
+                    "params": {"kind": kind, "lang": lang, **x}})
     for kind in kinds.homes():  # books and magazines are optional: their folder is a setup hint, not an error
         sh = m.shelf(kind)
-        if kinds.get(kind).required and not sh["local"].is_dir():
+        told = (kind, sh["lang"]) in lost and not lost[kind, sh["lang"]]["reader"]
+        if kinds.get(kind).required and not told and not disk.is_dir(sh["local"]):
             out.append({"level": "error", "code": "library_missing", "params": {"path": str(sh["local"])}})
     every = conf.get("general.backup_every_hours")
     newest = max((p.stat().st_mtime for p in backup_files()), default=0)
     if every and time.time() - max(newest, STARTED) > 2 * every * 3600:
         out.append({"level": "warning", "code": "backup_old", "params": {"hours": round(every)}})
     return {"items": out}
+
+
+@router.post("/api/admin/system/shelves/{kind}/{lang}/empty")
+async def shelf_is_empty(kind: str, lang: str, request: Request):
+    """An admin confirms that a shelf Lire holds for lost (health above) really is empty: its files count as gone."""
+    shelf = (await monitor.lost_shelves()).get((kind, lang))
+    if not shelf or not shelf["accept"]:
+        raise HTTPException(409, tr("shelf_not_lost"))
+    await monitor.accept_empty(kind, lang)
+    log.info("shelf %s:%s confirmed empty by %s", kind, lang, request.state.user["username"])
+    return {"ok": True}
 
 
 # ---------- Tasks ----------
