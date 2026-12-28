@@ -2,6 +2,18 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [3.1.2] - 2026-12-28
+
+Three reports and three fixes by @nicodarge.
+
+### Added
+- **The number of files in one download is a setting**: `GRAB_MAX`, or Settings > Download > Queue and stalls. 60 by default, 400 at most (#18, #19).
+
+### Fixed
+- Downloading a series of more than 60 separate files answered "Error 422" without a reason, and "Get everything" dropped the files after the 60th without a word. Lire now says what the limit is and how many files are left (#18, #19).
+- **A book marked "SWEDiSH" was offered as the English one.** A release marked with a language Lire has no shelf for is no longer taken automatically, for books, audiobooks, manga and comics; it can still be forced in the interactive search (#20, #21).
+- **A pack named "5 Book Series" was taken for book 1.** Automatic searches leave it, and the page of a book shows the file named like it instead of the first one of the folder (#22, #23).
+
 ## [3.1.1] - 2026-12-27
 
 ### Fixed
