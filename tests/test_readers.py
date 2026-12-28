@@ -137,6 +137,16 @@ def test_a_reader_that_refuses_everyone_costs_nobody_their_key(km):
     assert main.get_user_by_id(uid)["komga_key"] == key
 
 
+@pytest.mark.parametrize("named", [True, False])  # Kavita 0.8.9 gives the key in its list only
+def test_a_kavita_sign_in_links_the_key(kv, named):
+    main, fake = kv
+    fake.api_key = named
+    fake.users[fake.add_user("ami", "ami@lire.invalid")]["password"] = "the-pass"
+    _, uid = member(main)
+    run(main.link_readers(uid, "ami", "the-pass"))
+    assert main.get_user_by_id(uid)["kavita_key"] == "key-2"
+
+
 def test_a_kavita_failure_is_not_a_refused_key(kv):
     main, fake = kv
     c, uid = member(main, kavita_key="key-2")

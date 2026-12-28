@@ -616,7 +616,8 @@ class Kavita:
     async def login_key(self, username, password):
         r = await self.client.post("/Account/login", json={"username": username, "password": password, "apiKey": ""})
         r.raise_for_status()
-        return r.json().get("apiKey")
+        user = r.json()  # Kavita 0.8.9 leaves apiKey empty and lists the same key as "opds"
+        return user.get("apiKey") or next((k["key"] for k in user.get("authKeys") or [] if k.get("name") == "opds"), None)
 
     async def owned_volumes(self, aliases, library_name=KAVITA_LIBRARY, albums=False):
         lib = await self.library(library_name)

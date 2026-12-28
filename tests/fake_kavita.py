@@ -18,6 +18,7 @@ class FakeKavita:
         self.delete_param = "userId"  # "username" before 0.9.2
         self.down = False
         self.search_down = False
+        self.api_key = True  # False: the sign-in answer of 0.8.9
 
     def add_library(self, name, folder, lid=None):
         lib = {"id": lid or len(self.libraries) + 1, "name": name, "type": 0, "folders": [folder], "libraryFileTypes": [1]}
@@ -43,8 +44,11 @@ class FakeKavita:
         if path == "/Account/login":
             user = next((u for u in self.users.values() if u["username"] == body["username"]
                          and u.get("password") == body["password"]), None)
-            return httpx.Response(200, json={"apiKey": next(k for k, u in self.keys.items() if u == user["id"])}) if user \
-                else httpx.Response(401)
+            if user is None:
+                return httpx.Response(401)
+            key = next(k for k, u in self.keys.items() if u == user["id"])
+            return httpx.Response(200, json={"apiKey": key if self.api_key else None, "authKeys": [
+                {"name": "image-only", "key": "covers"}, {"name": "opds", "key": key}]})
         if path == "/Library/scan-folder":  # answers the same when no library holds the folder
             self.scans.append(body["folderPath"])
             return httpx.Response(200)
