@@ -10,7 +10,10 @@ indexer is never asked twice. A page opened before keeps its previous releases u
 usable), and a failed refresh leaves them in place.
 
 "Get everything" may be asked while the search runs (`want`): the best plan is picked once every indexer has answered,
-through the same approval and grab path as a normal download, even when the reader has left the page."""
+through the same approval and grab path as a normal download, even when the reader has left the page.
+
+A download of several ticked files goes the same way (`send`): reading their links may take minutes. Nothing of it is
+kept across a restart."""
 import asyncio
 import logging
 import time
@@ -46,7 +49,8 @@ class Job:
         self.running, self.error, self.ended = True, "", 0.0
         self.task = None
         self.news = asyncio.Event()
-        self.wants: dict[tuple, asyncio.Task] = {}  # (user, language) -> its "get everything"
+        self.wants: dict[tuple, asyncio.Task] = {}  # (user, language) -> its "get everything" or its download
+        self.sending: dict[tuple, dict] = {}  # of those, the downloads: keys asked for, links read so far
         self.results: dict[tuple, dict] = {}
 
     def bump(self):
@@ -55,8 +59,10 @@ class Job:
         news.set()
 
     def state(self, who=None):
+        sending = self.sending.get(who)
         return {"running": self.running, "done": self.done, "total": self.total, "rev": self.rev, "error": self.error,
-                "wanted": who in self.wants, "result": self.results.get(who)}
+                "wanted": who in self.wants, "result": self.results.get(who),
+                "sending": sending and {"done": sending["done"], "total": sending["total"]}}
 
 
 def running(key):
@@ -76,6 +82,8 @@ def start(entry, terms, analyse, categories=None, previous=None):
     prune()
     m, key = core(), kinds.get(entry["kind"]).cache_key(kinds.entry_ref(entry))
     job = Job(key, previous or entry)
+    if old := jobs.get(key):  # what is still on its way stays on the page that reads the new search
+        job.wants, job.sending = old.wants, old.sending
     if not previous:
         m.cache[key] = entry  # grabs from the page find their release while the search runs
     jobs[key] = job
@@ -120,8 +128,12 @@ async def fill(job, entry, terms, analyse, categories):
 async def view(job, entry, variant, lang, user):
     m = core()
     out = await m.series_view(entry, variant, lang, user)
+    if not job:  # no search, but a download from this page may still be on its way
+        job = jobs.get(kinds.get(entry["kind"]).cache_key(kinds.entry_ref(entry)))
+        job = job if job and job.wants else None
     out["search"] = job.state((user["id"], out["lang"])) if job else {"running": False, "done": 0, "total": 0, "rev": 0,
-                                                                     "error": "", "wanted": False, "result": None}
+                                                                     "error": "", "wanted": False, "result": None,
+                                                                     "sending": None}
     return out
 
 
@@ -167,6 +179,8 @@ async def want(kind: str, ref: str, body: Want, request: Request):
         raise HTTPException(409, tr("reload_series"))
     user, lang = request.state.user, core().pick_lang(body.lang)
     who = (user["id"], lang)
+    if who in job.sending:  # not the plan asked for here: saying "wanted" would drop it
+        raise HTTPException(409, tr("still_sending"))
     if who not in job.wants:
         job.results.pop(who, None)
         job.wants[who] = asyncio.create_task(fulfil(job, who, body, user, lang))
@@ -174,14 +188,108 @@ async def want(kind: str, ref: str, body: Want, request: Request):
     return {"wanted": True}
 
 
+def nothing():
+    return {"added": [], "skipped": [], "moved": 0, "errors": [], "folder": ""}
+
+
+def subject(entry, lang):
+    return entry["fr"][0] if entry["fr"] and lang == "fr" else entry["card"]["title"]
+
+
+def link(entry):
+    """The in-app route of the series page."""
+    page = kinds.get(entry["kind"]).page(kinds.entry_ref(entry))
+    if kinds.get(entry["kind"]).source == kinds.QUERY:
+        page += "?" + str(httpx.QueryParams({"q": entry["card"]["title"]}))
+    return page
+
+
+def deliver(job, who, result):
+    """The end of what was asked for in the background: the page that follows it reads `result`."""
+    job = jobs.get(job.key, job)  # the page may have searched again meanwhile
+    job.results[who] = result
+    job.wants.pop(who, None)
+    job.sending.pop(who, None)
+    if not job.running:
+        job.ended = time.time()  # kept KEEP seconds from now
+    job.bump()
+
+
+def on_the_way(entry, user, lang) -> set:
+    """The keys this person's download of the series is still sending."""
+    job = jobs.get(kinds.get(entry["kind"]).cache_key(kinds.entry_ref(entry)))
+    sending = job and job.sending.get((user["id"], lang))
+    return sending["keys"] if sending else set()
+
+
+def send(entry, keys, user, lang):
+    """The ticked files of a series page, sent as "get everything" is. The same selection asked twice is one
+    download; another one waits for it."""
+    prune()
+    key, who = kinds.get(entry["kind"]).cache_key(kinds.entry_ref(entry)), (user["id"], lang)
+    job = jobs.get(key)
+    if not job:
+        job = jobs[key] = Job(key, entry)
+        job.running, job.ended = False, time.time()
+    elif not job.running:
+        job.entry = entry
+    if who in job.wants:
+        if who not in job.sending or not set(keys) <= job.sending[who]["keys"]:
+            raise HTTPException(409, tr("still_sending"))
+    else:
+        job.results.pop(who, None)
+        job.sending[who] = {"keys": set(keys), "done": 0, "total": len(set(keys))}
+        job.wants[who] = asyncio.create_task(dispatch(job, who, entry, keys, user, lang))
+        job.bump()
+    return {"wanted": True}
+
+
+async def dispatch(job, who, entry, keys, user, lang):
+    m, result = core(), nothing()
+
+    def read(done, total):
+        job.sending[who].update(done=done, total=total)
+        jobs.get(job.key, job).bump()
+    try:
+        result = await m.grab_entry(entry, keys, user["id"], lang, progress=read)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("background grab of %s: %r", subject(entry, lang), exc)
+        result["errors"].append({"title": subject(entry, lang), "error": reason(exc)})
+    finally:
+        if result["errors"]:  # the reader may have left: the reasons stay in their notifications
+            events.tell("not_sent", subject(entry, lang), by_reason(result["errors"]), link(entry), users=[user["id"]])
+        deliver(job, who, result)
+
+
+def reason(exc):
+    """What the request would have answered."""
+    m = core()
+    if isinstance(exc, HTTPException):
+        return str(exc.detail)
+    if isinstance(exc, m.ServiceDown):
+        return tr(exc.code, err=exc.err)
+    if isinstance(exc, httpx.HTTPError):
+        return m.upstream_words(exc)[1]
+    return tr("live_failed")
+
+
+def by_reason(errors):
+    """"reason (count): file, file" for each reason: the count survives the length a notification keeps."""
+    found = {}
+    for e in errors:
+        found.setdefault(e["error"], []).append(e.get("title"))
+    return " · ".join(f"{why} ({len(files)})" + (f": {', '.join(filter(None, files))}" if any(files) else "")
+                      for why, files in found.items())
+
+
 async def fulfil(job, who, body, user, lang):
     m = core()
     await job.task
-    result, title = {"added": [], "skipped": [], "moved": 0, "errors": [], "folder": ""}, ""
+    result, title = nothing(), ""
     left = 0
     try:
         entry = job.entry
-        title = entry["fr"][0] if entry["fr"] and lang == "fr" else entry["card"]["title"]
+        title = subject(entry, lang)
         if job.error:
             raise HTTPException(502, tr("live_no_source"))
         page = await m.series_view(entry, body.variant, lang, user)
@@ -200,14 +308,8 @@ async def fulfil(job, who, body, user, lang):
         log.warning("live grab of %s: %r", title, exc)
         result["errors"].append({"title": title, "error": tr("live_failed")})
     if result["errors"] and not result["added"]:  # the reader may have left: say it in their notifications too
-        ref = kinds.entry_ref(job.entry)
-        page = kinds.get(job.entry["kind"]).page(ref)
-        if kinds.get(job.entry["kind"]).source == kinds.QUERY:
-            page += "?" + str(httpx.QueryParams({"q": job.entry["card"]["title"]}))
-        events.tell("failed", title, "", page, users=[user["id"]])
+        events.tell("failed", title, "", link(job.entry), users=[user["id"]])
     if left > 0:  # after the notification above: what was sent did not fail
         said = "files_left_request" if result.get("request") else "files_left"  # requested files stay ticked
         result["errors"].append({"title": title, "error": tr(said, left=left, asked=asked, limit=limit)})
-    job.results[who] = result
-    job.wants.pop(who, None)
-    job.bump()
+    deliver(job, who, result)

@@ -20,6 +20,7 @@
   "files_left": "limite de {limit} por download, faltam {left} de {asked} arquivos: recomece para o restante",
   "files_left_request": "limite de {limit} por pedido, {left} de {asked} arquivos não foram pedidos: marque só os que ainda não foram pedidos e peça de novo",
   "live_no_source": "Nenhuma fonte ativa para baixar por enquanto.",
+  "still_sending": "O Lire ainda está enviando a seleção anterior desta série. Tente de novo quando terminar.",
   "live_failed": "Não foi possível iniciar o download. Tente de novo pela página da série.",
   "feed_refused": "O Lire não vai acompanhar este endereço: {why}.",
   "feed_bad_scheme": "só são aceitos endereços http e https",

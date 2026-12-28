@@ -2,6 +2,7 @@
 import asyncio
 import json
 import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -326,3 +327,165 @@ def test_the_importer_looks_often_while_something_is_on_the_way(app_module, monk
         task.cancel()
     asyncio.run(loop())
     assert naps[1:3] == [8, 8]
+
+
+@pytest.fixture()
+def slow(web):
+    """Three releases whose links are read one at a time: `bench.links.release()` lets one through."""
+    main, monkeypatch, run = web
+    bench = SimpleNamespace(links=asyncio.Semaphore(0), read=[], added=[], broken=set())
+
+    async def fetch(url):
+        await bench.links.acquire()
+        bench.read.append(url[-1])
+        if url[-1] in bench.broken:
+            raise RuntimeError("gone")
+        return "magnet", url
+
+    async def add(entry, r, uid, lang, override=False, fetched=None):
+        bench.added.append(fetched[1][-1])
+
+    async def library(*a):
+        return {"id": 1}
+
+    async def torrents(**k):
+        return []
+    monkeypatch.setattr(main.svc, "fetch_torrent", fetch)
+    monkeypatch.setattr(main, "add_release", add)
+    monkeypatch.setattr(main, "ensure_library", library)
+    monkeypatch.setattr(main.svc.qbit, "torrents", torrents)
+
+    async def opened(c):
+        """The series page, its search over, and the keys of its three releases."""
+        gated(monkeypatch, main, {1: [rel(1), rel(2), rel(3)], 2: []})[0].set()
+        page = (await c.get("/api/series/30002?progressive=true")).json()
+        page = await until(c, page, lambda s: not s["running"])
+        return page, [main.release_key(rel(n)) for n in (1, 2, 3)]
+
+    async def until(c, page, done):
+        async def follow(page):
+            while not done(page["search"]):
+                page = (await c.get(f"/api/live/manga/30002?since={page['search']['rev']}")).json()
+                await asyncio.sleep(0)
+            return page
+        return await asyncio.wait_for(follow(page), 5)  # a result that never comes fails, it does not hang
+
+    bench.run, bench.opened, bench.until, bench.monkeypatch = run, opened, until, monkeypatch
+    return bench
+
+
+def download(c, keys):
+    """What the series page posts; a timeout would mean the answer waited for the links."""
+    return asyncio.wait_for(c.post("/api/series/30002/grab", json={"keys": keys, "background": True}), 2)
+
+
+def notes(main):
+    with main.db() as con:
+        return [tuple(row) for row in con.execute("SELECT kind, title, body FROM notifications")]
+
+
+def test_a_download_of_several_files_answers_at_once_and_is_followed(slow):
+    async def scenario(main, c):
+        page, keys = await slow.opened(c)
+        assert (await download(c, keys)).json() == {"wanted": True} and not slow.read
+        page = await slow.until(c, page, lambda s: s["wanted"])
+        assert page["search"]["sending"] == {"done": 0, "total": 3} and page["search"]["result"] is None
+        slow.links.release()
+        page = await slow.until(c, page, lambda s: s["sending"]["done"] == 1)
+        reopened = (await c.get("/api/series/30002?progressive=true")).json()  # the reader left and came back
+        assert reopened["search"]["wanted"] and reopened["search"]["sending"] == {"done": 1, "total": 3}
+        slow.links.release()
+        slow.links.release()
+        page = await slow.until(c, page, lambda s: not s["wanted"])
+        assert len(page["search"]["result"]["added"]) == 3 and page["search"]["sending"] is None
+        assert slow.added == ["1", "2", "3"] and not notes(main)
+        slow.links.release()  # one file: still sent before the answer
+        assert (await download(c, keys[:1])).json()["added"] == ["Berserk - Tome 01 [CBZ] [FR]"]
+        for _ in keys:  # a caller that does not ask for the background is answered as before
+            slow.links.release()
+        unasked = await asyncio.wait_for(c.post("/api/series/30002/grab", json={"keys": keys}), 2)
+        assert len(unasked.json()["added"]) == 3
+    slow.run(scenario)
+
+
+def test_the_same_selection_sent_twice_is_one_download(slow):
+    async def scenario(main, c):
+        page, keys = await slow.opened(c)
+        for body in (keys[:2], keys[:2], keys[1:2]):  # a double press, and a part of what is on its way
+            assert (await download(c, body)).json() == {"wanted": True}
+        other = await download(c, keys)
+        assert other.status_code == 409 and "still sending" in other.json()["detail"]
+        for _ in range(2):
+            slow.links.release()
+        await slow.until(c, page, lambda s: s["result"])
+        assert slow.read == slow.added == ["1", "2"]
+        for _ in keys:
+            slow.links.release()
+        assert (await download(c, keys)).json() == {"wanted": True}  # done: the next one is taken
+        await slow.until(c, page, lambda s: s["result"] and len(s["result"]["added"]) == 3)
+    slow.run(scenario)
+
+
+def test_a_file_that_fails_is_named_on_the_page_and_in_the_notifications(slow):
+    slow.broken.add("2")
+
+    async def scenario(main, c):
+        page, keys = await slow.opened(c)
+        await download(c, keys)
+        for _ in keys:
+            slow.links.release()
+        result = (await slow.until(c, page, lambda s: s["result"]))["search"]["result"]
+        assert [(e["title"], e["error"]) for e in result["errors"]] == [
+            ("Berserk - Tome 02 [CBZ] [FR]", "the indexer refused the download")]
+        assert len(result["added"]) == 2
+        assert notes(main) == [("not_sent", "Berserk", "the indexer refused the download (1): Berserk - Tome 02 [CBZ] [FR]")]
+    slow.run(scenario)
+
+
+def test_a_download_the_client_refuses_keeps_its_reason(slow):
+    async def scenario(main, c):
+        async def down(**k):
+            raise main.svc.QbitDown("HTTP 502")
+
+        page, keys = await slow.opened(c)
+        slow.monkeypatch.setattr(main.svc.qbit, "torrents", down)
+        await download(c, keys)
+        result = (await slow.until(c, page, lambda s: s["result"]))["search"]["result"]
+        said = "The download client is not answering (HTTP 502)."
+        assert [e["error"] for e in result["errors"]] == [said]
+        assert notes(main) == [("not_sent", "Berserk", f"{said} (1): Berserk")] and not slow.added
+    slow.run(scenario)
+
+
+def test_a_new_search_keeps_the_download_in_sight(slow):
+    async def scenario(main, c):
+        page, keys = await slow.opened(c)
+        await download(c, keys)
+        gate = gated(slow.monkeypatch, main, {1: [rel(1), rel(2), rel(3)], 2: []})[0]
+        fresh = (await c.get("/api/series/30002?progressive=true&refresh=true")).json()  # "Search again"
+        assert fresh["search"]["wanted"] and fresh["search"]["sending"]["total"] == 3
+        everything = await c.post("/api/live/manga/30002/want", json={})  # "Get everything", from another tab
+        assert everything.status_code == 409 and "still sending" in everything.json()["detail"]
+        gate.set()
+        for _ in keys:
+            slow.links.release()
+        fresh = await slow.until(c, fresh, lambda s: s["result"] and not s["running"])
+        assert not fresh["search"]["wanted"] and len(fresh["search"]["result"]["added"]) == 3
+    slow.run(scenario)
+
+
+def test_files_already_in_the_client_are_not_counted(slow):
+    async def scenario(main, c):
+        async def held(**k):
+            return [{"hash": rel(1)["infoHash"], "category": "other", "save_path": ""}]
+
+        page, keys = await slow.opened(c)
+        slow.monkeypatch.setattr(main.svc.qbit, "torrents", held)
+        await download(c, keys)
+        page = await slow.until(c, page, lambda s: (s["sending"] or {}).get("total") == 2)  # before any link is read
+        assert page["search"]["sending"] == {"done": 0, "total": 2}
+        for _ in range(2):
+            slow.links.release()
+        result = (await slow.until(c, page, lambda s: s["result"]))["search"]["result"]
+        assert result["skipped"] == ["Berserk - Tome 01 [CBZ] [FR]"] and len(result["added"]) == 2
+    slow.run(scenario)

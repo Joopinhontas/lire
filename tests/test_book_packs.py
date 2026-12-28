@@ -3,9 +3,11 @@ goes to its own book, the pack keeps seeding, the other books are not searched a
 never renames another book after it. Titles and authors are made up."""
 import asyncio
 import os
+from pathlib import PurePosixPath
 
 import pytest
 import test_books
+from conftest import fresh_app
 from test_books import uid
 
 bk = test_books.bk  # the books fixture: made-up catalogue, books folder, grabs recorded
@@ -15,6 +17,15 @@ AUTHOR = "Maeve Calloway"
 HOME = f"{AUTHOR}/The Lantern Road"
 FIRST = f"{HOME}/01 - The Lantern Road"
 PACK = "The Lantern Road (Complete) - Maeve Calloway"
+
+
+@pytest.fixture(scope="module")
+def packs(tmp_path_factory):
+    """book_packs of one app, for the cases that only read names: a fresh app for each would stay in memory."""
+    with pytest.MonkeyPatch.context() as patch:
+        fresh_app(patch, tmp_path_factory.mktemp("state"))
+        import book_packs
+        return book_packs
 
 
 def run(coro):
@@ -223,3 +234,265 @@ def test_a_disk_that_cannot_link_gets_a_copy_and_never_overwrites(app_module, tm
     with pytest.raises(FileExistsError):
         book_packs.place(src, dst)
     assert dst.read_bytes() == b"one" and [p.name for p in dst.parent.iterdir()] == ["b.epub"]
+
+
+# ---------- A pack the import could not share out ----------
+
+@pytest.mark.parametrize(("name", "ok"), [
+    ("A Crown of Reeds.epub", True), ("02 - A Crown of Reeds - Maeve Calloway (2021) [retail].epub", True),
+    ("The Lantern Road 2 - A Crown of Reeds [ENG].epub", True), ("A Crown of Reeds (The Lantern Road #2).epub", True),
+    ("The Lantern Road 3 - A Crown of Reeds.epub", False),  # another number
+    ("A Crown of Reeds - Part 1.epub", False), ("A Crown of Reeds + 2 stories.epub", False),
+    ("A Crown of Reeds - The Return.epub", False),  # a longer title the catalogue does not know
+    ("A Crown of Reeds 1-3.epub", False), ("A Crown of Reeds Omnibus.epub", False),
+    ("A Crown of Reeds [GERMAN].epub", False), ("A Crown of Reeds (Swedish).epub", False),
+    ("Pack FRENCH/A Crown of Reeds.epub", False)])
+def test_a_file_left_in_another_folder_must_say_the_book_and_nothing_else(packs, name, ok):
+    assert packs.sure(name, works()["OL72W"], SERIES["name"], "en") is ok
+
+
+@pytest.mark.parametrize(("author", "name", "ok"), [
+    ("Maeve J. Calloway", "A Crown of Reeds - Maeve J. Calloway", True),
+    ("Maeve J. Calloway", "Calloway, Maeve J. - A Crown of Reeds", True),
+    ("M.J.J. Calloway", "M. J. J. Calloway - A Crown of Reeds", True),
+    ("V. E. Calloway", "A Crown of Reeds - V.E. Calloway", True),
+    ("V. E. Calloway", "A Crown of Reeds V - V.E. Calloway", False),  # the first V is a number
+    ("Maeve J. Calloway", "A Crown of Reeds J", False)])
+def test_the_initials_of_an_author_are_part_of_the_name(packs, author, name, ok):
+    import parse_book as pb
+    work = pb.Work(titles=[("A Crown of Reeds", None)], authors=[author], position="2")
+    assert packs.sure(f"{name}.epub", work, SERIES["name"], "en") is ok
+    first = pb.Work(titles=[("The Lantern Road", None)], authors=[author], position="1")  # what share asks too
+    name = name.replace("A Crown of Reeds", "The Lantern Road")
+    assert (packs.named(name, {"OL71W": first}, SERIES["name"]) == "OL71W") is ok
+
+
+@pytest.mark.parametrize(("series", "title", "name", "ok"), [
+    ("The Lantern Road", "The Lantern Road: Lost Letters", "The Lantern Road - Maeve Calloway", False),
+    ("The Lantern Road Saga", "The Lantern Road: Lost Letters", "The Lantern Road - Maeve Calloway", False),
+    ("The Lantern Road", "The Lantern Road: Lost Letters", "The Lantern Road - Lost Letters", True),
+    ("The Lantern Road", "The Lantern Road: A Novel", "The Lantern Road - Maeve Calloway", True),
+    ("The Lantern Road", "The Lantern Road", "The Lantern Road - Maeve Calloway", True),
+    ("The Lantern Road", "Lost Letters: The Return", "Lost Letters - Maeve Calloway", True)])
+def test_the_name_of_the_series_is_not_a_book_with_a_longer_title(packs, series, title, name, ok):
+    import parse_book as pb
+    work = pb.Work(titles=[(title, None)], authors=[AUTHOR])
+    assert (packs.named(name, {"OL79W": work}, series) == "OL79W") is ok
+    assert bool(packs.given([f"{name}.epub", "Notes.epub"], {"OL79W": work}, None, series, "en")) is ok
+
+
+def given(packs, *files, among=None, series=SERIES["name"]):
+    return packs.given(files, among or works(), "OL71W", series, "en")
+
+
+@pytest.mark.parametrize("folder", ["Samples", "sample", "Excerpts", "Extract", "Extraits", "Previews", "Summary",
+                                    "Study Guides", "Reading Guide", "Samples and Extracts", "Samples (EPUB)",
+                                    "The Lantern Road Samples", "Samples/A Crown of Reeds"])
+def test_a_folder_of_samples_holds_no_whole_book(packs, folder):
+    names = ("The Lantern Road", f"{folder}/A Crown of Reeds", "A Crown of Reeds")
+    first, sample, whole = (f"{PACK}/{n}.epub" for n in names)
+    assert given(packs, first, sample) == {}
+    assert given(packs, first, sample, whole) == {"OL72W": [whole]}
+    assert given(packs, "01 - The Lantern Road.epub", f"{folder}/A Crown of Reeds.epub") == {}
+
+
+@pytest.mark.parametrize("folder", [
+    "The Lantern Road (Complete + Reading Guide)", "The Lantern Road (Complete + Bonus Preview)",
+    "The Lantern Road Complete and Reading Guide", "The Lantern Road (Complete) (Reading Guide)",
+    "The Lantern Road & Study Guide", "The Lantern Road and Summary",
+    "The Lantern Road (Reading Guide Edition)", "The Salt Gate (with bonus excerpt)"])
+def test_a_folder_that_also_names_a_sample_or_a_guide_holds_the_books(packs, folder):
+    files = [f"{folder}/{n}.epub" for n in ("The Lantern Road", "A Crown of Reeds", "The Salt Gate")]
+    both = {"OL72W": [files[1]], "OL73W": [files[2]]}
+    assert given(packs, *files) == both
+    assert given(packs, "01 - The Lantern Road.epub", *files[1:]) == both  # the first book tidied, or an older file
+    assert given(packs, *(f"{PACK}/{f}" for f in files)) == {k: [f"{PACK}/{f}" for f in v] for k, v in both.items()}
+
+
+def test_a_series_with_guide_or_preview_in_its_title(packs):
+    import parse_book as pb
+    for series in ("The Reed Guide", "The Last Preview"):
+        among = {f"OL7{n}W": pb.Work(titles=[(t, None)], authors=[AUTHOR], position=str(n))
+                 for n, t in enumerate((series, "Harbour of Glass"), 1)}
+        for folder, there in ((series, True), (f"{series} (Complete)", True), (f"{series} Samples", False),
+                              (f"{series}/Extracts", False)):
+            files = [f"{folder}/{series}.epub", f"{folder}/Harbour of Glass.epub"]
+            assert (given(packs, *files, among=among, series=series) == {"OL72W": [files[1]]}) is there, folder
+
+
+def test_another_edition_in_the_pack_does_not_hide_the_plain_file(packs):
+    def left(*names):
+        found = given(packs, *(f"{PACK}/{n}.epub" for n in names))
+        return [PurePosixPath(r).stem for r in found.get("OL72W", [])]
+    plain, shop = "A Crown of Reeds - Maeve Calloway", "A Crown of Reeds - Corner Shop Exclusive Edition - Maeve Calloway"
+    assert left(plain, shop, "Notes") == [plain]
+    assert left(shop, "Notes") == [shop]  # the only one: given as before
+    assert left(plain, "A Crown of Reeds (illustrated)", "Notes") == []  # two sure files: neither
+    assert left(shop, "A Crown of Reeds - Other Shop Edition", "Notes") == []  # none is sure
+    assert left(plain) == []
+
+
+@pytest.mark.parametrize("folder", ["The Lantern Road and Reeds Samples", "Samples 1", "Maeve Calloway Samples"])
+def test_a_sample_is_never_preferred_to_another_edition(packs, folder):
+    shop, plain = "A Crown of Reeds - Corner Shop Edition.epub", "A Crown of Reeds.epub"
+    for pack in ("", f"{PACK}/", "The Lantern Road (Complete + Reading Guide)/"):
+        first, sample = f"{pack}The Lantern Road.epub", f"{pack}{folder}/{plain}"
+        assert given(packs, first, f"{pack}{shop}", sample) == {}, pack
+        assert given(packs, first, f"{pack}{shop}", f"{pack}Whole/{plain}", sample) == {"OL72W": [f"{pack}Whole/{plain}"]}
+        assert given(packs, first, f"{pack}{shop}", f"{pack}{plain}") == {"OL72W": [f"{pack}{plain}"]}
+
+
+@pytest.mark.parametrize("rename", [True, False])
+def test_the_import_leaves_samples_and_other_editions_in_place(pack, rename):
+    main, books, root, qb, land, settings = pack
+    import book_packs
+    import importer
+    settings.put({"media.rename": rename})
+    left = ["A Crown of Reeds - Corner Shop Exclusive Edition.epub", "Samples/The Salt Gate.epub"]
+    qb["files"] = [f"{PACK}/{n}" for n in ("The Lantern Road.epub", "A Crown of Reeds.epub", *left)]
+    run(main.skip_twin_documents(run(main.svc.qbit.torrents())))
+    assert "lire-with-OL72W" in qb["tags"] and "lire-with-OL73W" not in qb["tags"]
+    land()
+    for _ in range(2):  # a second pass changes nothing
+        run(importer.scanner_pass())
+        run(book_packs.share(main.shelf("book", "en"), FIRST))
+        names = sorted(p.relative_to(root / HOME).as_posix() for p in (root / HOME).rglob("*") if p.is_file())
+        own = "01 - The Lantern Road.epub" if rename else f"{PACK}/The Lantern Road.epub"
+        assert names == sorted([f"01 - The Lantern Road/{own}", f"01 - The Lantern Road/{PACK}/A Crown of Reeds.epub.extra",
+                                *(f"01 - The Lantern Road/{PACK}/{n}" for n in left),
+                                "02 - A Crown of Reeds/02 - A Crown of Reeds.epub"])
+    second = root / HOME / "02 - A Crown of Reeds" / "02 - A Crown of Reeds.epub"
+    assert second.read_bytes().endswith(b"/A Crown of Reeds.epub")
+
+
+def state(books, ref="OL72W"):
+    import monitor
+    return monitor.volume_rows(books.row_of(ref, "en")["id"])[0]
+
+
+def test_a_pack_copied_in_after_the_import_is_not_downloaded_again(pack, monkeypatch):
+    main, books, root, qb, land, settings = pack
+    import importer
+    import monitor
+    qb["progress"] = 1  # done for the client, the library is still empty
+    run(importer.scanner_pass())
+    run(books.refresh(books.row_of("OL72W", "en")))
+    assert not state(books)["has_file"]
+    land()
+    before = sorted(root.rglob("*"))
+    run(books.refresh(books.row_of("OL72W", "en")))
+    v = state(books)
+    assert v["has_file"] == 1 and v["fmt"] == "epub" and v["file"].endswith("/A Crown of Reeds/A Crown of Reeds.epub")
+    assert sorted(root.rglob("*")) == before  # nothing written
+    page = test_books.as_user(main, "admin").get("/api/books/OL72W?lang=en").json()["ebook"]
+    assert page["state"] == "owned" and page["file"] == "A Crown of Reeds.epub"
+
+    async def down(*a, **k):
+        return None
+    monkeypatch.setattr(books.ol, "series_works", down)
+    run(books.refresh(books.row_of("OL72W", "en")))
+    assert state(books)["has_file"] == 1  # a catalogue that is down does not make it wanted again
+    (root / FIRST / PACK / "A Crown of Reeds" / "A Crown of Reeds.epub").unlink()
+    run(books.refresh(books.row_of("OL72W", "en")))
+    assert not state(books)["has_file"] and monitor.volume_state(state(books), True, set(), "2026-06-15") == "missing"
+
+
+def test_a_search_looks_in_the_packs_first(pack):
+    main, books, root, qb, land, settings = pack
+    import monitor
+    land()
+    assert not state(books)["has_file"]
+    assert run(monitor.search_series(books.row_of("OL72W", "en")))["missing"] == []
+    assert state(books)["has_file"] == 1
+
+
+def test_a_search_does_not_take_a_part_of_a_download_for_the_book(pack):
+    main, books, root, qb, land, settings = pack
+    import monitor
+    part = root / HOME / "02 - A Crown of Reeds" / "stalled" / "A Crown of Reeds.epub"
+    part.parent.mkdir(parents=True)
+    part.write_bytes(b"PK")  # what a stalled download left in the book's own folder: a replacement is still searched
+    run(monitor.search_series(books.row_of("OL72W", "en")))
+    assert not state(books)["has_file"]
+
+
+def test_new_uploads_do_not_bring_a_book_a_pack_already_brought(pack, monkeypatch):
+    main, books, root, qb, land, settings = pack
+    import monitor
+    upload = {"title": f"{AUTHOR} - A Crown of Reeds [EPUB]", "infoHash": "e1" * 20, "seeders": 9, "size": 2**21,
+              "categories": [{"id": 7020}], "downloadUrl": "http://x/e", "indexerId": 1}
+    grabbed = []
+
+    async def latest(*a, **k):
+        return [upload]
+
+    async def grab(s, entry, picks, user=None):
+        grabbed.append(s["ref"])
+        return {r.title for r, _ in picks}, None
+    monkeypatch.setattr(main.svc, "prowlarr_search", latest)
+    monkeypatch.setattr(monitor, "grab", grab)
+    land()
+    qb["tags"] = "lire"  # the download is over for good
+    run(monitor.rss_pass())
+    assert grabbed == [] and state(books)["has_file"] == 1
+
+
+@pytest.mark.parametrize("why", ["downloading", "client down", "format", "alone", "twice"])
+def test_in_doubt_the_book_stays_wanted(pack, monkeypatch, why):
+    main, books, root, qb, land, settings = pack
+    land()
+    here = root / FIRST / PACK
+    if why == "downloading":
+        qb["progress"] = 0.5
+    elif why == "client down":
+        async def down(**params):
+            raise main.httpx.ConnectError("down")
+        monkeypatch.setattr(main.svc.qbit, "torrents", down)
+    elif why == "format":  # mobi is not in the book's profile
+        (here / "A Crown of Reeds" / "A Crown of Reeds.epub").unlink()
+    elif why == "alone":  # one book in the folder: no pack
+        for other in ("The Lantern Road", "The Salt Gate", "Bonus"):
+            next((here / other).glob("*.epub")).unlink()
+    else:
+        (here / "Bonus" / "Letters.epub").rename(here / "Bonus" / "A Crown of Reeds (illustrated).epub")
+    run(books.refresh(books.row_of("OL72W", "en")))
+    assert not state(books)["has_file"]
+
+
+def test_a_file_under_a_folder_that_mentions_a_sample_is_not_the_book(pack, monkeypatch):
+    main, books, root, qb, land, settings = pack
+    import book_packs
+    import parse_book as pb
+    qb["tags"] = "lire"
+    series, titles = "Salt and Reeds", ("Salt and Reeds", "The Glass Preview", "Harbour of Glass")
+    among = {f"OL7{n}W": pb.Work(titles=[(t, None)], authors=["Maeve J. Calloway"], position=str(n))
+             for n, t in enumerate(titles, 1)}
+
+    async def series_of(card, lang):
+        return among, series
+    monkeypatch.setattr(book_packs, "series_of", series_of)
+    s, card = books.row_of("OL72W", "en"), {"series": SERIES}
+    for folder, there in (
+            ("Salt and Reeds (Complete)", True), ("The Glass Preview", True), ("Salt and Reeds 2 - The Glass Preview", True),
+            ("Salt and Reeds Samples", False), ("Salt and Reeds Study Guide", False), ("Salt & Reeds Extracts", False),
+            ("Salt and Reeds - Maeve J. Calloway Samples", False), ("The Glass Preview (with bonus excerpt)", False),
+            ("Salt and Reeds (Complete + Reading Guide)", False), ("Samples 1", False), ("Preview", False),
+            ("The Glass Preview/Preview", False)):
+        files = [root / FIRST / folder / f"{t}.epub" for t in titles]
+        for f in files:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(b"PK")
+        assert run(book_packs.elsewhere(s, card)) == (files[1] if there else None), folder
+        for f in files:
+            f.unlink()
+
+
+def test_its_own_file_comes_first(pack):
+    main, books, root, qb, land, settings = pack
+    land()
+    run(books.refresh(books.row_of("OL72W", "en")))
+    mine = root / HOME / "02 - A Crown of Reeds" / "mine.epub"
+    mine.parent.mkdir(parents=True)
+    mine.write_bytes(b"PK mine")
+    run(books.refresh(books.row_of("OL72W", "en")))
+    assert state(books)["file"] == str(mine)

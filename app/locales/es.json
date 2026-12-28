@@ -20,6 +20,7 @@
   "files_left": "límite de {limit} por descarga, quedan {left} de {asked} archivos: vuelve a empezar para el resto",
   "files_left_request": "límite de {limit} por solicitud, {left} de {asked} archivos sin solicitar: marca solo los que aún no has solicitado y vuelve a solicitar",
   "live_no_source": "No hay ninguna fuente activa que descargar por ahora.",
+  "still_sending": "Lire todavía está enviando la selección anterior de esta serie. Vuelve a intentarlo cuando termine.",
   "live_failed": "No se ha podido iniciar la descarga. Inténtalo desde la ficha de la serie.",
   "feed_refused": "Lire no seguirá esta dirección: {why}.",
   "feed_bad_scheme": "solo se admiten direcciones http y https",

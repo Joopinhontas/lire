@@ -618,12 +618,21 @@ async def grab(s, entry, picks, user=None):
     return set(res["added"]) | set(res["skipped"]), None
 
 
+async def in_a_pack(s) -> bool:
+    """True when a pack already brought the book Lire is about to look for: it is marked as owned."""
+    if kinds.get(s["kind"]).source != kinds.OPENLIBRARY:
+        return False
+    import books
+    return await books.note_pack(s)
+
+
 async def search_series(s, numbers=None, user=None, entry=None):
     """Search one series now for its missing volumes (or `numbers`) and, when the profile allows it, upgrades of
     volumes below the cutoff. Learns new volumes the indexers know about."""
     if hook := HOOKS.get(s["kind"], {}).get("search"):
         return await hook(s, numbers, user, entry)
     m = core()
+    await in_a_pack(s)
     entry = entry or await entry_for(s)
     prof, rps = profiles.profile(s["profile_id"], s["kind"]), profiles.release_profiles(True)
     variant = s["variant"] or m.default_variant(m.in_lang(entry["releases"], s["lang"]))
@@ -789,7 +798,7 @@ async def rss_pass():
         top = max((v["number"] for v in vols), default=0)
         prof, rps = profiles.profile(s["profile_id"], s["kind"]), profiles.release_profiles(True)
         hits = rss_matches(s, fresh, missing, top, prof, rps)
-        if not hits:
+        if not hits or await in_a_pack(s):
             continue
         try:
             add_volumes(s["id"], {v for _, new in hits for v in new if v > top}, True)

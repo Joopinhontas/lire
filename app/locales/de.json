@@ -20,6 +20,7 @@
   "files_left": "Limit von {limit} pro Download, {left} von {asked} Dateien übrig: Starte für den Rest erneut",
   "files_left_request": "Limit von {limit} pro Anfrage, {left} von {asked} Dateien nicht angefragt: Hake nur die noch nicht angefragten an und frag erneut an",
   "live_no_source": "Zurzeit keine aktive Quelle zum Herunterladen.",
+  "still_sending": "Lire sendet noch die vorige Auswahl dieser Serie. Versuch es noch einmal, wenn sie fertig ist.",
   "live_failed": "Der Download konnte nicht starten. Versuch es von der Serienseite aus noch einmal.",
   "feed_refused": "Lire folgt dieser Adresse nicht: {why}.",
   "feed_bad_scheme": "nur http- und https-Adressen werden akzeptiert",

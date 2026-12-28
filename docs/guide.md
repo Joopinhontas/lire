@@ -87,7 +87,7 @@ Connections and secrets live in `lire.env`; [`lire.env.example`](../lire.env.exa
 | `RSS_SYNC_MINUTES` | `30` | Minutes between two reads of the indexers' latest releases |
 | `GOOGLE_BOOKS_API_KEY` | empty | Release dates for the calendar |
 | `FOLLOW_INTERVAL_HOURS` | `12` | Hours between two reads of the AniList lists linked by readers |
-| `GRAB_MAX` | `60` | Most files one download may ask for (1 to 400). The request lasts as long as the indexer's rate limit needs (100 files, one every 4 s: about 7 minutes), so if you raise `GRAB_MAX`, raise the read timeout of your reverse proxy too (nginx: `proxy_read_timeout`, 60 s by default) |
+| `GRAB_MAX` | `60` | Most files one download may ask for (1 to 400). Reading their links takes as long as the indexer's rate limit needs (100 files, one every 4 s: about 7 minutes). **Download** of several files on a series page goes on in the background and can be left; approving a member's request still waits for it, so if you raise `GRAB_MAX`, raise the read timeout of your reverse proxy too (nginx: `proxy_read_timeout`, 60 s by default). A restart of Lire drops what it had not sent yet |
 | `STALL_HOURS` / `BLACKLIST_DAYS` | `6` / `14` | When a download counts as stalled, and how long its release stays blocklisted |
 | `LOG_LEVEL` | `INFO` | Level of the log shown in System |
 
@@ -114,7 +114,7 @@ Books work like series, with one book per page. **Search > Books** finds works a
 - **Follow an author**: books published from today on are fetched automatically. Ebooks only by default; tick Audiobook in the same sheet to get both. Books you already have are left alone.
 - **Free books**: public domain ebooks from Project Gutenberg (found through Gutendex) and audiobooks from LibriVox are downloaded straight from them, no indexer needed.
 - **One folder per work**: `<Author>/<Title>/`, for the ebook and the audiobook alike, so Audiobookshelf shows both as one item. "Rename and tidy volumes on import" applies to books too.
-- **A pack is shared out**: when one release holds several books of a series, each file goes to the folder of its own book, and those books are not searched again. The download keeps its files and goes on seeding; the ones given away get the `.extra` suffix there, so your reader does not list them twice. Only sure matches move; the rest waits in [Manual import](#manual-import).
+- **A pack is shared out**: when one release holds several books of a series, each file goes to the folder of its own book, and those books are not searched again. The download keeps its files and goes on seeding; the ones given away get the `.extra` suffix there, so your reader does not list them twice. Only sure matches move; the rest waits in [Manual import](#manual-import). When another program fills the library after the import, or Lire cannot write to it, a book whose file sits in the folder of another book of its series counts as in your library: it is not moved, and not downloaded again.
 
 Mount the books folder in Lire at `/library/books` (and `/library/books-lang` for other languages), in qBittorrent and in Kavita/Komga, the same way as manga: the commented lines of `docker-compose.yml` show how. Lire creates a **Books** library in Kavita (type Book) and in Komga on first use. Categories: `BOOK_CATEGORIES` (`7000,7020`) and `AUDIOBOOK_CATEGORIES` (`3030`).
 

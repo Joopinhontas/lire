@@ -12,8 +12,13 @@ A release is taken for one work, and its files land in that work's folder. Its n
   folder (share). It is a hard link, or a copy across two disks: the download keeps its own file and goes on seeding.
   That file gets the '.extra' suffix, like a format that is not kept, else the readers would list the book twice.
 
-Only a sure match moves: one book of the series named, by one file. A book that already has its file keeps it. Whatever
-is left stays where it is, for the manual import. Nothing is deleted."""
+Only a sure match moves: one book of the series named, by one file, or by one plain file beside other editions. A file
+in a folder of samples or guides is no book. A book that already has its file keeps it. Whatever is left stays where it
+is, for the manual import. Nothing is deleted.
+
+The import may find nothing to share: the library is filled by another program afterwards, or Lire cannot write to it.
+A wanted book then counts as owned while its file sits in the folder of another book of its series (elsewhere), so it
+is not downloaded again. Nothing is moved."""
 import logging
 import os
 import shutil
@@ -32,6 +37,8 @@ from parse import tokens
 log = logging.getLogger("lire")
 KIND = "book"
 WITH_TAG = "lire-with-"  # + Open Library work: another book this download brings
+PART_WORDS = pb.SAMPLE_WORDS | {"samples", "excerpts", "extract", "extracts", "previews", "teasers", "apercus",
+                                "summary", "summaries", "guide", "guides"}  # a folder of these holds no whole book
 
 
 def books_of(files) -> dict[str, list]:
@@ -49,7 +56,7 @@ def named(text, works, series="") -> str | None:
     hits = {}
     for ref, work in works.items():
         alias, _, _ = pb.match_title(text, work)
-        if alias and not pb.is_side_book(text, [t for t, _ in work.titles]) \
+        if alias and not pb.is_side_book(text, [t for t, _ in work.titles]) and not cut_to_series(alias, work, name) \
                 and (alias != name or only_series_name(text, alias, work)):
             hits[ref] = alias
     # 'Reeds' inside 'A Crown of Reeds': the longer title says which book it is
@@ -57,25 +64,70 @@ def named(text, works, series="") -> str | None:
     return next(iter(hits)) if len(hits) == 1 else None
 
 
+def cut_to_series(alias, work, name) -> bool:
+    """'The Lantern Road' says the series, not the book 'The Lantern Road: Lost Letters'. A subtitle such as 'A Novel'
+    tells no book apart."""
+    full = [pb.title_aliases(pb.Work(titles=[t], authors=[]))[:1] for t in work.titles]
+    return set(alias) <= set(name or ()) and all(set(a) - set(alias) - pb.NOISE - pb.STOP for f in full for a, _ in f)
+
+
 def only_series_name(text, alias, work) -> bool:
     """A file that says the name of the series is the book of that name only when it says nothing else: 'The Lantern
     Road 2 - A Crown of Reeds' is another book, and so is 'The Lantern Road 3'."""
-    rest = set(pb.norm(tokens(text))) - set(alias) - pb.author_tokens(work.authors) - pb.NOISE - pb.STOP
+    authors = {t for a in work.authors for t in pb.norm(tokens(a))}  # initials included
+    rest = set(pb.norm(tokens(text))) - set(alias) - authors - pb.NOISE - pb.STOP
     numbers = {int(w) for w in rest if w.isdigit() and len(w) < 4}
     return not {w for w in rest if not w.isdigit()} and numbers <= {pb._number(work.position)}
 
 
-def given(files, works, own, series="") -> dict[str, list]:
-    """{ref: files} of the other books of the series among a release's files. Two files for one book: neither."""
+def given(files, works, own, series="", lang="") -> dict[str, list]:
+    """{ref: files} of the other books of the series among a release's files. Two files for one book: the only sure one
+    ('The Salt Gate' beside 'The Salt Gate - Shop Edition'), else neither."""
     groups = books_of(files)
     if len(groups) < 2:
         return {}
+    known = {w for text in [series, *(t for work in works.values() for t, _ in work.titles)] for w in pb.norm(tokens(text))}
     claims: dict[str, list] = {}
     for rels in groups.values():
         ref = named(PurePosixPath(rels[0]).stem, works, series)
-        if ref and ref != own:
-            claims.setdefault(ref, []).append(rels)
-    return {ref: found[0] for ref, found in claims.items() if len(found) == 1}
+        whole = [r for r in rels if not any(holds_parts(d, known) for d in PurePosixPath(r).parts[:-1])]
+        if ref and ref != own and whole:
+            claims.setdefault(ref, []).append(whole)
+    out = {}
+    for ref, found in claims.items():
+        if len(found) > 1:
+            top = os.path.commonpath([PurePosixPath(r).parent for rels in found for r in rels])
+            found = [[r for r in rels if not mentions_parts(PurePosixPath(r).relative_to(top), works[ref], series)]
+                     for rels in found]  # a sample is never the plain file
+            found = [rels for rels in found if any(sure(r, works[ref], series, lang) for r in rels)]
+        if len(found) == 1:
+            out[ref] = found[0]
+    return out
+
+
+def holds_parts(name, known) -> bool:
+    """A folder of samples or guides says nothing else but a title ('Samples', 'The Lantern Road Study Guides'). 'The Salt
+    Gate (with bonus excerpt)' and 'Complete + Reading Guide' hold the books too. `known`: the words of the titles."""
+    words = set(pb.norm(tokens(name)))
+    rest = words - PART_WORDS - {"study", "reading"}
+    if "+" in name or "&" in name or words & {"and", "et"}:  # something else comes with it, unless it is all samples
+        rest -= {"and", "et"}
+    else:
+        rest -= known | pb.STOP | (pb.NOISE - {"complete", "complet", "edition", "editions"})
+    return bool(words & PART_WORDS - known) and not rest
+
+
+def mentions_parts(rel, work, series) -> bool:
+    """A folder above the file says sample or guide outside the title and the series, whatever else it says. Stricter
+    than holds_parts: a sample counted as the book would never be replaced."""
+    titles = [pb.norm(tokens(text)) for text in (series, *(t for t, _ in work.titles))]
+    titles = [tuple(t[1:] if t[:1] == ["the"] else t) for t in titles if set(t) - PART_WORDS - pb.STOP]
+    for name in PurePosixPath(rel).parts[:-1]:
+        words = pb.norm(tokens(name))
+        said = {i + n for title in titles for i in pb._find(words, title) for n in range(len(title))}
+        if any(w in PART_WORDS for i, w in enumerate(words) if i not in said):
+            return True
+    return False
 
 
 async def series_of(card, lang) -> tuple[dict, str]:
@@ -90,6 +142,45 @@ async def series_of(card, lang) -> tuple[dict, str]:
     return works, series["name"]
 
 
+def sure(rel, work, series, lang) -> bool:
+    """A file is this book and nothing more: no word its name does not explain, no other number, no other language."""
+    stem = PurePosixPath(rel).stem
+    alias, _, _ = pb.match_title(stem, work)
+    if not alias or not only_series_name(stem, [*alias, *pb.norm(tokens(series))], work):
+        return False
+    titles, authors = [alias, tuple(tokens(series))], pb.author_tokens(work.authors)
+    return all(lang in pb.langs_of(part, tokens(part), lang, None, (), titles, authors) for part in PurePosixPath(rel).parts)
+
+
+async def elsewhere(s, card) -> Path | None:
+    """The file of a book in the folder of another book of its series, where a pack left it; None when in doubt."""
+    import books
+    if s["kind"] != KIND or not (card or {}).get("series"):
+        return None
+    kept = (books.volume_of(s) or {}).get("file")
+    if kept and Path(kept).is_file():  # found before: a catalogue that is down must not make it wanted again
+        return Path(kept)
+    ref, lang, root = s["ref"], s["lang"], books.core().shelf(KIND, s["lang"])["local"]
+    try:
+        works, series = await series_of(card, lang)
+        for other, row in books.rows_by_ref([r for r in works if r != ref], lang).items() if ref in works else ():
+            if not row["folder"] or row["folder"] == s["folder"]:
+                continue
+            work = root / row["folder"]
+            files = [p.relative_to(work).as_posix() for p in books.book_files(work)]
+            sent = given(files, works, other, series, lang).get(ref, [])
+            rels = [r for r in sent if sure(r, works[ref], series, lang) and not mentions_parts(r, works[ref], series)]
+            best = pb.best_format([PurePosixPath(r).name for r in rels], book_tidy.formats_for(KIND, lang, s["folder"]))
+            if best:
+                _, busy = await tidy.torrent_files(work)
+                found = next(work / r for r in rels if PurePosixPath(r).name == best)
+                if found not in busy:
+                    return found
+    except (httpx.HTTPError, RuntimeError, OSError) as exc:
+        log.info("pack: %s not looked for in its series (%r)", s["title"], exc)
+    return None
+
+
 async def coming(tag, lang, files) -> list[str]:
     """Tags for the other books a download brings, from its file list."""
     import books
@@ -97,7 +188,7 @@ async def coming(tag, lang, files) -> list[str]:
     if kind != KIND or len(books_of(files)) < 2:
         return []
     works, series = await series_of(await books.card_for(ref, lang), lang)
-    return [f"{WITH_TAG}{other}" for other in given(files, works, ref, series)]
+    return [f"{WITH_TAG}{other}" for other in given(files, works, ref, series, lang)]
 
 
 def brought(tags) -> list[str]:
@@ -138,7 +229,8 @@ async def share(sh, folder) -> list[str]:
         return []
     held, busy = await tidy.torrent_files(work)
     out = []
-    for ref, rels in given([f for f in files if work / f not in busy], works, own["ref"], series).items():
+    ready = [f for f in files if work / f not in busy]
+    for ref, rels in given(ready, works, own["ref"], series, lang).items():
         try:
             if target := await hand_over(sh, work, rels, ref, held):
                 out.append(target)

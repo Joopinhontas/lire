@@ -1,17 +1,17 @@
-import { LANGUAGES, date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=34";
-import * as features from "./features.js?v=34"; // reader features (features.js)
-import * as servarr from "./servarr.js?v=34"; // monitored series, wanted, calendar, profiles (servarr.js)
-import * as ops from "./ops.js?v=34"; // admin operations: activity, settings, system (ops.js)
-import * as nav from "./nav.js?v=34"; // the navigation, one list for every role and screen (nav.js)
-import { activityTabs, activityTitle } from "./activity-tabs.js?v=34";
-import { settingsPage } from "./settings-frame.js?v=34";
-import * as kinds from "./kinds.js?v=34"; // what differs between manga, comics, ... (kinds.js)
-import * as books from "./books.js?v=34"; // book and author pages, the Books search tab (books.js)
-import * as magazines from "./magazines.js?v=34"; // magazines: their search tab and page (magazines.js)
-import * as shelf from "./shelf.js?v=34"; // books in volume: Continue, a series of the library, a series page (shelf.js)
-import { sync as syncCards } from "./dl-card.js?v=34"; // downloads as covers that fill (dl-card.js)
-import { menu as popMenu } from "./pop.js?v=34";
-import { light } from "./rayon.js?v=34"; // the cover on show lights the page
+import { LANGUAGES, date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=35";
+import * as features from "./features.js?v=35"; // reader features (features.js)
+import * as servarr from "./servarr.js?v=35"; // monitored series, wanted, calendar, profiles (servarr.js)
+import * as ops from "./ops.js?v=35"; // admin operations: activity, settings, system (ops.js)
+import * as nav from "./nav.js?v=35"; // the navigation, one list for every role and screen (nav.js)
+import { activityTabs, activityTitle } from "./activity-tabs.js?v=35";
+import { settingsPage } from "./settings-frame.js?v=35";
+import * as kinds from "./kinds.js?v=35"; // what differs between manga, comics, ... (kinds.js)
+import * as books from "./books.js?v=35"; // book and author pages, the Books search tab (books.js)
+import * as magazines from "./magazines.js?v=35"; // magazines: their search tab and page (magazines.js)
+import * as shelf from "./shelf.js?v=35"; // books in volume: Continue, a series of the library, a series page (shelf.js)
+import { sync as syncCards } from "./dl-card.js?v=35"; // downloads as covers that fill (dl-card.js)
+import { menu as popMenu } from "./pop.js?v=35";
+import { light } from "./rayon.js?v=35"; // the cover on show lights the page
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");
@@ -1134,7 +1134,10 @@ async function followSearch(token, page) {
       failures = 0;
     } catch (err) {
       if (token !== renderToken || err instanceof AuthError || controller.signal.aborted) return;
-      if (err.status === 409) return route(); // the server restarted meanwhile: open the page again
+      if (err.status === 409) { // the server restarted meanwhile: open the page again
+        if (page.data.search?.sending) toast(t("series.sendingLost"), true);
+        return route();
+      }
       if (++failures > 5) return showError(main.querySelector("#search-state"), err, () => followSearch(token, page), { compact: true });
       await new Promise((done) => setTimeout(done, 1000 * failures));
     } finally {
@@ -1241,20 +1244,26 @@ function drawSeries(token, sp, query, first, rack) {
   const stateBox = main.querySelector("#search-state");
   let sending = false;
 
-  /** One quiet line under the shelf while indexers are still answering. */
+  /** One quiet line under the shelf while indexers are still answering, or while a download is being sent. */
   function drawState() {
     const s = page.data.search;
-    stateBox.hidden = !s?.running;
-    if (!s?.running) { stateBox.innerHTML = ""; return; }
+    const sent = s?.wanted && s.sending; // a send outranks a search started again meanwhile
+    stateBox.hidden = !s?.running && !sent;
+    if (stateBox.hidden) { stateBox.innerHTML = ""; return; }
+    const what = t(sent ? "series.sendingTitle" : "series.asking");
+    const { done, total } = sent || s;
     if (!stateBox.firstElementChild) {
-      stateBox.innerHTML = `<p class="status" role="status" data-tone="live">${spinner}<span>${esc(t("series.asking"))}</span></p><span class="tnum" aria-hidden="true"></span>
-        <div class="bar" role="progressbar" aria-label="${esc(t("series.asking"))}" aria-valuemin="0"><span></span></div>`;
+      stateBox.innerHTML = `<p class="status" role="status" data-tone="live">${spinner}<span></span></p><span class="tnum" aria-hidden="true"></span>
+        <div class="bar" role="progressbar" aria-valuemin="0"><span></span></div>`;
     }
-    stateBox.querySelector(".tnum").textContent = s.total ? t("series.asked", { done: s.done, total: s.total }) : "";
+    const said = stateBox.querySelector(".status span:last-child");
+    if (said.textContent !== what) said.textContent = what; // written again, a screen reader would say it again
+    stateBox.querySelector(".tnum").textContent = total ? t("series.asked", { done, total }) : "";
     const meter = stateBox.querySelector(".bar");
-    meter.setAttribute("aria-valuemax", String(s.total || 1));
-    meter.setAttribute("aria-valuenow", String(s.done));
-    meter.firstElementChild.style.setProperty("--p", String(s.total ? s.done / s.total : 0));
+    meter.setAttribute("aria-label", what);
+    meter.setAttribute("aria-valuemax", String(total || 1));
+    meter.setAttribute("aria-valuenow", String(done));
+    meter.firstElementChild.style.setProperty("--p", String(total ? done / total : 0));
   }
 
   const label = (icon, text) => {
@@ -1287,8 +1296,9 @@ function drawSeries(token, sp, query, first, rack) {
     if (sending) return;
     if (data.search?.wanted) {
       go.disabled = again.disabled = true;
-      label(spinner, t("series.wanted"));
-      abTitle.textContent = t("series.wantedTitle");
+      const sent = data.search.sending;
+      label(spinner, t(sent ? "series.sending" : "series.wanted"));
+      abTitle.textContent = t(sent ? "series.sendingTitle" : "series.wantedTitle");
       abSub.textContent = t("series.wantedSub");
       return;
     }
@@ -1390,7 +1400,15 @@ function drawSeries(token, sp, query, first, rack) {
           if (err.status !== 409 || !keys.length) throw err;
         }
       }
-      grabToast(await api(kinds.grabApi(sp.kind, data.slug ?? sp.ref), { method: "POST", body: { keys, lang: data.lang } }));
+      const res = await api(kinds.grabApi(sp.kind, data.slug ?? sp.ref), { method: "POST", body: { keys, lang: data.lang, background: true } });
+      if (res.wanted) { // several files are sent on their own, followed as "get everything" is
+        if (token !== renderToken) return;
+        page.data.search = { ...page.data.search, wanted: true, sending: { done: 0, total: keys.length }, rev: -1 };
+        toast(t("series.sendingToast"));
+        followSearch(token, page);
+        return;
+      }
+      grabToast(res);
       page.apply(await page.fetch());
       if (token === renderToken) watchSeriesDownloads(token, page);
     } catch (err) {

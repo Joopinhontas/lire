@@ -509,17 +509,25 @@ async def on_service_down(_request, exc: ServiceDown):
 @app.exception_handler(httpx.HTTPError)
 async def on_upstream_error(request: Request, exc: httpx.HTTPError):
     """Safety net: an upstream failure no endpoint handled is a 502 naming the service, never a bare 500."""
+    code, text = upstream_words(exc)
+    if code == "client_cannot":
+        return JSONResponse({"detail": text, "error": code}, status_code=409)
+    log.warning("%s on %s: %r", code, request.url.path, exc)
+    return JSONResponse({"detail": text, "error": code}, status_code=502)
+
+
+def upstream_words(exc: httpx.HTTPError) -> tuple[str, str]:
+    """(stable code, readable message) of an upstream failure, for an answer or for work that has none left."""
     if isinstance(exc, (svc.Unsupported, svc.NoClient)):  # a client that cannot, or none for this protocol
         text = tr("client_cannot", client=exc.client) if isinstance(exc, svc.Unsupported) else tr("no_client")
-        return JSONResponse({"detail": text, "error": "client_cannot"}, status_code=409)
+        return "client_cannot", text
     if isinstance(exc, svc.QbitDown):
         code, err = "qbittorrent_down", str(exc)
     elif isinstance(exc, svc.ProwlarrDown):
         code, err = "prowlarr_down", str(exc)
     else:
         code, err = "upstream_down", exc.__class__.__name__
-    log.warning("%s on %s: %r", code, request.url.path, exc)
-    return down_response(code, err)
+    return code, tr(code, err=err)
 
 
 class Login(BaseModel):
@@ -1186,6 +1194,7 @@ async def series_view(entry, variant, lang="", user=None):
 class Grab(BaseModel):
     keys: list[str] = Field(min_length=1)  # at most download.grab_max: check_grab_size
     lang: str = Field(default="", max_length=8)
+    background: bool = False  # several files: answer {"wanted": true} at once, GET /api/live/... brings the result
 
 
 def check_grab_size(keys):
@@ -1239,7 +1248,7 @@ async def grab(anilist_id: int, body: Grab, request: Request):
     check_grab_size(body.keys)
     if held := features.hold(entry, body.keys, request.state.user, pick_lang(body.lang)):  # member approval
         return held
-    return await grab_entry(entry, body.keys, request.state.user["id"], pick_lang(body.lang))
+    return await download(entry, body, request.state.user)
 
 
 @app.post("/api/comics/{slug}/grab")
@@ -1250,20 +1259,36 @@ async def grab_comics(slug: str, body: Grab, request: Request):
     check_grab_size(body.keys)
     if held := features.hold(entry, body.keys, request.state.user, pick_lang(body.lang)):  # member approval
         return held
-    return await grab_entry(entry, body.keys, request.state.user["id"], pick_lang(body.lang))
+    return await download(entry, body, request.state.user)
 
 
-async def fetch_all(releases) -> dict:
+async def download(entry, body: Grab, user):
+    """One file is sent before the answer. Several, when the caller can follow them, go on in the background: an
+    indexer that spaces its requests makes them outlast a reverse proxy."""
+    lang = pick_lang(body.lang)
+    if body.background and (len(set(body.keys)) > 1 or set(body.keys) <= live.on_the_way(entry, user, lang)):
+        return live.send(entry, body.keys, user, lang)
+    return await grab_entry(entry, body.keys, user["id"], lang)
+
+
+async def fetch_all(releases, progress=None) -> dict:
     """{release id: its download link read, or the exception}, a few at a time: a series of forty volumes used to
-    read them one after the other."""
-    gate = asyncio.Semaphore(4)
+    read them one after the other. `progress(read, total)` is told at the start and after each."""
+    gate, read = asyncio.Semaphore(4), 0
+    if progress:
+        progress(0, len(releases))
 
     async def one(r):
+        nonlocal read
         async with gate:
             try:
                 return await svc.fetch_torrent(r.raw["downloadUrl"])
             except Exception as exc:  # noqa: BLE001  reported for that release alone
                 return exc
+            finally:
+                read += 1
+                if progress:
+                    progress(read, len(releases))
 
     return dict(zip([id(r) for r in releases], await asyncio.gather(*(one(r) for r in releases))))
 
@@ -1276,7 +1301,7 @@ def wake_scanner():
             wake.set()
 
 
-async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG, override=False):
+async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG, override=False, progress=None):
     target = shelf(entry["kind"], lang)
     rd = readers.index()
     if kinds.get(entry["kind"]).library == kinds.NO_LIBRARY:  # audiobooks: their folder is enough, Audiobookshelf
@@ -1299,7 +1324,7 @@ async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG, override=False):
     added, skipped, errors = [], [], []
     chosen = [r for r in (entry["by_key"].get(k) for k in dict.fromkeys(keys))
               if r is not None and (override or not r.reject) and not (r.info_hash and r.info_hash in have)]
-    links = await fetch_all(chosen)
+    links = await fetch_all(chosen, progress)
     for key in dict.fromkeys(keys):
         r = entry["by_key"].get(key)
         if r is None or (r.reject and not override):

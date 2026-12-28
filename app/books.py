@@ -30,6 +30,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 import abs as audiobookshelf
+import book_packs
 import direct
 import events
 import googlebooks as gb
@@ -449,7 +450,7 @@ async def format_view(entry, lang, user, by_hash, released=None):
     others = [release_view(m, keys[id(r)], r, by_hash) for r in in_shelf if not r.reject]
     others.sort(key=lambda x: (x["collection"], x["state"] != "available", -x["seeders"]))
     tile = {"state": state_of(s, owned, downloading, asked, released, bool(ok)), "date": released,
-            "file": found.name if found else (v or {}).get("file"),
+            "file": found.name if found else Path((v or {}).get("file") or "").name or None,
             "best": release_view(m, keys[id(ok[0])], ok[0], by_hash) if ok else None,
             "monitored": bool(s and s["monitored"]), "series_id": s["id"] if s else None, "request": asked}
     return tile, others, in_shelf, folder
@@ -568,7 +569,7 @@ async def refresh(s):
     if date_value:
         card.setdefault("published", {})[s["lang"]] = date_value
     folder = s["folder"] or folder_for(card, s["lang"])
-    found = disk_file(s["lang"], folder, kind)
+    found = disk_file(s["lang"], folder, kind) or await book_packs.elsewhere(s, card)
     with db() as con:
         con.execute("INSERT OR IGNORE INTO series_volumes (series_id, number, monitored) VALUES (?, 1, ?)",
                     (s["id"], int(s["monitored"])))
@@ -582,6 +583,19 @@ async def refresh(s):
                     (json.dumps(card), folder, s["title"] or title_in(card, s["lang"]), card.get("cover"),
                      time.time(), s["id"]))
     return {"files": int(bool(found)), "dates": int(bool(date_value))}
+
+
+async def note_pack(s) -> bool:
+    """Mark a book as owned when a pack brought its file since the last refresh. True when it did."""
+    v = volume_of(s)
+    if not v or v["has_file"]:
+        return False
+    found = await book_packs.elsewhere(s, s["card"])
+    if found:
+        with db() as con:
+            con.execute("UPDATE series_volumes SET has_file = 1, file = ?, fmt = ? WHERE series_id = ?",
+                        (str(found), profiles.file_format(found.name), s["id"]))
+    return bool(found)
 
 
 def due_later(s) -> bool:
