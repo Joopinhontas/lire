@@ -4,7 +4,8 @@ clients (komga.py): an address and a key from Settings, `configured`, a probe, l
 What Lire asks of it (Audiobookshelf 2.26 and later: API keys made in its Settings, sent as a Bearer token):
 - the library of each language shelf, made by Lire on first use: media type book, the Audible provider of the
   shelf's language, and `audiobooksOnly` on, so the work folders that hold only an ebook stay out of it (ebooks and
-  audiobooks share the books folder: one folder per work, the audiobook and its ebook are one item);
+  audiobooks share the books folder: one folder per work, the audiobook and its ebook are one item). A library that
+  was there before keeps its own settings;
 - a scan after each import (`POST /api/libraries/<id>/scan`), then a match of the new item with the Audible
   provider, by ASIN when Lire knows it;
 - the item of a work folder (its `relPath` is the folder), to link the book page and the library to it;
@@ -35,6 +36,7 @@ PROVIDERS = {"fr": "audible.fr", "en": "audible", "de": "audible.de", "es": "aud
              "ja": "audible.jp"}
 USERS_TTL = 60  # seconds the account list is kept (Continue asks for it on every library visit)
 ITEMS_TTL = 120
+LIBRARY_TTL = 60  # seconds the library ids are kept: one deleted and made again gets another id
 _cache: dict = {}
 
 
@@ -56,6 +58,7 @@ class Audiobookshelf:
     def __init__(self):
         self.client = httpx.AsyncClient(timeout=30, headers=UA, follow_redirects=False, trust_env=False)
         self.libraries: dict[str, str] = {}
+        self.listed = 0.0
 
     @property
     def configured(self) -> bool:
@@ -107,26 +110,34 @@ class Audiobookshelf:
             return {"state": "key_refused"}
         if r.status_code >= 400:
             return {"state": "down", "error": f"HTTP {r.status_code}"}
-        return {"state": "ok", "version": str(status.get("serverVersion") or "")[:20]}
+        version = str(status.get("serverVersion") or "")[:20]
+        try:
+            me = await self.client.get(f"{base}/api/me", timeout=10, headers={"Authorization": f"Bearer {key or ABS_KEY}"})
+            admin = me.status_code != 200 or me.json().get("type") in (None, "root", "admin")
+            libraries = self.folders(r.json().get("libraries") or [])
+        except (httpx.HTTPError, ValueError) as exc:
+            return {"state": "down", "error": exc.__class__.__name__}
+        return {"state": "ok", "version": version, "admin": admin, "libraries": libraries}
 
     # ---------- Libraries ----------
 
+    @staticmethod
+    def folders(libs) -> dict:
+        """{library name: its folders} from Audiobookshelf's list of libraries."""
+        return {lib.get("name"): [(f.get("fullPath") or "").rstrip("/") for f in lib.get("folders") or []] for lib in libs}
+
     async def library(self, name) -> str | None:
-        if name in self.libraries:
-            return self.libraries[name]
-        data = await self.json("GET", "/api/libraries") or {}
-        for lib in data.get("libraries") or []:
-            self.libraries[lib.get("name")] = lib.get("id")
+        if name not in self.libraries or time.time() - self.listed > LIBRARY_TTL:
+            data = await self.json("GET", "/api/libraries") or {}
+            self.libraries = {lib.get("name"): lib.get("id") for lib in data.get("libraries") or []}
+            self.listed = time.time()
         return self.libraries.get(name)
 
     async def ensure_library(self, name, folder, lang) -> str:
-        """The library of a language shelf, made on first use; `audiobooksOnly` is switched on if it is off."""
+        """The library of a language shelf, made on first use. One that was there before keeps its settings: with
+        `audiobooksOnly` switched on, the ebooks its owner put there would vanish."""
         lib = await self.library(name)
         if lib:
-            data = await self.json("GET", f"/api/libraries/{lib}") or {}
-            if not (data.get("settings") or {}).get("audiobooksOnly"):
-                await self.call("PATCH", f"/api/libraries/{lib}", json={"settings": {"audiobooksOnly": True}})
-                log.info("audiobookshelf library %s now skips ebook-only folders", name)
             return lib
         data = await self.json("POST", "/api/libraries", json={
             "name": name, "folders": [{"fullPath": folder}], "mediaType": "book", "provider": provider(lang),
@@ -158,23 +169,27 @@ class Audiobookshelf:
     # ---------- Items ----------
 
     async def items(self, lib) -> list:
-        """Every item of a library: id, folder (relPath), title, author, narrator, seconds, ASIN."""
+        """Every audiobook of a library: id, folder (relPath), title, author, narrator, seconds, ASIN. An ebook alone
+        in its folder is an item too when the library takes them: it is not one."""
         key = ("items", lib)
         hit = _cache.get(key)
         if hit and time.time() - hit[0] < ITEMS_TTL:
             return hit[1]
-        out, page = [], 0
+        out, page, seen = [], 0, 0
         while page < 50:
             data = await self.json("GET", f"/api/libraries/{lib}/items",
                                    params={"limit": 500, "page": page, "minified": 1}) or {}
             for it in data.get("results") or []:
                 media = it.get("media") or {}
+                seen += 1
+                if media.get("numAudioFiles") == 0:
+                    continue
                 meta = media.get("metadata") or {}
                 out.append({"id": it.get("id"), "folder": it.get("relPath") or "", "title": meta.get("title") or "",
                             "author": meta.get("authorName") or "", "narrator": meta.get("narratorName") or "",
                             "seconds": round(media.get("duration") or 0), "asin": meta.get("asin"),
                             "tracks": media.get("numAudioFiles") or media.get("numTracks") or 0})
-            if len(out) >= (data.get("total") or 0) or not data.get("results"):
+            if seen >= (data.get("total") or 0) or not data.get("results"):
                 break
             page += 1
         _cache[key] = (time.time(), out)
@@ -291,6 +306,16 @@ def lib_name(sh) -> str:
     if sh["lang"] == main.DEFAULT_LANG:
         return ABS_LIBRARY
     return f"{ABS_LIBRARY} {main.LANG_LABEL.get(sh['lang'], sh['lang'].upper())}"
+
+
+def library_problems(libraries) -> list:
+    """[(health code, params)]: the audiobook libraries that do not stand on the books shelf itself. Audiobookshelf
+    gives an item's folder from its library's: on the folder above or below, what Lire imports is never found."""
+    for sh in audio_shelves():
+        roots = [r or "/" for r in libraries.get(lib_name(sh)) or []]
+        if roots and root(sh) not in roots:
+            return [("library_root", {"library": lib_name(sh), "path": root(sh), "found": ", ".join(roots)})]
+    return []
 
 
 async def ensure_shelf(sh) -> str | None:

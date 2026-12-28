@@ -18,6 +18,7 @@ Kavita and Pocket ID (services.kavita_email), so one single sign-on identity mat
 keys only to the signed-in user itself (POST /api/v2/users/me/api-keys): Lire mints a reader's key with the
 password when it knows it (twin accounts it creates, password sign-in), otherwise the page asks Komga for one from
 the reader's own Komga session (same domain) and Lire checks the key's owner before keeping it."""
+import asyncio
 import logging
 import os
 import re
@@ -28,6 +29,7 @@ from pathlib import PurePosixPath
 from urllib.parse import quote
 
 import httpx
+import upstream
 
 from parse import parse_volumes
 
@@ -57,7 +59,18 @@ def strip_series(stem, series):
 def is_special(rest):
     import tidy
     return bool(re.fullmatch(r"[^a-z0-9]*sp\d{1,3}(?:\+\d+)?", rest)) or (
-        not any(parse_volumes(rest)[:2]) and bool(set(rest.split()) & tidy.SPECIAL_WORDS))
+        not any(parse_volumes(rest)[:2]) and bool(set(rest.split()) & (tidy.SPECIAL_WORDS | {"annual"})))
+
+
+def album_number(stem, rest):
+    """The number of a book without a volume marker: the issue after '#' ("Weekly #3906 (2027-01)", of any length),
+    else the first number after the series name. 12.1 stays 12.1, an issue of its own."""
+    found = re.findall(r"#0*(\d{1,6}(?:\.\d(?!\d))?)", stem)
+    if not found or not re.search(rf"(?<!\d)0*{re.escape(found[-1])}(?!\d)", rest):  # a '#' of the series name
+        found = re.findall(r"(?<!\d)(?<!\d\.)0*(\d{1,3}(?:\.\d(?!\d))?)(?!\d)", rest)[:1]
+    if not found:
+        return 0
+    return float(found[-1]) if "." in found[-1] else int(found[-1])
 
 
 def chapter_of(book):
@@ -74,29 +87,27 @@ def chapter_of(book):
 
 def volumes_of(books, series_name):
     """Komga books of one series grouped into Kavita-shaped volumes, numbered by Lire's file name parser."""
+    import services
     groups: dict[tuple, dict] = {}
     for book in sorted(books, key=lambda b: ((b.get("metadata") or {}).get("numberSort") or 0, b.get("name") or "")):
         stem = PurePosixPath(book.get("url") or book.get("name") or "").stem or book.get("name") or ""
         rest = strip_series(stem, series_name)
         chapter = chapter_of(book)
-        numbers = set() if is_special(rest) else {n for n in parse_volumes(rest)[0] if 0 < n < 400}
-        if parse_volumes(rest)[1] and not numbers:
-            numbers = set()
+        numbers = [] if is_special(rest) else sorted(services.named_volumes(rest))
         if numbers:
-            lo, hi = min(numbers), max(numbers)
+            lo, hi = numbers[0], numbers[-1]
             chapter.update(minNumber=lo, isSpecial=False)
-            key = (lo, hi)
+            key = tuple(numbers)
         elif is_special(rest):
             chapter.update(minNumber=0, isSpecial=True)
             lo = hi = SPECIAL
             key = ("special",)
         else:
-            album = re.search(r"(?<!\d)0*(\d{1,3})(?!\d)", rest)
-            chapter.update(minNumber=int(album.group(1)) if album else 0, isSpecial=False)
+            chapter.update(minNumber=album_number(stem, rest), isSpecial=False)
             lo = hi = LOOSE
             key = ("loose",)
         volume = groups.setdefault(key, {"id": book["id"], "minNumber": lo, "maxNumber": hi, "name": str(lo),
-                                         "lastModified": book.get("lastModified"), "chapters": []})
+                                         "numbers": numbers, "lastModified": book.get("lastModified"), "chapters": []})
         volume["chapters"].append(chapter)
     out = []
     for volume in groups.values():
@@ -120,7 +131,7 @@ def series_of(series, books):
     return {"id": series["id"], "name": series.get("name") or meta.get("title") or "", "libraryId": series.get("libraryId"),
             "folderPath": series.get("url") or "", "pages": pages, "pagesRead": read, "coverImage": cover,
             "lastChapterAdded": added, "latestReadDate": max((c["lastReadingProgressUtc"] for c in chapters), default=""),
-            "localizedName": meta.get("title") or "",
+            "deleted": bool(series.get("deleted")) or not books, "localizedName": meta.get("title") or "",
             "originalName": series.get("name") or "", "reader": "komga",
             "alternates": [t.get("title") for t in meta.get("alternateTitles") or [] if t.get("title")]}
 
@@ -141,6 +152,8 @@ class Komga:
         self.client = httpx.AsyncClient(base_url=f"{KOMGA_URL}/api", timeout=30, headers=UA,
                                         cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])))
         self.libraries: dict[str, str] = {}
+        self.roots: dict[str, list] = {}  # library name -> its folder as Komga sees it
+        self.listed = 0.0
 
     @property
     def configured(self):
@@ -166,6 +179,9 @@ class Komga:
         creds = self.auth(api_key)
         headers = {**kw.pop("headers", {}), **creds.get("headers", {}), "X-Requested-With": "XMLHttpRequest"}
         r = await self.client.request(method, path, headers=headers, auth=creds.get("auth"), **kw)
+        if r.status_code == 401:
+            import services
+            raise services.KeyRefused(r, api_key)
         r.raise_for_status()
         return r
 
@@ -178,13 +194,18 @@ class Komga:
     async def all_libraries(self):
         return (await self.request("GET", "/v1/libraries")).json()
 
+    @staticmethod
+    def folders(libs):
+        """{library name: its folders} from Komga's list of libraries (one folder each)."""
+        return {lib["name"]: [(lib.get("root") or "").replace("\\", "/").rstrip("/")] for lib in libs}
+
     async def library(self, name):
-        if name not in self.libraries:
-            match = [lib["id"] for lib in await self.all_libraries() if lib["name"] == name]
-            if not match:
-                return 0
-            self.libraries[name] = match[0]
-        return self.libraries[name]
+        import services
+        if name not in self.libraries or time.time() - self.listed > services.LIBRARY_TTL:
+            libs = await self.all_libraries()
+            self.libraries = {lib["name"]: lib["id"] for lib in reversed(libs)}
+            self.roots, self.listed = self.folders(libs), time.time()
+        return self.libraries.get(name, 0)
 
     async def create_library(self, name, template, folder):
         """A library for a language shelf with the settings of an existing one. Komga libraries are open to every
@@ -200,20 +221,27 @@ class Komga:
         return await self.library(name)
 
     async def new_library(self, name, folder, kind_library):
-        """A library made from scratch for books or magazines. Komga has no library types: its defaults read EPUB,
-        PDF and archives alike, and each work folder becomes a series (kind_library is Kavita's concern only)."""
+        """A library made from scratch. Komga has no library types: its defaults read EPUB, PDF and archives alike,
+        and each work folder becomes a series (kind_library is Kavita's concern only)."""
         await self.request("POST", "/v1/libraries", json={"name": name, "root": folder})
         self.libraries.pop(name, None)
         return await self.library(name)
 
     async def scan_folder(self, folder):
-        """Komga scans libraries, not folders: scan the one whose root holds this folder."""
+        """Komga scans libraries, not folders: scan the one whose root holds this folder, else the one of its shelf
+        (it stands on another path than Settings say)."""
+        import readers
         folder = folder.rstrip("/")
         for lib in await self.all_libraries():
             root = (lib.get("root") or "").rstrip("/")
             if root and (folder == root or folder.startswith(root + "/")):
                 await self.request("POST", f"/v1/libraries/{lib['id']}/scan")
                 return
+        sh = readers.shelf_of(self, folder)
+        if sh and await self.library(self.lib_name(sh)):
+            await self.scan_library(self.lib_name(sh))
+        else:
+            log.warning("komga: no library holds %s, nothing scanned", folder)
 
     async def scan_library(self, name):
         lib = await self.library(name)
@@ -307,12 +335,14 @@ class Komga:
     async def save_progress(self, api_key, series_id, library_id, volume_id, chapter_id, page):
         """`page` counts pages read, like Kavita's (from 0); Komga keeps the page on screen (from 1) and marks a
         book read to the end as completed. It refuses a page number for an EPUB made of text (400), whose reader
-        resumes at its own position: that one is left alone."""
+        resumes at its own position: that one is left alone, or forgotten to open at the start."""
         book = (await self.request("GET", f"/v1/books/{chapter_id}", api_key)).json()
         media = book.get("media") or {}
         total = media.get("pagesCount") or 0
         done = total and page >= total
         if not done and media.get("mediaProfile") == "EPUB" and not media.get("epubDivinaCompatible"):
+            if page == 0 and book.get("readProgress"):
+                await self.request("DELETE", f"/v1/books/{chapter_id}/read-progress", api_key)
             return
         body = {"completed": True} if done else {"page": max(1, page + 1)}
         await self.request("PATCH", f"/v1/books/{chapter_id}/read-progress", api_key, json=body)
@@ -320,20 +350,28 @@ class Komga:
     async def mark_unread(self, series_id, api_key):
         await self.request("DELETE", f"/v1/series/{series_id}/read-progress", api_key)
 
-    async def on_deck(self, api_key, limit=12):
-        """Series this reader is in the middle of, most recently read first: books in progress (Komga's "Keep
-        reading"), then the next book of series read up to a point (Komga's "On deck")."""
-        reading = await self.search("books", {"readStatus": {"operator": "is", "value": "IN_PROGRESS"}}, api_key,
-                                    sort="readProgress.readDate,desc")
-        nxt = (await self.request("GET", "/v1/books/ondeck", api_key, params={"size": limit})).json().get("content") or []
-        ids = list(dict.fromkeys(b["seriesId"] for b in [*reading, *nxt]))[:limit]
-        out = []
-        for sid in ids:
-            try:
-                out.append(await self.series(sid, api_key))
-            except httpx.HTTPStatusError:
-                continue
-        return out
+    async def on_deck(self, api_key, libraries, limit=12):
+        """Series of these libraries this reader is in the middle of, most recently read first: books in progress
+        (Komga's "Keep reading"), then the next book of series read up to a point (Komga's "On deck")."""
+        ours = {"anyOf": [{"libraryId": {"operator": "is", "value": lib}} for lib in libraries]}
+        reading = await self.search("books", {"allOf": [
+            ours, {"deleted": {"operator": "isFalse"}}, {"readStatus": {"operator": "is", "value": "IN_PROGRESS"}}]},
+            api_key, sort="readProgress.readDate,desc")
+        nxt = (await self.request("GET", "/v1/books/ondeck", api_key, params={
+            "size": limit, "library_id": list(libraries)})).json().get("content") or []
+        ids = [list(dict.fromkeys(b["seriesId"] for b in found))[:limit] for found in (reading, nxt)]
+        gate = asyncio.Semaphore(6)
+
+        async def one(sid):
+            async with gate:
+                try:
+                    s = await self.series(sid, api_key)
+                except httpx.HTTPStatusError:
+                    return None
+                return None if s["deleted"] else s
+
+        deck = [s for s in await asyncio.gather(*(one(sid) for sid in dict.fromkeys(ids[0] + ids[1]))) if s]
+        return sorted(deck, key=lambda s: s["latestReadDate"], reverse=True)[:limit]
 
     async def cover(self, series_id):
         r = await self.request("GET", f"/v1/series/{series_id}/thumbnail")
@@ -377,17 +415,23 @@ class Komga:
             "sharedLibraries": {"all": True, "libraryIds": []}})
         return await self.key_with_password(email, password)
 
-    async def set_password(self, username, password):
-        user = await self.find_user(komga_email(username))
+    async def set_password(self, username, password, email=None):
+        user = await self.find_user(email or komga_email(username))
         if user is None:
             raise httpx.HTTPStatusError("no such Komga account", request=None, response=httpx.Response(404))
         await self.request("PATCH", f"/v2/users/{user['id']}/password", json={"password": password})
 
-    async def delete_user(self, username, email=None):
+    async def delete_user(self, username, email=None) -> bool:
+        """Remove the accounts Lire made for this person, known by their addresses. False when one stays (an
+        administrator now)."""
+        gone = True
         for address in dict.fromkeys(filter(None, [komga_email(username), email])):
             user = await self.find_user(address)
-            if user and "ADMIN" not in (user.get("roles") or []):
+            if user and "ADMIN" in (user.get("roles") or []):
+                gone = False
+            elif user:
                 await self.request("DELETE", f"/v2/users/{user['id']}")
+        return gone
 
     async def key_owner(self, key):
         """Email of the account a key belongs to (raises when Komga refuses the key). The admin sentinel and an
@@ -396,12 +440,22 @@ class Komga:
             raise ValueError("not a reader key")
         return ((await self.request("GET", "/v2/users/me", key)).json().get("email") or "").lower()
 
-    async def probe(self):
-        r = await self.client.get("/v2/users/me", **self.auth(), timeout=8)
+    async def probe(self, url="", user="", password="", key=""):
+        """State of Komga with Lire's own account (or an address and account being tested): `admin`, may it scan and
+        make libraries and accounts; `libraries`, the folder of each."""
+        base = f"{url}/api" if url else ""
+        how = ({"headers": {"X-API-Key": key}} if key else {"auth": (user, password)}) if url else self.auth()
+        r = await self.client.get(f"{base}/v2/users/me", **how, timeout=8)
         if r.status_code in (401, 403):
             return {"state": "key_refused"}
         r.raise_for_status()
-        return {"state": "ok"}
+        me = r.json()
+        upstream.expect(me, "email")
+        if "ADMIN" not in (me.get("roles") or []):
+            return {"state": "ok", "admin": False}
+        libs = await self.client.get(f"{base}/v1/libraries", **how, timeout=8)
+        libs.raise_for_status()
+        return {"state": "ok", "admin": True, "libraries": self.folders(libs.json())}
 
     async def oidc_registration(self):
         """Registration id of Komga's single sign-on provider ('' when Komga has none)."""

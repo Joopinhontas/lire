@@ -171,8 +171,43 @@ def get_user_by_id(uid: int):
 
 
 def reader_down(rd, exc=None):
-    """ServiceDown naming the reader that failed (kavita_down, komga_down)."""
+    """What a page answers when a call to a reader failed: the reader is down (kavita_down, komga_down) when it gives no
+    answer or an error of its own, else it refused, and why."""
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response.is_client_error and exc.response.status_code != 429:
+        return ReaderRefused(rd, exc)
     return ServiceDown(f"{rd.name}_down", exc)
+
+
+async def forget_refused_key(user, rd, exc) -> bool:
+    """A reader does not take this person's key any more: Lire drops it, so the pages say the account is not linked and
+    the next sign-in links it again (link_readers). Not while the reader refuses Lire's own key too: it is the reader,
+    or what stands in front of it, that refuses everyone."""
+    column = KEY_COLUMNS[rd.name]
+    if not user or user["role"] == "admin" or not isinstance(exc, svc.KeyRefused) or exc.key != user[column]:
+        return False
+    try:
+        if (await rd.probe())["state"] != "ok":
+            return False
+    except (httpx.HTTPError, ValueError):
+        return False
+    with db() as con:
+        con.execute(f"UPDATE users SET {column} = NULL WHERE id = ? AND {column} = ?", (user["id"], exc.key))
+    conf.put_raw(UNLINKED, [*(x for x in conf.get_raw(UNLINKED, []) if x != [user["id"], rd.name]), [user["id"], rd.name]])
+    log.warning("%s refuses the key of %s: it is linked again at the next sign-in", rd.name, user["username"])
+    return True
+
+
+UNLINKED = "readers.unlinked"  # [user id, reader] of the accounts whose key was refused
+
+
+def unlinked_members() -> dict:
+    """{reader name: [usernames]} of the people whose key was refused and who are not linked again yet."""
+    out = {}
+    for uid, name in conf.get_raw(UNLINKED, []):
+        user = get_user_by_id(uid)
+        if user and not user[KEY_COLUMNS[name]]:
+            out.setdefault(name, []).append(user["username"])
+    return out
 
 
 def sign(payload: str) -> str:
@@ -327,9 +362,10 @@ async def ensure_library(sh, refused=None):
     it cannot see the folder); another reader failing only logs, it never blocks a download. When the index reader
     refuses to create it, its reason is added to the refused list.
 
-    Manga and comics copy the default-language library the admin made (kinds.TEMPLATE). Books and magazines are
-    created from scratch as a Kavita Book or Comic library (a plain one in Komga), the default language included,
-    as soon as their folder is mounted. A kind without a Kavita or Komga library (audiobooks) has none here."""
+    A library is created from scratch as soon as its folder is mounted; the other languages of manga and comics copy
+    the default-language one (kinds.TEMPLATE). None is made for manga or comics when a library of another name already
+    shows the default-language folder: it is the reader's own, its name belongs in Settings. A kind without a Kavita or Komga library
+    (audiobooks) has none here."""
     k = kinds.get(sh["kind"])
     if k.library == kinds.NO_LIBRARY:
         return None
@@ -345,14 +381,20 @@ async def ensure_library(sh, refused=None):
                 raise
             log.warning("%s library %s: %s", rd.name, rd.lib_name(sh), exc)
             continue
-        make = sh["lang"] != DEFAULT_LANG if k.library == kinds.TEMPLATE else mounted(sh["kind"])
-        if not lib and make:
+        copy = k.library == kinds.TEMPLATE and sh["lang"] != DEFAULT_LANG
+        if not lib and k.library == kinds.TEMPLATE and (theirs := readers.named_otherwise(rd, sh)):
+            log.warning("%s has no library %s: %s shows the folder %s", rd.name, rd.lib_name(theirs[0]),
+                        ", ".join(theirs[1]), rd.root(theirs[0]))
+            lib = None
+        elif not lib and (copy or mounted(sh["kind"])):
             try:
                 sh["local"].mkdir(parents=True, exist_ok=True)
-                if k.library == kinds.TEMPLATE:
-                    lib = await rd.create_library(rd.lib_name(sh), rd.lib_name(shelf(sh["kind"])), rd.root(sh))
+                template = rd.lib_name(shelf(sh["kind"]))
+                if copy and await rd.library(template):
+                    lib = await rd.create_library(rd.lib_name(sh), template, rd.root(sh))
                 else:
-                    lib = await rd.new_library(rd.lib_name(sh), rd.root(sh), k.library)
+                    lib = await rd.new_library(rd.lib_name(sh), rd.root(sh), k.library if k.library != kinds.TEMPLATE
+                                               else sh["kind"])
                 log.info("%s library %s created on %s", rd.name, rd.lib_name(sh), rd.root(sh))
             except (OSError, httpx.HTTPError) as exc:
                 reason = svc.refusal(exc) if isinstance(exc, httpx.HTTPStatusError) else str(exc)
@@ -545,6 +587,30 @@ def down_response(code: str, text: str, exc):
     return JSONResponse({"detail": text, "error": code, **({"answered": True} if said else {})}, status_code=502)
 
 
+class ReaderRefused(ServiceDown):
+    """A reader that works said no: the message is its reason and what to do, never "not answering"."""
+
+    def __init__(self, rd, exc: httpx.HTTPStatusError):
+        super().__init__(f"{rd.name}_refused", exc)
+        self.rd, self.cause = rd, exc
+        self.status = 404 if exc.response.status_code == 404 else 409
+
+    @property
+    def text(self):
+        if isinstance(self.cause, svc.KeyRefused):
+            theirs = self.cause.key not in (None, "", komga.ADMIN, svc.KAVITA_KEY, komga.KOMGA_KEY)
+            return tr("reader_key_refused" if theirs else "lire_key_refused", reader=self.rd.label)
+        if self.status == 404:
+            return tr("reader_missing", reader=self.rd.label)
+        return tr("reader_refused", reader=self.rd.label, reason=svc.refusal(self.cause))
+
+
+@app.exception_handler(ReaderRefused)
+async def on_reader_refused(request: Request, exc: ReaderRefused):
+    await forget_refused_key(request.state.user, exc.rd, exc.cause)
+    return JSONResponse({"detail": exc.text, "error": exc.code}, status_code=exc.status)
+
+
 @app.exception_handler(ServiceDown)
 async def on_service_down(_request, exc: ServiceDown):
     return down_response(exc.code, exc.text, exc.exc)
@@ -650,8 +716,8 @@ def store_key(uid: int, reader: str, key: str):
 
 
 async def link_readers(uid: int, username: str, password: str):
-    """Lire and its readers share credentials for accounts made here: get each reader's key the first time it is
-    missing (Kavita and Komga both hand one out against the twin account's password)."""
+    """Lire and its readers share credentials for accounts made here: get each reader's key when it is missing or
+    not taken any more (Kavita and Komga both hand one out against the twin account's password)."""
     with db() as con:
         row = con.execute("SELECT kavita_key, komga_key, role FROM users WHERE id = ?", (uid,)).fetchone()
     if not row or row[2] == "admin":
@@ -659,7 +725,12 @@ async def link_readers(uid: int, username: str, password: str):
     have = {"kavita": row[0], "komga": row[1]}
     for rd in readers.configured():
         if have[rd.name]:
-            continue
+            try:
+                await rd.key_owner(have[rd.name])
+                continue
+            except (httpx.HTTPError, ValueError) as exc:
+                if not await forget_refused_key(get_user_by_id(uid), rd, exc):
+                    continue
         try:
             key = await rd.login_key(username, password)
         except httpx.HTTPError:
@@ -858,7 +929,11 @@ async def komga_twin(uid: int, username: str, email: str):
         return
     address = email or svc.kavita_email(username)
     try:
-        if await komga.komga.find_user(address) is None:
+        if user["komga_twin"] == address and await komga.komga.find_user(address):  # made by Lire, its key was refused
+            password = secrets.token_urlsafe(24)  # nobody knows the one it had
+            await komga.komga.set_password(username, password, address)
+            store_key(uid, "komga", await komga.komga.key_with_password(address, password))
+        elif await komga.komga.find_user(address) is None:
             key = await komga.komga.create_user(username, secrets.token_urlsafe(24), email=address)
             with db() as con:  # Lire made it: removing the person removes it, never an account found there
                 con.execute("UPDATE users SET komga_twin = ? WHERE id = ?", (address, uid))
@@ -1435,6 +1510,9 @@ async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG, override=False, pr
             raise reader_down(rd, exc) from exc
         if library is None and refused:
             raise HTTPException(409, tr("library_refused", reader=rd.label, library=rd.lib_name(target), reason=refused[0]))
+        if library is None and (theirs := readers.named_otherwise(rd, target)):
+            raise HTTPException(409, tr("library_other_name", reader=rd.label, library=rd.lib_name(theirs[0]),
+                                        found=", ".join(theirs[1]), folder=rd.root(theirs[0])))
         if library is None:
             raise HTTPException(409, tr("no_library", reader=rd.label, library=rd.lib_name(target), folder=rd.root(target)))
     folder = folder_for(entry, lang)
@@ -1690,7 +1768,8 @@ _shelved: dict[tuple, tuple[float, set]] = {}
 
 async def shelved_folders(kind, lang=DEFAULT_LANG):
     """Folders the index reader has already indexed on one shelf, and the ones above them, refreshed every 8 seconds.
-    None when it cannot tell: it does not answer, or never lists this kind (audiobooks)."""
+    None when it cannot tell: it does not answer, never lists this kind (audiobooks), or its library stands on another
+    path than Settings say."""
     if kinds.get(kind).library == kinds.NO_LIBRARY:
         return None
     hit = _shelved.get((kind, lang))
@@ -1700,6 +1779,8 @@ async def shelved_folders(kind, lang=DEFAULT_LANG):
     folders = set()
     try:
         lib = await rd.library(rd.lib_name(sh))
+        if lib and readers.misplaced(rd, sh):
+            return None
         if lib:
             for s in await rd.recent_series(limit=EVERY_SERIES, library_id=lib):
                 parts = readers.folder_of(rd, sh, s).split("/")
@@ -1870,13 +1951,12 @@ async def reading_deck(user) -> list:
     if not key:
         return []
     try:
-        deck = await rd.on_deck(key)
         libs = {}
         for sh in shelves():
             lib = await rd.library(rd.lib_name(sh))
             if lib:
                 libs[lib] = sh
-        deck = [s for s in deck if s.get("libraryId") in libs]
+        deck = [s for s in await rd.on_deck(key, libs) if s.get("libraryId") in libs] if libs else []
         states = await asyncio.gather(*(rd.reading_state(s, s["libraryId"], key) for s in deck),
                                       return_exceptions=True)
         web = await rd.web_base()
@@ -2234,30 +2314,42 @@ async def delete_user(uid: int, request: Request):
         raise HTTPException(404, tr("no_such_user"))
     if user["id"] == request.state.user["id"] or user["role"] == "admin":
         raise HTTPException(400, tr("keep_admin"))
+    kept = []  # where this person can still sign in
     for rd in readers.configured():
         try:
             if rd.name == "komga":
-                await rd.delete_user(user["username"], user["komga_twin"])
+                gone = await rd.delete_user(user["username"], user["komga_twin"])
+                theirs = user["sso_email"] if user["sso_email"] != user["komga_twin"] else None
+                gone = gone and not (theirs and await rd.find_user(theirs))
             else:
-                await rd.delete_user(user["username"])
+                gone = await rd.delete_user(user["username"])
         except httpx.HTTPError as exc:
             log.warning("%s account removal %s: %r", rd.name, user["username"], exc)
-    if user["abs_id"] and audiobookshelf.client.configured:  # only the twin Lire made, never an account found there
+            gone = False
+        if not gone:
+            kept.append(rd.label)
+    if audiobookshelf.client.configured:
         try:
-            await audiobookshelf.client.delete_user(user["abs_id"])
+            if user["abs_id"]:  # only the twin Lire made, never an account found there
+                await audiobookshelf.client.delete_user(user["abs_id"])
+            elif await audiobookshelf.client.find_user(user["sso_email"]):
+                kept.append(audiobookshelf.client.label)
         except httpx.HTTPError as exc:
             log.warning("audiobookshelf account removal %s: %r", user["username"], exc)
+            kept.append(audiobookshelf.client.label)
     if svc.pocket.enabled:
         try:
             await svc.pocket.remove(user["username"])
         except httpx.HTTPError as exc:
             log.warning("sso account removal %s: %s", user["username"], exc)
+            kept.append(OIDC_NAME)
     with db() as con:
         con.execute("DELETE FROM users WHERE id = ?", (uid,))
         con.execute("DELETE FROM notifications WHERE user_id = ?", (uid,))
         con.execute("DELETE FROM connections WHERE user_id = ?", (uid,))
         con.execute("DELETE FROM author_follows WHERE user_id = ?", (uid,))  # nobody left to approve for
-    return {"ok": True}
+    note = tr("accounts_kept", name=user["username"], services=", ".join(kept)) if kept else None
+    return {"ok": True, **({"note": note} if note else {})}
 
 
 def make_thumbnail(content: bytes) -> bytes:
@@ -2341,6 +2433,8 @@ async def open_at(series_id: str, body: OpenAt, request: Request):
             if page < (chapter.get("pages") or 0):
                 break
             page -= chapter.get("pages") or 0
+        if not any(c.get("pages") for c in volume["chapters"]):  # just imported, or a file it cannot open
+            raise HTTPException(409, tr("volume_not_ready", reader=rd.label))
         page = max(0, min(page, (chapter.get("pages") or 1) - 1))
         if key:
             await rd.save_progress(key, series_id, series["libraryId"], volume["id"], chapter["id"], page)
@@ -2359,10 +2453,6 @@ async def reset_progress(series_id: str, request: Request):
         raise HTTPException(409, tr("no_reader_account", reader=rd.label))
     try:
         await rd.mark_unread(series_id, key)
-    except httpx.HTTPStatusError as exc:
-        if exc.response.status_code < 500:
-            raise HTTPException(404) from exc
-        raise reader_down(rd, exc) from exc
     except httpx.HTTPError as exc:
         raise reader_down(rd, exc) from exc
     return {"ok": True}

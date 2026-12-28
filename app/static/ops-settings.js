@@ -239,10 +239,17 @@ export async function render(token, parts) {
       const body = { url: form.elements[urlKey].value, user: userKey ? form.elements[userKey].value : "", secret: form.elements[secretKey].value };
       out.innerHTML = "";
       const res = await busy(test, () => h.api(`/api/admin/settings/test/${test.dataset.test}`, { method: "POST", body }));
-      if (res) out.innerHTML = res.ok ? badge(ICON.check, h.t("ops.test.ok", { version: res.version || "" }).trim(), "done") : badge(ICON.alert, h.t(`ops.test.${res.detail}`, { err: res.error || "" }), "bad");
+      if (res) out.innerHTML = res.ok ? badge(ICON.check, h.t("ops.test.ok", { version: res.version || "" }).trim(), "done") : badge(ICON.alert, testText(res), "bad");
     }
     if (key) await apiKey(key, box);
   });
+}
+
+/** Why a test failed. With `params`, a problem System > Health knows too: said in its words, with what to do. */
+function testText(res) {
+  if (!res.params) return h.t(`ops.test.${res.detail}`, { err: res.error || "" });
+  const p = { ...res.params, service: h.t(`ops.svc.${res.params.service}`) };
+  return `${h.t(`ops.health.${res.detail}`, p)} ${h.t(`ops.health.${res.detail}.fix`, p)}`;
 }
 
 async function apiKey(btn, box) {

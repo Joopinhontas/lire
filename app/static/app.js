@@ -1746,7 +1746,7 @@ function coverGrid(box, { manage, start, onDrawn }) {
 
 let dialogSeq = 0;
 
-function confirmDialog({ title, body, confirm, danger = false }) {
+function confirmDialog({ title, body, confirm, danger = false, tell = false }) {
   return new Promise((resolve) => {
     const id = `dlg-${++dialogSeq}`;
     const dialog = document.createElement("dialog");
@@ -1757,7 +1757,7 @@ function confirmDialog({ title, body, confirm, danger = false }) {
         <h2 id="${id}">${esc(title)}</h2>
         <p>${esc(body)}</p>
         <div class="sheet-actions">
-          <button class="btn btn-secondary" value="cancel" type="submit">${esc(t("common.cancel"))}</button>
+          ${tell ? "" : `<button class="btn btn-secondary" value="cancel" type="submit">${esc(t("common.cancel"))}</button>`}
           <button class="btn ${danger ? "btn-danger" : "btn-primary"}" value="ok" type="submit">${esc(confirm)}</button>
         </div>
       </form>`;
@@ -1767,7 +1767,7 @@ function confirmDialog({ title, body, confirm, danger = false }) {
       dialog.remove();
     }, { once: true });
     dialog.showModal();
-    dialog.querySelector('[value="cancel"]').focus();
+    dialog.querySelector(`[value="${tell ? "ok" : "cancel"}"]`).focus();
   });
 }
 
@@ -2037,8 +2037,9 @@ async function renderAccounts(token) {
         const name = remove.dataset.name;
         const ok = await confirmDialog({ title: t("acc.removeTitle", { name }), body: t("acc.removeBody"), confirm: t("common.delete"), danger: true });
         if (!ok) return;
-        await api(`/api/admin/users/${remove.dataset.remove}`, { method: "DELETE" });
-        toast(t("acc.removed", { name }));
+        const res = await api(`/api/admin/users/${remove.dataset.remove}`, { method: "DELETE" });
+        if (!res.note) toast(t("acc.removed", { name }));
+        else await confirmDialog({ title: t("acc.removed", { name }), body: res.note, confirm: t("common.close"), tell: true });
         await load();
       }
     } catch (err) {

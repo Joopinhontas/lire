@@ -54,7 +54,7 @@ def volume_rows(volumes):
         read = sum(c.get("pagesRead") or 0 for c in chapters) if read is None else read
         last = max((c.get("lastReadingProgressUtc") or "" for c in chapters if c.get("pagesRead")), default="")
         number = v.get("minNumber") or 0
-        out.append({"id": v["id"], "number": int(number) if 0 < number < 100000 else None, "pages": pages,
+        out.append({"id": v["id"], "number": number if 0 < number < 100000 else None, "pages": pages,
                     "read": read, "last": last, "done": bool(pages) and read >= pages})
     out.sort(key=lambda r: (r["number"] is None, r["number"] or 0))
     return out
@@ -64,7 +64,7 @@ def series_state(s, volumes):
     """Where a reader stands in one series: last volume touched, whether it is finished, the next one."""
     rows = volume_rows(volumes)
     touched = [r for r in rows if r["read"]]
-    current = max(touched, key=lambda r: r["last"]) if touched else None
+    current = max(enumerate(touched), key=lambda ir: (ir[1]["last"], ir[0]))[1] if touched else None  # a tie: the later one
     numbered = [r for r in rows if r["number"] is not None]
     nxt = None
     if current and current["done"] and current["number"] is not None:
@@ -137,8 +137,9 @@ async def stats(request: Request, kind: str = ""):
         return {"available": False, "reason": f"no_{rd.name}"}
     try:
         data = await overview(user)
-    except httpx.HTTPError:
-        return {"available": False, "reason": f"{rd.name}_down"}
+    except httpx.HTTPError as exc:
+        unlinked = await core().forget_refused_key(user, rd, exc)
+        return {"available": False, "reason": f"no_{rd.name}" if unlinked else f"{rd.name}_down"}
     if kind in kinds.enabled():
         data = {"series": [it for it in data["series"] if it[1]["kind"] == kind],
                 "touched": [it for it in data["touched"] if it[1]["kind"] == kind]}

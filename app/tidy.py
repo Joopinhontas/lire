@@ -539,7 +539,9 @@ async def snapshot(sh, folder, moves=()) -> int:
     renames = {PurePosixPath(mv["from"]).name: PurePosixPath(mv["to"]).name for mv in moves}
     saved = {}
     for rd in registry().configured() or [registry().index()]:
-        _, series = await folder_series(sh, folder, rd)
+        lib, series = await folder_series(sh, folder, rd)
+        if lib and registry().misplaced(rd, sh):  # its series cannot be told from their paths: progress would be lost
+            raise httpx.HTTPError(f"the {rd.label} library stands on another path than Settings say")
         for uid, key in readers(rd):
             for s in series:
                 for v in await rd.volumes(s["id"], key):

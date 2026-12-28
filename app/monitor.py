@@ -550,7 +550,6 @@ async def import_shelf(sh, rd, linked, resolve_max) -> tuple[int, int]:
     root = rd.root(sh).rstrip("/") + "/"
     listed = await rd.recent_series(limit=LISTED, library_id=lib)
     note_listing(sh, len(listed))
-    # shortcut: a library past 1000 series is never pruned, page the listing then
     if len(listed) < LISTED and not await shelf_lost(sh["kind"], sh["lang"]):
         forget_lost_series(sh, {k["id"] for k in listed}, linked)
     for k in listed:

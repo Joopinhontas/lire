@@ -69,6 +69,10 @@ flowchart LR
 
 qBittorrent, la ou les liseuses et Lire doivent voir les mêmes dossiers : qBittorrent y écrit, Kavita et Komga les lisent, Lire les monte pour supprimer proprement une série.
 
+Lire a besoin d'une clé ou d'un compte administrateur dans chaque liseuse. Il crée une bibliothèque au premier téléchargement qui en a besoin, une fois le dossier monté, et retrouve les bibliothèques par leur nom. Il ne modifie, ne renomme et ne déplace jamais une bibliothèque que tu as faite : quand la tienne porte un autre nom ou est sur un autre chemin que dans les Réglages, **Système** et le bouton **Tester** disent laquelle, et quoi corriger.
+
+Supprimer un membre de Lire supprime aussi les comptes que Lire lui a créés dans les liseuses. Un compte qui existait avant n'est jamais touché : Lire te dit où il en reste un, pour que tu le supprimes là-bas.
+
 ## Configuration
 
 Connexions et secrets vivent dans `lire.env` ; [`lire.env.example`](../lire.env.example) documente chaque variable. La plupart ne donnent qu'une valeur par défaut : les **Réglages** de l'appli montrent chaque option, d'où vient sa valeur, et enregistrent un changement sans redémarrage. Les plus utiles :
@@ -121,7 +125,7 @@ Les livres marchent comme les séries, avec un livre par page. **Chercher > Livr
 
 Monte le dossier des livres dans Lire en `/library/books` (et `/library/books-lang` pour les autres langues), dans qBittorrent et dans Kavita/Komga, comme pour les mangas : les lignes commentées de `docker-compose.yml` montrent comment. Lire crée une bibliothèque **Books** dans Kavita (type Book) et dans Komga au premier usage. Catégories : `BOOK_CATEGORIES` (`7000,7020`) et `AUDIOBOOK_CATEGORIES` (`3030`).
 
-**Audiobookshelf.** Dans **Réglages > Bibliothèques > Médias**, donne son adresse et une clé d'API (Audiobookshelf 2.26 ou plus : Settings > API Keys), puis appuie sur **Tester**. Lire crée une bibliothèque Audiobooks sur le dossier des livres (`ABS_BOOKS_ROOT` quand Audiobookshelf le voit sous un autre chemin), réglée sur les livres audio seulement pour que les dossiers de livres numériques restent dehors. Après un import, Lire remonte ce qui est arrivé (un m4b seul, un dossier de MP3, des dossiers CD1/CD2) dans le dossier de l'œuvre, en passant par le client de téléchargement pour les fichiers encore en partage, puis demande à Audiobookshelf de scanner et d'associer le livre aux données Audible. La page du livre montre alors le narrateur, la durée et un bouton **Écouter** qui ouvre le livre dans Audiobookshelf (`ABS_PUBLIC_URL` quand les navigateurs l'atteignent à une autre adresse). « Reprendre » dans la bibliothèque mêle ce que tu lis et ce que tu écoutes.
+**Audiobookshelf.** Dans **Réglages > Bibliothèques > Médias**, donne son adresse et une clé d'API (Audiobookshelf 2.26 ou plus : Settings > API Keys), puis appuie sur **Tester**. Lire crée une bibliothèque Audiobooks sur le dossier des livres (`ABS_BOOKS_ROOT` quand Audiobookshelf le voit sous un autre chemin), réglée sur les livres audio seulement pour que les dossiers de livres numériques restent dehors. Une bibliothèque Audiobooks déjà présente est utilisée telle quelle. Après un import, Lire remonte ce qui est arrivé (un m4b seul, un dossier de MP3, des dossiers CD1/CD2) dans le dossier de l'œuvre, en passant par le client de téléchargement pour les fichiers encore en partage, puis demande à Audiobookshelf de scanner et d'associer le livre aux données Audible. La page du livre montre alors le narrateur, la durée et un bouton **Écouter** qui ouvre le livre dans Audiobookshelf (`ABS_PUBLIC_URL` quand les navigateurs l'atteignent à une autre adresse). « Reprendre » dans la bibliothèque mêle ce que tu lis et ce que tu écoutes.
 
 ## Magazines
 
@@ -134,6 +138,8 @@ Monte le dossier des livres dans Lire en `/library/books` (et `/library/books-la
 - **Magazines gratuits** : Paged Out!, PoC||GTFO et Phrack (converti en EPUB) arrivent directement depuis leurs éditeurs, anciens numéros compris. Un admin peut ajouter n'importe quel autre magazine gratuit par l'adresse de son flux ; Lire le consulte toutes les 12 heures.
 
 Monte le dossier des magazines en `/library/magazines` (et `/library/magazines-lang`), dans qBittorrent et dans les liseuses. Lire crée une bibliothèque **Magazines** (type Comic dans Kavita), une par langue. Catégorie : `MAGAZINE_CATEGORIES` (`7010`), plus les catégories presse de tes indexeurs, lues dans Prowlarr une fois par jour ; une liste réglée à la main dans Réglages les remplace.
+
+**Des magazines affichés un par un dans Kavita, sous des noms étranges ?** Kavita les nommait d'après le titre écrit dans chaque PDF. Les bibliothèques Magazines que Lire crée ont maintenant cette option désactivée ; Lire ne modifie pas celles qui existent déjà, car Kavita renomme alors les séries et peut oublier où en est chaque lecteur. Pour le faire toi-même : dans Kavita, ouvre les réglages de la bibliothèque Magazines, désactive « Enable Metadata », enregistre, puis lance un scan forcé de la bibliothèque. Laisse l'option active pour la bibliothèque Books : Kavita y lit l'auteur et la série d'un EPUB (un livre en PDF au mauvais titre se corrige mieux dans Kavita, sur sa série).
 
 ## Plusieurs langues
 

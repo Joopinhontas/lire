@@ -81,7 +81,8 @@ def world(tmp_path, monkeypatch):
     main = fresh_app(monkeypatch, tmp_path, PROWLARR_URL="http://prowlarr.test", KAVITA_URL="http://kavita.test")
     w = World(main)
     transport = httpx.MockTransport(w)
-    for client in (main.svc.http, main.svc.kavita.client):  # their own hooks stay
+    import readers
+    for client in (main.svc.http, main.svc.kavita.client, readers.get("komga").client):  # their own hooks stay
         monkeypatch.setattr(client, "_transport", transport)
         monkeypatch.setattr(client, "_mounts", {})
 
@@ -184,7 +185,9 @@ REAL = {"prowlarr": {"appName": "Prowlarr", "version": "2.0.1"}, "kavita": {"use
 def test_the_test_button_wants_the_service_itself(world, service):
     client, url = client_for(world.main), {"url": "http://box.test", "secret": "k"}
     ask = lambda: client.post(f"/api/admin/settings/test/{service}", json=url).json()  # noqa: E731
-    world.answers["box.test"] = answers(200, json=REAL[service])
+    lists = ("/Users", "/libraries")  # what a reader is asked next: its rights, its libraries
+    world.answers["box.test"] = lambda r: httpx.Response(200, json=[] if r.url.path.endswith(lists) else {
+        **REAL[service], "roles": ["ADMIN"]})
     assert ask()["ok"] is True
     for wrong in (lambda r: PAGE, answers(200, json={"status": "UP"}), answers(200, json=[]), answers(200, content=b"")):
         world.answers["box.test"] = wrong
@@ -428,8 +431,9 @@ def test_a_silent_reader_never_owns_nothing(world, silence, fresh):
     assert "Kavita" in page["reader_unknown"] and "nothing is chosen" in page["reader_unknown"]
     assert len([r for r in page["others"] if r["state"] == "available"]) == 6  # still there to pick by hand
     res = client.post("/api/series/900001/grab", json={"keys": keys})
-    assert res.status_code == 502 and res.json()["error"] == "kavita_down" and not world.sent
-    assert client.post("/api/servarr/follow", json={"kind": "manga", "ref": "900001"}).status_code == 502
+    status, code = (409, "kavita_refused") if silence == "key refused" else (502, "kavita_down")
+    assert res.status_code == status and res.json()["error"] == code and not world.sent
+    assert client.post("/api/servarr/follow", json={"kind": "manga", "ref": "900001"}).status_code == status
 
 
 def test_get_everything_is_refused_with_the_reason(world, monkeypatch):

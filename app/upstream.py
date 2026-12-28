@@ -41,6 +41,13 @@ async def _no_page(response):
             raise BadAnswer(f"a web page from {response.request.url.host}", request=response.request)
 
 
+def expect(answer, field):
+    """The field of an answer that only the service itself gives."""
+    if not isinstance(answer, dict) or not answer.get(field):
+        raise BadAnswer(f"no {field}")
+    return answer[field]
+
+
 HOOKS = {"response": [_checked]}
 API_HOOKS = {"response": [_checked, _no_page]}  # download clients and readers
 PUBLIC = {"graphql.anilist.co": "AniList", "api.mangadex.org": "MangaDex", "openlibrary.org": "Open Library"}
