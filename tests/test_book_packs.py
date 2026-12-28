@@ -3,6 +3,7 @@ goes to its own book, the pack keeps seeding, the other books are not searched a
 never renames another book after it. Titles and authors are made up."""
 import asyncio
 import os
+from pathlib import PurePosixPath
 
 import pytest
 import test_books
@@ -270,7 +271,7 @@ def test_the_name_of_the_series_is_not_a_book_with_a_longer_title(app_module, se
     import parse_book as pb
     work = pb.Work(titles=[(title, None)], authors=[AUTHOR])
     assert (book_packs.named(name, {"OL79W": work}, series) == "OL79W") is ok
-    assert bool(book_packs.left_in([f"{name}.epub", "Notes.epub"], {"OL79W": work}, "OL79W", series, "en")) is ok
+    assert bool(book_packs.given([f"{name}.epub", "Notes.epub"], {"OL79W": work}, None, series, "en")) is ok
 
 
 @pytest.mark.parametrize("folder", ["Samples", "sample", "Excerpts", "Extract", "Extraits", "Previews", "Summary",
@@ -278,21 +279,63 @@ def test_the_name_of_the_series_is_not_a_book_with_a_longer_title(app_module, se
 def test_a_folder_of_samples_holds_no_whole_book(app_module, folder):
     import book_packs
     import parse_book as pb
-    assert not book_packs.sure(f"{PACK}/{folder}/A Crown of Reeds.epub", works()["OL72W"], SERIES["name"], "en")
-    guide = pb.Work(titles=[("The Reed Guide", None)], authors=[AUTHOR])  # a word of the title says nothing
-    assert book_packs.sure("The Reed Guide/The Reed Guide.epub", guide, SERIES["name"], "en")
+
+    def given(*files, among=None):
+        return book_packs.given(files, among or works(), "OL71W", SERIES["name"], "en")
+    names = ("The Lantern Road", f"{folder}/A Crown of Reeds", "A Crown of Reeds")
+    first, sample, whole = (f"{PACK}/{n}.epub" for n in names)
+    assert given(first, sample) == {}
+    assert given(first, sample, whole) == {"OL72W": [whole]}
+    guide = {"OL78W": pb.Work(titles=[("The Reed Guide", None)], authors=[AUTHOR])}  # a word of the title says nothing
+    assert set(given(first, f"{PACK}/The Reed Guide/The Reed Guide.epub", among=guide)) == {"OL78W"}
+
+
+def test_the_folder_of_the_release_may_name_a_guide(app_module):
+    import book_packs
+
+    def given(release):
+        files = [f"{release}/{n}.epub" for n in ("The Lantern Road", "A Crown of Reeds")]
+        return set(book_packs.given(files, works(), "OL71W", SERIES["name"], "en"))
+    assert given("The Lantern Road (Complete + Reading Guide)") == {"OL72W"}
+    assert given("The Lantern Road Samples") == set()
 
 
 def test_another_edition_in_the_pack_does_not_hide_the_plain_file(app_module):
     import book_packs
 
-    def left(*names):
-        return book_packs.left_in([f"{PACK}/{n}.epub" for n in names], works(), "OL72W", SERIES["name"], "en")
+    def given(*names):
+        files = [f"{PACK}/{n}.epub" for n in names]
+        found = book_packs.given(files, works(), "OL71W", SERIES["name"], "en")
+        return [PurePosixPath(r).stem for r in found.get("OL72W", [])]
     plain, shop = "A Crown of Reeds - Maeve Calloway", "A Crown of Reeds - Corner Shop Exclusive Edition - Maeve Calloway"
-    assert left(plain, shop, "The Salt Gate") == [f"{PACK}/{plain}.epub"]
-    assert left(shop, "The Salt Gate") == []
-    assert left(plain, "A Crown of Reeds (illustrated)", "The Salt Gate") == []  # two sure files: neither
-    assert left(plain) == []
+    assert given(plain, shop, "Notes") == [plain]
+    assert given(shop, "Notes") == [shop]  # the only one: given as before
+    assert given(plain, "A Crown of Reeds (illustrated)", "Notes") == []  # two sure files: neither
+    assert given(shop, "A Crown of Reeds - Other Shop Edition", "Notes") == []  # none is sure
+    assert given(plain) == []
+
+
+@pytest.mark.parametrize("rename", [True, False])
+def test_the_import_leaves_samples_and_other_editions_in_place(pack, rename):
+    main, books, root, qb, land, settings = pack
+    import book_packs
+    import importer
+    settings.put({"media.rename": rename})
+    left = ["A Crown of Reeds - Corner Shop Exclusive Edition.epub", "Samples/The Salt Gate.epub"]
+    qb["files"] = [f"{PACK}/{n}" for n in ("The Lantern Road.epub", "A Crown of Reeds.epub", *left)]
+    run(main.skip_twin_documents(run(main.svc.qbit.torrents())))
+    assert "lire-with-OL72W" in qb["tags"] and "lire-with-OL73W" not in qb["tags"]
+    land()
+    for _ in range(2):  # a second pass changes nothing
+        run(importer.scanner_pass())
+        run(book_packs.share(main.shelf("book", "en"), FIRST))
+        names = sorted(p.relative_to(root / HOME).as_posix() for p in (root / HOME).rglob("*") if p.is_file())
+        own = "01 - The Lantern Road.epub" if rename else f"{PACK}/The Lantern Road.epub"
+        assert names == sorted([f"01 - The Lantern Road/{own}", f"01 - The Lantern Road/{PACK}/A Crown of Reeds.epub.extra",
+                                *(f"01 - The Lantern Road/{PACK}/{n}" for n in left),
+                                "02 - A Crown of Reeds/02 - A Crown of Reeds.epub"])
+    second = root / HOME / "02 - A Crown of Reeds" / "02 - A Crown of Reeds.epub"
+    assert second.read_bytes().endswith(b"/A Crown of Reeds.epub")
 
 
 def state(books, ref="OL72W"):
