@@ -4,13 +4,13 @@
 // server's messages and the code in app/i18n.py (LANGS).
 // Values are plain strings with {placeholders}, or {one, other} objects for counted nouns.
 
-import OPS from "./ops-i18n.js?v=35";
-import SERVARR from "./servarr-i18n.js?v=35";
-import MANUAL_IMPORT from "./manual-import-i18n.js?v=35";
-import BRING from "./import-i18n.js?v=35";
-import BOOKS from "./books-i18n.js?v=35";
-import MAGAZINES from "./magazines-i18n.js?v=35";
-import SHELF from "./shelf-i18n.js?v=35";
+import OPS from "./ops-i18n.js?v=36";
+import SERVARR from "./servarr-i18n.js?v=36";
+import MANUAL_IMPORT from "./manual-import-i18n.js?v=36";
+import BRING from "./import-i18n.js?v=36";
+import BOOKS from "./books-i18n.js?v=36";
+import MAGAZINES from "./magazines-i18n.js?v=36";
+import SHELF from "./shelf-i18n.js?v=36";
 
 const DICT = {
   fr: {
@@ -33,7 +33,10 @@ const DICT = {
 
     "err.offline": "Le serveur ne répond pas. Vérifie ta connexion.",
     "err.offlineWait": "Le serveur ne répond pas. La page se rechargera toute seule dès qu'il revient.",
-    "err.status": "Erreur {status}",
+    "err.status": "Le serveur a refusé cette demande (erreur {status}).",
+    "err.refused": "Le serveur n'a pas accepté ce qui a été saisi. Vérifie et réessaie.",
+    "err.tooMany": "Trop d'éléments à la fois : {n} au maximum. Procède en plusieurs fois.",
+    "err.tooLong": "Ce texte est trop long : {n} caractères au maximum.",
     "err.title": "Ça n'a pas marché",
     "err.retry": "Réessayer",
     "common.loading": "Chargement",
@@ -109,7 +112,7 @@ const DICT = {
     "series.opening": "La fiche s'ouvre",
     "series.asking": "On interroge les indexeurs",
     "series.asked": "{done} sur {total}",
-    "series.stale": "Tes indexeurs ne répondent pas : voici les sources de la dernière recherche.",
+    "series.stale": "Voici les sources de la dernière recherche.",
     "series.getAll": "Tout récupérer",
     "series.getAllHint": "Lire prendra les meilleures sources.",
     "series.wanted": "Demandé",
@@ -155,6 +158,8 @@ const DICT = {
     "verdict.comingSub": "Les tomes arrivent dans {readers} dès que les téléchargements se terminent.",
     "verdict.dead": "Aucune source pour les tomes manquants en ce moment.",
     "verdict.deadSub": "Les sorties existantes n'ont plus de seeders. Reviens dans quelques jours.",
+    "verdict.unknown": "Rien n'est choisi pour toi.",
+    "verdict.unknownSub": "Les sources trouvées restent listées plus bas.",
 
     "series.languages": "Disponible en",
     "lang.fr": "Français",
@@ -169,6 +174,7 @@ const DICT = {
     "reject.spin_off": "hors série",
     "reject.unreadable_format": "format non lisible",
     "reject.chapters_only": "chapitres, pas des tomes",
+    "reject.single_issue": "numéro ou chapitre, pas un tome",
     "reject.no_volumes": "numéros de tomes introuvables",
 
     "grab.moved": "{torrents} dans « {folder} »",
@@ -193,6 +199,8 @@ const DICT = {
     "dl.status.moving": "Rangement",
     "dl.status.error": "Erreur",
     "dl.status.missing": "Fichiers manquants",
+    "dl.status.offline": "Client injoignable",
+    "dl.offline": "{names} ne répond pas : ce qu'il contient est montré tel que Lire l'a vu en dernier. Les autres clients continuent.",
     "dl.status.done": "Terminé",
     "dl.status.importing": "Ajout à la bibliothèque",
 
@@ -271,6 +279,7 @@ const DICT = {
     "err.komga_down.body": "La bibliothèque et la lecture sont indisponibles pour le moment. La recherche marche toujours.",
     "reader.menu": "Lire dans",
     "reader.switched": "Tu lis maintenant dans {reader}.",
+    "reader.books": "Les romans s'ouvrent dans {reader}.",
     "reader.and": "{a} et {b}",
     "err.kavita_down.body": "La bibliothèque et la lecture sont indisponibles pour le moment. La recherche marche toujours.",
     "err.qbittorrent_down": "Le client de téléchargement ne répond pas",
@@ -285,6 +294,7 @@ const DICT = {
     "err.discover": "Impossible de charger les suggestions",
     "err.discover.body": "Le catalogue en ligne ne répond pas. La recherche par titre marche toujours.",
     "err.partialSources": "Certains indexeurs n'ont pas répondu : la liste des sources peut être incomplète.",
+    "err.cutSources": "Un indexeur n'a donné que ses premiers résultats : la liste des sources est peut-être coupée.",
     "err.partialNews": "Les nouveautés ne sont pas disponibles : {what}.",
     "err.anilist_down": "AniList ne répond pas",
     "err.anilist_down.body": "Le catalogue en ligne est indisponible pour le moment. Ta bibliothèque marche toujours.",
@@ -360,8 +370,10 @@ const DICT = {
     "feat.req.refused": "Refusée",
     "feat.req.pendingLine": "Demande envoyée, en attente de validation",
     "feat.req.approvedLine": "Demande acceptée : le téléchargement est lancé",
+    "feat.req.approvingLine": "Demande acceptée : les fichiers sont en cours d'envoi",
     "feat.req.refusedLine": "Demande refusée",
     "feat.req.reason": "Motif : {reason}",
+    "feat.req.notSent": "Pas envoyé au téléchargement : {why}",
     "feat.req.cancel": "Annuler la demande",
     "feat.req.cancelled": "Demande annulée.",
     "feat.req.ask": "Demander",
@@ -381,6 +393,8 @@ const DICT = {
     "feat.appr.approve": "Approuver",
     "feat.appr.refuse": "Refuser",
     "feat.appr.busy": "Lancement",
+    "feat.appr.started": "{title} : accepté, les fichiers partent un par un. Tu peux quitter la page, la fin arrivera ici ou dans tes notifications.",
+    "feat.appr.sending": "Envoi des fichiers en cours",
     "feat.appr.approved": "{title} : demande de {who} acceptée, téléchargement lancé.",
     "feat.appr.refused": "{title} : demande refusée.",
     "feat.appr.refuseTitle": "Refuser {title} ?",
@@ -557,7 +571,10 @@ const DICT = {
 
     "err.offline": "The server is not answering. Check your connection.",
     "err.offlineWait": "The server is not answering. The page will reload by itself as soon as it is back.",
-    "err.status": "Error {status}",
+    "err.status": "The server refused this request (error {status}).",
+    "err.refused": "The server did not accept what was entered. Check it and try again.",
+    "err.tooMany": "Too many items at once: {n} at most. Do it in several goes.",
+    "err.tooLong": "This text is too long: {n} characters at most.",
     "err.title": "That did not work",
     "err.retry": "Try again",
     "common.loading": "Loading",
@@ -633,7 +650,7 @@ const DICT = {
     "series.opening": "Opening the series",
     "series.asking": "Asking the indexers",
     "series.asked": "{done} of {total}",
-    "series.stale": "Your indexers are not answering: these are the sources of the last search.",
+    "series.stale": "These are the sources of the last search.",
     "series.getAll": "Get everything",
     "series.getAllHint": "Lire will pick the best sources.",
     "series.wanted": "Requested",
@@ -679,6 +696,8 @@ const DICT = {
     "verdict.comingSub": "Volumes land in {readers} as soon as the downloads finish.",
     "verdict.dead": "No source for the missing volumes right now.",
     "verdict.deadSub": "The existing releases have no seeders left. Check back in a few days.",
+    "verdict.unknown": "Nothing is chosen for you.",
+    "verdict.unknownSub": "The sources found are still listed below.",
 
     "series.languages": "Available in",
     "lang.fr": "French",
@@ -693,6 +712,7 @@ const DICT = {
     "reject.spin_off": "spin-off",
     "reject.unreadable_format": "unreadable format",
     "reject.chapters_only": "chapters, not volumes",
+    "reject.single_issue": "single issue or chapter, not a volume",
     "reject.no_volumes": "no volume numbers",
 
     "grab.moved": "{torrents} under \"{folder}\"",
@@ -717,6 +737,8 @@ const DICT = {
     "dl.status.moving": "Filing",
     "dl.status.error": "Error",
     "dl.status.missing": "Missing files",
+    "dl.status.offline": "Client not answering",
+    "dl.offline": "{names} is not answering: what it holds is shown as Lire last saw it. The other clients go on.",
     "dl.status.done": "Done",
     "dl.status.importing": "Adding to the library",
 
@@ -795,6 +817,7 @@ const DICT = {
     "err.komga_down.body": "The library and reading are unavailable for now. Search still works.",
     "reader.menu": "Read in",
     "reader.switched": "You now read in {reader}.",
+    "reader.books": "Books open in {reader}.",
     "reader.and": "{a} and {b}",
     "err.kavita_down.body": "The library and reading are unavailable for now. Search still works.",
     "err.qbittorrent_down": "The download client is not answering",
@@ -809,6 +832,7 @@ const DICT = {
     "err.discover": "Suggestions could not load",
     "err.discover.body": "The online catalogue is not answering. Searching by title still works.",
     "err.partialSources": "Some indexers did not answer: the list of sources may be incomplete.",
+    "err.cutSources": "An indexer gave only its first results: the list of sources may be cut short.",
     "err.partialNews": "Latest releases are unavailable: {what}.",
     "err.anilist_down": "AniList is not answering",
     "err.anilist_down.body": "The online catalogue is unavailable for now. Your library still works.",
@@ -884,8 +908,10 @@ const DICT = {
     "feat.req.refused": "Declined",
     "feat.req.pendingLine": "Request sent, waiting for approval",
     "feat.req.approvedLine": "Request approved: the download has started",
+    "feat.req.approvingLine": "Request approved: its files are being sent",
     "feat.req.refusedLine": "Request declined",
     "feat.req.reason": "Reason: {reason}",
+    "feat.req.notSent": "Not sent to download: {why}",
     "feat.req.cancel": "Cancel request",
     "feat.req.cancelled": "Request cancelled.",
     "feat.req.ask": "Request",
@@ -905,6 +931,8 @@ const DICT = {
     "feat.appr.approve": "Approve",
     "feat.appr.refuse": "Decline",
     "feat.appr.busy": "Starting",
+    "feat.appr.started": "{title}: approved, the files are being sent one by one. You can leave the page: the result will show here or in your notifications.",
+    "feat.appr.sending": "Sending the files",
     "feat.appr.approved": "{title}: {who}'s request approved, download started.",
     "feat.appr.refused": "{title}: request declined.",
     "feat.appr.refuseTitle": "Decline {title}?",
@@ -1079,7 +1107,7 @@ async function load(code) {
   if (DICT[code]) return true;
   if (!LANGUAGES[code]) return false;
   try {
-    DICT[code] = (await import(`./lang-${code}.js?v=35`)).default;
+    DICT[code] = (await import(`./lang-${code}.js?v=36`)).default;
     return true;
   } catch { return false; }
 }
@@ -1160,3 +1188,14 @@ export const KEYS = { fr: Object.keys(DICT.fr), en: Object.keys(DICT.en) };
 if (!(await load(lang))) lang = "en"; // a language in its own file, before the first page is drawn
 plurals = new Intl.PluralRules(lang);
 document.documentElement.lang = lang;
+
+/** Why the server refused, as a sentence; "" when it gave none. FastAPI answers a list when a field is out of bounds,
+ * and the bare words of HTTP ("Not Found") for an address it does not know: neither is meant for people. */
+export function refusal(data) {
+  const detail = data?.detail;
+  if (typeof detail === "string") return /^(Bad Request|Forbidden|Not Found|Method Not Allowed|Internal Server Error)$/.test(detail) ? "" : detail;
+  if (!Array.isArray(detail)) return "";
+  const long = detail.find((d) => d?.type === "too_long" || d?.type === "string_too_long");
+  if (long?.ctx?.max_length) return t(long.type === "too_long" ? "err.tooMany" : "err.tooLong", { n: num(long.ctx.max_length) });
+  return t("err.refused");
+}

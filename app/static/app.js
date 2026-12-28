@@ -1,17 +1,17 @@
-import { LANGUAGES, date, lang, num, percent, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=35";
-import * as features from "./features.js?v=35"; // reader features (features.js)
-import * as servarr from "./servarr.js?v=35"; // monitored series, wanted, calendar, profiles (servarr.js)
-import * as ops from "./ops.js?v=35"; // admin operations: activity, settings, system (ops.js)
-import * as nav from "./nav.js?v=35"; // the navigation, one list for every role and screen (nav.js)
-import { activityTabs, activityTitle } from "./activity-tabs.js?v=35";
-import { settingsPage } from "./settings-frame.js?v=35";
-import * as kinds from "./kinds.js?v=35"; // what differs between manga, comics, ... (kinds.js)
-import * as books from "./books.js?v=35"; // book and author pages, the Books search tab (books.js)
-import * as magazines from "./magazines.js?v=35"; // magazines: their search tab and page (magazines.js)
-import * as shelf from "./shelf.js?v=35"; // books in volume: Continue, a series of the library, a series page (shelf.js)
-import { sync as syncCards } from "./dl-card.js?v=35"; // downloads as covers that fill (dl-card.js)
-import { menu as popMenu } from "./pop.js?v=35";
-import { light } from "./rayon.js?v=35"; // the cover on show lights the page
+import { LANGUAGES, date, lang, num, percent, refusal, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=36";
+import * as features from "./features.js?v=36"; // reader features (features.js)
+import * as servarr from "./servarr.js?v=36"; // monitored series, wanted, calendar, profiles (servarr.js)
+import * as ops from "./ops.js?v=36"; // admin operations: activity, settings, system (ops.js)
+import * as nav from "./nav.js?v=36"; // the navigation, one list for every role and screen (nav.js)
+import { activityTabs, activityTitle } from "./activity-tabs.js?v=36";
+import { settingsPage } from "./settings-frame.js?v=36";
+import * as kinds from "./kinds.js?v=36"; // what differs between manga, comics, ... (kinds.js)
+import * as books from "./books.js?v=36"; // book and author pages, the Books search tab (books.js)
+import * as magazines from "./magazines.js?v=36"; // magazines: their search tab and page (magazines.js)
+import * as shelf from "./shelf.js?v=36"; // books in volume: Continue, a series of the library, a series page (shelf.js)
+import { sync as syncCards } from "./dl-card.js?v=36"; // downloads as covers that fill (dl-card.js)
+import { menu as popMenu } from "./pop.js?v=36";
+import { light } from "./rayon.js?v=36"; // the cover on show lights the page
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");
@@ -50,7 +50,8 @@ const ICON = {
 
 class AuthError extends Error {}
 class ApiError extends Error {
-  constructor(message, status, code = null) { super(message); this.status = status; this.code = code; }
+  /** answered: the service did answer, so "is not answering" would be wrong: the server's sentence says it all. */
+  constructor(message, status, code = null, answered = false) { super(message); Object.assign(this, { status, code, answered }); }
 }
 
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({
@@ -191,8 +192,7 @@ async function request(path, { method, body, signal, watch }) {
   }
   if (!response.ok) {
     // Server contract: {"detail": readable message, "error": stable code} (code only for services that are down).
-    const message = typeof data?.detail === "string" ? data.detail : "";
-    throw new ApiError(message, response.status, typeof data?.error === "string" ? data.error : null);
+    throw new ApiError(refusal(data), response.status, typeof data?.error === "string" ? data.error : null, Boolean(data?.answered));
   }
   return data;
 }
@@ -200,6 +200,7 @@ async function request(path, { method, body, signal, watch }) {
 /** Human title and explanation for any failure, in the interface language. */
 function errorInfo(err) {
   const code = err?.code;
+  if (err?.answered && err.message) return { title: t("err.title"), body: err.message };
   if (code && code !== "offline" && code !== "timeout" && has(`err.${code}`)) return { title: t(`err.${code}`), body: t(`err.${code}.body`) };
   if (code === "offline" || err?.status === 0) return { title: t("err.offlineTitle"), body: t("err.offline") };
   if (code === "timeout") return { title: t("err.timeout"), body: t("err.timeout.body") };
@@ -207,12 +208,15 @@ function errorInfo(err) {
   return { title: t("err.title"), body: err?.message || t("err.status", { status: err?.status ?? "?" }) };
 }
 
-/** Banner for answers that came back incomplete: `partial` (some source searches failed) or `news_error` (a code). */
+/** Banner for answers that came back incomplete: `partial` (some source searches failed), `cut` (an indexer gave only
+ * its first results), `reader_unknown` (a sentence: what is owned is not known) or `news_error` (a code). */
 function partialBanner(data) {
-  const text = data?.news_error ? t("err.partialNews", { what: has(`err.${data.news_error}`) ? t(`err.${data.news_error}`) : t("err.server") })
-    : data?.partial ? t("err.partialSources") : "";
-  return text ? `<div class="banner banner-warn" role="status">${ICON.alert}<p>${esc(text)}</p></div>` : "";
+  const texts = [data?.reader_unknown, data?.news_error ? t("err.partialNews", { what: has(`err.${data.news_error}`) ? t(`err.${data.news_error}`) : t("err.server") })
+    : data?.partial ? t("err.partialSources") : data?.cut ? t("err.cutSources") : ""];
+  return texts.filter(Boolean).map(warnBanner).join("");
 }
+
+const warnBanner = (text) => `<div class="banner banner-warn" role="status">${ICON.alert}<p>${esc(text)}</p></div>`;
 
 function stateHtml({ error = false, icon = "", title, body = "", actions = "", compact = false }) {
   return `<div class="state${error ? " state-error" : ""}${compact ? " state-compact" : ""}"${error ? ' role="alert"' : ""}>
@@ -271,7 +275,7 @@ function storageSet(store, key, value) {
   try { store.setItem(key, value); } catch { /* private mode: nothing to remember */ }
 }
 
-const me = { username: "", role: "", oidc: null, kavitaLinked: true, ssoLinked: false, reader: null };
+const me = { username: "", role: "", oidc: null, kavitaLinked: true, ssoLinked: false, reader: null, bookReader: null };
 
 async function loadSession() {
   const s = await api("/api/session");
@@ -280,7 +284,7 @@ async function loadSession() {
   me.oidc = s.oidc || null;
   me.kavitaLinked = Boolean(s.kavita_linked);
   me.ssoLinked = Boolean(s.sso_linked);
-  useReader(s.reader);
+  useReader(s.reader, s.book_reader);
   nav.build(me.role);
   document.getElementById("me-name").textContent = me.username;
   document.getElementById("sso-link").hidden = !(s.auth && s.oidc && !s.sso_linked);
@@ -335,6 +339,23 @@ function parseRoute() {
   return { parts: path.split("/").filter(Boolean), params: new URLSearchParams(qs || "") };
 }
 
+/* Where the library was left, by depth in the history: coming back finds the same covers at the same height. Kept in
+   the tab's storage, because reading a book leaves Lire altogether. */
+const PLACES = "lire:places";
+let cardsShown = null; // the library on screen: how many covers are drawn (null on another page)
+const places = () => { try { return JSON.parse(storageGet(sessionStorage, PLACES)) || {}; } catch { return {}; } };
+
+function keepPlace() {
+  if (cardsShown === null) return;
+  storageSet(sessionStorage, PLACES, JSON.stringify({ ...places(), [depth]: { y: Math.round(window.scrollY), cards: cardsShown() } }));
+}
+
+function forgetPlace() {
+  const kept = places();
+  delete kept[depth];
+  storageSet(sessionStorage, PLACES, JSON.stringify(kept));
+}
+
 /** How deep inside Lire this history entry is: "Retour" uses history.back() only when it stays in the app. */
 function trackDepth() {
   const s = history.state;
@@ -342,6 +363,7 @@ function trackDepth() {
   else {
     depth = booted ? depth + 1 : 0;
     history.replaceState({ ...(s || {}), lireDepth: depth }, "");
+    forgetPlace(); // a page opened anew starts at the top
   }
   booted = true;
 }
@@ -368,6 +390,8 @@ async function route() {
   stopPolling();
   inflight?.abort("nav");
   inflight = null;
+  keepPlace();
+  cardsShown = null;
   trackDepth();
   const token = ++renderToken;
   const { parts, params } = parseRoute();
@@ -443,24 +467,34 @@ function ssoError() {
 
 /* ---------- Reader: Kavita or Komga ---------- */
 
-/** The reader this person reads in (session): names it in every string, and draws the account menu switch. */
-function useReader(reader) {
+/** The reader this person reads in (session): names it in every string, and draws the account menu switch.
+ * `bookReader`: the one of the books when Settings gives them their own. */
+function useReader(reader, bookReader) {
   me.reader = reader || null;
+  me.bookReader = bookReader || null;
   const available = reader?.available || [];
   setReader(reader?.label || "Kavita", available.map((r) => r.label));
   const box = document.getElementById("menu-reader");
   box.hidden = available.length < 2; // the switch only exists when both readers are set up
+  const note = document.getElementById("menu-book-reader");
+  note.hidden = !bookReader;
+  note.textContent = bookReader ? t("reader.books", { reader: bookReader.label }) : "";
   box.querySelector(".reader-switch").innerHTML = available.map((r) => {
     const on = r.name === reader.name;
     return `<button type="button" data-reader="${esc(r.name)}" aria-pressed="${on}">${on ? ICON.check : ICON.book}<span>${esc(r.label)}</span></button>`;
   }).join("");
 }
 
+/** The reader a kind opens in, and the one a page belongs to. */
+const readerOf = (kind) => (kind === "book" && me.bookReader) || me.reader;
+const inReader = (kind) => (readerOf(kind) ? { reader: readerOf(kind).label } : {}); // for the strings that name it
+const readerAt = (url) => [me.reader, me.bookReader].find((r) => r?.web?.startsWith("/") && url.startsWith(`${r.web}/`)) || me.reader;
+
 async function chooseReader(name) {
   if (name === me.reader?.name) return;
   try {
     const res = await api("/api/me/reader", { method: "PUT", body: { reader: name } });
-    useReader(res.reader);
+    useReader(res.reader, res.book_reader);
     shelf.forget();
     menu.hidePopover();
     toast(t("reader.switched", { reader: res.reader.label }));
@@ -494,7 +528,7 @@ async function kavitaSignedOut(web) {
  * land on the page asked for. Komga always lands on its home page, where the script the proxy injects reads lire_next;
  * Kavita goes back to returnUrl. People who sign in to Kavita with a password are never sent to the provider. */
 async function goReader(url) {
-  const rd = me.reader;
+  const rd = readerAt(url);
   if (rd?.sso && rd.name === "komga" && url.startsWith("/komga/") && !(await komgaSession())) {
     const secure = location.protocol === "https:" ? "; secure" : "";
     document.cookie = `lire_next=${encodeURIComponent(url)}; path=/; max-age=300; samesite=lax${secure}`;
@@ -522,7 +556,7 @@ async function linkKomgaFromSession() {
     if (!key) return;
     await api("/api/me/komga-key", { method: "POST", body: { key } });
     me.reader.komga_linked = true;
-    if (me.reader.name === "komga") me.reader.linked = true;
+    for (const r of [me.reader, me.bookReader]) if (r?.name === "komga") r.linked = true;
   } catch { /* no Komga session yet: the library offers to open Komga once */ }
 }
 
@@ -918,8 +952,9 @@ function verdict(data) {
   const c = data.counts;
   const picks = data.plan.picks;
   if (data.search?.running && !picks.length && !(c.horizon && c.owned >= c.horizon)) return [t("verdict.searching"), t("verdict.searchingSub")];
-  if (data.search?.error && !data.found) return [t(`err.${data.search.error}`), t(`err.${data.search.error}.body`)];
+  if (data.search?.error && !data.found) return [t("err.search_down"), data.search.why || t("err.search_down.body")];
   if (!data.found) return [t("verdict.nothing"), t("verdict.nothingSub")];
+  if (data.reader_unknown) return [t("verdict.unknown"), t("verdict.unknownSub")];
   if (picks.length) {
     const vols = picks.flatMap((p) => p.volumes).filter((n) => n >= 1);
     return [t("verdict.toGet", { vols: humanVolumes(vols) }),
@@ -1103,7 +1138,7 @@ function seriesParts(data, chosen) {
   const rejected = data.rejected.map(([reason, n]) => `${t(`reject.${reason}`)} (${n})`).join(", ");
   const down = data.search?.error;
   return {
-    banner: down && data.found ? `<div class="banner banner-warn" role="status">${ICON.alert}<p>${esc(t("series.stale"))}</p></div>` : partialBanner(data),
+    banner: down && data.found ? warnBanner(`${data.search.why || t("err.search_down")} ${t("series.stale")}`) + partialBanner({ reader_unknown: data.reader_unknown }) : partialBanner(data),
     choices: languages || editions ? `<div class="choices">${languages}${editions}</div>` : "",
     verdict: `<div class="verdict-box"><p class="verdict">${esc(headline)}</p><p class="verdict-sub">${esc(sub + deadNote)}</p>${down && !data.found ? `<p><button class="btn btn-secondary" type="button" data-refresh>${ICON.refresh} ${esc(t("err.retry"))}</button></p>` : ""}</div>`,
     plan: data.plan.picks.length ? `
@@ -1113,7 +1148,7 @@ function seriesParts(data, chosen) {
       </details>` : "",
     others: others.length ? `
       <details class="more">
-        <summary><span>${esc(t("series.others"))} <span class="hint">(${others.length})</span></span>${ICON.chevron}</summary>
+        <summary><span>${esc(t("series.others"))} <span class="hint">(${esc(data.others_total > others.length ? t("feat.filter.count", { shown: num(others.length), total: num(data.others_total) }) : others.length)})</span></span>${ICON.chevron}</summary>
         <p class="note">${esc(t("series.othersHint"))}${rejected ? ` ${esc(t("series.rejected", { list: rejected }))}` : ""}</p>
         <div class="releases">${others.map((r) => row(r, false)).join("")}</div>
       </details>` : "",
@@ -1291,7 +1326,7 @@ function drawSeries(token, sp, query, first, rack) {
     const vols = boxes.flatMap((b) => b.dataset.vols.split(",").filter(Boolean).map(Number)).filter((n) => n >= 1);
     const size = boxes.reduce((sum, b) => sum + Number(b.dataset.size || 0), 0);
     const complete = data.counts.horizon && data.counts.owned >= data.counts.horizon;
-    go.hidden = !boxes.length && !data.plan.picks.length && !(running && !complete);
+    go.hidden = !boxes.length && !data.plan.picks.length && !(running && !complete && !data.reader_unknown);
     showBar();
     if (sending) return;
     if (data.search?.wanted) {
@@ -1302,7 +1337,7 @@ function drawSeries(token, sp, query, first, rack) {
       abSub.textContent = t("series.wantedSub");
       return;
     }
-    label(ICON.down, go.dataset.featLabel || t(running ? "series.getAll" : "series.download"));
+    label(ICON.down, go.dataset.featLabel || t(running && !data.reader_unknown ? "series.getAll" : "series.download"));
     abTitle.textContent = boxes.length ? humanVolumes(vols) || tn(boxes.length, "n.release") : t(running ? "series.asking" : "series.noneSelected");
     abSub.textContent = boxes.length ? `${tn(boxes.length, "n.torrent")} · ${fmtSize(size)}` : t(running ? "series.getAllHint" : "series.tickOne");
     go.disabled = again.disabled = !boxes.length && !running;
@@ -1389,7 +1424,7 @@ function drawSeries(token, sp, query, first, rack) {
     go.disabled = again.disabled = true;
     label(spinner, t("series.sending"));
     try {
-      if (data.search?.running) { // the best sources may still be on their way: Lire picks them once all answered
+      if (data.search?.running && !data.reader_unknown) { // the best sources may still be on their way: Lire picks them once all answered
         const said = (on) => [...chosen].filter(([, v]) => v === on).map(([k]) => k);
         try {
           await api(`${live}/want`, { method: "POST", body: { lang: data.lang, variant: data.variant, skip: said(false), extra: said(true) } });
@@ -1435,6 +1470,7 @@ const STATUS = {
   paused: { icon: ICON.pause, tone: "idle" },
   error: { icon: ICON.alert, tone: "bad" },
   missing: { icon: ICON.fileX, tone: "bad" },
+  offline: { icon: ICON.alert, tone: "idle" },
   done: { icon: ICON.check, tone: "done" },
 };
 
@@ -1444,6 +1480,7 @@ function groupState(g) {
   const states = new Set(g.items.map((i) => i.state));
   if (states.has("error")) return "error";
   if (states.has("missing")) return "missing";
+  if (states.has("offline")) return "offline";
   if (states.size && [...states].every((s) => s === "paused" || s === "done")) return "paused";
   if (states.has("checking")) return "checking";
   if (states.has("queued")) return "queued";
@@ -1571,7 +1608,7 @@ async function renderDownloads(token) {
       return 30000;
     }
     if (token !== renderToken) return null;
-    errBox.innerHTML = "";
+    errBox.innerHTML = data.offline?.length ? `<div class="banner banner-warn" role="status">${ICON.alert}<p>${esc(t("dl.offline", { names: data.offline.join(", ") }))}</p></div>` : "";
     const active = data.groups.filter(isActive);
     const done = data.groups.filter((g) => !isActive(g)).slice(0, 40);
     const speed = active.reduce((s, g) => s + (g.speed || 0), 0);
@@ -1613,28 +1650,113 @@ function errText(err) {
 function progressLabel(p) {
   if (!p || p.status === "new") return t("progress.new");
   if (p.status === "done") return t("progress.done");
+  if (!p.pages) return t("feat.filter.reading"); // the page is not known (yet)
   return p.volume ? t("progress.volume", { v: p.volume, page: p.page, pages: p.pages }) : t("progress.page", { page: p.page, pages: p.pages });
 }
 
 const langCode = (l) => (l === "ja" ? "JP" : l.toUpperCase());
 
-function libraryCard(s, i, { manage = false } = {}) {
+const coverMeta = (p) => `${p?.status === "done" ? ICON.check : ""}${esc(progressLabel(p))}`;
+
+function libraryCard(s, manage) {
   const pct = s.pages ? Math.min(1, s.read / s.pages) : 0;
   const badge = s.lang ? `<span class="lang-badge"><span aria-hidden="true">${esc(langCode(s.lang))}</span><span class="visually-hidden">${esc(t(`lang.${s.lang}`))}</span></span>` : "";
   const done = s.progress?.status === "done";
   const inner = `<div class="cover"><img src="${esc(s.cover)}" alt="" loading="lazy" decoding="async">${badge}</div>
     <div class="cover-title">${esc(s.name)}</div>
     ${pct > 0 && !done ? `<div class="cover-progress" aria-hidden="true"><span data-p="${pct.toFixed(3)}"></span></div>` : ""}
-    <div class="cover-meta">${done ? ICON.check : ""}${esc(progressLabel(s.progress))}</div>`;
+    <div class="cover-meta">${coverMeta(s.progress)}</div>`;
   if (manage) {
-    return `<div class="cover-link managed" data-i="${Math.min(i, 24)}" data-id="${s.id}">${inner}<button class="cover-delete" type="button" data-delete="${s.id}" data-kind="${esc(s.kind || kinds.DEFAULT)}" data-lang="${esc(s.lang || "")}" data-name="${esc(s.name)}" aria-label="${esc(t("lib.deleteLabel", { name: s.name }))}">${ICON.trash}</button></div>`;
+    return `<div class="cover-link managed" data-id="${s.id}">${inner}<button class="cover-delete" type="button" data-delete="${s.id}" data-kind="${esc(s.kind || kinds.DEFAULT)}" data-lang="${esc(s.lang || "")}" data-name="${esc(s.name)}" aria-label="${esc(t("lib.deleteLabel", { name: s.name }))}">${ICON.trash}</button></div>`;
   }
-  return `<a class="cover-link" href="${esc(shelf.href(s.id, s.kind))}" data-fly data-i="${Math.min(i, 24)}" data-id="${s.id}">${inner}</a>`;
+  return `<a class="cover-link" href="${esc(shelf.href(s.id, s.kind))}" data-fly data-id="${s.id}">${inner}</a>`;
+}
+
+const STEP = 120; // covers drawn at once: the next ones come while scrolling
+
+/** The covers of a library of any size. The page only holds those reached so far: scrolling near the end brings the
+ * next ones, and so does the button there, for who does not scroll. What stays on screen from one show() to the next is
+ * left alone: its picture, its focus. */
+function coverGrid(box, { manage, start, onDrawn }) {
+  box.innerHTML = `<div class="covers stagger"></div>
+    <div class="list-next" hidden><p class="hint tnum" id="lib-reach"></p><button class="btn btn-secondary" type="button" aria-describedby="lib-reach">${esc(t("notif.more"))}</button></div>`;
+  const covers = box.querySelector(".covers");
+  const next = box.querySelector(".list-next");
+  const button = next.querySelector("button");
+  const cards = new Map(); // id -> {html, el}
+  let list = [];
+  let limit = start || STEP;
+
+  function draw() {
+    const shown = list.slice(0, limit);
+    const ids = new Set(shown.map((s) => String(s.id)));
+    for (const [id, card] of cards) if (!ids.has(id)) card.el.remove();
+    const first = !cards.size && !start; // the first covers come in one after the other, the others at once
+    let at = covers.firstElementChild;
+    shown.forEach((s, i) => {
+      const id = String(s.id);
+      const html = libraryCard(s, manage());
+      let card = cards.get(id);
+      if (card?.html !== html) {
+        const holder = document.createElement("template");
+        holder.innerHTML = html;
+        applyStagger(holder.content);
+        const el = holder.content.firstElementChild;
+        el.style.setProperty("--i", first ? Math.min(i, 24) : 0);
+        if (card?.el === at) at = at?.nextElementSibling ?? null;
+        card?.el.remove();
+        card = { html, el };
+        cards.set(id, card);
+      }
+      if (card.el === at) at = at.nextElementSibling;
+      else covers.insertBefore(card.el, at);
+    });
+    covers.hidden = !shown.length;
+    next.hidden = shown.length >= list.length;
+    next.querySelector("p").textContent = t("feat.filter.count", { shown: num(shown.length), total: num(list.length) });
+    onDrawn(shown);
+  }
+
+  function more() {
+    const from = limit;
+    const here = document.activeElement === button;
+    limit += STEP;
+    draw();
+    const card = covers.children[from];
+    if (here) (card?.querySelector("button") || card)?.focus(); // someone on the button goes on with the first new cover, not pushed down with it
+  }
+
+  button.addEventListener("click", more);
+  const near = new IntersectionObserver((entries) => {
+    if (!box.isConnected) return near.disconnect();
+    if (!entries.some((e) => e.isIntersecting)) return;
+    more();
+    near.unobserve(next); // observed anew: it says at once whether the end is still near
+    near.observe(next);
+  }, { rootMargin: "800px 0px" });
+  near.observe(next);
+
+  return {
+    count: () => limit,
+    /** Show these series; `fresh` when it is another choice (filter, words), which starts from its beginning. */
+    show(series, fresh) {
+      list = series;
+      if (fresh) limit = STEP;
+      draw();
+    },
+    /** What this person is at in a series, found out after its cover was drawn. */
+    locate(s) {
+      const card = cards.get(String(s.id));
+      if (!card) return;
+      card.html = libraryCard(s, manage());
+      card.el.querySelector(".cover-meta").innerHTML = coverMeta(s.progress);
+    },
+  };
 }
 
 let dialogSeq = 0;
 
-function confirmDialog({ title, body, confirm, danger = false }) {
+function confirmDialog({ title, body, confirm, danger = false, tell = false }) {
   return new Promise((resolve) => {
     const id = `dlg-${++dialogSeq}`;
     const dialog = document.createElement("dialog");
@@ -1645,7 +1767,7 @@ function confirmDialog({ title, body, confirm, danger = false }) {
         <h2 id="${id}">${esc(title)}</h2>
         <p>${esc(body)}</p>
         <div class="sheet-actions">
-          <button class="btn btn-secondary" value="cancel" type="submit">${esc(t("common.cancel"))}</button>
+          ${tell ? "" : `<button class="btn btn-secondary" value="cancel" type="submit">${esc(t("common.cancel"))}</button>`}
           <button class="btn ${danger ? "btn-danger" : "btn-primary"}" value="ok" type="submit">${esc(confirm)}</button>
         </div>
       </form>`;
@@ -1655,7 +1777,7 @@ function confirmDialog({ title, body, confirm, danger = false }) {
       dialog.remove();
     }, { once: true });
     dialog.showModal();
-    dialog.querySelector('[value="cancel"]').focus();
+    dialog.querySelector(`[value="${tell ? "ok" : "cancel"}"]`).focus();
   });
 }
 
@@ -1711,11 +1833,12 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
   segScroll(main.querySelector(".lib-bar .seg"));
   Promise.all([linkKavitaFromSession(), linkKomgaFromSession()]).then(() => {
     const note = main.querySelector("#lib-link");
-    const komga = me.reader?.name === "komga";
-    const linked = komga ? me.reader.linked : me.kavitaLinked;
+    const rd = readerOf(kind);
+    const komga = rd?.name === "komga";
+    const linked = komga ? rd.linked : me.kavitaLinked;
     if (!note || linked || token !== renderToken) return;
-    const href = komga ? (me.reader.sso || `${me.reader.web}/`) : "/kavita/";
-    note.innerHTML = `${ICON.book}<p>${esc(t("lib.linkKavita"))}</p><a class="btn btn-small btn-secondary" href="${esc(href)}">${esc(t("lib.openKavita"))}</a>`;
+    const href = komga ? (rd.sso || `${rd.web}/`) : "/kavita/";
+    note.innerHTML = `${ICON.book}<p>${esc(t("lib.linkKavita", inReader(kind)))}</p><a class="btn btn-small btn-secondary" href="${esc(href)}">${esc(t("lib.openKavita", inReader(kind)))}</a>`;
     note.hidden = false;
   });
   const box = main.querySelector("#lib");
@@ -1724,6 +1847,28 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
   const notice = main.querySelector("#lib-importing");
   let data = { series: [], can_delete: false };
   let signature = null;
+  let grid = null;
+  const back = places()[depth]; // this page was left lower down: it opens there again
+  const located = new Map(); // id -> {read, progress}: what the reader said already, or is being asked
+
+  /** The list says who is under way; the volume and page cost the reader a question per series: only for what is drawn. */
+  async function locate(shown) {
+    const ask = shown.filter((s) => s.progress.status === "reading" && !s.progress.pages && located.get(s.id)?.read !== s.read);
+    for (const s of ask) located.set(s.id, { read: s.read, progress: s.progress });
+    for (let i = 0; i < ask.length; i += 60) {
+      const some = ask.slice(i, i + 60);
+      let found;
+      try { found = (await api(`/api/library/positions?ids=${some.map((s) => encodeURIComponent(s.id)).join(",")}`)).positions; } catch { return; } // "Reading" is said all the same
+      if (token !== renderToken) return;
+      for (const s of some) {
+        const now = found[s.id];
+        if (!now?.pages) continue;
+        located.set(s.id, { read: s.read, progress: now });
+        s.progress = now;
+        grid?.locate(s);
+      }
+    }
+  }
 
   function draw() {
     hint.hidden = !manage;
@@ -1731,11 +1876,14 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
     tools.innerHTML = manage
       ? `<button class="btn btn-on" type="button" id="manage">${ICON.check} <span>${esc(t("lib.doneManaging"))}</span></button>`
       : `<button class="btn btn-icon round" type="button" id="lib-more" aria-haspopup="menu" aria-label="${esc(t("sh.lib.more"))}">${shelf.ICON.more}</button>`;
-    box.innerHTML = data.series.length
-      ? `<div class="covers stagger">${data.series.map((s, i) => libraryCard(s, i, { manage })).join("")}</div>`
-      : stateHtml({ title: t(kinds.libKey(kind, "empty")), body: t(kinds.libKey(kind, "emptyHint")), actions: `<a class="btn btn-secondary" href="${homeHash(kind, "")}">${ICON.search} ${esc(t("dl.search"))}</a><a class="btn btn-quiet" href="#/importer">${esc(t("imp.nav"))}</a>` });
-    applyStagger(box);
-    features.libraryDrawn({ box, data }); // hook: filters and search
+    if (data.series.length) {
+      grid ??= coverGrid(box, { manage: () => manage, start: back?.cards, onDrawn: locate });
+      cardsShown = grid.count;
+    } else {
+      grid = cardsShown = null;
+      box.innerHTML = stateHtml({ title: t(kinds.libKey(kind, "empty")), body: t(kinds.libKey(kind, "emptyHint")), actions: `<a class="btn btn-secondary" href="${homeHash(kind, "")}">${ICON.search} ${esc(t("dl.search"))}</a><a class="btn btn-quiet" href="#/importer">${esc(t("imp.nav"))}</a>` });
+    }
+    features.libraryDrawn({ box, data, show: grid?.show }); // hook: filters and search
     tools.querySelector("#manage")?.addEventListener("click", () => { manage = false; draw(); });
     tools.querySelector("#lib-more")?.addEventListener("click", (event) => popMenu(event.currentTarget, [
       me.role === "admin" ? { label: t("sh.lib.followed"), icon: ICON.bell, href: "#/series" } : null,
@@ -1756,7 +1904,11 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
       return null;
     }
     if (token !== renderToken) return null;
-    lib.series.forEach((s) => { s.kind = kind; });
+    lib.series.forEach((s) => {
+      s.kind = kind;
+      const known = located.get(s.id);
+      if (!s.progress.pages && known?.read === s.read) s.progress = known.progress;
+    });
     shelf.remember(lib.series, kind);
     const importing = dls.groups.filter((g) => g.status === "importing" && g.kind === kind)
       .map((g) => g.folder.split("/").pop().replace(/^\d{1,3} - /, "")); // "<Author>/<Title>": the title is enough
@@ -1765,8 +1917,10 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
     const next = lib.series.map((s) => `${s.id}:${s.read}:${s.cover}`).join("|");
     data = lib;
     if (next !== signature && !(manage && signature)) {
+      const first = signature === null;
       signature = next;
       draw();
+      if (first && back && window.scrollY < 50) window.scrollTo({ top: back.y }); // unless the person moved meanwhile
     }
     return importing.length ? 15000 : null;
   }
@@ -1894,8 +2048,9 @@ async function renderAccounts(token) {
         const name = remove.dataset.name;
         const ok = await confirmDialog({ title: t("acc.removeTitle", { name }), body: t("acc.removeBody"), confirm: t("common.delete"), danger: true });
         if (!ok) return;
-        await api(`/api/admin/users/${remove.dataset.remove}`, { method: "DELETE" });
-        toast(t("acc.removed", { name }));
+        const res = await api(`/api/admin/users/${remove.dataset.remove}`, { method: "DELETE" });
+        if (!res.note) toast(t("acc.removed", { name }));
+        else await confirmDialog({ title: t("acc.removed", { name }), body: res.note, confirm: t("common.close"), tell: true });
         await load();
       }
     } catch (err) {
@@ -1925,17 +2080,17 @@ translateDom();
 syncLangButton();
 shelf.init({ // hook: helpers handed to shelf.js
   api, esc, t, tn, toast, percent, errText, AuthError, me, ICON, setView, backLink, applyStagger, showError, synopsisHtml, wireSynopsis,
-  followTranslation, resetProgress, deleteSeries, goReader, listenTime, route, token: () => renderToken,
+  followTranslation, resetProgress, deleteSeries, goReader, inReader, listenTime, route, token: () => renderToken,
   fmtDay: (day) => ops.fmtDate(Date.parse(day) / 1000, { time: false }),
 });
 features.init({ // hook: helpers handed to features.js
   api, esc, t, tn, num, percent, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, fmtSize, relTime,
   refreshBadge, spinner, ICON, AuthError, me, token: () => renderToken, errText, stateHtml, statusHtml,
-  setCount: nav.setCount, goReader,
+  setCount: nav.setCount, goReader, inReader,
 });
 servarr.init({ // hook: helpers handed to servarr.js
   api, esc, t, tn, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, relTime, spinner, ICON, AuthError,
-  me, token: () => renderToken, errText, stateHtml, showError, coverHtml, backLink,
+  me, token: () => renderToken, errText, stateHtml, showError, coverHtml, backLink, inReader,
 });
 books.init({ // hook: helpers handed to books.js
   api, esc, t, tn, toast, setView, loadingLine, applyStagger, fmtSize, spinner, ICON, AuthError, me, token: () => renderToken,
@@ -1944,7 +2099,7 @@ books.init({ // hook: helpers handed to books.js
 });
 ops.init({ // hook: helpers handed to ops.js
   api, esc, t, tn, num, percent, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, fmtSize, fmtSpeed, fmtEta,
-  refreshBadge, spinner, ICON, AuthError, me, token: () => renderToken, errText, stateHtml, showError, poll, backLink, has,
+  refreshBadge, spinner, ICON, AuthError, me, token: () => renderToken, errText, stateHtml, showError, poll, backLink, has, refusal,
 });
 magazines.init({ // hook: helpers handed to magazines.js
   api, esc, t, tn, has, toast, setView, loadingLine, applyStagger, fmtSize, ICON, AuthError, token: () => renderToken,
@@ -1957,11 +2112,13 @@ document.getElementById("menu-reader").addEventListener("click", (event) => {
 });
 document.addEventListener("click", (event) => { // a reader's link under Lire's domain: refresh its session first
   const link = event.target.closest('a[href^="/komga/"], a[href^="/kavita/"]');
-  if (!link || !me.reader?.sso || event.metaKey || event.ctrlKey || event.shiftKey || event.button) return;
+  if (!link || !readerAt(link.getAttribute("href"))?.sso || event.metaKey || event.ctrlKey || event.shiftKey || event.button) return;
   event.preventDefault();
   goReader(link.getAttribute("href"));
 });
 window.addEventListener("hashchange", route);
+window.addEventListener("pagehide", keepPlace);
+history.scrollRestoration = "manual"; // pages are drawn after the browser would scroll them
 document.addEventListener("error", (event) => {
   const img = event.target;
   if (!(img instanceof HTMLImageElement) || img.dataset.failed || !img.closest(".cover")) return;

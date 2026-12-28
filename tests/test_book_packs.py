@@ -42,7 +42,8 @@ def works():
 @pytest.mark.parametrize(("name", "ref"), [
     ("A Crown of Reeds - Maeve Calloway", "OL72W"), ("02 - A Crown of Reeds", "OL72W"),
     ("Maeve Calloway - The Lantern Road 02 - A Crown of Reeds", "OL72W"), ("The Lantern Road 3 - The Salt Gate", "OL73W"),
-    ("A Crown of Reeds (The Lantern Road #2)", "OL72W"), ("Reeds - Maeve Calloway", "OL74W"),
+    ("A Crown of Reeds (The Lantern Road #2)", "OL72W"), ("The_Lantern_Road_-_A_Crown_of_Reeds_-_Maeve_Calloway", "OL72W"),
+    ("The.Lantern.Road.-.The.Salt.Gate", "OL73W"), ("Reeds - Maeve Calloway", "OL74W"),
     ("01 - The Lantern Road", "OL71W"), ("The Lantern Road - Maeve Calloway", "OL71W"),
     ("The Lantern Road 3", None), ("The Lantern Road 5 - The Last Mile", None), ("The Lantern Road - Omnibus", None),
     ("The Lantern Road Companion", None), ("Summary of The Salt Gate", None), ("Another Book", None)])
@@ -496,3 +497,78 @@ def test_its_own_file_comes_first(pack):
     mine.write_bytes(b"PK mine")
     run(books.refresh(books.row_of("OL72W", "en")))
     assert state(books)["file"] == str(mine)
+
+
+# ---------- Files that are links, disks that cannot link ----------
+
+def texts(root):
+    return {p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def test_a_pack_of_relative_links_gives_links_that_lead_somewhere(pack):
+    main, _, root, _, land, settings = pack
+    import importer
+    land()
+    kept = root.parent / "kept"
+    kept.mkdir()
+    for n, path in enumerate(p for p in list(root.rglob("*")) if p.is_file()):
+        real = kept / f"{n}{path.suffix}"
+        path.rename(real)
+        path.symlink_to(os.path.relpath(real, path.parent))
+    before = texts(root)
+    settings.put({"media.rename": True})
+    run(importer.scanner_pass())
+    assert not [p for p in root.rglob("*") if p.is_symlink() and not p.exists()] and texts(root) == before
+    assert (root / HOME / "02 - A Crown of Reeds" / "02 - A Crown of Reeds.epub").exists()
+
+
+def test_a_disk_that_cannot_link_and_fills_up_leaves_no_half_book(pack, monkeypatch):
+    import errno
+    import shutil
+    main, _, root, _, land, _ = pack
+    import importer
+    land()
+    before, real = texts(root), shutil.copy2
+
+    def no_link(src, dst):
+        raise OSError(errno.EPERM, "no hard link here")
+
+    def full(src, dst):
+        real(src, dst)
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(os, "link", no_link)
+    monkeypatch.setattr(shutil, "copy2", full)
+    run(importer.scanner_pass())
+    assert not list(root.rglob("*.part")) and texts(root) == before
+    assert not (root / HOME / "02 - A Crown of Reeds" / "02 - A Crown of Reeds.epub").exists()
+
+
+def test_a_better_format_of_a_book_sets_the_old_one_aside(bk, monkeypatch):
+    main, books, _, root, _ = bk
+    import importer
+    import monitor
+    import settings
+    folder = "Claire Vautrin/La Maison des Brumes"
+    settings.put({"media.rename": True})
+    books.ensure_row(run(books.load_book("OL1W")), "fr", monitored=True, user_id=uid(main, "ami"))
+    row = books.row_of("OL1W", "fr")
+    for name in ("La Maison des Brumes.pdf", "R/Maison.Brumes.epub"):
+        (root / folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / folder / name).write_bytes(b"PK " + name.encode())
+    before = texts(root)
+    with main.db() as con:
+        con.execute("INSERT INTO upgrades (series_id, number, old_file, old_fmt, info_hash, release, created_at) "
+                    "VALUES (?, 1, ?, 'pdf', 'h9', 'R', 0)", (row["id"], str(root / folder / "La Maison des Brumes.pdf")))
+
+    async def none(*a, **k):
+        return None
+    for name in ("library", "scan_folder", "scan_library"):
+        monkeypatch.setattr(main.svc.kavita, name, none)
+    monkeypatch.setattr(main.svc.qbit, "add_tags", none)
+    save = f"{main.shelf('book', 'fr')['save']}/{folder}"
+    assert run(importer.import_folder("book", "fr", folder, [{
+        "hash": "h9", "name": "R", "category": "books", "tags": "lire,lire-b-OL1W,lire-lang-fr", "save_path": save,
+        "content_path": f"{save}/R", "progress": 1, "state": "uploading"}]))
+    names = {p.name for p in (root / folder).rglob("*") if p.is_file()}
+    assert names == {"La Maison des Brumes.epub", "La Maison des Brumes.pdf.replaced"} and texts(root) == before
+    assert monitor.one_series(row["id"])

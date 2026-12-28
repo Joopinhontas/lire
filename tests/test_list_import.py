@@ -239,3 +239,69 @@ def test_the_page_keeps_following_while_the_last_line_is_being_done(world, monke
     assert during[0]["running"] and during[0]["items"][0]["todo"]
     after = c.get("/api/list-import").json()
     assert not after["running"] and after["items"][0]["done"] == "followed" and not after["items"][0]["todo"]
+
+
+def test_a_typed_range_is_owned_up_to_its_end(li):
+    cases = {"T01-T12": 12, "T01 à T12": 12, "T01-12": 12, "Tomes 1 à 5": 5, "T01\u2013T12": 12, "Vol. 1-3 [Kana]": 3,
+             "T1, T2, T5": 5, "v1 v2 v3": 3, "T04": 4, "Tome 2 - 48 heures": 2, "Tome 2 : 48 heures": 2, "Tome 3, 1998": 3,
+             "Tome 7 (2019)": 7}
+    for typed, last in cases.items():
+        assert brief(li, f"Hana Saga {typed}".encode()) == [("Hana Saga", None, last, "have")], typed
+    one = li.grouped(li.parse_list(b"Hana Saga T01-T12"), wish=True)[0]
+    assert one["have"] == 0  # a wish owns nothing
+
+
+def test_the_volumes_owned_win_over_the_length_of_the_series(li):
+    table = b'Series,Volumes,Volumes owned\nHana Saga,12,"1, 2, 5"\nKumo,3,0\nBrume,9,4\n'
+    assert brief(li, table) == [("Hana Saga", None, 5, "have"), ("Kumo", None, 0, "wish"), ("Brume", None, 4, "have")]
+    assert brief(li, b"Serie,Volumes\nHana Saga,12\n") == [("Hana Saga", None, 12, "have")]
+    assert brief(li, b"Serie,Volumes,Volumes read\nHana Saga,12,5\n") == [("Hana Saga", None, 5, "have")]
+
+
+def test_the_separator_line_of_excel_is_not_a_title(li):
+    for first in ("sep=;\r\n", '"sep=;"\n', "\ufeffsep=;\n"):
+        assert brief(li, (first + "Titre;Auteur\nSel;Jules Fictif\n").encode()) == [("Sel", None, 0, "have")], first
+    assert brief(li, b"September\nSep\n")[0][0] == "September"
+
+
+def test_titles_in_another_alphabet_stay_apart(li):
+    text = "Title\nハナ 1\nクモ 1\nПламя 1\nハナ 1\n".encode()
+    assert [i[0] for i in brief(li, text, kind="book")] == ["ハナ 1", "クモ 1", "Пламя 1"]
+    assert not li.same_name("ハナ 1", ["クモ 1"]) and li.same_name("ハナ", ["Hana", "ハナ"])
+    assert brief(li, "Été T01\nEte T02\n".encode()) == [("Été", None, 2, "have")]
+
+
+def test_one_odd_line_never_blocks_the_others(world):
+    main, li, seen = world
+    c = as_role(main, "admin")
+    bring(c, "Hana Saga Tome 512\nKumo Tome 3\n".encode() + b"x" * 5000 + b"\n", kind="manga")
+    asyncio.run(li.lists_pass())
+    data = c.get("/api/list-import").json()
+    assert [(i["found"], i["upto"]) for i in data["items"]] == [("sure", 512), ("sure", 3), ("none", 0)]
+    items = [{"id": 1, "upto": 512}, {"id": 2, "upto": 3}, {"id": 99, "upto": -4.5}]
+    assert c.post("/api/list-import/apply", json={"list_id": data["id"], "items": items}, headers=CSRF).json() == {"queued": 2}
+    asyncio.run(li.lists_pass())
+    assert [i["done"] for i in c.get("/api/list-import").json()["items"]] == ["followed", "followed", None]
+    items = [{"id": 1, "upto": 10 ** 9}]
+    assert c.post("/api/list-import/apply", json={"list_id": data["id"], "items": items}, headers=CSRF).status_code == 200
+
+
+def test_the_answer_says_how_many_lines_were_left_out(world, monkeypatch):
+    main, li, seen = world
+    monkeypatch.setattr(li, "ITEMS_MAX", 3)
+    c = as_role(main, "admin")
+    r = bring(c, b"Aa T01\nBb\nCc\nDd\nEe\nAa T02\n").json()
+    assert (r["total"], r["left"]) == (3, 2)  # 'Aa T02' belongs to a line already there
+    li._jobs.clear()
+    assert c.get("/api/list-import").json()["left"] == 2
+    assert bring(c, b"Aa\n").json()["left"] == 0
+
+
+def test_a_title_full_of_blanks_is_read_at_once():
+    import time
+    import list_import
+    start = time.perf_counter()
+    list_import.MORE.match(" " * 5000 + "x")
+    assert time.perf_counter() - start < 0.5
+    assert [m.group(3) for m in map(list_import.MORE.match, (" - T12", " à 12", ", T03", " v2", "-12", "  &  4"))] == \
+        ["12", "12", "03", "2", "12", "4"]

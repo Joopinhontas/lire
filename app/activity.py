@@ -14,6 +14,7 @@ import art
 import events
 import kinds
 import settings as conf
+from dlclients import OFFLINE
 from i18n import tr
 
 router = APIRouter()
@@ -182,7 +183,11 @@ def queue_state(t, tags):
     m = core()
     if m.STALLED_TAG in tags:
         return "set_aside"
-    if t.get("progress", 0) >= 1 and t.get("state") in DONE_STATES:
+    if t.get("problem"):  # a finished usenet job Lire could not bring to its series folder
+        return "error"
+    if t.get("state") == OFFLINE and "lire" in tags and "lire-scanned" not in tags:
+        return "offline"
+    if t.get("progress", 0) >= 1 and t.get("state") in (*DONE_STATES, OFFLINE):
         # A torrent Lire did not start never gets the "scanned" tag: it is simply finished, not stuck importing.
         return "importing" if "lire" in tags and "lire-scanned" not in tags else "done"
     return m.STATE_CODES.get(t.get("state"), "waiting")
@@ -219,11 +224,12 @@ async def queue(all: bool = False):
             "seeds": t.get("num_seeds", 0), "seeds_total": t.get("num_complete", 0), "peers": t.get("num_leechs", 0),
             "priority": t.get("priority", 0), "added": t.get("added_on", 0), "ratio": round(t.get("ratio", 0), 2),
             "user": names.get(uid), "client": t.get("client_name"), "protocol": t.get("protocol", "torrent"),
-            "can": sorted(can.get(t.get("client"), ()))})
-    order = {"error": 0, "missing": 0, "set_aside": 1, "downloading": 2, "importing": 3, "checking": 3, "moving": 3,
+            "can": [] if t.get("state") == OFFLINE else sorted(can.get(t.get("client"), ())),
+            "problem": t.get("problem")})
+    order = {"error": 0, "missing": 0, "set_aside": 1, "offline": 1, "downloading": 2, "importing": 3, "checking": 3, "moving": 3,
              "searching": 4, "waiting": 4, "queued": 5, "paused": 6, "done": 7}
     items.sort(key=lambda i: (order.get(i["state"], 4), i["priority"] or 10**6, -i["added"]))
-    return {"items": items, "total_speed": sum(i["dlspeed"] for i in items)}
+    return {"items": items, "total_speed": sum(i["dlspeed"] for i in items), "offline": m.svc.qbit.offline()}
 
 
 class Removal(BaseModel):
@@ -362,6 +368,7 @@ async def releases(request: Request, kind: str = kinds.DEFAULT, ref: str = "", q
     return {"kind": kind, "ref": kinds.entry_ref(entry), "query": kinds.entry_query(entry),
             "title": entry["fr"][0] if entry["fr"] and lang == "fr" else card["title"], "cover": card.get("cover"),
             "lang": lang, "volume": volume or None, "partial": entry.get("partial", False),
+            "cut": entry.get("cut", False),
             "volumes": sorted({v for r in entry["releases"] if not r.reject for v in r.volumes if v >= 1}),
             "releases": rows, "approval": features.needs_approval(user),
             "can_override": not features.needs_approval(user)}

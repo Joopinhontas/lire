@@ -29,7 +29,7 @@ def stamp_in(stamp, year):
 
 def numbered(v):
     number = v.get("minNumber") or 0
-    return int(number) if 0 < number < SPECIAL else None
+    return number if 0 < number < SPECIAL else None
 
 
 def wrap(year, items):
@@ -98,14 +98,16 @@ def wrap(year, items):
             "first": moment(events[0]), "last": moment(events[-1])}
 
 
-async def genres_of(series, key, rd):
-    """Genres of each series in the reader; none when it has none or refuses (the genres card is skipped then)."""
+async def genres_of(series, user):
+    """Genres of each series in its reader; none when it has none or refuses (the genres card is skipped then)."""
+    import readers
     gate = asyncio.Semaphore(6)
 
     async def one(s):
         async with gate:
+            rd = readers.get(s.get("reader"))
             try:
-                meta = await rd.metadata(s["id"], key)
+                meta = await rd.metadata(s["id"], readers.key_of(user, rd))
             except httpx.HTTPError:
                 return []
             return [g["title"] for g in meta.get("genres") or [] if g.get("title")]
@@ -120,9 +122,10 @@ async def wrapped(request: Request, year: int = 0):
     if year not in span["allowed"]:
         raise HTTPException(400, tr("wrapped_year"))
     rd = features.reader_of(user)
-    if not user["reader_key"]:
+    if not features.linked(user):
         return {"available": False, "reason": f"no_{rd.name}", "years": span}
-    hit = _cache.get((user["id"], year, rd.name))
+    who = (user["id"], year, rd.name, features.reader_of(user, "book").name)
+    hit = _cache.get(who)
     if hit and time.time() - hit[0] < WRAPPED_TTL:
         return {"available": True, "years": span, **hit[1]}
     try:
@@ -130,9 +133,11 @@ async def wrapped(request: Request, year: int = 0):
         touched = [(s, st["volumes"]) for s, _, _, st in data["touched"]
                    if any(stamp_in(c.get("lastReadingProgressUtc") or "", year)
                           for v in st["volumes"] for c in v.get("chapters") or [])]
-        genres = await genres_of([s for s, _ in touched], user["reader_key"], rd)
-    except httpx.HTTPError:
-        return {"available": False, "reason": f"{rd.name}_down", "years": span}
+        genres = await genres_of([s for s, _ in touched], user)
+    except httpx.HTTPError as exc:
+        rd = exc.reader
+        unlinked = await features.core().forget_refused_key(user, rd, exc)
+        return {"available": False, "reason": f"no_{rd.name}" if unlinked else f"{rd.name}_down", "years": span}
     result = wrap(year, [(s, vols, g) for (s, vols), g in zip(touched, genres)])
-    _cache[(user["id"], year, rd.name)] = (time.time(), result)
+    _cache[who] = (time.time(), result)
     return {"available": True, "years": span, **result}

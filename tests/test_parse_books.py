@@ -299,3 +299,205 @@ def test_best_format_of_a_book_folder():
     assert pb.best_format(names, ["epub", "azw3", "pdf"]) == "Sel.epub"
     assert pb.best_format(["Sel.mobi", "Sel.pdf"], ["epub", "azw3", "pdf"]) == "Sel.pdf"
     assert pb.best_format(["Sel.mobi"], ["epub"]) is None
+
+
+# ---------- The first book of a series, named like it ----------
+
+SAGA = ("The Lantern Road", "A Crown of Reeds", "The Salt Gate", "The Lantern Road: Lost Letters")
+
+
+def saga(title, position, series="The Lantern Road", **titles):
+    return Work([(title, None), (title, "en"), *((t, lg) for lg, t in titles.items())], ["Maeve Calloway"], position,
+                tuple(t for t in SAGA if t != title), series)
+
+
+ROAD, CROWN = saga("The Lantern Road", "1", fr="La Route des lanternes"), saga("A Crown of Reeds", "2")
+
+
+def taken(name, work, lang="en", medium=pb.EBOOK):
+    """What an automatic grab asks of a release (books.acceptable, monitor.acceptable)."""
+    cat = 7000 if medium == pb.EBOOK else 3030
+    r = pb.analyse(raw(name, cats=(cat,)), work, categories={cat}, medium=medium)
+    return not r.reject and not r.by_hand and lang in r.langs
+
+
+@pytest.mark.parametrize("name", [
+    "Maeve Calloway - The Lantern Road 01 - The Lantern Road (retail) (epub)", "Maeve Calloway - The Lantern Road (epub)",
+    "Maeve Calloway - [The Lantern Road 01] - The Lantern Road (epub)", "The Lantern Road (The Lantern Road #1) epub",
+    "The Lantern Road (Series #1) - Maeve Calloway [EPUB]", "The Lantern Road, Book One - Maeve Calloway [EPUB]",
+    "The.Lantern.Road.Maeve.Calloway.2019.RETAiL.EPUB-GRP", "The_Lantern_Road_-_Maeve_Calloway.epub",
+    "The Lantern Road (Book 1 of 3) by Maeve Calloway epub", "Maeve Calloway - The Lantern Road (v5.0) (epub)",
+    "The Lantern Road: Book One of the Lantern Road Trilogy - Maeve Calloway epub", "Maeve Calloway - The Lantern Road v1.1 epub",
+    "Maeve Calloway - The Lantern Road (9780000000019) (epub)", "\"Maeve Calloway - The Lantern Road.epub\" yEnc (02/15)",
+    "The Lantern Road Deluxe Edition - Maeve Calloway epub", "Maeve.Calloway.The.Lantern.Road.10th.Anniversary.Edition.EPUB-GRP",
+    "The Lantern Road Movie Tie-In - Maeve Calloway epub", "Maeve Calloway - The Lantern Road - 2 files epub",
+    "Maeve Calloway - The Lantern Road 12.5 MB epub"])
+def test_the_first_book_is_still_found_under_the_name_of_its_series(name):
+    assert taken(name, ROAD), name
+
+
+@pytest.mark.parametrize("name", [
+    "Maeve Calloway - The Lantern Road 02 - A Crown of Reeds (retail) (epub)", "The Lantern Road 2: A Crown of Reeds epub",
+    "The.Lantern.Road.02.2019.Maeve.Calloway.EPUB", "The Lantern Road 2 epub",
+    "Maeve Calloway - [The Lantern Road 03] - The Salt Gate (epub)", "Maeve Calloway - The Lantern Road #2 [EPUB]",
+    "Maeve.Calloway.-.The.Lantern.Road.04.-.An.Unknown.Title.EPUB", "The Lantern Road 1.5 - Ember Night - Maeve Calloway",
+    "A Crown of Reeds: The Lantern Road, Book Two - Maeve Calloway [EPUB]", "The Lantern Road Book IV Maeve Calloway epub",
+    "A Crown of Reeds (The Lantern Road) by Maeve Calloway [EPUB]", "The Lantern Road - A Crown of Reeds - Maeve Calloway",
+    "Maeve Calloway - The Lantern Road 1-3 [EPUB]", "Maeve Calloway - The Lantern Road #1-3 [EPUB]",
+    "Maeve Calloway - The Lantern Road 01 - 07 (epub)", "Maeve Calloway - The Lantern Road (Books One to Three) [EPUB]",
+    "Maeve Calloway - The Lantern Road 1 to 3 [EPUB]", "Maeve Calloway - The Lantern Road (Series) [EPUB]",
+    "Maeve Calloway - The Lantern Road (Quartet) [EPUB]", "Maeve Calloway - The Lantern Road: Lost Letters [EPUB]"])
+def test_another_book_of_the_series_is_not_the_first_one(name):
+    assert not taken(name, ROAD), name
+    no_series = Work([("The Lantern Road", "en")], ["Maeve Calloway"], None, ROAD.others)  # the catalogue does not say it is one
+    assert not taken(name, no_series), name
+
+
+@pytest.mark.parametrize("name", [
+    "Maeve Calloway - The Lantern Road 02 - A Crown of Reeds (retail) (epub)", "A Crown of Reeds (The Lantern Road) epub",
+    "A Crown of Reeds (The Lantern Road Trilogy #2) by Maeve Calloway [EPUB]", "The.Lantern.Road.-.A.Crown.of.Reeds.epub",
+    "Maeve Calloway - Lantern Road Trilogy 02 - A Crown of Reeds (epub)", "The Lantern Road A Crown of Reeds epub",
+    "Lantern_Road_-_A_Crown_of_Reeds_-_Maeve_Calloway.epub", "The.Lantern.Road.02.A.Crown.of.Reeds.EPUB-GRP"])
+def test_the_name_of_the_series_beside_a_later_book_is_no_other_book(name):
+    assert taken(name, CROWN), name
+
+
+def test_box_sets_of_a_series_stay_offered():
+    for name in ("Maeve Calloway - The Lantern Road 1-3 [EPUB]", "Maeve Calloway - The Lantern Road (Trilogy) [EPUB]",
+                 "Maeve Calloway - The Lantern Road 01-03 (The Lantern Road, A Crown of Reeds, The Salt Gate) epub"):
+        r = pb.analyse(raw(name), ROAD)
+        assert r.reject is None and r.collection, name
+    two = Work([("A Crown of Reeds", "en")], ["Maeve Calloway"], None, ("The Salt Gate",))
+    r = pb.analyse(raw("Maeve Calloway - A Crown of Reeds / The Salt Gate [EPUB]"), two)
+    assert r.reject is None and r.by_hand  # two books: offered, never taken alone
+
+
+def test_a_number_after_a_title_that_is_no_number_of_the_series():
+    doors = Work([("Seven Doors", "en")], ["Maeve Calloway"])
+    platform = Work([("Platform 12", "en")], ["Maeve Calloway"], "3")
+    for name, work in (("Seven Doors by Maeve Calloway, Book 2 [EPUB]", doors), ("Maeve Calloway - Seven Doors 2020 epub", doors),
+                       ("Maeve Calloway - Seven Doors - 48 Lost Hours epub", doors),
+                       ("Maeve Calloway - Platform 12 [EPUB]", platform), ("Platform 12 (Night Trains 3) Maeve Calloway epub", platform)):
+        assert taken(name, work), name
+    assert not taken("Maeve Calloway - Seven Doors 2 [EPUB]", doors) and not taken("Seven Doors 2 epub Maeve Calloway", doors)  # its sequel
+    assert taken("Maeve Calloway - Seven Doors 64 MP3", doors, medium=pb.AUDIO)
+    assert not taken("Maeve Calloway - Seven Doors 02 MP3", doors, medium=pb.AUDIO)
+    r = pb.analyse(raw("Seven Doors, Book 2 - Maeve Calloway [EPUB]"), doors)  # itself or its sequel: nothing says which
+    assert r.reject is None and r.doubt
+    assert not taken("Maeve Calloway - Seven Doors (Part 1 of 2) [EPUB]", doors)
+
+
+# ---------- 'Series: Title' ----------
+
+def test_the_part_before_a_colon_names_the_series():
+    creed = Work([("Shadow Creed: Renaissance", "en")], ["Oliver Bowden"], None, ("Shadow Creed: Brotherhood",))
+    alone = Work([("Shadow Creed: Renaissance", "en")], ["Oliver Bowden"])
+    for work in (creed, alone):
+        for name in ("Oliver Bowden - Shadow Creed: Renaissance [EPUB]", "Oliver Bowden - Shadow Creed 03 - Renaissance (epub)"):
+            assert taken(name, work), name
+        for name in ("Oliver Bowden - Shadow Creed 02 - Brotherhood (epub)", "Oliver Bowden - Shadow Creed: Brotherhood [EPUB]",
+                     "Brotherhood (Shadow Creed #2) - Oliver Bowden epub", "Oliver Bowden - Shadow Creed 2 epub"):
+            assert not taken(name, work), name
+    assert not taken("Oliver Bowden - Shadow Creed [EPUB]", creed)  # either of the two
+    habits = Work([("Quiet Habits: Rules for Slow Work", "en")], ["Oliver Bowden"])
+    for name in ("Quiet Habits - Oliver Bowden (epub)", "Oliver Bowden - Quiet Habits (2020) (retail) epub",
+                 "Quiet Habits: A Novel - Oliver Bowden epub", "Quiet Habits \u2014 Rules for Slow Work \u2014 Oliver Bowden epub"):
+        assert taken(name, habits), name
+
+
+# ---------- Authors ----------
+
+def test_an_author_in_another_alphabet_is_never_taken_on_trust():
+    name = "\u0424\u0451\u0434\u043e\u0440 \u041b\u0435\u0441\u043a\u043e\u0432"
+    fool = Work([("The Fool", "en")], [name])
+    for release in ("Elena Bright - The Fool (epub)", "The Fool - Fyodor Leskov (epub)"):
+        r = pb.analyse(raw(release), fool)
+        assert r.reject is None and r.doubt, release  # offered, not taken
+    assert taken(f"{name} - The Fool [EPUB] ENG", fool)
+    known = Work([("The Fool", "en")], [name, "Fyodor Leskov"])  # with the catalogue's other spelling
+    assert taken("The Fool - Fyodor Leskov (epub)", known) and not taken("Elena Bright - The Fool (epub)", known)
+    assert not taken("Elena Bright - The Fool (epub)", Work([("The Fool", "en")], []))
+
+
+def test_a_shared_first_name_is_another_author():
+    for name in ("Claire Dupont - The House of Mists [EPUB]", "The House of Mists by Claire Dupont [EPUB]"):
+        assert pb.analyse(raw(name), MAISON).reject == "wrong_author", name
+    for name in ("C. Vautrin - The House of Mists [EPUB]", "Vautrin C. - The House of Mists [EPUB]"):
+        assert taken(name, MAISON), name
+    two_names = Work([("The Midnight Archivist", "en")], ["Gabriel Costa Marlen"])
+    assert taken("Gabriel Costa - The Midnight Archivist [EPUB]", two_names)
+    assert taken("Walter Millard - Salt (epub)", Work([("Salt", "en")], ["Walter Millard Jr."]))
+
+
+# ---------- Words of a title or an author that are marks elsewhere ----------
+
+def test_words_of_the_title_or_the_author_mark_nothing():
+    def work(title, author="Pim Norwood", lang="en"):
+        return Work([(title, None), (title, lang)], [author])
+    french, wood = work("The French Orchard"), work("The Hollow Wood", "Tessa French")
+    ombre = work("Le Temps de l'ombre", "Claire Vautrin", "fr")
+    for name, w, langs in (
+            ("Pim Norwood - The French Orchard (epub)", french, {"en"}), ("The.French.Orchard.Pim.Norwood.FRENCH.EPUB", french, {"fr"}),
+            ("Tessa French - The Hollow Wood (epub)", wood, {"en"}), ("French, Tessa - The Hollow Wood.epub", wood, {"en"}),
+            ("Tessa French - The Hollow Wood [FRENCH] [EPUB]", wood, {"fr"}), ("T. French - The Hollow Wood epub", wood, {"en"}),
+            ("CLAIRE VAUTRIN - LE TEMPS DE L'OMBRE [EPUB]", ombre, {"fr"}), ("CLAIRE VAUTRIN - LE TEMPS DE L'OMBRE [DE] [EPUB]", ombre, {"de"}),
+            ("PIM NORWOOD - THE FRENCH ORCHARD - IT ENDS HERE - EPUB", french, {"en"}), ("PIM NORWOOD - THE FRENCH ORCHARD - IT - EPUB", french, {"it"}),
+            ("PIM.NORWOOD.THE.FRENCH.ORCHARD.DE.EPUB-GRP", french, {"de"}), ("Pim Norwood - IT (epub)", work("It"), {"en"})):
+        assert pb.analyse(raw(name), w).langs == langs, name
+    for title in ("The Sample Room", "Harbor Opus", "The Complete Fool", "The Collection of Quiet Hours", "It",
+                  "Book 5 of Dreams", "The Companion Guide", "Salt & Iron", "Salt and Iron"):
+        assert taken(f"Pim Norwood - {title} (epub)", work(title)), title
+        assert not taken(f"Pim Norwood - {title} Sample (epub)", work(title)), title
+        assert not taken(f"Pim Norwood - {title} (Collection) (epub)", work(title)), title
+    assert taken("Pim Norwood - Salt and Iron epub", work("Salt & Iron")) and taken("Pim Norwood - Salt & Iron epub", work("Salt and Iron"))
+    assert taken("Pim Norwood - Sel et Fer epub", work("Sel & Fer", lang="fr"), "fr")
+
+
+def test_a_title_that_is_a_year_or_a_country():
+    year, us = Work([("1987", "en")], ["Harold Osgood"]), Work([("Us", "en")], ["Harold Osgood"])
+    for name, work, ok in (("Harold Osgood - 1987 (epub)", year, True), ("1987 by Harold Osgood [EPUB]", year, True),
+                           ("Harold.Osgood.1987.2019.RETAIL.EPUB-GRP", year, True), ("1987: A Novel - Harold Osgood epub", year, True),
+                           ("Harold Osgood - The Long Fall (1987) [EPUB]", year, False), ("Harold.Osgood.The.Long.Fall.1987.EPUB-GRP", year, False),
+                           ("Harold Osgood - 1987 - The Long Fall epub", year, False), ("Harold Osgood - Us (epub)", us, True),
+                           ("Harold Osgood - The Understudy (US) (epub)", us, False), ("Harold Osgood - One of Us (epub)", us, False)):
+        assert taken(name, work) is ok, name
+
+
+# ---------- Side products and other recordings ----------
+
+@pytest.mark.parametrize("name", [
+    "The House of Mists by Claire Vautrin - Conversation Starters [EPUB]", "The House of Mists: The Official Cookbook - Claire Vautrin",
+    "The House of Mists by Claire Vautrin: Key Takeaways [EPUB]", "The House of Mists: Teacher's Guide - Claire Vautrin [PDF]",
+    "The House of Mists - Official Coloring Book - Claire Vautrin [PDF]", "The House of Mists (Trivia-On-Books) Claire Vautrin epub",
+    "Claire Vautrin - The House of Mists Leseprobe epub", "Claire Vautrin - The House of Mists [Sampler] epub",
+    "The House of Mists - Claire Vautrin - Chapter 1-5 Extract epub"])
+def test_side_products_are_not_the_book(name):
+    assert not taken(name, MAISON), name
+
+
+def test_audiobooks_whole_abridged_or_played():
+    for lang, name, ok in (
+            ("fr", "Claire Vautrin - La Maison des Brumes - Livre audio - Texte int\u00e9gral [mp3]", True),
+            ("fr", "Claire Vautrin - La Maison des Brumes - Livre audio - Version int\u00e9grale [mp3]", True),
+            ("fr", "Claire Vautrin - La Maison des Brumes (int\u00e9grale) livre audio [mp3]", True),
+            ("fr", "Claire Vautrin - La Maison des Brumes - Version abr\u00e9g\u00e9e [mp3]", False),
+            ("de", "Claire Vautrin - The House of Mists (ungek\u00fcrzte Lesung) German MP3", True),
+            ("de", "Claire Vautrin - The House of Mists (gek\u00fcrzte Lesung) German MP3", False),
+            ("de", "Claire Vautrin - The House of Mists - H\u00f6rspiel German MP3", False),
+            ("en", "Claire Vautrin - The House of Mists (Unabridged) [M4B]", True),
+            ("en", "Claire Vautrin - The House of Mists [Dramatized Adaptation] M4B", False),
+            ("en", "The House of Mists - BBC Radio Full-Cast Drama - Claire Vautrin MP3", False),
+            ("en", "Claire Vautrin - The House of Mists (read by a full cast) MP3", True)):
+        assert taken(name, MAISON, lang, pb.AUDIO) is ok, name
+    assert not taken("Maeve Calloway - La Route des lanternes - L'int\u00e9grale [mp3]", ROAD, "fr", pb.AUDIO)  # of the series
+    assert taken("Claire Vautrin - La Maison des Brumes (texte int\u00e9gral) epub", MAISON, "fr")
+
+
+def test_long_names_are_read_quickly():
+    import time
+    start = time.perf_counter()
+    for name in ("The Lantern Road " * 100, "a. " * 700, "Calloway, M. " * 150, "Book 1 of " * 200, "(" * 2000, "1 - 2 " * 300,
+                 "Trilogy Book 1 of a b c d " * 80, "x - " * 500):
+        pb.analyse(raw(f"The Lantern Road {name}"), ROAD)
+        pb.analyse(raw(f"Maeve Calloway - A Crown of Reeds {name} epub"), CROWN)
+    assert time.perf_counter() - start < 5

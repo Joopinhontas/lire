@@ -19,9 +19,9 @@ is, for the manual import. Nothing is deleted.
 The import may find nothing to share: the library is filled by another program afterwards, or Lire cannot write to it.
 A wanted book then counts as owned while its file sits in the folder of another book of its series (elsewhere), so it
 is not downloaded again. Nothing is moved."""
+import asyncio
 import logging
 import os
-import shutil
 from pathlib import Path, PurePosixPath
 
 import httpx
@@ -32,7 +32,6 @@ import kinds
 import openlibrary as ol
 import parse_book as pb
 import tidy
-from parse import tokens
 
 log = logging.getLogger("lire")
 KIND = "book"
@@ -74,8 +73,8 @@ def cut_to_series(alias, work, name) -> bool:
 def only_series_name(text, alias, work) -> bool:
     """A file that says the name of the series is the book of that name only when it says nothing else: 'The Lantern
     Road 2 - A Crown of Reeds' is another book, and so is 'The Lantern Road 3'."""
-    authors = {t for a in work.authors for t in pb.norm(tokens(a))}  # initials included
-    rest = set(pb.norm(tokens(text))) - set(alias) - authors - pb.NOISE - pb.STOP
+    authors = {t for a in work.authors for t in pb.words_of(a)}  # initials included
+    rest = set(pb.words_of(text)) - set(alias) - authors - pb.NOISE - pb.STOP
     numbers = {int(w) for w in rest if w.isdigit() and len(w) < 4}
     return not {w for w in rest if not w.isdigit()} and numbers <= {pb._number(work.position)}
 
@@ -86,7 +85,7 @@ def given(files, works, own, series="", lang="") -> dict[str, list]:
     groups = books_of(files)
     if len(groups) < 2:
         return {}
-    known = {w for text in [series, *(t for work in works.values() for t, _ in work.titles)] for w in pb.norm(tokens(text))}
+    known = {w for text in [series, *(t for work in works.values() for t, _ in work.titles)] for w in pb.words_of(text)}
     claims: dict[str, list] = {}
     for rels in groups.values():
         ref = named(PurePosixPath(rels[0]).stem, works, series)
@@ -108,7 +107,7 @@ def given(files, works, own, series="", lang="") -> dict[str, list]:
 def holds_parts(name, known) -> bool:
     """A folder of samples or guides says nothing else but a title ('Samples', 'The Lantern Road Study Guides'). 'The Salt
     Gate (with bonus excerpt)' and 'Complete + Reading Guide' hold the books too. `known`: the words of the titles."""
-    words = set(pb.norm(tokens(name)))
+    words = set(pb.words_of(name))
     rest = words - PART_WORDS - {"study", "reading"}
     if "+" in name or "&" in name or words & {"and", "et"}:  # something else comes with it, unless it is all samples
         rest -= {"and", "et"}
@@ -120,10 +119,10 @@ def holds_parts(name, known) -> bool:
 def mentions_parts(rel, work, series) -> bool:
     """A folder above the file says sample or guide outside the title and the series, whatever else it says. Stricter
     than holds_parts: a sample counted as the book would never be replaced."""
-    titles = [pb.norm(tokens(text)) for text in (series, *(t for t, _ in work.titles))]
+    titles = [pb.words_of(text) for text in (series, *(t for t, _ in work.titles))]
     titles = [tuple(t[1:] if t[:1] == ["the"] else t) for t in titles if set(t) - PART_WORDS - pb.STOP]
     for name in PurePosixPath(rel).parts[:-1]:
-        words = pb.norm(tokens(name))
+        words = pb.words_of(name)
         said = {i + n for title in titles for i in pb._find(words, title) for n in range(len(title))}
         if any(w in PART_WORDS for i, w in enumerate(words) if i not in said):
             return True
@@ -146,21 +145,22 @@ def sure(rel, work, series, lang) -> bool:
     """A file is this book and nothing more: no word its name does not explain, no other number, no other language."""
     stem = PurePosixPath(rel).stem
     alias, _, _ = pb.match_title(stem, work)
-    if not alias or not only_series_name(stem, [*alias, *pb.norm(tokens(series))], work):
+    if not alias or not only_series_name(stem, [*alias, *pb.words_of(series)], work):
         return False
-    titles, authors = [alias, tuple(tokens(series))], pb.author_tokens(work.authors)
-    return all(lang in pb.langs_of(part, tokens(part), lang, None, (), titles, authors) for part in PurePosixPath(rel).parts)
+    named = pb.Work([*work.titles, (series, None)], work.authors)
+    return all(lang in pb.langs_of(part, lang, None, (), named) for part in PurePosixPath(rel).parts)
 
 
 async def elsewhere(s, card) -> Path | None:
     """The file of a book in the folder of another book of its series, where a pack left it; None when in doubt."""
     import books
+    import owned
     if s["kind"] != KIND or not (card or {}).get("series"):
         return None
     kept = (books.volume_of(s) or {}).get("file")
-    if kept and Path(kept).is_file():  # found before: a catalogue that is down must not make it wanted again
-        return Path(kept)
     ref, lang, root = s["ref"], s["lang"], books.core().shelf(KIND, s["lang"])["local"]
+    if kept and Path(kept).is_file() and not owned.in_own_folder(s, kept):
+        return Path(kept)  # found before: a catalogue that is down must not make it wanted again
     try:
         works, series = await series_of(card, lang)
         for other, row in books.rows_by_ref([r for r in works if r != ref], lang).items() if ref in works else ():
@@ -200,16 +200,14 @@ def place(src: Path, dst: Path):
     """The same file under a second name; a copy where the disk cannot link. Never over another file."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     try:
-        os.link(src, dst)
+        if src.is_symlink():  # a hard link would keep the way a relative link leads, wrong from another folder
+            tidy.link_to_same(src, dst)
+        else:
+            os.link(src, dst)
     except FileExistsError:
         raise
     except OSError:
-        part = dst.with_name(dst.name + ".part")
-        shutil.copy2(src, part)
-        if dst.exists():
-            part.unlink()
-            raise FileExistsError(dst) from None
-        part.rename(dst)
+        tidy.copy_whole(src, dst)
 
 
 async def share(sh, folder) -> list[str]:
@@ -219,7 +217,7 @@ async def share(sh, folder) -> list[str]:
     if sh["kind"] != KIND:
         return []
     work = sh["local"] / folder
-    files = [p.relative_to(work).as_posix() for p in books.book_files(work)]
+    files = [p.relative_to(work).as_posix() for p in books.book_files(work, links=False)]  # they get renamed
     if len(books_of(files)) < 2:
         return []
     lang = sh["lang"]
@@ -242,18 +240,20 @@ async def share(sh, folder) -> list[str]:
 async def hand_over(sh, work, rels, ref, held) -> str | None:
     """One book of a pack put in its own folder, in the best format there is; the pack's files are set aside."""
     import books
+    import owned
     lang = sh["lang"]
     card = await books.card_for(ref, lang)
     if not card:
         return None
     row = books.row_of(ref, lang)
     target = (row or {}).get("folder") or books.folder_for(card, lang)
-    if books.disk_file(lang, target):
+    if books.disk_file(lang, target, KIND, owned.wanted({"lang": lang, "folder": target, "title": None}, card)):
         return None
     formats = book_tidy.formats_for(KIND, lang, target)
     best = book_tidy.pick([PurePosixPath(r).name for r in rels], formats)
     keep = next(r for r in rels if PurePosixPath(r).name == best)
-    place(work / keep, sh["local"] / target / f"{book_tidy.kinds_name(target)}.{book_tidy.ext_of(keep)}")
+    await asyncio.to_thread(place, work / keep,
+                            sh["local"] / target / f"{book_tidy.kinds_name(target)}.{book_tidy.ext_of(keep)}")
     row = books.ensure_row({"card": card, "names": [card["title"], *card["editions"].values()], "folders": {lang: target},
                             "kind": KIND}, lang, monitored=False)
     for rel in rels:

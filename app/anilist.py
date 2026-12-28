@@ -104,12 +104,10 @@ def fold_name(s):
 
 
 async def library_names(user):
-    """Folded names of every series in the libraries of this person's reader; empty when it is out of reach."""
-    if not user["reader_key"]:
-        return set()
+    """Folded names of every series in the libraries this person reads; empty when they are out of reach."""
     import features
     try:
-        data = await features.overview(user)
+        data = await features.overview(user, partial=True)
     except httpx.HTTPError:
         return set()
     return {fold_name(s["name"]) for s, _, _ in data["series"]}
@@ -154,7 +152,10 @@ async def request_series(user, anilist_id, lang, upto=0):
     import features
     m = core()
     entry = await m.load_series(anilist_id, "", False)
-    owned, downloading, _, _ = await m.ownership(entry, lang)
+    own = await m.ownership(entry, lang)
+    if down := m.reader_unknown(own):
+        raise down
+    owned, downloading, _, _ = own
     pool = [r for r in m.in_lang(entry["releases"], lang) if r.info_hash not in m.failed_hashes()]
     plan = build_plan(pool, default_variant(pool), owned=owned | downloading | set(range(1, upto + 1)),
                       known_volumes=entry["card"].get("volumes"), status=entry["card"].get("status"))
@@ -327,6 +328,10 @@ async def sync_pass():
             anilist_id = link["pending"].pop(0)
             try:
                 await request_series(user, anilist_id, link["lang"])
+            except m.ServiceDown as exc:  # asked again at the next pass
+                m.log.warning("anilist request %s for %s: %s", anilist_id, user["username"], exc.text)
+                save(user["id"], pending=[anilist_id, *link["pending"]])
+                break
             except Exception as exc:  # the series stays out of the queue: the reader can ask again by hand
                 m.log.warning("anilist request %s for %s: %r", anilist_id, user["username"], exc)
             save(user["id"], pending=link["pending"])

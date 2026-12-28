@@ -9,11 +9,13 @@ special, shelf, edition. The admin corrects what needs it and applies; the moves
 - the clean name is pack.volume_name, or tidy's '<Series> SP01' for a special; a name already taken gives '+2',
   nothing is ever overwritten;
 - a volume already owned is only replaced when the admin asks, and the old file is set aside ('.replaced'), never
-  deleted;
+  deleted, once the new one is there; a step that fails puts the old file back under its name;
+- a batch is planned as a whole: volumes shifted by one or swapped are moved, not replaced by one another;
 - reading progress is saved before (tidy.snapshot) and put back once Kavita has rescanned (tidy.restore_pass).
 Every path comes in as (shelf, path relative to the shelf root) and is resolved inside that root: '..', absolute
 paths and links leading out are refused. Each choice is remembered (import_rules) by the file name without its
 volume numbers, so the next release named the same way gets the same series as its first guess."""
+import asyncio
 import os
 import re
 import time
@@ -22,7 +24,7 @@ from pathlib import Path, PurePosixPath
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from i18n import tr
-from pack import ARCHIVES, volume_name, volume_of
+from pack import ARCHIVES, files_under, hidden, volume_name, volume_of
 from parse import LANG_TAGS, LANG_WORDS, LANGS, NOISE, STOP_TOKENS, VARIANTS, _strip_meta, alias_tokens, fmt_volumes, \
     match_series, parse_volumes, tokens
 from pydantic import BaseModel, Field
@@ -104,6 +106,14 @@ def inside(sh, rel: str) -> Path:
     return path
 
 
+def reachable(sh, rel) -> bool:
+    """False for a file behind a link that leads out of the shelf: Lire never moves it, and it hides no other."""
+    try:
+        return bool(inside(sh, rel))
+    except HTTPException:
+        return False
+
+
 def clean_folder(name: str, depth: int = 1) -> str:
     """A series folder name typed by the admin: one level (up to three for a book: '<Author>/<Title>'), no hidden
     or special name."""
@@ -166,6 +176,8 @@ def volume_guess(stem: str, names) -> tuple[int | None, bool]:
         kind = tidy.classify(stem, name)
         if kind:
             return (kind[1], False) if kind[0] == "T" else (None, True)
+    if any(tidy.is_numbered_special(stem, name) for name in names):  # 'Artbook 2' is not volume 2
+        return None, True
     rest = tidy.strip_series(stem, names[0]) if names else stem
     vols, chapters, _ = parse_volumes(rest)
     if len(vols) == 1 and not chapters:
@@ -183,15 +195,16 @@ def rules() -> dict:
 GUESSERS: dict = {}  # kind -> fn(stem, series or None, title, shelf, all series) -> (number or None, series found)
 
 
-def guess(sh, rel: str, series, known_rules, deposited=False) -> dict:
+def guess(sh, rel: str, series, known_rules, deposited=False, works=None) -> dict:
     """Lire's best guess for one file, as an editable choice, and where it comes from. `deposited`: a file sent from
-    the browser, `rel` being the folder uploads.py found for it: that name is trusted, dots included."""
+    the browser, `rel` being the folder uploads.py found for it: that name is trusted, dots included. `works`: the book
+    folders of the shelf, when many files are guessed at once."""
     path = PurePosixPath(rel)
     top = path.parts[0] if len(path.parts) > 1 else None
     if is_books(sh["kind"]) and deposited:
         top = "/".join(path.parts[:-1]) or None
     elif is_books(sh["kind"]):  # a book's folder is '<Author>/<Title>' (or a series' '<NN> - <Title>' in it)
-        top = next((f for f in book_folders(sh) if rel.startswith(f + "/")), None) or (
+        top = next((f for f in (book_folders(sh) if works is None else works) if rel.startswith(f + "/")), None) or (
             "/".join(path.parts[:2]) if len(path.parts) > 2 else None)
     same = [s for s in series if s["kind"] == sh["kind"] and s["lang"] == sh["lang"]]
     target, why, found = None, None, None
@@ -281,9 +294,9 @@ async def resolve_target(t: Target, sh, cache) -> dict:
         else:
             try:
                 card = await m.svc.series_card(t.anilist_id)
-                fr, _ = await m.svc.french_titles(card)
             except httpx.HTTPError as exc:
-                raise HTTPException(502, tr("anilist_down", err=exc.__class__.__name__)) from exc
+                raise m.ServiceDown("anilist_down", exc) from exc
+            fr, _ = await m.svc.french_titles(card)  # its folder depends on it: no import on a guess
             folder = m.svc.folder_name(card, fr if lang == "fr" else [])
             title = fr[0] if fr and lang == "fr" else card.get("title") or folder
             out = {"kind": "manga", "lang": lang, "folder": clean_folder(folder), "title": title,
@@ -300,9 +313,12 @@ async def resolve_target(t: Target, sh, cache) -> dict:
 
 
 def folder_files(folder_dir: Path) -> list[str]:
-    if not folder_dir.is_dir():
-        return []
-    return sorted(p.relative_to(folder_dir).as_posix() for p in folder_dir.rglob("*") if p.is_file())
+    return files_under(folder_dir)
+
+
+def replaced_by(choice, owned, folder_dir, leaving) -> list[str]:
+    """The files a choice replaces: those of its volume, less the ones the batch itself moves to another name."""
+    return [f for f in owned if folder_dir / f not in leaving] if choice.replace else owned
 
 
 def sp_numbers(folder: str, names) -> set:
@@ -314,8 +330,22 @@ PLANNERS: dict = {}  # kind -> fn(plan, choice, src, target, shelf, files, taken
 
 
 async def plan(choices, held, busy) -> list[dict]:
-    """One plan per choice, in order; the names given inside the batch count as taken, as in tidy.plan_folder."""
-    cache, files_cache, given, out = {}, {}, {}, []
+    """One plan per choice, in order, made for the batch as a whole: a file that leaves its name to another one of the
+    batch (T01 to T02 to T03, or two volumes swapped) is moved, not replaced. One that turns out to stay is not leaving:
+    the plan is made again without it."""
+    cache, files_cache = {}, {}
+    leaving = {inside(shelf_of(c.root), c.path) for c in choices} if any(c.replace for c in choices) else set()
+    while True:
+        out = await plan_once(choices, held, busy, leaving, cache, files_cache)
+        staying = {inside(shelf_of(p["root"]), p["path"]) for p in out if p["blocked"] or p["clean"]} & leaving
+        if not staying:
+            return out
+        leaving -= staying
+
+
+async def plan_once(choices, held, busy, leaving, cache, files_cache) -> list[dict]:
+    """The names given inside the batch count as taken, as in tidy.plan_folder."""
+    given, out, classed = {}, [], {}
     for c in choices:
         src_sh = shelf_of(c.root)
         src = inside(src_sh, c.path)
@@ -342,7 +372,7 @@ async def plan(choices, held, busy) -> list[dict]:
         folder, ext = t["folder"], file.suffix.lower()
         folder_dir = sh["local"] / folder
         if (root_id(sh), folder) not in files_cache:
-            files_cache[(root_id(sh), folder)] = folder_files(folder_dir)
+            files_cache[(root_id(sh), folder)] = await asyncio.to_thread(folder_files, folder_dir)
         files = files_cache[(root_id(sh), folder)]
         taken_here = given.setdefault((root_id(sh), folder), set())
         p.update(target_root=root_id(sh), folder=folder, title=t["title"], series_id=t["series_id"])
@@ -354,13 +384,13 @@ async def plan(choices, held, busy) -> list[dict]:
         if is_books(t["kind"]):  # one file per work, named after its folder; a second one gets '+2'
             here = src.relative_to(folder_dir).as_posix() if folder_dir in src.parents else None
             owned = sorted(f for f in files if "/" not in f and book_tidy.is_book(f) and f != here)
-            p.update(volume=1, special=False, owned=owned)
-            if owned and c.replace:
-                p["replace"] = True
+            p.update(volume=1, special=False, owned=replaced_by(c, owned, folder_dir, leaving))
+            if c.replace:
+                p["replace"] = bool(p["owned"])
             elif owned:
                 p["warnings"].append("owned")
             name = f"{folder.split('/')[-1]}{ext}"
-            taken = (set(files) - (set(owned) if p["replace"] else set())) | taken_here
+            taken = (set(files) - (set(owned) if c.replace else set())) | taken_here
             stem = name[: -len(ext)]
             for n in range(1, 1000):
                 target = name if n == 1 else f"{stem}+{n}{ext}"
@@ -382,6 +412,8 @@ async def plan(choices, held, busy) -> list[dict]:
             continue
         if t["kind"] in PLANNERS:  # hook: a kind with its own file names (magazines, 2.6.0)
             PLANNERS[t["kind"]](p, c, src, t, sh, files, taken_here, held)
+            p["owned"] = replaced_by(c, p["owned"], folder_dir, leaving)
+            p["replace"] = p["replace"] and bool(p["owned"])
             continue
         volume, special = c.volume or None, c.special
         if not volume and not special:
@@ -391,8 +423,10 @@ async def plan(choices, held, busy) -> list[dict]:
             continue
         p.update(volume=volume, special=special)
         here = src.relative_to(folder_dir).as_posix() if folder_dir in src.parents else None
-        classified = {f: tidy.classify(PurePosixPath(f).stem, folder) for f in files
-                      if PurePosixPath(f).suffix.lower() in ARCHIVES}
+        if (root_id(sh), folder) not in classed:
+            classed[(root_id(sh), folder)] = {f: tidy.classify(PurePosixPath(f).stem, folder) for f in files
+                                              if PurePosixPath(f).suffix.lower() in ARCHIVES and not hidden(f)}
+        classified, owned = classed[(root_id(sh), folder)], []
         if special:
             mine = sp_numbers(folder, [here]) if here else set()  # already a numbered special here: it keeps it
             used = sp_numbers(folder, files) | sp_numbers(folder, taken_here)
@@ -402,12 +436,12 @@ async def plan(choices, held, busy) -> list[dict]:
             width = 3 if volume >= 100 or any(k and k[1] and k[1] >= 100 for k in classified.values()) else 2
             name = volume_name(folder, volume, ext, width)
             owned = sorted(f for f, k in classified.items() if k == ("T", volume) and f != here)
-            p["owned"] = owned
-            if owned and c.replace:
-                p["replace"] = True
+            p["owned"] = replaced_by(c, owned, folder_dir, leaving)
+            if c.replace:
+                p["replace"] = bool(p["owned"])
             elif owned:
                 p["warnings"].append("owned")
-        freed = set(p["owned"]) if p["replace"] else set()
+        freed = set(owned) if c.replace else set()
         taken = (set(files) - freed) | taken_here
         stem = name[: -len(ext)]
         for n in range(1, 1000):
@@ -445,7 +479,7 @@ async def torrent_state():
 def pending(held) -> list[tuple]:
     """(shelf, path, source) of every book tidy cannot place: unmapped files of the series folders (from a download
     when a torrent holds them) and books lying loose at the root of a shelf."""
-    out = []
+    out, titles = [], tidy.other_titles()
     for sh in core().shelves():
         root = sh["local"]
         if not root.is_dir():
@@ -454,13 +488,14 @@ def pending(held) -> list[tuple]:
             out += pending_books(sh, held)
             continue
         for entry in sorted(root.iterdir()):
-            if entry.name.startswith("."):
+            if hidden(entry.name):
                 continue
             if entry.is_file() and entry.suffix.lower() in ARCHIVES:
                 out.append((sh, entry.name, "loose"))
             elif entry.is_dir():
-                files = sorted(p.relative_to(entry).as_posix() for p in entry.rglob("*") if p.is_file())
-                for rel in tidy.plan_folder(entry.name, files)["unmapped"]:
+                files = files_under(entry)
+                names = titles.get((sh["kind"], sh["lang"], entry.name), ())
+                for rel in tidy.plan_folder(entry.name, files, names=names)["unmapped"]:
                     out.append((sh, f"{entry.name}/{rel}", "download" if entry / rel in held else "unmapped"))
             if len(out) >= MAX_ITEMS:
                 return out
@@ -469,21 +504,21 @@ def pending(held) -> list[tuple]:
 
 def book_folders(sh) -> list[str]:
     import books
-    return books.work_folders(sh["local"])
+    return [f for f in books.work_folders(sh["local"]) if not hidden(f)]
 
 
 def pending_books(sh, held) -> list[tuple]:
     """A books shelf: book files lying at its root or in an author's folder, and what book_tidy leaves unmapped."""
     root, out = sh["local"], []
     for p in sorted(root.iterdir()):
-        if p.is_file() and p.suffix.lower() in BOOK_FILES:
+        if p.suffix.lower() in BOOK_FILES and not hidden(p.name) and p.is_file():
             out.append((sh, p.name, "loose"))
-        elif p.is_dir() and not p.name.startswith("."):
+        elif p.is_dir() and not hidden(p.name):
             out += [(sh, f"{p.name}/{f.name}", "loose") for f in sorted(p.iterdir())
-                    if f.is_file() and f.suffix.lower() in BOOK_FILES]
+                    if f.suffix.lower() in BOOK_FILES and not hidden(f.name) and f.is_file()]
     for folder in book_folders(sh):
         work = root / folder
-        files = sorted(f.relative_to(work).as_posix() for f in work.rglob("*") if f.is_file())
+        files = files_under(work)
         for rel in book_tidy.plan_book(folder, files)["unmapped"]:
             out.append((sh, f"{folder}/{rel}", "download" if work / rel in held else "unmapped"))
     return out[:MAX_ITEMS]
@@ -498,7 +533,7 @@ def browse(sh, rel) -> tuple[list, list]:
     dirs = sorted(d.name for d in folder.iterdir() if d.is_dir() and not d.name.startswith("."))
     books = []
     for p in sorted(folder.rglob("*") if folder != sh["local"] else folder.iterdir()):
-        if p.is_file() and p.suffix.lower() in files_of(sh) and not any(x.startswith(".") for x in p.relative_to(folder).parts):
+        if p.suffix.lower() in files_of(sh) and not hidden(p.relative_to(folder)) and p.is_file():
             books.append(p.relative_to(sh["local"]).as_posix())
             if len(books) >= MAX_ITEMS:
                 break
@@ -529,14 +564,21 @@ async def listing(root: str = "", path: str = ""):
     plan that guess gives. Nothing moves."""
     m = core()
     held, busy, qbit = await torrent_state()
-    series, known = monitor.series_rows(), rules()
-    if root:
-        sh = shelf_of(root)
-        dirs, books = browse(sh, path)
-        found = [(sh, rel, "browse") for rel in books]
-    else:
-        dirs, found = [], pending(held)
-    items = await described(found, [guess(sh, rel, series, known) for sh, rel, _ in found], held, busy)
+
+    def look():  # a big library takes seconds to walk: never on the event loop, the whole app would wait
+        if root:
+            sh = shelf_of(root)
+            dirs, books = browse(sh, path)
+            found = [(sh, rel, "browse") for rel in books]
+        else:
+            dirs, found = [], pending(held)
+        found = [f for f in found if reachable(f[0], f[1])]
+        series, known, works = monitor.series_rows(), rules(), {}
+        for sh in {root_id(sh): sh for sh, _, _ in found}.values():
+            works[root_id(sh)] = book_folders(sh) if is_books(sh["kind"]) else None
+        return dirs, found, [guess(sh, rel, series, known, works=works[root_id(sh)]) for sh, rel, _ in found]
+    dirs, found, guesses = await asyncio.to_thread(look)
+    items = await described(found, guesses, held, busy)
     if not root:  # files sent from the browser that still wait: nothing named them, or they are owned already
         import uploads
         items = [*(await uploads.waiting())["items"], *items]
@@ -626,8 +668,109 @@ async def scan(sh, folder):
             m.log.warning("manual import %s: %s scan: %s", folder, rd.name, exc)
 
 
+async def shift(src: Path, dst: Path, held) -> str | None:
+    """One file from one place to another, through its download client when one holds it."""
+    base = Path(os.path.commonpath([src.parent, dst.parent]))
+    return await tidy.move(base, {"from": src.relative_to(base).as_posix(), "to": dst.relative_to(base).as_posix()}, held)
+
+
+async def undo(steps, held):
+    """Put back what a stopped replacement moved, the last step first."""
+    for src, dst in reversed(steps):
+        if why := await shift(dst, src, held):
+            core().log.error("manual import: %s could not go back to %s (%s)", dst, src, why)
+    steps.clear()
+
+
+def waiting_name(dst: Path) -> Path:
+    """A free name beside a taken one ('x+2.cbz'): a file that has to wait for its name stays a book of its folder."""
+    return next(p for n in range(2, 1000) if not os.path.lexists(p := dst.with_name(f"{dst.stem}+{n}{dst.suffix}")))
+
+
+async def place(src: Path, dst: Path, owned, held, filed) -> tuple[str | None, list]:
+    """File one book: (None when done, else why not; the steps made). The files it replaces are set aside once it lies
+    beside them, and are back under their names if anything fails. `filed`: what this batch filed, never set aside."""
+    steps = []
+    try:
+        old = [p for p in owned if p not in filed and os.path.lexists(p)]
+        if os.path.lexists(dst) and dst not in old:
+            return "exists", steps
+        first = waiting_name(dst) if dst in old else dst
+        if why := await shift(src, first, held):
+            return why, steps
+        steps.append((src, first))
+        for path in old:
+            aside = await tidy.set_aside(path, held)
+            if aside is None:
+                await undo(steps, held)
+                return "replace_failed", steps
+            steps.append((path, aside))
+        if first != dst:
+            if why := await shift(first, dst, held):
+                await undo(steps, held)
+                return why, steps
+            steps.append((first, dst))
+        return None, steps
+    except BaseException:
+        await undo(steps, held)
+        raise
+
+
+async def file_batch(todo, held) -> tuple[list, int]:
+    """Every (source, destination, files replaced) of a batch, each once the file in its way has left: a chain
+    (T01 to T02 to T03) is filed from its end; in a ring (two volumes swapped) one file waits beside its name, and all
+    go back if one cannot move. Returns why each was not filed (None when it was) and how many files were replaced."""
+    reasons, filed, replaced, at = [None] * len(todo), set(), 0, {}
+    for i, (src, _, _) in enumerate(todo):
+        at.setdefault(src, i)
+
+    async def one(i, src=None):
+        nonlocal replaced
+        source, dst, owned = todo[i]
+        why, steps = await place(src or source, dst, owned, held, filed)
+        reasons[i] = why
+        if not why:
+            filed.add(dst)
+            replaced += sum(1 for _, new in steps if new.name.endswith(tidy.REPLACED))
+        return steps
+    seen = set()
+    for i in range(len(todo)):
+        chain = []
+        while i is not None and i not in seen:
+            seen.add(i)
+            chain.append(i)
+            i = at.get(todo[i][1])
+        if not chain or i != chain[0]:
+            for j in reversed(chain):
+                await one(j)
+            continue
+        src, dst, _ = todo[chain[0]]
+        beside, steps = waiting_name(dst), []
+        try:
+            if why := await shift(src, beside, held):
+                for j in chain:
+                    reasons[j] = why
+                continue
+            steps.append((src, beside))
+            for j in [*reversed(chain[1:]), chain[0]]:
+                steps += await one(j, beside if j == chain[0] else None)
+                if reasons[j]:
+                    why = reasons[j]
+                    break
+        except BaseException:
+            await undo(steps, held)
+            raise
+        if why:
+            replaced -= sum(1 for _, new in steps if new.name.endswith(tidy.REPLACED))
+            await undo(steps, held)
+            for j in chain:
+                reasons[j] = why
+                filed.discard(todo[j][1])
+    return reasons, replaced
+
+
 async def run(choices, plans, held, user, keep_rules):
-    """Apply the plans, one target series folder at a time."""
+    """Apply the plans: progress saved first, then the files of the whole batch, then each series folder is announced."""
     m = core()
     report = {"moved": 0, "replaced": 0, "skipped": [], "folders": []}
     groups: dict[tuple, list] = {}
@@ -638,51 +781,37 @@ async def run(choices, plans, held, user, keep_rules):
             report["skipped"].append({"path": p["path"], "reason": "clean"})
         else:
             groups.setdefault((p["target_root"], p["folder"]), []).append((c, p))
-    cache = {}
-    for (troot, folder), todo in groups.items():
-        sh = shelf_of(troot)
-        sources = {(c.root, PurePosixPath(c.path).parts[0]) for c, _ in todo
-                   if len(PurePosixPath(c.path).parts) > 1 and not is_deposited(c.path)}
+    cache, sources = {}, {}
+    for (troot, folder), todo in list(groups.items()):
+        sources[(troot, folder)] = {(c.root, PurePosixPath(c.path).parts[0]) for c, _ in todo
+                                    if len(PurePosixPath(c.path).parts) > 1 and not is_deposited(c.path)}
         try:  # progress of the series these files go to, and of the series folders they leave
-            await tidy.snapshot(sh, folder, [{"from": p["name"], "to": PurePosixPath(p["to"]).name} for _, p in todo])
-            for sroot, sfolder in sources - {(troot, folder)}:
+            await tidy.snapshot(shelf_of(troot), folder,
+                                [{"from": p["name"], "to": PurePosixPath(p["to"]).name} for _, p in todo])
+            for sroot, sfolder in sources[(troot, folder)] - {(troot, folder)}:
                 await tidy.snapshot(shelf_of(sroot), sfolder)
         except httpx.HTTPError as exc:  # without a snapshot a merge could lose progress: leave these alone
             m.log.warning("manual import %s: no progress snapshot (%s)", folder, exc)
             report["skipped"] += [{"path": p["path"], "reason": "no_snapshot"} for _, p in todo]
+            del groups[(troot, folder)]
+    batch = [(key, c, p) for key, todo in groups.items() for c, p in todo]
+    moves = []
+    for (troot, folder), c, p in batch:
+        shelf = shelf_of(troot)["local"]
+        moves.append((inside(shelf_of(c.root), c.path), shelf / p["to"],
+                      [shelf / folder / old for old in p["owned"]] if p["replace"] else []))
+    reasons, report["replaced"] = await file_batch(moves, held)
+    filed = {}
+    for (key, c, p), (src, _, _), why in zip(batch, moves, reasons):
+        if why:
+            report["skipped"].append({"path": p["path"], "reason": why})
             continue
-        (sh["local"] / folder).mkdir(parents=True, exist_ok=True)
-        done, replaced = [], 0
-        for c, p in todo:
-            src = inside(shelf_of(c.root), c.path)
-            dst = sh["local"] / p["to"]
-            if p["replace"]:  # the old file goes aside first ('.replaced'), so the clean name is free
-                kept = []
-                for old in p["owned"]:
-                    if await tidy.set_aside(sh["local"] / folder / old):
-                        replaced += 1
-                    elif (sh["local"] / folder / old).exists():
-                        kept.append(old)
-                if kept:
-                    report["skipped"].append({"path": p["path"], "reason": "replace_failed"})
-                    continue
-                held, _ = await tidy.torrent_files()  # what torrents hold changed with the set-aside
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            base = Path(os.path.commonpath([src, dst]))
-            try:
-                why = await tidy.move(base, {"from": src.relative_to(base).as_posix(),
-                                             "to": dst.relative_to(base).as_posix()}, held)
-            except OSError as exc:
-                m.log.warning("manual import %s: %r", c.path, exc)
-                why = "error"
-            if why:
-                report["skipped"].append({"path": p["path"], "reason": why})
-                continue
-            prune_dirs(src, shelf_of(c.root)["local"])
-            done.append((c, p))
-            m.log.info("manual import by %s: %s -> %s", user["username"], c.path, p["to"])
-        if not done:
-            continue
+        prune_dirs(src, shelf_of(c.root)["local"])
+        filed.setdefault(key, []).append((c, p))
+        m.log.info("manual import by %s: %s -> %s", user["username"], c.path, p["to"])
+    for (troot, folder), done in filed.items():
+        sh = shelf_of(troot)
+        replaced = len({old for _, p in done if p["replace"] for old in p["owned"]})
         t = await resolve_target(done[0][0].target, sh, cache)
         sid = known_series(t, user["id"])
         if keep_rules:
@@ -699,11 +828,10 @@ async def run(choices, plans, held, user, keep_rules):
         except httpx.HTTPError as exc:
             m.log.warning("manual import %s: library: %s", folder, exc)
         await scan(sh, folder)
-        for sroot, sfolder in sources - {(troot, folder)}:
+        for sroot, sfolder in sources[(troot, folder)] - {(troot, folder)}:
             await scan(shelf_of(sroot), sfolder)
         monitor.refresh_soon(t["kind"], t["lang"], folder)
         report["moved"] += len(done)
-        report["replaced"] += replaced
         report["folders"].append({"root": troot, "folder": folder, "title": t["title"], "moved": len(done)})
     return report
 
@@ -715,9 +843,12 @@ async def apply(body: Batch, request: Request):
         raise HTTPException(409, tr("tidy_running"))
     if len(body.items) > MAX_APPLY:
         raise HTTPException(400, tr("mi_too_many", n=MAX_APPLY))
-    held, busy, qbit = await torrent_state()
-    sent = all(is_deposited(c.path) and not c.replace for c in body.items)  # no torrent holds a file sent here
-    if not qbit and not sent:  # without the torrent list a file a torrent holds would move behind qBittorrent's back
-        raise HTTPException(503, tr("mi_qbit_down"))
-    plans = await plan(body.items, held, busy)
-    return await tidy.guarded(run(body.items, plans, held, request.state.user, body.remember))
+
+    async def job():  # planned once nothing else moves files
+        held, busy, qbit = await torrent_state()
+        sent = all(is_deposited(c.path) and not c.replace for c in body.items)  # no torrent holds a file sent here
+        if not qbit and not sent:  # without the torrent list a file a torrent holds would move behind qBittorrent's back
+            raise HTTPException(503, tr("mi_qbit_down"))
+        plans = await plan(body.items, held, busy)
+        return await run(body.items, plans, held, request.state.user, body.remember)
+    return await tidy.guarded(job())

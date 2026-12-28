@@ -47,11 +47,13 @@ flowchart LR
 
 1. **Résoudre** la série et rassembler tous ses alias (français, anglais, romaji, synonymes).
 2. **Chercher** dans Prowlarr avec les meilleurs alias en parallèle et fusionner les résultats.
-3. **Analyser** chaque sortie (`app/parse.py`) : série, édition, format, langue, tomes.
+3. **Analyser** chaque sortie (`app/parse.py`) : série, édition, format, langue, tomes. Une recherche automatique écarte ce qui n'est pas le tome voulu : une édition qui a sa propre numérotation (Perfect, Master, VIZBIG...), un light novel, un extrait, une langue non demandée, ou un numéro de comics isolé (« Titre 002 (2019) », « Titre #2 »). La recherche interactive les montre quand même, avec la raison.
 4. **Planifier** (`app/plan.py`) : couverture gloutonne pondérée des tomes manquants, puis élagage des choix redondants ; les numéros de tomes invraisemblables sont plafonnés d'après le nombre connu.
 5. **Lancer** : les téléchargements partent dans qBittorrent avec un dossier par série et des tags, et le chien de garde remplace ceux qui bloquent.
 6. **Importer** (`app/importer.py`) : emballer, renommer, mettre de côté le fichier remplacé, demander le scan à Kavita et/ou Komga, écrire l'historique, notifier.
 7. **Suivre** (`app/monitor.py`) : rafraîchir chaque série (fichiers, métadonnées, dates de sortie), chercher ce qui manque à intervalle régulier, lire entre-temps les dernières sorties des indexeurs.
+
+**Quand un service ne répond pas.** Lire dit lequel et pourquoi (pas de réponse, trop de demandes, accès refusé, une page de connexion à la place du service). Tant que Kavita ou Komga ne dit pas ce qu'il contient, une fiche montre les derniers tomes connus, ne choisit rien pour toi et ne télécharge rien : une liseuse muette ne compte jamais comme une bibliothèque vide. Un indexeur qui répond « trop de demandes » pour un lien de téléchargement est redemandé un peu plus tard, jusqu'à trois fois, dans les téléchargements en arrière-plan. Quand un indexeur ne donne que ses premiers résultats, la page dit que la liste est peut-être coupée : Lire lit les pages suivantes des indexeurs qui en ont (jusqu'à 500 résultats par recherche).
 
 ## Prérequis
 
@@ -67,6 +69,10 @@ flowchart LR
 
 qBittorrent, la ou les liseuses et Lire doivent voir les mêmes dossiers : qBittorrent y écrit, Kavita et Komga les lisent, Lire les monte pour supprimer proprement une série.
 
+Lire a besoin d'une clé ou d'un compte administrateur dans chaque liseuse. Il crée une bibliothèque au premier téléchargement qui en a besoin, une fois le dossier monté, et retrouve les bibliothèques par leur nom. Il ne modifie, ne renomme et ne déplace jamais une bibliothèque que tu as faite : quand la tienne porte un autre nom ou est sur un autre chemin que dans les Réglages, **Système** et le bouton **Tester** disent laquelle, et quoi corriger.
+
+Supprimer un membre de Lire supprime aussi les comptes que Lire lui a créés dans les liseuses. Un compte qui existait avant n'est jamais touché : Lire te dit où il en reste un, pour que tu le supprimes là-bas.
+
 ## Configuration
 
 Connexions et secrets vivent dans `lire.env` ; [`lire.env.example`](../lire.env.example) documente chaque variable. La plupart ne donnent qu'une valeur par défaut : les **Réglages** de l'appli montrent chaque option, d'où vient sa valeur, et enregistrent un changement sans redémarrage. Les plus utiles :
@@ -78,6 +84,7 @@ Connexions et secrets vivent dans `lire.env` ; [`lire.env.example`](../lire.env.
 | `KAVITA_MANGA_ROOT` / `KAVITA_COMICS_ROOT` | `/manga` / `/comics` | Les mêmes dossiers vus par Kavita |
 | `KOMGA_URL` / `KOMGA_API_KEY` | vide | Komga, à la place de Kavita ou à côté (voir plus bas) |
 | `DEFAULT_READER` | `kavita` | Liseuse des comptes qui n'en ont pas choisi |
+| `BOOK_READER` | vide | Liseuse des livres pour tout le monde, `kavita` ou `komga` ; vide : la même que pour le reste |
 | `PROWLARR_CATEGORIES` | `7000` | Catégories interrogées |
 | `MANGA_CATEGORIES` / `COMICS_CATEGORIES` | `7030` | Catégories qu'une sortie doit porter pour compter (les ids propres à ton indexeur s'il en a) |
 | `KAVITA_PUBLIC_URL` | `KAVITA_URL` | Adresse ouverte par les lecteurs |
@@ -87,13 +94,13 @@ Connexions et secrets vivent dans `lire.env` ; [`lire.env.example`](../lire.env.
 | `RSS_SYNC_MINUTES` | `30` | Minutes entre deux lectures des dernières sorties des indexeurs |
 | `GOOGLE_BOOKS_API_KEY` | vide | Dates de sortie du calendrier |
 | `FOLLOW_INTERVAL_HOURS` | `12` | Heures entre deux lectures des listes AniList reliées par les lecteurs |
-| `GRAB_MAX` | `60` | Nombre de fichiers qu'un téléchargement peut demander, au plus (1 à 400). Lire leurs liens prend le temps que la limite de débit de l'indexeur impose (100 fichiers, un toutes les 4 s : environ 7 minutes). **Télécharger** plusieurs fichiers depuis une fiche se poursuit en arrière-plan et la page peut être quittée ; approuver la demande d'un membre attend encore la fin, donc si tu augmentes `GRAB_MAX`, augmente aussi le délai de lecture de ton reverse proxy (nginx : `proxy_read_timeout`, 60 s par défaut). Un redémarrage de Lire abandonne ce qui n'était pas encore envoyé |
+| `GRAB_MAX` | `60` | Nombre de fichiers qu'un téléchargement peut demander, au plus (1 à 400). Lire leurs liens prend le temps que la limite de débit de l'indexeur impose (100 fichiers, un toutes les 4 s : environ 7 minutes). **Télécharger** plusieurs fichiers depuis une fiche, approuver la demande d'un membre et **Chercher les manquants** se poursuivent en arrière-plan et la page peut être quittée : le résultat, avec la raison de chaque fichier qui n'est pas parti, arrive sur la page ou dans les notifications. Un redémarrage de Lire abandonne ce qui n'était pas encore envoyé ; une demande en cours d'approbation repasse alors en attente |
 | `STALL_HOURS` / `BLACKLIST_DAYS` | `6` / `14` | Quand un téléchargement est jugé bloqué, et combien de temps sa sortie reste en liste noire |
 | `LOG_LEVEL` | `INFO` | Niveau du journal affiché dans Système |
 
 ## Clients de téléchargement
 
-qBittorrent reste le client par défaut, et Lire peut en piloter autant que voulu côte à côte : **Réglages > Téléchargement > Clients de téléchargement** les ajoute, les teste, les active, les ordonne et les retire. Chacun a son adresse, ses identifiants, une catégorie et un dossier par rayon (tels que ce client les voit ; vides, ce sont ceux de la page et de Gestion des médias) et une priorité : une sortie part au premier client actif de son protocole. Mots de passe et clés d'API sont en écriture seule.
+qBittorrent reste le client par défaut, et Lire peut en piloter autant que voulu côte à côte : **Réglages > Téléchargement > Clients de téléchargement** les ajoute, les teste, les active, les ordonne et les retire. Chacun a son adresse, ses identifiants, une catégorie et un dossier par rayon (tels que ce client les voit ; vides, ce sont ceux de la page et de Gestion des médias) et une priorité : une sortie part au premier client actif de son protocole qui répond. Un client qui ne répond plus ne retient que ses propres téléchargements : ils restent dans la liste tels que Lire les a vus en dernier, signalés comme tels, et les autres clients continuent. Mots de passe et clés d'API sont en écriture seule.
 
 | Client | Protocole | Ce qu'il ne sait pas faire |
 | --- | --- | --- |
@@ -104,33 +111,36 @@ qBittorrent reste le client par défaut, et Lire peut en piloter autant que voul
 | SABnzbd | usenet | Pas de revérification ; Lire renomme sur le disque, rien n'est partagé |
 | NZBGet | usenet | Pas de revérification, ne supprime jamais les fichiers |
 
-La page affiche ces limites pour chaque client, et Activité ne propose que les actions que le client d'un téléchargement sait faire. Les résultats usenet apparaissent dans les recherches dès qu'un client usenet est actif ; le nombre de sources et son minimum ne les concernent pas. Dans le client usenet, range chaque catégorie dans un sous-dossier de son rayon (par exemple `/data/manga/.usenet`) : à la fin d'un téléchargement, Lire le déplace dans le dossier de la série, sans jamais rien écraser. Une base 2.4 continue de marcher : ses réglages `QBIT_*` deviennent le premier client, et un client qBittorrent dont l'adresse, l'identifiant ou le mot de passe reste vide continue de les suivre. SABnzbd vérifie les noms d'hôte : ajoute celui par lequel Lire le joint à son `host_whitelist`.
+La page affiche ces limites pour chaque client, et Activité ne propose que les actions que le client d'un téléchargement sait faire. Les résultats usenet apparaissent dans les recherches dès qu'un client usenet est actif ; le nombre de sources et son minimum ne les concernent pas. Dans le client usenet, range chaque catégorie dans un sous-dossier de son rayon (par exemple `/data/manga/.usenet`) : à la fin d'un téléchargement, Lire le déplace dans le dossier de la série, sans jamais rien écraser ; s'il ne peut pas (dossier que Lire ne voit pas, droits), Activité dit pourquoi. Une base 2.4 continue de marcher : ses réglages `QBIT_*` deviennent le premier client, et un client qBittorrent dont l'adresse, l'identifiant ou le mot de passe reste vide continue de les suivre. SABnzbd vérifie les noms d'hôte : ajoute celui par lequel Lire le joint à son `host_whitelist`.
 
 ## Livres et livres audio
 
 Les livres marchent comme les séries, avec un livre par page. **Chercher > Livres** trouve les œuvres et les auteurs (Open Library d'abord, Google Books quand Open Library n'a rien), avec les éditions qui existent dans ta langue. La page d'un livre montre une tuile par format : **Livre numérique**, et **Livre audio** dès qu'Audiobookshelf est configuré. Chaque tuile dit où en est le livre, en mots et avec une icône : dans ta bibliothèque, recherché, pas encore sorti, pas d'édition dans ta langue.
 
-- **Demander un livre** : Lire le cherche chaque jour et le récupère dès qu'une sortie apparaît, comme un tome manquant.
-- **Suivre un auteur** : les livres publiés à partir d'aujourd'hui sont récupérés tout seuls. Livres numériques seulement par défaut ; coche Livre audio dans la même fenêtre pour avoir les deux. Les livres que tu as déjà ne sont pas touchés.
+- **Demander un livre** : Lire le cherche chaque jour et le récupère dès qu'une sortie apparaît, comme un tome manquant. Une sortie qui est peut-être un autre livre (deux titres dans son nom, un auteur que le catalogue n'écrit que dans un autre alphabet) n'est jamais prise toute seule : la page du livre la montre avec l'étiquette « À vérifier ».
+- **Suivre un auteur** : les livres publiés à partir d'aujourd'hui sont récupérés tout seuls. Livres numériques seulement par défaut ; coche Livre audio dans la même fenêtre pour avoir les deux. Les livres que tu as déjà ne sont pas touchés. Un auteur est suivi une seule fois par langue pour tout le serveur : la personne qui l'a suivi en premier, un compte de confiance ou un administrateur peut changer ou arrêter ce suivi, les autres voient qu'il est suivi.
 - **Livres gratuits** : les livres du domaine public de Project Gutenberg (trouvés via Gutendex) et les livres audio de LibriVox sont téléchargés directement chez eux, sans indexeur.
 - **Un dossier par œuvre** : `<Auteur>/<Titre>/`, pour le livre numérique comme pour le livre audio, pour qu'Audiobookshelf les montre comme un seul élément. « Renommer et ranger les tomes à l'import » s'applique aussi aux livres.
 - **Un pack est réparti** : quand une sortie contient plusieurs livres d'une série, chaque fichier va dans le dossier de son livre, et ces livres ne sont plus cherchés. Le téléchargement garde ses fichiers et continue de partager ; ceux qui ont été donnés y prennent le suffixe `.extra`, pour que ta liseuse ne les montre pas deux fois. Seules les correspondances sûres bougent ; le reste attend dans l'[import manuel](#import-manuel). Quand un autre programme remplit la bibliothèque après l'import, ou que Lire ne peut pas y écrire, un livre dont le fichier est dans le dossier d'un autre livre de sa série compte comme présent : il n'est ni déplacé, ni téléchargé une seconde fois.
+- **Les livres rangés par un autre programme** comptent comme possédés quel que soit le nom du dossier, tant que le titre et l'auteur y sont : `Titre (2025)`, `Titre (12)` de Calibre, `Nom, Prénom/Titre`, `Auteur/Série/Titre`, ou un simple fichier comme `Auteur - Titre.epub`. Les dossiers qui sont des liens sont suivis. Si Lire n'est pas sûr (un autre numéro, un autre auteur, un extrait, deux livres qui pourraient réclamer le fichier), le livre reste voulu. Cette lecture ne modifie jamais un fichier.
 
 Monte le dossier des livres dans Lire en `/library/books` (et `/library/books-lang` pour les autres langues), dans qBittorrent et dans Kavita/Komga, comme pour les mangas : les lignes commentées de `docker-compose.yml` montrent comment. Lire crée une bibliothèque **Books** dans Kavita (type Book) et dans Komga au premier usage. Catégories : `BOOK_CATEGORIES` (`7000,7020`) et `AUDIOBOOK_CATEGORIES` (`3030`).
 
-**Audiobookshelf.** Dans **Réglages > Bibliothèques > Médias**, donne son adresse et une clé d'API (Audiobookshelf 2.26 ou plus : Settings > API Keys), puis appuie sur **Tester**. Lire crée une bibliothèque Audiobooks sur le dossier des livres (`ABS_BOOKS_ROOT` quand Audiobookshelf le voit sous un autre chemin), réglée sur les livres audio seulement pour que les dossiers de livres numériques restent dehors. Après un import, Lire remonte ce qui est arrivé (un m4b seul, un dossier de MP3, des dossiers CD1/CD2) dans le dossier de l'œuvre, en passant par le client de téléchargement pour les fichiers encore en partage, puis demande à Audiobookshelf de scanner et d'associer le livre aux données Audible. La page du livre montre alors le narrateur, la durée et un bouton **Écouter** qui ouvre le livre dans Audiobookshelf (`ABS_PUBLIC_URL` quand les navigateurs l'atteignent à une autre adresse). « Reprendre » dans la bibliothèque mêle ce que tu lis et ce que tu écoutes.
+**Audiobookshelf.** Dans **Réglages > Bibliothèques > Médias**, donne son adresse et une clé d'API (Audiobookshelf 2.26 ou plus : Settings > API Keys), puis appuie sur **Tester**. Lire crée une bibliothèque Audiobooks sur le dossier des livres (`ABS_BOOKS_ROOT` quand Audiobookshelf le voit sous un autre chemin), réglée sur les livres audio seulement pour que les dossiers de livres numériques restent dehors. Une bibliothèque Audiobooks déjà présente est utilisée telle quelle. Après un import, Lire remonte ce qui est arrivé (un m4b seul, un dossier de MP3, des dossiers CD1/CD2) dans le dossier de l'œuvre, en passant par le client de téléchargement pour les fichiers encore en partage, puis demande à Audiobookshelf de scanner et d'associer le livre aux données Audible. La page du livre montre alors le narrateur, la durée et un bouton **Écouter** qui ouvre le livre dans Audiobookshelf (`ABS_PUBLIC_URL` quand les navigateurs l'atteignent à une autre adresse). « Reprendre » dans la bibliothèque mêle ce que tu lis et ce que tu écoutes.
 
 ## Magazines
 
 **Chercher > Magazines** prend le nom d'un magazine. Lire trouve sa fiche (Wikidata et tes indexeurs en parallèle), te dit en une ligne ce qu'il a trouvé (« 21 numéros, du n°118 au n°140, environ tous les deux mois, en français ») et à quel rythme il sort, et tu appuies sur **Suivre**. Les nouveaux numéros arrivent tout seuls ; **Récupérer les anciens** va chercher les précédents, avec leur nombre et leur taille affichés avant.
 
-- **Numérotés ou datés** : chaque numéro est rangé en `Titre #130 (2026-03).pdf`, `Titre #202603.pdf` pour un magazine numéroté par date, ou `Titre #261217 (2026-12-17).pdf` pour un hebdomadaire, des noms que Kavita et Komga trient correctement.
+- **Numérotés ou datés** : chaque numéro est rangé en `Titre #130 (2026-03).pdf`, `Titre #202603.pdf` pour un magazine numéroté par date, ou `Titre #261217 (2026-12-17).pdf` pour un hebdomadaire, des noms que Kavita et Komga trient correctement. Un numéro double porte son premier mois : décembre-janvier 2026 devient `#202512`. Un fichier qui contient plusieurs numéros les garde tous, `Titre #130-131 (2026-07).pdf`, et chacun compte comme possédé.
 - **Tendances** : avant même de taper un nom, l'onglet montre les magazines partagés en ce moment, par rayon. Les couvertures sont celles du dernier numéro en vente, d'après les listes publiques de journaux.fr et newsstand.co.uk.
 - **Les hors-série** sont une série à part, avec leur page et leur bouton, pour ne jamais se mélanger aux numéros normaux.
 - **Calendrier** : le prochain numéro apparaît à sa date attendue avec une horloge, un contour en pointillé et le mot « attendu », puis « en retard » une fois la date passée.
 - **Magazines gratuits** : Paged Out!, PoC||GTFO et Phrack (converti en EPUB) arrivent directement depuis leurs éditeurs, anciens numéros compris. Un admin peut ajouter n'importe quel autre magazine gratuit par l'adresse de son flux ; Lire le consulte toutes les 12 heures.
 
 Monte le dossier des magazines en `/library/magazines` (et `/library/magazines-lang`), dans qBittorrent et dans les liseuses. Lire crée une bibliothèque **Magazines** (type Comic dans Kavita), une par langue. Catégorie : `MAGAZINE_CATEGORIES` (`7010`), plus les catégories presse de tes indexeurs, lues dans Prowlarr une fois par jour ; une liste réglée à la main dans Réglages les remplace.
+
+**Des magazines affichés un par un dans Kavita, sous des noms étranges ?** Kavita les nommait d'après le titre écrit dans chaque PDF. Les bibliothèques Magazines que Lire crée ont maintenant cette option désactivée ; Lire ne modifie pas celles qui existent déjà, car Kavita renomme alors les séries et peut oublier où en est chaque lecteur. Pour le faire toi-même : dans Kavita, ouvre les réglages de la bibliothèque Magazines, désactive « Enable Metadata », enregistre, puis lance un scan forcé de la bibliothèque. Laisse l'option active pour la bibliothèque Books : Kavita y lit l'auteur et la série d'un EPUB (un livre en PDF au mauvais titre se corrige mieux dans Kavita, sur sa série).
 
 ## Plusieurs langues
 
@@ -142,7 +152,7 @@ Le français est la langue par défaut, mais une série peut aussi être récup�
 
 Lire pilote [Komga](https://komga.org/) comme Kavita : bibliothèque et tomes possédés, scans, couvertures (l'illustration AniList poussée comme affiche de la série), progression de lecture, « Reprendre », marquer comme non lu, progression gardée après un rangement, statistiques et bilan de l'année, comptes jumeaux depuis la page Comptes, et une bibliothèque par langue. Renseigne `KOMGA_URL` (avec `/komga` si Komga tourne avec `SERVER_SERVLET_CONTEXT_PATH=/komga`) et soit `KOMGA_API_KEY` (une clé d'API d'un administrateur Komga), soit `KOMGA_USER` / `KOMGA_PASSWORD` ; tout se règle aussi dans **Réglages > Médias**, avec un bouton de test.
 
-- **Les deux liseuses à la fois** : elles indexent les mêmes dossiers. Chacun bascule depuis le menu de son compte ; `DEFAULT_READER` (ou les Réglages) fixe la liseuse de ceux qui n'ont pas choisi. Ce que Lire compte comme téléchargé se lit dans Kavita quand il est configuré, sinon dans Komga ; scans, nouvelles bibliothèques, couvertures et comptes vont dans les deux.
+- **Les deux liseuses à la fois** : elles indexent les mêmes dossiers. Chacun bascule depuis le menu de son compte ; `DEFAULT_READER` (ou les Réglages) fixe la liseuse de ceux qui n'ont pas choisi. Les livres peuvent avoir la leur : `BOOK_READER`, ou Réglages > Médias > Liseuse des livres (Kavita a plus de réglages de texte, Komga est fait pour la BD). Ce que Lire compte comme téléchargé se lit dans Kavita quand il est configuré, sinon dans Komga ; scans, nouvelles bibliothèques, couvertures et comptes vont dans les deux.
 - **Chemins ou noms différents** : `KOMGA_MANGA_ROOT`, `KOMGA_COMICS_ROOT`, `KOMGA_LIBRARY` et `KOMGA_COMICS_LIBRARY` reprennent par défaut les valeurs de Kavita.
 - **Différences** : Komga scanne une bibliothèque entière, pas un dossier, donc un import rescanne la bibliothèque qui le contient. Komga ne lit jamais les images en vrac, il n'y a donc rien à désactiver (Lire les emballe toujours en CBZ). Lire n'utilise pas les profils de lecture de Kavita, il n'y a donc rien à reporter ; Komga garde son propre sens de lecture par série. Komga ne laisse un compte créer que ses propres clés d'API : Lire crée chaque jumeau avec un mot de passe et en tire la clé, et pour un compte qui existait déjà dans Komga il prend la clé dans la session Komga de la personne, la première fois qu'elle ouvre Lire avec Komga connecté.
 
@@ -181,6 +191,8 @@ location /komga/ {
     gzip_types text/css text/javascript application/javascript application/json application/manifest+json image/svg+xml font/ttf;
 }
 ```
+
+Pendant la lecture, le bouton se montre quelques secondes à l'ouverture, puis à chaque appui au milieu de la page (avec les barres du lecteur) : il ne couvre jamais le texte.
 
 Lire sert ces trois fichiers en `Cache-Control: no-cache` : le navigateur les revérifie à chaque page et ne garde jamais une ancienne copie, quel que soit le `?v=` de ton proxy.
 
@@ -226,7 +238,7 @@ Un lecteur peut aussi recevoir ses propres nouvelles (demande acceptée ou refus
 Le webhook générique reçoit un JSON en `POST` (avec `Authorization: Bearer <jeton>` si un jeton est renseigné) :
 
 ```json
-{"app": "lire", "version": "3.3.0", "event": "grabbed", "title": "Téléchargement lancé",
+{"app": "lire", "version": "3.4.0", "event": "grabbed", "title": "Téléchargement lancé",
  "message": "Berserk, tomes 7-9\nBerserk T07-09 [CBZ]", "url": "https://lire.example.org/#/activite",
  "at": "2026-12-12T09:49:04Z", "series": "Berserk", "volumes": "7-9", "release": "Berserk T07-09 [CBZ]",
  "details": {"kind": "manga", "lang": "fr"}}
@@ -240,6 +252,8 @@ Le webhook générique reçoit un JSON en `POST` (avec `Authorization: Bearer <j
 
 **Déjà dans Kavita ou Komga ?** Rien à faire : Lire reprend tout seul les bibliothèques auxquelles il est relié.
 
+**Si le disque disparaît.** Quand le dossier d'une bibliothèque est soudain absent, illisible ou vide, ou quand ton lecteur ne le liste plus, Lire ne croit pas tes livres supprimés : ils comptent toujours comme possédés, rien n'est cherché ni téléchargé pour ce rayon, et **Système > État** le signale. Remonte le disque et tout reprend tout seul. Si tu as vraiment vidé le rayon, appuie sur **Ce rayon est vide** au même endroit : ses fichiers comptent alors comme manquants.
+
 **Mes fichiers** (administrateurs). Dépose des fichiers ou des dossiers, ou choisis-les. Lire accepte les formats de chaque étagère (CBZ, CBR, CB7, PDF, EPUB, etc. ; ni livres audio, ni images seules). Il lit la série et le tome dans le fichier quand il les donne (ComicInfo.xml, EPUB), sinon dans son nom et ses dossiers, ceux de Calibre compris. Rien n'entre dans la bibliothèque avant que tu appuies sur **Ranger** : vérifie la liste, et passe par **Corriger** pour reprendre une proposition dans l'import manuel. Un fichier que tu as déjà est mis à part et ne remplace jamais le tien. Les fichiers partent par morceaux de 8 Mo au plus : après une coupure, ou si tu as fermé la page, dépose les mêmes fichiers et l'envoi reprend. Avant d'être rangés, ils attendent dans un dossier caché `.lire-depot` de l'étagère, avec un suffixe `.depot` pour qu'aucune liseuse ne les affiche. Lire laisse toujours 1 Go libre sur le disque. Si un proxy placé devant Lire limite la taille des envois, Lire descend tout seul jusqu'à des morceaux de 256 Ko.
 
 **Ma liste** (tout le monde). Donne un export (Goodreads, MyAnimeList, Babelio, Calibre), n'importe quel CSV avec une colonne titre, ou des titres tapés un par ligne (`One Piece T01-T12`). Indique si la liste est ce que tu as ou ce que tu veux lire. Lire cherche chaque titre, puis tu choisis :
@@ -248,11 +262,11 @@ Le webhook générique reçoit un JSON en `POST` (avec `Authorization: Bearer <j
 - un livre ou une série terminée que tu as déjà est laissé tranquille : il n'y a rien à télécharger ;
 - un titre qui ressemble seulement au tien n'est jamais coché d'office.
 
-Une liste contient jusqu'à 3000 titres. Les comptes AniList ont leur page, [sans fichier](#anilist). Les choix d'un membre deviennent des demandes, 20 à la fois.
+Quand un tableau donne la longueur d'une série et les tomes que tu possèdes, ce sont tes tomes qui comptent. Une liste contient jusqu'à 3000 titres ; au-delà, la page dit combien de lignes ont été laissées de côté. Les comptes AniList ont leur page, [sans fichier](#anilist). Les choix d'un membre deviennent des demandes, 20 à la fois.
 
 ## Import manuel
 
-Quand Lire ne sait pas lire un nom de fichier (pas de numéro de tome, des chapitres, un dossier de sortie à la racine d'une étagère), le fichier reste où il est et apparaît dans **Activité > « ... » > Import manuel** (aussi en lien depuis le plan de rangement). Chaque fichier arrive avec la proposition de Lire : série, tome ou hors-série (numéro ou hors-série pour un magazine), étagère, édition. Corrige-la (une série que Lire connaît, une trouvée sur AniList, ou un nouveau dossier), vérifie le nom qu'il recevra et ce qui gêne, puis importe un fichier ou toute une sélection ; pour une sélection, les numéros de tome sont lus dans chaque nom. Un nom déjà pris donne un doublon `+2` ; un tome déjà présent n'est remplacé que si tu le coches, et l'ancien fichier est mis de côté avec le suffixe `.replaced`, jamais supprimé. Les fichiers qu'un torrent partage bougent via qBittorrent et continuent d'être partagés (un déplacement hors du dossier du torrent est refusé). La progression de lecture est gardée, Kavita relit la série, l'historique note l'import, et la série choisie pour un nom de sortie est retenue pour la suivante. **Parcourir un dossier** liste tous les livres de n'importe quel dossier de tes étagères, et rien en dehors.
+Quand Lire ne sait pas lire un nom de fichier (pas de numéro de tome, des chapitres, un artbook ou un guide numéroté, une série dérivée, un dossier de sortie à la racine d'une étagère), le fichier reste où il est et apparaît dans **Activité > « ... » > Import manuel** (aussi en lien depuis le plan de rangement). Chaque fichier arrive avec la proposition de Lire : série, tome ou hors-série (numéro ou hors-série pour un magazine), étagère, édition. Corrige-la (une série que Lire connaît, une trouvée sur AniList, ou un nouveau dossier), vérifie le nom qu'il recevra et ce qui gêne, puis importe un fichier ou toute une sélection ; pour une sélection, les numéros de tome sont lus dans chaque nom. Un nom déjà pris donne un doublon `+2` ; un tome déjà présent n'est remplacé que si tu le coches, et l'ancien fichier est mis de côté avec le suffixe `.replaced`, jamais supprimé. Une sélection est rangée d'un bloc : des tomes décalés d'un numéro ou échangés changent seulement de nom, et si un fichier ne peut pas bouger, l'ancien reprend sa place. Les fichiers qu'un torrent partage bougent via qBittorrent et continuent d'être partagés (un déplacement hors du dossier du torrent est refusé). La progression de lecture est gardée, Kavita relit la série, l'historique note l'import, et la série choisie pour un nom de sortie est retenue pour la suivante. **Parcourir un dossier** liste tous les livres de n'importe quel dossier de tes étagères, et rien en dehors.
 
 ## AniList
 
@@ -279,7 +293,8 @@ Les livres et les magazines suivent la même règle : `BOOKS_SAVE_ROOT` et `MAGA
 ## Sécurité
 
 - Sessions : cookie `__Host-` signé HMAC, `HttpOnly`, `SameSite=Lax`, révoqué à chaque changement de mot de passe.
-- Mots de passe hachés en scrypt ; connexion limitée par IP et par identifiant, comparaisons à temps constant.
+- Mots de passe hachés en scrypt ; connexion limitée par IP et par identifiant, comparaisons à temps constant. Huit essais en dix minutes depuis une adresse la bloquent un moment.
+- Derrière un reverse proxy, cette adresse vient de son en-tête `X-Real-IP`, que Lire ne lit que s'il vient d'un proxy listé dans `TRUSTED_PROXIES` (par défaut : cette machine et les réseaux Docker, `127.0.0.0/8,172.16.0.0/12`). **Si ton proxy tourne sur une autre machine, ajoute son adresse** (par exemple `TRUSTED_PROXIES=127.0.0.0/8,172.16.0.0/12,10.0.0.5/32`) et redémarre Lire. Sinon tous tes lecteurs partagent l'adresse du proxy, et les mots de passe faux d'une seule personne bloquent tout le monde : **Système > Santé** le signale et donne l'adresse. N'y mets jamais tout un réseau de lecteurs : n'importe qui y écrirait l'adresse qu'il veut.
 - En-tête anti-CSRF sur toute écriture, routes réservées à l'admin, limites de débit par compte sur les recherches.
 - Les secrets saisis dans les Réglages sont en écriture seule, et les clés d'API des autres services restent hors des journaux et des URL.
 - CSP stricte, COOP, CORP, `Permissions-Policy`, `no-referrer`.

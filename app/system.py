@@ -19,14 +19,18 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
 import db as database
+import disk
 import kinds
+import monitor
 import settings as conf
+import upstream
 from i18n import tr
 
 router = APIRouter()
 log = logging.getLogger("lire")
-VERSION = "3.3.0"
+VERSION = "3.4.0"
 STARTED = time.time()
+PROXY_SEEN = 86400  # an undeclared proxy is reported while it was seen in the last day
 BACKUP_RE = re.compile(r"^lire-\d{8}-\d{6}(-[a-z]+)?\.db$")
 
 
@@ -100,7 +104,10 @@ async def probe(name: str) -> dict:
             if r.status_code == 401:
                 return {"state": "key_refused"}
             r.raise_for_status()
-            issues = [{"type": i.get("type"), "message": i.get("message")} for i in r.json() if isinstance(i, dict)]
+            found = r.json()
+            if not isinstance(found, list):
+                raise upstream.BadAnswer("no list of issues")
+            issues = [{"type": i.get("type"), "message": i.get("message")} for i in found if isinstance(i, dict)]
             return {"state": "ok", "issues": issues[:10]}
         if name == "downloads":
             return await probe_clients(svc.qbit.enabled())
@@ -115,8 +122,20 @@ async def probe(name: str) -> dict:
                 found["match"] = (await audiobookshelf.client.auth_settings()).get("authOpenIDMatchExistingBy")
             return found
     except (httpx.HTTPError, ValueError) as exc:
-        return {"state": "down", "error": exc.__class__.__name__}
+        return {"state": "down", "error": upstream.brief(exc)}
     return {"state": "down"}
+
+
+def library_problems(service: str, libraries) -> list:
+    """[(code, params)]: the libraries of a reader or of Audiobookshelf ({name: folders} from its probe) in which Lire
+    cannot find its files."""
+    if libraries is None:
+        return []
+    if service == "audiobookshelf":
+        import abs as audiobookshelf
+        return audiobookshelf.library_problems(libraries)
+    import readers
+    return readers.library_problems(readers.get(service), libraries)
 
 
 async def probe_clients(clients) -> dict:
@@ -124,7 +143,7 @@ async def probe_clients(clients) -> dict:
     if not clients:
         return {"state": "down", "error": "no client"}
     found = await asyncio.gather(*(c.version() for c in clients), return_exceptions=True)
-    down = [f"{c.cfg.name}: {v.__class__.__name__}" for c, v in zip(clients, found) if isinstance(v, Exception)]
+    down = [f"{c.cfg.name}: {upstream.brief(v)}" for c, v in zip(clients, found) if isinstance(v, Exception)]
     if down:
         return {"state": "down", "error": ", ".join(down)}
     return {"state": "ok", "version": ", ".join(f"{c.cfg.name} {v}" for c, v in zip(clients, found))[:120]}
@@ -183,26 +202,51 @@ async def health(fresh: bool = False):
             out.append({"level": "error", "code": "service_down", "params": {"service": name, "err": s.get("error", "")}})
         elif s["state"] == "key_refused":
             out.append({"level": "error", "code": "key_refused", "params": {"service": name}})
+        if s.get("admin") is False:
+            out.append({"level": "error", "code": "not_admin", "params": {"service": name}})
+        for code, params in library_problems(name, s.get("libraries")):
+            out.append({"level": "error", "code": code, "params": {"service": name, **params}})
         if name == "audiobookshelf" and s["state"] == "ok" and m.OIDC_ISSUER and s.get("match") != "email":
             out.append({"level": "warning", "code": "abs_match", "params": {"service": name}})
         for issue in s.get("issues", []):
             out.append({"level": "warning" if issue["type"] != "error" else "error", "code": "prowlarr_issue",
                         "params": {"message": issue["message"]}})
+    for name, people in m.unlinked_members().items():
+        out.append({"level": "warning", "code": "member_unlinked", "params": {"service": name, "names": ", ".join(people)}})
     for name, problem in m.loop_problems().items():
         out.append({"level": "error", "code": f"loop_{problem}", "params": {"task": name}})
     for d in disks():
         if d["free"] < DISK_WARN or d["free"] < 0.05 * d["total"]:
             out.append({"level": "error" if d["free"] < DISK_ERROR else "warning", "code": "disk_low",
                         "params": {"path": d["path"], "free": d["free"]}})
+    lost = await monitor.lost_shelves()
+    for (kind, lang), x in lost.items():
+        out.append({"level": "error", "code": "reader_empty" if x["reader"] else "shelf_lost",
+                    "params": {"kind": kind, "lang": lang, **x}})
     for kind in kinds.homes():  # books and magazines are optional: their folder is a setup hint, not an error
         sh = m.shelf(kind)
-        if kinds.get(kind).required and not sh["local"].is_dir():
+        told = (kind, sh["lang"]) in lost and not lost[kind, sh["lang"]]["reader"]
+        if kinds.get(kind).required and not told and not disk.is_dir(sh["local"]):
             out.append({"level": "error", "code": "library_missing", "params": {"path": str(sh["local"])}})
     every = conf.get("general.backup_every_hours")
     newest = max((p.stat().st_mtime for p in backup_files()), default=0)
     if every and time.time() - max(newest, STARTED) > 2 * every * 3600:
         out.append({"level": "warning", "code": "backup_old", "params": {"hours": round(every)}})
+    for address, at in list(m.untrusted_proxies.items()):
+        if time.time() - at < PROXY_SEEN:
+            out.append({"level": "warning", "code": "proxy_untrusted", "params": {"address": address}})
     return {"items": out}
+
+
+@router.post("/api/admin/system/shelves/{kind}/{lang}/empty")
+async def shelf_is_empty(kind: str, lang: str, request: Request):
+    """An admin confirms that a shelf Lire holds for lost (health above) really is empty: its files count as gone."""
+    shelf = (await monitor.lost_shelves()).get((kind, lang))
+    if not shelf or not shelf["accept"]:
+        raise HTTPException(409, tr("shelf_not_lost"))
+    await monitor.accept_empty(kind, lang)
+    log.info("shelf %s:%s confirmed empty by %s", kind, lang, request.state.user["username"])
+    return {"ok": True}
 
 
 # ---------- Tasks ----------
@@ -348,6 +392,7 @@ API_ROUTES = [
     ("GET", "/api/series/{anilist_id}", "One manga series: releases found, download plan, shelf of volumes."),
     ("GET", "/api/comics", "One comics series by name (q): releases found and download plan."),
     ("GET", "/api/library", "Series in the reader's libraries (Kavita or Komga) of one kind (kind=manga or comics)."),
+    ("GET", "/api/library/positions", "Volume and page the reader is at in some series of the library (ids, 60 at most)."),
     ("GET", "/api/downloads", "Downloads grouped by series, with progress and status."),
     ("GET", "/api/servarr/series", "Monitored series, with owned, missing and total volume counts."),
     ("GET", "/api/servarr/series/{sid}", "One monitored series and its volumes."),

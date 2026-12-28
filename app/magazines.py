@@ -148,13 +148,21 @@ def aliases_of(card, query="") -> list:
 
 async def siblings_of(card, ref) -> list:
     """Token lists of the other magazines whose name starts like this one ('Kernel Pratique Essentiel' next to
-    'Kernel Pratique'): their releases are never ours."""
-    names = [n for s in rows() if base_ref(s["ref"]) != ref for n in s["names"] or []]
+    'Kernel Pratique'): their releases are never ours. Wikidata's are kept in the card (`siblings`): the RSS pass
+    reads them there, and they still hold when it is down."""
     try:
         found = await wikidata.search(card["title"], card.get("lang") if card.get("lang") in ("fr", "en") else "fr")
     except Exception:  # noqa: BLE001  siblings are a refinement
         found = None
-    names += [n for c in found or [] if c["ref"] != ref for n in [c["title"], *c.get("aliases", [])] if n]
+    if found is not None:
+        card["siblings"] = list(dict.fromkeys(n for c in found if c["ref"] != ref
+                                              for n in [c["title"], *c.get("aliases", [])] if n))
+    return known_siblings(card, ref)
+
+
+def known_siblings(card, ref) -> list:
+    """The siblings known without asking anyone: the other magazines Lire has, and those kept in the card."""
+    names = [n for s in rows() if base_ref(s["ref"]) != ref for n in s["names"] or []] + (card.get("siblings") or [])
     mine = {" ".join(alias_tokens(a)) for a in aliases_of(card)}
     return [t for t in (alias_tokens(n) for n in dict.fromkeys(names)) if t and " ".join(t) not in mine]
 
@@ -303,34 +311,78 @@ def entry(card, aliases, releases, info):
 
 def scan(sh, folder, card) -> dict:
     """{(hors-série, key): path} of the issues in a magazine folder: names Lire gave first, else what the name says
-    once the title is taken off (a single issue only)."""
+    once the title is taken off. A file with several issues ('N°130-131') is there under each of them, after the
+    files that hold one alone."""
     base = sh["local"] / folder
     if not base.is_dir():
         return {}
     hs_name = series_name(card, True)
     toks = [alias_tokens(a) for a in aliases_of(card)]
     out = {}
-    for p in sorted(base.rglob("*")):
-        if not p.is_file() or p.suffix.lower() not in READABLE or any(x.startswith(".") for x in p.relative_to(base).parts):
-            continue
-        found = issue_from_name(p.stem, card, toks, hs_name)
-        if found:
-            out.setdefault(found, p)
+    paths = [p for p in sorted(base.rglob("*")) if p.is_file() and p.suffix.lower() in READABLE
+             and not any(x.startswith(".") for x in p.relative_to(base).parts)
+             and p.stat().st_size]  # an empty file is a copy that failed, not an issue owned
+    read = [(found, p) for p, found in zip(paths, read_names([p.stem for p in paths], card, toks, hs_name, sh["lang"]))
+            if found]
+    for (hs, keys), p in sorted(read, key=lambda x: len(x[0][1])):
+        for key in keys:
+            out.setdefault((hs, key), p)
     return out
 
 
+def read_names(stems, card, toks, hs_name, lang) -> list:
+    """issue_from_name of each file of a folder. Lire used to give some double issues another key ('Décembre-Janvier
+    2026' was filed as 202612, it is 202512) or the first of their two numbers ('N°130 & 131' as 130), and its file
+    names still say so. The release it grabbed for that key, in the history, tells which issue the file is: an owned
+    issue is never taken for a missing one."""
+    found = [issue_from_name(stem, card, toks, hs_name) for stem in stems]
+    given = {f for stem, f in zip(stems, found) if f and len(f[1]) == 1 and parse_mag.parse_names(stem)}
+    if not given or not card.get("id"):
+        return found
+    ref = base_ref(card["id"])
+    with db() as con:
+        grabs = con.execute("SELECT ref, volumes, release FROM history WHERE event = 'grabbed' AND kind = ? AND "
+                            "ref IN (?, ?) AND lang = ? ORDER BY at", (KIND, ref, ref + HS, lang)).fetchall()
+    said: dict = {}  # what a file was given -> the keys its releases have now, oldest first
+    for track, volumes, release in grabs:
+        old = (track.endswith(HS), (int(volumes),)) if str(volumes or "").isdigit() else None
+        if old not in given:
+            continue
+        ok, _, rest = parse_mag.match_title(release or "", toks)
+        issue = parse_mag.issue_of(rest) if ok else parse_mag.Issue()
+        now = tuple(sorted(parse_mag.keys(issue, parse_mag.NUMBER if old[0] else card.get("numbering"), {})))
+        moved = len(now) == 1 and old[1][0] >= parse_mag.MONTH_KEY
+        if (now == old[1] or moved or (issue.double and old[1][0] in now)) and now not in said.setdefault(old, []):
+            said[old].append(now)
+    for old, reads in said.items():  # the issue was also grabbed alone: the file is what its name says
+        if old[1] in reads:
+            said[old] = [now for now in reads if len(now) == 1]
+    have = {(f[0], key) for f in found if f for key in f[1]}
+    for i, old in enumerate(found):
+        if old in given and parse_mag.parse_names(stems[i]):
+            left = [now for now in said.get(old, ()) if not any((old[0], k) in have for k in now if k != old[1][0])]
+            if left:
+                said[old] = left[1:]
+                found[i] = (old[0], left[0])
+    return found
+
+
 def issue_from_name(stem, card, toks, hs_name):
-    given = parse_mag.parse_name(stem)
+    """(hors-série, keys) of the issue in a file, None when its name does not say: one key, or the consecutive numbers
+    of a file with several issues ('N°130-131')."""
+    given = parse_mag.parse_names(stem)
     if given:
         return given[0] == hs_name, given[1]
     ok, _, rest = parse_mag.match_title(stem, toks)
     if not ok:
         rest = stem
     issue = parse_mag.issue_of(rest)
-    if not issue.numbers and not issue.months and (n := parse_mag.bare_number(rest)) is not None:
-        issue.numbers.add(n)
-    found = parse_mag.keys(issue, parse_mag.NUMBER if issue.hs else card.get("numbering"), {})
-    return (issue.hs, next(iter(found))) if len(found) == 1 and not issue.pack else None
+    if issue.months:  # one file is one issue: 'Jan-Dec 2025' is the one of January, not a pack
+        issue.years.clear()
+    if not issue.numbers and not issue.months:
+        issue.numbers |= parse_mag.bare_numbers(rest)
+    found = tuple(sorted(parse_mag.keys(issue, parse_mag.NUMBER if issue.hs else card.get("numbering"), {})))
+    return (issue.hs, found) if found and not issue.years and found[-1] - found[0] == len(found) - 1 else None
 
 
 def tidy_plan(sh, folder, files, held) -> dict:
@@ -345,18 +397,17 @@ def tidy_plan(sh, folder, files, held) -> dict:
     toks = [alias_tokens(a) for a in aliases_of(card)]
     hs_name = series_name(card, True)
     issues, unmapped = [], []
-    for rel in sorted(files):
-        path = PurePosixPath(rel)
-        if path.suffix.lower() not in READABLE or any(x.startswith(".") for x in path.parts):
-            continue
-        it = issue_from_name(path.stem, card, toks, hs_name)
+    rels = [rel for rel in sorted(files) if PurePosixPath(rel).suffix.lower() in READABLE
+            and not any(x.startswith(".") for x in PurePosixPath(rel).parts)]
+    for rel, it in zip(rels, read_names([PurePosixPath(rel).stem for rel in rels], card, toks, hs_name, sh["lang"])):
         (issues.append((rel, it)) if it else unmapped.append(rel))
-    digits = {hs: parse_mag.width([k for (h, k) in (i for _, i in issues) if h == hs]) for hs in (False, True)}
+    digits = {hs: parse_mag.width([k for _, (h, keys) in issues if h == hs for k in keys]) for hs in (False, True)}
     taken, given, moves, clean = set(files), set(), [], 0
-    for rel, (hs, key) in sorted(issues, key=lambda x: x[0]):
+    for rel, (hs, keys) in sorted(issues, key=lambda x: x[0]):
+        key = keys[0]
         ext = PurePosixPath(rel).suffix.lower()
         day = dates.get((hs, key)) if card.get("numbering") != parse_mag.DATE or hs else None
-        name = parse_mag.file_name(series_name(card, hs), key, digits[hs], ext, day)
+        name = parse_mag.file_name(series_name(card, hs), key, digits[hs], ext, day, keys[-1])
         stem = name[: -len(ext)]
         for n in range(1, 1000):
             target = name if n == 1 else f"{stem}+{n}{ext}"
@@ -402,7 +453,8 @@ def save_row(card, lang, *, hs=False, monitored=None, user_id=None, query=""):
 
 
 def add_issues(sid, dated: dict, monitored: bool, source=None):
-    """Issue rows for {key: ISO date or None}; a known date fills an empty one (or an expected one)."""
+    """Issue rows for {key: ISO date or None}; a known date fills an empty one (or an expected one), and corrects
+    one a year late ('Décembre-Janvier 2026' used to be read as December 2026)."""
     with db() as con:
         for key, day in dated.items():
             con.execute("INSERT OR IGNORE INTO series_volumes (series_id, number, monitored, release_date, source) "
@@ -410,7 +462,8 @@ def add_issues(sid, dated: dict, monitored: bool, source=None):
             if day:
                 con.execute("UPDATE series_volumes SET release_date = ?, source = CASE WHEN source LIKE 'expected:%' "
                             "THEN ? ELSE source END WHERE series_id = ? AND number = ? AND (release_date IS NULL OR "
-                            "source LIKE 'expected:%')", (day, source, sid, key))
+                            "source LIKE 'expected:%' OR release_date = ?)",
+                            (day, source, sid, key, f"{int(day[:4]) + 1}{day[4:]}"))
 
 
 def known_issue_dates(info) -> dict:
@@ -425,7 +478,7 @@ def set_expected(s, cadence_days):
     """The next issue as an 'expected' row (release_date: the expected day; source 'expected:<day it turns
     missing>'). Only for the main track of a followed magazine whose cadence is known."""
     vols = monitor.volume_rows(s["id"])
-    dated = {v["number"]: v["release_date"] for v in vols if v["release_date"]
+    dated = {v["number"]: v["release_date"] for v in vols if v["release_date"] and not far_ahead(v)
              and not str(v["source"] or "").startswith("expected:")}
     nxt = parse_mag.next_issue(dated, (s["card"] or {}).get("numbering") or parse_mag.NUMBER, cadence_days)
     with db() as con:
@@ -453,8 +506,16 @@ async def refresh(s):
     folder = s["folder"] or folder_of(card["title"])
     found = {key: p for (h, key), p in (await asyncio.to_thread(scan, sh, folder, card)).items() if h == hs}
     with db() as con:
+        was = dict(con.execute("SELECT file, number FROM series_volumes WHERE series_id = ? AND has_file = 1",
+                               (s["id"],)).fetchall())
         con.execute("UPDATE series_volumes SET has_file = 0, file = NULL, fmt = NULL WHERE series_id = ?", (s["id"],))
         for key, path in found.items():
+            old = was.get(str(path), key)
+            if old != key and old not in found:  # its name is read better now: the row follows the file
+                con.execute("UPDATE OR IGNORE series_volumes SET number = ?, release_date = ? WHERE series_id = ? AND "
+                            "number = ?", (key, parse_mag.first_day(key) if key >= parse_mag.MONTH_KEY else None,
+                                           s["id"], old))
+                con.execute("DELETE FROM series_volumes WHERE series_id = ? AND number = ?", (s["id"], old))
             con.execute("INSERT OR IGNORE INTO series_volumes (series_id, number, monitored) VALUES (?,?,1)",
                         (s["id"], key))
             con.execute("UPDATE series_volumes SET has_file = 1, file = ?, fmt = ?, source = CASE WHEN source LIKE "
@@ -496,12 +557,21 @@ async def search(s, numbers=None, user=None, entry_=None):
         top = latest(monitor.volume_rows(s["id"]))
         if not s["ref"].endswith(HS) and entry_["card"].get("numbering") == parse_mag.DAY:
             to_days(s, entry_["card"])
+        if s["card"] and s["card"].get("siblings") != entry_["card"].get("siblings"):  # what the RSS pass goes by
+            s["card"] = {**s["card"], "siblings": entry_["card"].get("siblings")}
+            with db() as con:
+                con.execute("UPDATE series_monitor SET card = ? WHERE id = ?", (json.dumps(s["card"]), s["id"]))
         if s["ref"].endswith(HS):  # the hors-série row learns its own numbers, never the main track's
             seen = {k: None for r in entry_["releases"] if not r.reject for k in r.volumes}
         else:
             seen = known_issue_dates(entry_["mag"]) if entry_.get("mag") else {}
         add_issues(s["id"], {k: d for k, d in seen.items() if parse_mag.order(k) > top}, s["monitor_new"])
         add_issues(s["id"], {k: d for k, d in seen.items() if parse_mag.order(k) <= top}, False)
+        for v in monitor.volume_rows(s["id"]):  # a double issue learned a year late: its real date is known now
+            if far_ahead(v) and not v["has_file"] and not v["grabbed_at"] and v["number"] not in seen \
+                    and v["number"] - (10_000 if v["number"] >= parse_mag.DAY_KEY else 100) in seen:
+                with db() as con:
+                    con.execute("DELETE FROM series_volumes WHERE series_id = ? AND number = ?", (s["id"], v["number"]))
         downloading = (await monitor.downloading_map()).get((monitor.series_key(s), s["lang"]), set())
         missing, states = wanted_now(s, numbers, downloading)
         picks, review = choose(ok, missing, set(states), forced=numbers is not None, prof=prof, rps=rps)
@@ -525,9 +595,18 @@ async def search(s, numbers=None, user=None, entry_=None):
 
 
 def latest(vols) -> int:
-    """Where the last issue known stands (parse_mag.order); an expected one is not known yet."""
-    return max((parse_mag.order(v["number"]) for v in vols if not str(v["source"] or "").startswith("expected:")),
-               default=0)
+    """Where the last issue known stands (parse_mag.order); an expected one is not known yet, and one dated far ahead
+    is a misreading: it must not hide the issues before it."""
+    return max((parse_mag.order(v["number"]) for v in vols if not str(v["source"] or "").startswith("expected:")
+                and not far_ahead(v)), default=0)
+
+
+def far_ahead(v) -> bool:
+    """True for an issue dated more than six months after the day it was grabbed (or today): no cover is that early."""
+    if v["number"] < parse_mag.MONTH_KEY:
+        return False
+    at = date.fromtimestamp(v["grabbed_at"]) if v["grabbed_at"] else date.fromisoformat(rc.today())
+    return (date.fromisoformat(parse_mag.first_day(v["number"])) - at).days > 183
 
 
 def to_days(s, card):
@@ -563,13 +642,15 @@ def rss_matches(s, raws, missing, top, prof, rps):
         return []
     hs = s["ref"].endswith(HS)
     toks = [alias_tokens(n) for n in s["names"] if n]
-    releases = [parse_mag.analyse(r, toks, hs=hs, numbering=parse_mag.NUMBER if hs else card.get("numbering"))
+    siblings = known_siblings({"title": s["title"], **card}, base_ref(s["ref"]))
+    releases = [parse_mag.analyse(r, toks, siblings, hs=hs, numbering=parse_mag.NUMBER if hs else card.get("numbering"))
                 for r in raws]
     ok = monitor.acceptable(s, releases, prof, rps, "Standard")
     early = expected_keys(s)
     # its own idea of the last issue: `top` counts the expected one, and a weekly may come out a day before it
-    last = latest(monitor.volume_rows(s["id"]))
-    new = {v for r in ok for v in r.volumes if s["monitor_new"] and parse_mag.order(v) > last}
+    vols = monitor.volume_rows(s["id"])
+    last, known = latest(vols), {v["number"] for v in vols if not str(v["source"] or "").startswith("expected:")}
+    new = {v for r in ok for v in r.volumes if s["monitor_new"] and parse_mag.order(v) > last and v not in known}
     wanted = {v for r in ok for v in r.volumes if v in missing or v in early} | new
     if new:
         dates = known_issue_dates({"known": parse_mag.known_dates(ok, parse_mag.NUMBER if hs else card.get("numbering"))})
@@ -679,12 +760,13 @@ def manual_guess(stem, found, title, sh, series=()):
         return None, found
     if got[0] and found and not found["ref"].endswith(HS):  # a hors-série: its own row
         found = next((s for s in series if s["ref"] == found["ref"] + HS and s["lang"] == found["lang"]), found)
-    return got[1], found
+    return got[1][0], found
 
 
 def manual_plan(p, choice, src, t, sh, files, taken_here, held) -> None:
     """manual_import.PLANNERS hook: a file sent to a magazine takes its issue name, '<Title> #130 (2026-03).pdf', in
-    the main track or the hors-série one; the issue is the one given, else what the file name says."""
+    the main track or the hors-série one; the issue is the one given, else what the file name says. A file with
+    several issues ('N°130-131') keeps them all when the one given is among them."""
     folder, file = t["folder"], manual_import.plain(src)
     same = [r for r in rows(lang=sh["lang"]) if r["folder"] == folder]
     main_row = next((r for r in same if not r["ref"].endswith(HS)), None)
@@ -692,29 +774,31 @@ def manual_plan(p, choice, src, t, sh, files, taken_here, held) -> None:
     target_row = next((r for r in same if r["id"] == t.get("series_id")), None)
     hs = bool(target_row and target_row["ref"].endswith(HS))
     key = choice.volume or None
-    if key is None:
-        found = issue_from_name(file.stem, card, [alias_tokens(a) for a in aliases_of(card)], series_name(card, True))
-        if found:
-            hs, key = hs or found[0], found[1]
+    found = issue_from_name(file.stem, card, [alias_tokens(a) for a in aliases_of(card)], series_name(card, True))
+    if key is None and found:
+        hs, key = hs or found[0], found[1][0]
     if not key:
         p["blocked"] = "no_volume"
         return
-    p.update(volume=key, special=False, label=label(card, key, hs))
+    keys = found[1] if found and key in found[1] else (key,)
+    key = keys[0]
+    p.update(volume=key, special=False, label=label(card, key, hs) + (f"-{keys[-1]}" if len(keys) > 1 else ""))
     existing = scan(sh, folder, card)
     day = None
     for r in same:
         if r["ref"].endswith(HS) == hs:
             day = next((v["release_date"] for v in monitor.volume_rows(r["id"]) if v["number"] == key), None) or day
     ext = file.suffix.lower()
-    name = parse_mag.file_name(series_name(card, hs), key, parse_mag.width([key, *(k for (h, k) in existing if h == hs)]),
-                               ext, day)
+    name = parse_mag.file_name(series_name(card, hs), key, parse_mag.width([*keys, *(k for (h, k) in existing if h == hs)]),
+                               ext, day, keys[-1])
     folder_dir = sh["local"] / folder
     here = src.relative_to(folder_dir).as_posix() if folder_dir in src.parents else None
-    p["owned"] = sorted(path.relative_to(folder_dir).as_posix() for (h, k), path in existing.items()
-                        if (h, k) == (hs, key) and path != src)
-    if p["owned"] and choice.replace:
-        p["replace"] = True
-    elif p["owned"]:
+    owned = {path for (h, k), path in existing.items() if h == hs and k in keys and path != src}
+    # a file that also holds an issue this one lacks is never set aside for it
+    freed = {path for path in owned if all(h == hs and k in keys for (h, k), at in existing.items() if at == path)}
+    p["replace"] = bool(choice.replace and freed)
+    p["owned"] = sorted(path.relative_to(folder_dir).as_posix() for path in (freed if p["replace"] else owned))
+    if owned and not (p["replace"] and freed == owned):
         p["warnings"].append("owned")
     taken = (set(files) - (set(p["owned"]) if p["replace"] else set())) | taken_here
     stem, target = name[: -len(ext)], name
@@ -759,6 +843,8 @@ async def feeds_pass():
         for s in rows():
             if s["monitored"] and (s["card"] or {}).get("feed") and not s["ref"].endswith(HS):
                 try:
+                    if await monitor.shelf_lost(KIND, s["lang"]):  # its disk is away: nothing is known to be missing
+                        continue
                     await feed_series(s)
                 except Exception as exc:  # one broken feed must not stop the others
                     log.warning("feed %s: %r", s["title"], exc)

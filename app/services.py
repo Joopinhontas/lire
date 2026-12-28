@@ -1,16 +1,21 @@
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 import time
+import unicodedata
+from collections import Counter
+from contextvars import ContextVar
 
 import httpx
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlencode
 
 from dlclients import USENET, ClientDown, Config, Downloads, ItemStore, NoClient, QBittorrent, Unsupported  # noqa: F401
-from parse import alias_tokens, fold, parse_volumes, tokens
+import upstream
+from parse import MARKER, alias_tokens, fold, parse_volumes, tokens
 
 log = logging.getLogger("lire")
 PROWLARR_URL = os.environ["PROWLARR_URL"].rstrip("/")
@@ -26,15 +31,19 @@ KAVITA_COMICS_ROOT = os.environ.get("KAVITA_COMICS_ROOT", "/comics")
 KAVITA_MANGA_ROOT = os.environ.get("KAVITA_MANGA_ROOT", "/manga")
 KAVITA_LIBRARY = os.environ.get("KAVITA_LIBRARY", "Mangas")
 KAVITA_COMICS_LIBRARY = os.environ.get("KAVITA_COMICS_LIBRARY", "Comics & BD")
-# kinds.BOOK / kinds.COMIC -> (Kavita LibraryType, FileTypeGroup list): Book = 2, Comic = 1; Archive = 1, Epub = 2,
-# Pdf = 3 (Images = 4 is left out: Lire packs loose images)
-KAVITA_LIBRARY_TYPES = {"book": (2, [2, 3], 2), "comic": (1, [1, 2, 3], 4)}
+# kinds.BOOK / kinds.COMIC, else the kind itself -> (Kavita LibraryType, FileTypeGroup list, metadata provider, read the
+# metadata of the files): Manga = 0, Comic = 1, Book = 2; Archive = 1, Epub = 2, Pdf = 3 (Images = 4 is left out: Lire
+# packs loose images). The title inside a magazine's PDF is whatever its layout program wrote: read, it makes one series
+# per issue ("TW_0141_layout.indd"), so magazines go by their file names.
+KAVITA_LIBRARY_TYPES = {"book": (2, [2, 3], 2, True), "comic": (1, [1, 2, 3], 4, False),
+                        "manga": (0, [1, 2, 3], 3, True), "comics": (1, [1, 2, 3], 4, True)}
 PROWLARR_CATEGORIES = os.environ.get("PROWLARR_CATEGORIES", "7000")
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "").rstrip("/")
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "mistral:7b")
 UA = {"User-Agent": "lire/1.0 (+https://github.com/Joopinhontas/lire)"}
-http = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0), headers=UA, follow_redirects=False)
+http = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0), headers=UA, follow_redirects=False,
+                         event_hooks=upstream.HOOKS)
 
 ANILIST_FIELDS = """
 id format status volumes popularity chapters countryOfOrigin
@@ -83,7 +92,10 @@ async def anilist(query, variables):
             break
         await asyncio.sleep(0.5 * (attempt + 1))  # AniList answers the odd 500 under load
     r.raise_for_status()
-    return r.json()["data"]
+    data = r.json()
+    if not isinstance(data, dict) or not data.get("data"):
+        raise upstream.BadAnswer("no data from AniList")
+    return data["data"]
 
 
 async def kitsu_titles(q):
@@ -201,27 +213,35 @@ async def series_card(anilist_id):
     return anilist_card((await anilist(query, {"id": anilist_id}))["Media"])
 
 
-_mangadex_cache: dict[int, dict] = {}
+_mangadex_cache: dict[int, tuple[float, dict]] = {}
+MANGADEX_NONE = 86400  # an entry that is not there may be added: asked again after a day
 
 
 async def mangadex_entry(card):
-    """MangaDex attributes of the entry linked to this AniList id (French titles and synopsis live there)."""
-    if card["id"] in _mangadex_cache:
-        return _mangadex_cache[card["id"]]
-    found = {}
+    """MangaDex attributes of the entry linked to this AniList id (French titles and synopsis live there); {} when
+    there is none. Raises when MangaDex could not say: kept as "none", one bad minute would hide the French title,
+    and with it the volumes already owned, until the next restart."""
+    at, found = _mangadex_cache.get(card["id"], (0.0, {}))
+    if found or time.time() - at < MANGADEX_NONE:
+        return found
+    failed = None
     for q in filter(None, [card.get("english"), card.get("romaji")]):
         try:
             r = await http.get("https://api.mangadex.org/manga",
                                params={"title": q, "limit": 5, "order[relevance]": "desc"})
             r.raise_for_status()
-        except httpx.HTTPError:
+            rows = r.json().get("data", [])
+        except httpx.HTTPError as exc:
+            failed = exc
             continue
-        match = [m["attributes"] for m in r.json().get("data", [])
+        match = [m["attributes"] for m in rows
                  if str((m["attributes"].get("links") or {}).get("al")) == str(card["id"])]
         if match:
             found = match[0]
             break
-    _mangadex_cache[card["id"]] = found
+    if failed and not found:
+        raise failed
+    _mangadex_cache[card["id"]] = (time.time(), found)
     return found
 
 
@@ -270,10 +290,45 @@ def match_aliases(card, fr, query):
     return out
 
 
+PAGE, MAX_PAGES = 100, 5  # results asked per search, pages read at most
+FULL = 90  # a page counts as full from here: Prowlarr drops a few results itself (duplicates, other categories)
+
+
+class Found(list):
+    """The releases of a search. `cut`: an indexer probably had more than it gave."""
+    cut = False
+
+
 async def prowlarr_search(term, categories=None, indexer=None):
     """One indexer search; `categories` (a kind's search set) replaces the shared PROWLARR_CATEGORIES; `indexer`: that
-    one only, else all of them."""
-    params = [("query", term), ("type", "search"), ("limit", "100")]
+    one only, else all of them.
+
+    Prowlarr hands `limit` and `offset` over to each indexer and most of them know no pages: a next page is asked
+    only of those that do (`supportsPagination`), and only after a full one, as Sonarr does. The others give one page
+    of a size of their own: 50, 75 or 100 results sharp are taken for a full one."""
+    out = await _prowlarr_page(term, categories, indexer)
+    if out is None:
+        return None
+    found = Found(out)
+    if term:
+        for i, n in Counter(x.get("indexerId") for x in out).items():
+            paged, page = n >= FULL and i in await paged_indexers(), 1
+            while paged and n >= FULL and page < MAX_PAGES:
+                try:
+                    more = await _prowlarr_page(term, categories, i, page * PAGE) or []
+                except httpx.HTTPError as exc:  # the pages already read still count
+                    log.warning("next page: %s", upstream.brief(exc))
+                    break
+                n, page = len(more), page + 1
+                found += more
+            found.cut |= n >= FULL if paged else n in (50, 75) or n >= PAGE
+    if not qbit.accepts(USENET):  # newznab results only count once a usenet client can take them
+        found[:] = [x for x in found if x.get("protocol") != USENET]
+    return found
+
+
+async def _prowlarr_page(term, categories, indexer, offset=0):
+    params = [("query", term), ("type", "search"), ("limit", str(PAGE))] + ([("offset", str(offset))] if offset else [])
     cats = [str(c) for c in sorted(categories)] if categories else PROWLARR_CATEGORIES.split(",")
     params += [("categories", c.strip()) for c in cats if c.strip()]
     if indexer is not None:
@@ -285,9 +340,7 @@ async def prowlarr_search(term, categories=None, indexer=None):
     r.raise_for_status()
     data = r.json()
     if not isinstance(data, list):
-        return []
-    if not qbit.accepts(USENET):  # newznab results only count once a usenet client can take them
-        data = [x for x in data if x.get("protocol") != USENET]
+        raise upstream.BadAnswer("no list of releases")
     return data
 
 
@@ -307,10 +360,11 @@ async def prowlarr_many(terms, categories=None):
     errors = [res for res in results if isinstance(res, Exception)]
     if errors and len(errors) == len(results):
         raise ProwlarrDown(errors[0].__class__.__name__) from errors[0]
-    merged, seen = [], set()
+    merged, seen = Found(), set()
     for res in results:
         if isinstance(res, Exception):
             continue
+        merged.cut |= getattr(res, "cut", False)
         for r in res:
             key = (r.get("infoHash") or "").lower() or r.get("guid")
             if key in seen:
@@ -321,22 +375,29 @@ async def prowlarr_many(terms, categories=None):
 
 
 _indexers: tuple[float, list] = (0.0, [])
+_paged: set = set()  # those of them whose results have pages
+
+
+async def paged_indexers():
+    await prowlarr_indexers()
+    return _paged
 
 
 async def prowlarr_indexers():
     """Ids of the indexers Prowlarr searches, kept ten minutes; [] when it does not say (then ask them all at once)."""
-    global _indexers
+    global _indexers, _paged
     if time.time() - _indexers[0] < 600:
         return _indexers[1]
     try:
         r = await http.get(f"{PROWLARR_URL}/api/v1/indexer", headers={"X-Api-Key": PROWLARR_KEY}, timeout=10)
         r.raise_for_status()
-        ids = [i["id"] for i in r.json() if i.get("enable") and i.get("supportsSearch", True)
+        rows = r.json()
+        ids = [i["id"] for i in rows if i.get("enable") and i.get("supportsSearch", True)
                and (i.get("protocol") != USENET or qbit.accepts(USENET))]
     except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
         log.warning("indexer list: %s", exc.__class__.__name__)
         return []
-    _indexers = (time.time(), ids)
+    _indexers, _paged = (time.time(), ids), {i["id"] for i in rows if i.get("supportsPagination")}
     return ids
 
 
@@ -360,6 +421,27 @@ async def prowlarr_stream(terms, categories=None):
     finally:
         for task in tasks:
             task.cancel()
+
+
+# True in work that goes on in the background: a link refused for too many requests is asked again after a pause.
+patient: ContextVar[bool] = ContextVar("patient", default=False)
+TRIES, PAUSE, LONGEST_PAUSE = 3, 15, 60  # per link; seconds, when the service gives no time and at most
+
+
+async def fetch_patiently(download_url, deadline):
+    """fetch_torrent, asked again after a 429 in background work: once the service allows it (Retry-After), when that
+    is soon and before `deadline` (monotonic, shared by a batch: a long limit must not hold it for hours)."""
+    for left in reversed(range(TRIES)):
+        try:
+            return await fetch_torrent(download_url)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 429 or not left or not patient.get():
+                raise
+            asked = upstream.retry_after(exc.response)
+            pause = PAUSE if asked is None else asked
+            if pause > LONGEST_PAUSE or time.monotonic() + pause > deadline:
+                raise
+            await asyncio.sleep(pause)
 
 
 async def fetch_torrent(download_url):
@@ -411,28 +493,46 @@ def volume_number(volume):
     return number if 0 < number < 100000 else None
 
 
+DECIMAL_RE = re.compile(rf"{MARKER}[\s.]*#?\d{{1,3}}\.\d(?!\d)")  # "v12.5", never "T01.02" (two volumes)
+BARE_LIST_RE = re.compile(rf"({MARKER}[\s._]*#?(\d{{1,3}}))((?:[\s._]+\d{{1,3}}(?!\d))+)(?=([\s._]*[a-z]{{2}})?)")
+
+
+def named_volumes(name) -> set:
+    """Whole volumes a file name states. A file is counted as owned on this, so less is said than in a release name:
+    "v12.5" is a side volume, neither 12 nor 5, and the 100 of "v07 100 Demons" belongs to the title. Numbers without
+    their own marker count only when they go on from the one before ("T01 02 03") and no word follows."""
+    def bare(m):
+        numbers = [int(m.group(2)), *map(int, re.findall(r"\d+", m.group(3)))]
+        follows = all(b == a + 1 for a, b in zip(numbers, numbers[1:])) and not m.group(4)
+        return m.group(0) if follows else m.group(1) + " "
+
+    return {n for n in parse_volumes(BARE_LIST_RE.sub(bare, DECIMAL_RE.sub(" ", fold(name))))[0] if 0 < n < 400}
+
+
 def volume_files(volumes, albums=False):
     """({volume number: [file paths]}, number of books without a volume number) from Kavita's volume list.
     Kavita's own parse comes first (a "T01-T03" file counts for 1, 2 and 3). A book it filed as a chapter still
     counts when its file name states a volume ("Tome #01") and, on a comics shelf (`albums`) holding no numbered
-    volume at all, under its album number ("Series - 03 - Title"). Everything else (chapters, one-shots, guides)
-    is only counted."""
+    volume at all, under its album number ("Series - 03 - Title"). Everything else (chapters, one-shots, guides,
+    side volumes such as 12.5) is only counted. A volume that lists its `numbers` (Komga's "v01, v05") holds those
+    only, not what stands between."""
     out: dict[int, list] = {}
     rest = []
     for v in volumes:
-        lo, hi = int(v.get("minNumber") or 0), int(v.get("maxNumber") or 0)
+        lo, hi = v.get("minNumber") or 0, v.get("maxNumber") or 0
         chapters = v.get("chapters") or []
-        if not 0 < lo <= hi < 400:
+        numbers = v.get("numbers") or range(math.ceil(lo), math.floor(hi) + 1) if 0 < lo <= hi < 400 else ()
+        if not numbers:
             rest += [(c, lo) for c in chapters]
             continue
         paths = [f["filePath"] for c in chapters for f in c.get("files") or [] if f.get("filePath")]
-        for n in range(lo, hi + 1):
+        for n in numbers:
             out.setdefault(n, []).extend(paths or [""])
     albums = albums and not out
     loose = 0
     for c, lo in rest:
         paths = [f["filePath"] for f in c.get("files") or [] if f.get("filePath")]
-        named = set().union(*(parse_volumes(Path(p).stem)[0] for p in paths)) if paths else set()
+        named = set().union(*(named_volumes(Path(p).stem) for p in paths)) if paths else set()
         number = c.get("minNumber") or 0
         if not named and albums and lo < 0 and not c.get("isSpecial") and number == int(number) and 0 < number < 400:
             named = {int(number)}
@@ -447,10 +547,12 @@ def owned_numbers(volumes, albums=False):
 
 
 def resume_point(volumes):
-    """Where to pick up: the chapter read most recently, or the next one when it is finished.
+    """Where to pick up: the chapter read most recently, or when it is finished the first unfinished one after it,
+    then before it. Everything read: the one after it, someone is reading the series again.
 
     Kavita's own continue point is the first unfinished chapter in order, so someone who started at volume 2
-    would be sent back to page 0 of volume 1."""
+    would be sent back to page 0 of volume 1. Volumes marked read in one go carry the same date (or dates in any
+    order): the later one counts, and none of them is offered again."""
     ordered = []
     for volume in sorted(volumes, key=lambda v: (v.get("minNumber") or 0) if 0 < (v.get("minNumber") or 0) < 100000 else 10**6):
         for chapter in sorted(volume.get("chapters") or [], key=lambda c: c.get("minNumber") or 0):
@@ -458,12 +560,28 @@ def resume_point(volumes):
     touched = [i for i, (_, c) in enumerate(ordered) if (c.get("pagesRead") or 0) > 0]
     if not touched:
         return None
-    last = max(touched, key=lambda i: ordered[i][1].get("lastReadingProgressUtc") or "")
+    def finished(i):  # without a page count, the reader has not analysed it: not read
+        chapter = ordered[i][1]
+        return bool(chapter.get("pages")) and (chapter.get("pagesRead") or 0) >= chapter["pages"]
+
+    last = max(touched, key=lambda i: (ordered[i][1].get("lastReadingProgressUtc") or "", i))
+    if finished(last):
+        left = [i for i in range(len(ordered)) if not finished(i)]
+        last = next((i for i in left if i > last), left[0] if left else min(last + 1, len(ordered) - 1))
     volume, chapter = ordered[last]
-    if (chapter.get("pagesRead") or 0) >= (chapter.get("pages") or 0) and last + 1 < len(ordered):
-        volume, chapter = ordered[last + 1]
     return {"volume": volume_number(volume), "page": chapter.get("pagesRead") or 0,
             "pages": chapter.get("pages") or 0, "chapter": chapter["id"], "of": volume}
+
+
+class KeyRefused(httpx.HTTPStatusError):
+    """A reader does not take the key it was sent (`key`) any more: revoked, replaced, or its account is gone."""
+
+    def __init__(self, response, key):
+        super().__init__(f"key refused by {response.request.url.host}", request=response.request, response=response)
+        self.key = key
+
+
+LIBRARY_TTL = 60  # seconds the readers' library ids are kept: one deleted and made again gets another id
 
 
 def refusal(exc) -> str:
@@ -495,6 +613,9 @@ class Kavita:
         self.client = httpx.AsyncClient(base_url=f"{KAVITA_URL}/api", timeout=30, headers=UA)
         self.tokens: dict[str, tuple[str, float]] = {}
         self.libraries: dict[str, int] = {}
+        self.roots: dict[str, list] = {}  # library name -> its folders as Kavita sees them
+        self.listed = 0.0
+        self.image_key = False  # True once a Kavita that wants its key in the URL of pictures has been detected
         self.legacy = False  # True once a Kavita too old for the x-api-key header has been detected
 
     @property
@@ -517,6 +638,8 @@ class Kavita:
         if hit and time.time() - hit[1] < 3000:
             return hit[0]
         r = await self.client.post("/Plugin/authenticate", params={"apiKey": key, "pluginName": "lire"})
+        if r.status_code in (400, 401):
+            raise KeyRefused(r, key)
         r.raise_for_status()
         token = r.json()["token"]
         self.tokens[key] = (token, time.time())
@@ -541,14 +664,17 @@ class Kavita:
             r.raise_for_status()
             return r
 
+    @staticmethod
+    def folders(libs):
+        """{library name: its folders} from Kavita's list of libraries."""
+        return {lib["name"]: [f.replace("\\", "/").rstrip("/") for f in lib.get("folders") or []] for lib in libs}
+
     async def library(self, name=KAVITA_LIBRARY):
-        if name not in self.libraries:
+        if name not in self.libraries or time.time() - self.listed > LIBRARY_TTL:
             libs = (await self.request("GET", "/Library/libraries")).json()
-            match = [lib["id"] for lib in libs if lib["name"] == name]
-            if not match:
-                return 0
-            self.libraries[name] = match[0]
-        return self.libraries[name]
+            self.libraries = {lib["name"]: lib["id"] for lib in reversed(libs)}
+            self.roots, self.listed = self.folders(libs), time.time()
+        return self.libraries.get(name, 0)
 
     async def manga_library(self):
         return await self.library(KAVITA_LIBRARY)
@@ -569,19 +695,17 @@ class Kavita:
     async def login_key(self, username, password):
         r = await self.client.post("/Account/login", json={"username": username, "password": password, "apiKey": ""})
         r.raise_for_status()
-        return r.json().get("apiKey")
+        user = r.json()  # Kavita 0.8.9 leaves apiKey empty and lists the same key as "opds"
+        return user.get("apiKey") or next((k["key"] for k in user.get("authKeys") or [] if k.get("name") == "opds"), None)
 
     async def owned_volumes(self, aliases, library_name=KAVITA_LIBRARY, albums=False):
         lib = await self.library(library_name)
         wanted = {" ".join(tokens(a)) for a in aliases}
         owned, series = set(), {}
-        found = await asyncio.gather(*(self.request("GET", "/Search/search", params={"queryString": alias})
-                                       for alias in list(dict.fromkeys(aliases))[:4]), return_exceptions=True)
-        for res in found:
-            if isinstance(res, httpx.HTTPError):
-                continue
-            if isinstance(res, BaseException):
-                raise res
+        # A search that fails raises: "nothing found" would have volumes already here fetched again.
+        asked = [alias for alias in dict.fromkeys(aliases) if alias.strip()][:4]
+        for res in await asyncio.gather(*(self.request("GET", "/Search/search", params={"queryString": alias})
+                                          for alias in asked)):
             for s in res.json().get("series", []):
                 names = {" ".join(tokens(s.get(k) or "")) for k in ("name", "localizedName", "originalName")}
                 if s.get("libraryId") == lib and names & wanted:
@@ -593,26 +717,44 @@ class Kavita:
     async def create_library(self, name, template, folder):
         """Clone an existing library's settings onto a new folder, open it to every reader, return its id."""
         libs = (await self.request("GET", "/Library/libraries")).json()
-        base = next(lib for lib in libs if lib["name"] == template)
+        base = next((lib for lib in libs if lib["name"] == template), None)
+        if base is None:
+            raise httpx.HTTPError(f"no Kavita library named {template}")
         body = {k: v for k, v in base.items() if k not in ("lastScanned", "coverImage")}
         body.update(id=0, name=name, folders=[folder],
                     fileGroupTypes=base.get("libraryFileTypes") or [1, 2, 3, 4])
+        await self.must_see(folder)
         await self.request("POST", "/Library/create", json=body)
         return await self._opened(name)
 
     async def new_library(self, name, folder, kind_library):
-        """A library made from scratch for books (Kavita type Book: EPUB and PDF) or magazines (type Comic: archives,
-        PDF and EPUB), open to every reader; returns its id. Nothing is copied from the manga library: its type and
-        file groups would read a book folder wrongly."""
-        kind_type, groups, provider = KAVITA_LIBRARY_TYPES[kind_library]
+        """A library made from scratch for books (Kavita type Book: EPUB and PDF), comics (type Comic: archives, PDF
+        and EPUB), manga or magazines, open to every reader; returns its id. Nothing is copied from the manga
+        library: its type and file groups would read a book folder wrongly."""
+        kind_type, groups, provider, metadata = KAVITA_LIBRARY_TYPES[kind_library]
         body = {"id": 0, "name": name, "type": kind_type, "folders": [folder], "folderWatching": True,
                 "includeInDashboard": True, "includeInRecommended": True, "includeInSearch": True,
                 "manageCollections": True, "manageReadingLists": True, "allowScrobbling": False,
-                "allowMetadataMatching": False, "enableMetadata": True, "removePrefixForSortName": False,
+                "allowMetadataMatching": False, "enableMetadata": metadata, "removePrefixForSortName": False,
                 "inheritWebLinksFromFirstChapter": False, "fileGroupTypes": groups, "excludePatterns": [],
                 "metadataProvider": provider}  # required since Kavita 0.9.2, ignored before
+        await self.must_see(folder)
         await self.request("POST", "/Library/create", json=body)
         return await self._opened(name)
+
+    async def must_see(self, folder):
+        """Kavita makes a library on a folder it cannot see without a word, and it stays empty. Raises when its own
+        folder list, from the parent, lacks this one; a Kavita that cannot say (another system's path, a refusal) is
+        taken at its word."""
+        if not folder.startswith("/"):
+            return
+        try:
+            r = await self.request("GET", "/Library/list", params={"path": str(PurePosixPath(folder).parent)})
+            seen = [entry["fullPath"].rstrip("/") for entry in r.json()]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return
+        if folder.rstrip("/") not in seen:
+            raise httpx.HTTPError(f"Kavita does not see the folder {folder}")
 
     async def _opened(self, name):
         """The id of a library just created, once every reader account can open it."""
@@ -629,6 +771,13 @@ class Kavita:
         return lib
 
     async def scan_folder(self, folder):
+        """Kavita ignores a folder that is in none of its libraries: when the shelf's library stands on another path
+        than Settings say, the whole library is scanned instead."""
+        import readers
+        sh = readers.shelf_of(self, folder)
+        if sh and await self.library(self.lib_name(sh)) and readers.misplaced(self, sh):
+            await self.scan_library(self.lib_name(sh))
+            return
         r = await self.client.post("/Library/scan-folder", json={"apiKey": KAVITA_KEY, "folderPath": folder})
         r.raise_for_status()
 
@@ -663,11 +812,14 @@ class Kavita:
             "volumeId": int(volume_id), "chapterId": int(chapter_id), "pageNum": page, "seriesId": int(series_id),
             "libraryId": int(library_id)})  # ids arrive as text from URLs since Komga ids are not numbers
 
-    async def on_deck(self, api_key, limit=12):
-        """Series this reader is in the middle of, most recently read first (Kavita's On Deck)."""
-        r = await self.request("POST", "/Series/on-deck", api_key, params={"PageNumber": 1, "PageSize": limit,
-                                                                         "libraryId": 0}, json={})
-        return r.json()
+    async def on_deck(self, api_key, libraries, limit=12):
+        """Series of these libraries this reader is in the middle of, most recently read first (Kavita's On Deck).
+        Asked library by library: the first ones of all could be from libraries Lire does not manage only."""
+        found = await asyncio.gather(*(
+            self.request("POST", "/Series/on-deck", api_key, json={},
+                         params={"PageNumber": 1, "PageSize": limit, "libraryId": lib}) for lib in libraries))
+        deck = [s for r in found for s in r.json()]
+        return sorted(deck, key=lambda s: s.get("latestReadDate") or "", reverse=True)[:limit]
 
     async def metadata(self, series_id, api_key=None):
         return (await self.request("GET", "/Series/metadata", api_key, params={"seriesId": series_id})).json()
@@ -697,17 +849,36 @@ class Kavita:
     async def set_password(self, username, password):
         await self.request("POST", "/Account/reset-password", json={"userName": username, "password": password})
 
-    async def delete_user(self, username):
-        await self.request("DELETE", "/Users/delete-user", params={"username": username})
+    async def delete_user(self, username) -> bool:
+        """Remove the account Lire made for this person, known by its placeholder address. False when one of that name
+        is still there: it existed before, or its address was changed since."""
+        users = (await self.request("GET", "/Users")).json()
+        found = next((u for u in users if (u.get("username") or "").lower() == username.lower()), None)
+        if found is None:
+            return True
+        if (found.get("email") or "").lower() != kavita_email(username) or "Admin" in (found.get("roles") or []):
+            return False
+        await self.request("DELETE", "/Users/delete-user",  # the name before Kavita 0.9.2, the id since
+                           params={"username": found["username"], "userId": found["id"]})
+        return True
 
     async def cover(self, series_id):
-        params = {"seriesId": series_id, **({"apiKey": KAVITA_KEY} if self.legacy else {})}
-        r = await self.request("GET", "/image/series-cover", params=params)
-        return r.content, r.headers.get("content-type", "image/png")
+        return await self.image("/image/series-cover", seriesId=series_id)
 
     async def volume_cover(self, volume_id):
-        params = {"volumeId": volume_id, **({"apiKey": KAVITA_KEY} if self.legacy else {})}
-        r = await self.request("GET", "/image/volume-cover", params=params)
+        return await self.image("/image/volume-cover", volumeId=volume_id)
+
+    async def image(self, path, **params):
+        """Kavita 0.8 takes the key of a picture in the URL only, even when it takes it in a header elsewhere."""
+        if not (self.legacy or self.image_key):
+            try:
+                r = await self.request("GET", path, params=params)
+                return r.content, r.headers.get("content-type", "image/png")
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code != 400:
+                    raise
+        r = await self.request("GET", path, params={**params, "apiKey": KAVITA_KEY})
+        self.image_key = True
         return r.content, r.headers.get("content-type", "image/png")
 
     # ---------- What the reader interface adds (readers.py): same calls on Kavita and Komga ----------
@@ -725,15 +896,27 @@ class Kavita:
 
     async def key_owner(self, key):
         r = await self.client.post("/Plugin/authenticate", params={"apiKey": key, "pluginName": "lire"})
+        if r.status_code in (400, 401):
+            raise KeyRefused(r, key)
         r.raise_for_status()
         return (r.json().get("username") or "").lower()
 
-    async def probe(self):
-        r = await self.client.post("/Plugin/authenticate", params={"apiKey": KAVITA_KEY, "pluginName": "lire"}, timeout=8)
+    async def probe(self, url="", key=""):
+        """State of Kavita with Lire's own key (or an address and key being tested): `admin`, may it scan and make
+        libraries and accounts; `libraries`, the folders of each."""
+        base = f"{url}/api" if url else ""
+        r = await self.client.post(f"{base}/Plugin/authenticate", timeout=8,
+                                   params={"apiKey": key or KAVITA_KEY, "pluginName": "lire"})
         if r.status_code in (400, 401):
             return {"state": "key_refused"}
         r.raise_for_status()
-        return {"state": "ok"}
+        auth = {"Authorization": f"Bearer {upstream.expect(r.json(), 'token')}"}
+        users = await self.client.get(f"{base}/Users", headers=auth, timeout=8)  # for administrators only
+        if users.status_code in (401, 403):
+            return {"state": "ok", "admin": False}
+        libs = await self.client.get(f"{base}/Library/libraries", headers=auth, timeout=8)
+        libs.raise_for_status()
+        return {"state": "ok", "admin": True, "libraries": self.folders(libs.json())}
 
     async def web_base(self):
         return await kavita_web_base()
@@ -751,6 +934,7 @@ class Kavita:
 
 
 kavita = Kavita()
+kavita.client.event_hooks = upstream.API_HOOKS
 
 
 class PocketID:
@@ -827,7 +1011,9 @@ def folder_name(card, fr):
 
 
 def slug(text):
-    return re.sub(r"[^a-z0-9]+", "-", fold(text)).strip("-")[:60]
+    """The id of a comic or a magazine found by its words. It is stored: never change it, not even when parse.fold does."""
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "-", text).strip("-")[:60]
 
 
 TRANSLATE_PROMPT = {

@@ -15,12 +15,16 @@ class Plan:
     size: int = 0
 
 
-def plausible_cap(known_volumes, status, found=()):
+def plausible_cap(known_volumes, status, found=(), known=()):
+    """Highest volume number to believe, None for no limit. Without a known count, a jump of more than 15 volumes
+    between two releases ends the series there, unless volumes known to exist, owned or not, fill it."""
     if known_volumes:
         return known_volumes + (1 if status == "FINISHED" else 4)
-    ordered = sorted(v for v in set(found) if v >= 1)
+    found = {v for v in found if v >= 1}
+    known = {v for v in known if found and v > min(found)}  # they only ever raise the limit
+    ordered = sorted(found | known)
     for a, b in zip(ordered, ordered[1:]):
-        if b - a > 15:
+        if b - a > 15 and b not in known:
             return a
     return None
 
@@ -53,10 +57,11 @@ def default_variant(releases):
     return max(summary, key=lambda k: len(summary[k]["seeded"]))
 
 
-def build_plan(releases, variant, owned=frozenset(), known_volumes=None, status=None, weight=None):
-    """`weight(release)` replaces Release.quality in the choice (quality profiles); None keeps the default."""
+def build_plan(releases, variant, owned=frozenset(), known_volumes=None, status=None, weight=None, known=frozenset()):
+    """`weight(release)` replaces Release.quality in the choice (quality profiles); None keeps the default. `known`:
+    numbers of volumes that exist, owned or not (plausible_cap)."""
     found = [v for r in releases if not r.reject and r.variant == variant for v in r.volumes]
-    cap = plausible_cap(known_volumes, status, found)
+    cap = plausible_cap(known_volumes, status, found, set(owned) | set(known))
     pool, seen = [], set()
     for r in releases:
         if r.reject or r.variant != variant:

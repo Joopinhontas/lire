@@ -1,12 +1,12 @@
 // Activity: Now (requests to answer, every download client live with the actions each one can do, missing volumes),
 // History (filtered, paged), Blocklist. The strip that links them is activity-tabs.js.
-import { h, ICON, badge, busy, fmtDate, fmtDuration, fromNow, formDialog, page, params, setParams } from "./ops-core.js?v=35";
-import { activityTabs, activityTitle } from "./activity-tabs.js?v=35";
-import { sync as syncCards } from "./dl-card.js?v=35";
-import { menu } from "./pop.js?v=35";
-import * as features from "./features.js?v=35";
-import * as kinds from "./kinds.js?v=35";
-import * as servarr from "./servarr.js?v=35";
+import { h, ICON, badge, busy, fmtDate, fmtDuration, fromNow, formDialog, page, params, setParams } from "./ops-core.js?v=36";
+import { activityTabs, activityTitle } from "./activity-tabs.js?v=36";
+import { sync as syncCards } from "./dl-card.js?v=36";
+import { menu } from "./pop.js?v=36";
+import * as features from "./features.js?v=36";
+import * as kinds from "./kinds.js?v=36";
+import * as servarr from "./servarr.js?v=36";
 
 /** The volumes tag of a queue, history or blocklist row: "T1-3", a magazine issue "#130" / "03/2026" (2.6.0), or
  *  for a book (one volume per work) its kind instead of "V1". */
@@ -18,7 +18,7 @@ const STATE = {
   downloading: [ICON.get, "live"], importing: [ICON.books, "live"], moving: [ICON.books, "live"],
   checking: [ICON.recheck, "idle"], searching: [ICON.search, "idle"], waiting: [ICON.pause, "idle"],
   queued: [ICON.top, "idle"], paused: [ICON.pause, "idle"], set_aside: [ICON.block, "bad"],
-  error: [ICON.alert, "bad"], missing: [ICON.alert, "bad"], done: [ICON.check, "done"],
+  error: [ICON.alert, "bad"], missing: [ICON.alert, "bad"], offline: [ICON.alert, "idle"], done: [ICON.check, "done"],
 };
 
 export async function render(token, parts) {
@@ -49,7 +49,7 @@ function card(i, stuck) {
     plate: volsText(i),
     tone: stuck ? "bad" : tone, tag: ` ${kinds.isSingle(i.kind) ? volsTag(i) : ""}${langTag(i)}`, more: moreBtn(i),
     sub: stuck ? badge(ICON.alert, h.t("ops.q.stuck", { t: fmtDuration(stuck) }), "bad") : i.state === "downloading" && moving ? `<span class="visually-hidden">${h.esc(h.t("ops.q.state.downloading"))}</span><span>${h.esc(moving)}</span>` : `${stateBadge(i.state)}<span>${h.esc(moving)}</span>`,
-    extra: (stuck || tone === "bad") && canReplace(i) ? `<button class="btn btn-secondary btn-small" type="button" data-replace="${h.esc(i.hash)}">${ICON.swap}<span>${h.esc(h.t("ops.q.another"))}</span></button>` : "",
+    extra: i.problem ? `<p class="hint">${h.esc(h.t(`ops.q.problem.${i.problem.code}`, i.problem))}</p>` : (stuck || tone === "bad") && canReplace(i) ? `<button class="btn btn-secondary btn-small" type="button" data-replace="${h.esc(i.hash)}">${ICON.swap}<span>${h.esc(h.t("ops.q.another"))}</span></button>` : "",
   };
 }
 
@@ -58,7 +58,7 @@ const doneRow = (i) => `<div class="row" data-tone="done"><span class="row-lead"
     <div class="row-meta">${stateBadge(i.state)}<span class="tnum">${h.esc(h.fmtSize(i.size))}</span></div></div>
   <div class="row-actions">${moreBtn(i)}</div></div>`;
 
-const canReplace = (i) => i.lire && i.progress < 1 && i.state !== "set_aside";
+const canReplace = (i) => i.lire && i.progress < 1 && !["set_aside", "offline"].includes(i.state);
 
 /** What this download is, said at the top of its menu: release, sources, place in the queue, client, reader. */
 const facts = (i) => [i.name, [h.fmtSize(i.size), i.progress < 1 && i.seeds_total ? h.t("ops.q.seeds", { n: i.seeds, total: i.seeds_total }) : "",
@@ -77,7 +77,7 @@ function actions(i, act) {
     order && null,
     order && item("top", ICON.top, "ops.q.top"), order && item("up", ICON.up, "ops.q.up"),
     order && item("down", ICON.down, "ops.q.down"), order && item("bottom", ICON.bottom, "ops.q.bottom"),
-    null, item("remove", ICON.trash, "ops.q.remove", { danger: true }),
+    ...(i.state === "offline" ? [] : [null, item("remove", ICON.trash, "ops.q.remove", { danger: true })]),
   ].filter((x) => x !== false && x !== undefined && x !== "");
 }
 
@@ -101,15 +101,17 @@ async function renderNow(token) {
       <ul class="dls" id="act-dls"></ul><div id="act-none">${h.loadingLine()}</div><div class="list" id="act-done"></div></section>
     <div id="act-miss"></div>`;
   const at = (id) => box.querySelector(`#act-${id}`);
-  let items = [], asks = null, doneHtml = "", sideAt = 0;
+  let items = [], asks = null, doneHtml = "", sideAt = 0, again;
 
   /** Requests and missing volumes change slowly: once a minute, and after an answer. */
   async function side() {
     sideAt = Date.now();
-    const [req, miss] = await Promise.allSettled([h.api("/api/admin/requests"), h.api("/api/servarr/wanted?kind=missing")]);
+    const [req, miss] = await Promise.allSettled([h.api("/api/admin/requests"), h.api("/api/servarr/wanted?by=series&kind=missing")]);
     if (token !== h.token()) return;
     if (req.value) {
       asks = req.value;
+      clearTimeout(again);
+      if (features.settled(asks)) again = setTimeout(() => token === h.token() && side(), 3000);
       at("asks").innerHTML = asks.pending.length ? `<div class="appr-list act-asks">${asks.pending.map(features.pendingCard).join("")}</div>` : "";
     }
     if (miss.value) at("miss").innerHTML = servarr.missingBrief(miss.value.items);
@@ -127,7 +129,7 @@ async function renderNow(token) {
     }
     if (token !== h.token()) return null;
     if (Date.now() - sideAt > 60000) side();
-    at("err").innerHTML = "";
+    at("err").innerHTML = data.offline?.length ? `<div class="banner banner-warn" role="status">${ICON.alert}<p>${h.esc(h.t("dl.offline", { names: data.offline.join(", ") }))}</p></div>` : "";
     items = data.items;
     const stuck = new Map(stalled.items.filter((x) => x.stuck_for > 600).map((x) => [x.hash, x.stuck_for])); // just started is not stuck
     const live = items.filter((i) => !isDone(i)), done = items.filter(isDone);

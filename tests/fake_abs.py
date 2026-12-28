@@ -36,6 +36,7 @@ class FakeAbs:
         self.matched, self.scans, self.calls = [], [], []
         self.match_existing_by = "email"
         self.down = False
+        self.key_of = "root"  # whose API key Lire was given
 
     # ---------- what a test sets up ----------
 
@@ -89,6 +90,10 @@ class FakeAbs:
             return httpx.Response(401, text="Unauthorized")
         body = json.loads(request.content) if request.content else {}
         q = {k: v[0] for k, v in parse_qs(request.url.query.decode()).items()}
+        if path == "/api/me":
+            return httpx.Response(200, json=self.users[self.key_of])
+        if self.users[self.key_of]["type"] == "user" and method != "GET":
+            return httpx.Response(403)
         if path == "/api/libraries" and method == "GET":
             return httpx.Response(200, json={"libraries": list(self.libraries.values())})
         if path == "/api/libraries" and method == "POST":

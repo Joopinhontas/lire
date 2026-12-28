@@ -280,7 +280,7 @@ def test_upgrade_keeps_the_old_file_when_the_better_one_is_not_there(lire, monke
         con.execute("INSERT INTO upgrades (series_id, number, old_file, old_fmt, info_hash, release, created_at) "
                     "VALUES (?, 1, '/manga/Berserk/Berserk T01.pdf', 'pdf', 'ab', 'r', 0)", (s["id"],))
     sh = main.shelf("manga", "fr")
-    assert asyncio.run(importer.finish_upgrades(sh, "Berserk", ["AB"])) == [(monitor.one_series(s["id"]), 1)]
+    assert asyncio.run(importer.finish_upgrades(sh, "Berserk", ["AB"])) == []  # nothing better: no "upgraded" is told
     assert old.read_bytes() == b"old"
     with monitor.db() as con:
         assert con.execute("SELECT status FROM upgrades").fetchone()[0] == "kept"
@@ -751,3 +751,53 @@ def test_mangaupdates_homonym_from_another_year_is_ignored(lire, monkeypatch):
     monkeypatch.setattr(main.svc.http, "get", get)
     assert asyncio.run(rc.mangaupdates_total("Monster", 1994)) == (18, True)
     assert asyncio.run(rc.mangaupdates_total("Monster", 2005)) == (None, None)
+
+
+# ---------- Lists longer than a screen ----------
+
+def test_wanted_by_series_leaves_nothing_out(lire, monkeypatch):
+    main, monitor, _, rc, *_ = lire
+    monkeypatch.setattr(rc, "today", lambda: TODAY)
+    for i in range(3):
+        add_series(monitor, ref=f"9{i}", title=f"Velmora {i}", volumes=[{"n": n} for n in range(1, 501)])
+    client = as_user(main, "ami")
+    flat = client.get("/api/servarr/wanted").json()
+    assert len(flat["items"]) == monitor.WANTED_MAX and flat["total"] == 1500  # cut, and the total says so
+    got = client.get("/api/servarr/wanted?by=series").json()
+    assert got["total"] == 1500 and [i["title"] for i in got["items"]] == ["Velmora 0", "Velmora 1", "Velmora 2"]
+    assert all(i["numbers"] == list(range(1, 501)) and i["formats"] == [] for i in got["items"])
+
+
+def test_a_magazine_with_a_thousand_issues_is_edited_and_searched_in_one_go(lire, monkeypatch):
+    main, monitor, _, rc, *_ = lire
+    monkeypatch.setattr(rc, "today", lambda: TODAY)
+    s = add_series(monitor, volumes=[{"n": n} for n in range(1, 1201)])
+    entry = berserk(main, [])
+
+    async def fake_load(*a, **k):
+        return entry
+
+    monkeypatch.setattr(main, "load_series", fake_load)
+    admin, numbers = as_user(main, "admin"), list(range(1, 1201))
+    res = admin.post(f"/api/servarr/series/{s['id']}/volumes", json={"numbers": numbers, "monitored": False}, headers=CSRF)
+    assert res.status_code == 200 and not any(v["monitored"] for v in monitor.volume_rows(s["id"]))
+    res = admin.post(f"/api/servarr/series/{s['id']}/search", json={"numbers": numbers}, headers=CSRF)
+    assert res.status_code == 200
+    beyond = list(range(1, monitor.NUMBERS_MAX + 2))  # still bounded
+    for path, body in (("volumes", {"monitored": True}), ("search", {})):
+        assert admin.post(f"/api/servarr/series/{s['id']}/{path}", json={"numbers": beyond, **body},
+                          headers=CSRF).status_code == 422
+
+
+def test_search_now_on_a_series_approved_for_someone_else_still_asks(lire, monkeypatch):
+    main, monitor, _, rc, features, grabbed = lire
+    monkeypatch.setattr(rc, "today", lambda: TODAY)
+    with main.db() as con:
+        con.execute("INSERT INTO users (username, pw_hash, role, created_at) VALUES ('noa', 'x', 'member', 0)")
+    s = add_series(monitor, volumes=[{"n": 1}], user_id=2)
+    monkeypatch.setattr(features, "approved_before", lambda series: True)  # ami's request on it was approved
+    entry = berserk(main, ["Berserk - Tome 01 [CBZ]"])
+    result = asyncio.run(monitor.search_series(s, user=main.get_user_by_id(3), entry=entry))
+    assert result["requested"] and not grabbed
+    asyncio.run(monitor.search_series(s, user=main.get_user_by_id(2), entry=entry))  # ami's own: approved already
+    assert grabbed[0]["titles"] == ["Berserk - Tome 01 [CBZ]"]

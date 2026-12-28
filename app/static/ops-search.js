@@ -1,7 +1,7 @@
 // Interactive (manual) search: every release the indexers return for a series or one volume, the reasons a
 // release would be skipped in plain words, and a grab per row (forcing a skipped one needs an explicit OK).
-import { h, ICON, busy, fmtDate, fromNow, page, params, setParams } from "./ops-core.js?v=35";
-import * as kinds from "./kinds.js?v=35";
+import { h, ICON, busy, fmtDate, fromNow, page, params, setParams } from "./ops-core.js?v=36";
+import * as kinds from "./kinds.js?v=36";
 
 const SORTS = { seeders: (r) => -r.seeders, size: (r) => -r.size, age: (r) => -(Date.parse(r.published || "") || 0), title: (r) => r.title.toLowerCase() };
 
@@ -60,6 +60,7 @@ export async function render(token) {
     const th = (id, label) => `<th scope="col" aria-sort="${sort === id ? (id === "title" ? "ascending" : "descending") : "none"}"><button type="button" data-sort="${id}">${h.esc(label)}</button></th>`;
     box.innerHTML = `
       ${data.partial ? `<div class="banner banner-warn" role="status">${ICON.alert}<p>${h.esc(h.t("err.partialSources"))}</p></div>` : ""}
+      ${data.cut && !data.partial ? `<div class="banner banner-warn" role="status">${ICON.alert}<p>${h.esc(h.t("err.cutSources"))}</p></div>` : ""}
       ${data.approval ? `<div class="banner" role="note">${ICON.shield}<p>${h.esc(h.t("ops.r.approvalHint"))}</p></div>` : ""}
       <div class="ops-bar ops-bar-wrap">
         ${data.volumes.length ? `<div class="seg ops-vols" role="group" aria-label="${h.esc(h.t("ops.r.volumeFilter"))}">${vol(0, h.t("ops.r.allVolumes"))}${data.volumes.map((n) => vol(n, kinds.volumeLabel(q.kind, n, q.ref) ?? `T${n}`)).join("")}</div>` : ""}

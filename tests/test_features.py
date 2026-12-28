@@ -376,3 +376,90 @@ def test_replace_source_when_qbittorrent_is_down(lire, monkeypatch):
     res = admin.post(f"/api/admin/downloads/{'ab' * 20}/replace", headers=CSRF)
     assert res.status_code == 502 and res.json()["error"] in ("qbittorrent_down", "upstream_down")
     assert admin.get("/api/admin/stalled").json() == {"available": False, "items": []}
+
+
+# ---------- Libraries of any size ----------
+
+def big_kavita(main, monkeypatch, count, reading=lambda i: False):
+    """A Kavita library of `count` series, the last added first; returns the calls it got."""
+    calls = []
+    series = [{"id": i, "name": f"Velmora {i:04d}", "libraryId": 7, "pages": 200, "pagesRead": 120 if reading(i) else 0,
+               "coverImage": "c", "lastChapterAdded": f"2026-01-01T{i // 3600:02d}:{i // 60 % 60:02d}:{i % 60:02d}"}
+              for i in range(count, 0, -1)]
+    by_id = {s["id"]: s for s in series}
+
+    async def library(name="Mangas"):
+        return 7 if name == "Mangas" else 0
+
+    async def recent(limit=24, library_id=None, api_key=None):
+        calls.append("series list")
+        return [dict(s) for s in series[:limit]]
+
+    async def one(series_id, api_key=None):
+        calls.append("series")
+        if int(series_id) not in by_id:
+            raise httpx.HTTPStatusError("gone", request=httpx.Request("GET", "http://k"), response=httpx.Response(400))
+        return by_id[int(series_id)]
+
+    async def vols(series_id, api_key=None):
+        calls.append("volumes")
+        return [kavita_volume(series_id * 10 + 1, 1, 100, when="2026-01-02T10:00"),
+                kavita_volume(series_id * 10 + 2, 2, 20, when="2026-01-03T10:00")]
+
+    for name, fake in (("library", library), ("recent_series", recent), ("series", one), ("volumes", vols)):
+        monkeypatch.setattr(main.svc.kavita, name, fake)
+    return calls, by_id
+
+
+def test_a_library_of_5000_series_is_listed_whole_with_few_calls(lire, monkeypatch):
+    main, _ = lire
+    calls, _ = big_kavita(main, monkeypatch, 5000, reading=lambda i: i % 4 == 0)
+    member, _ = as_user(main, "ami")
+    got = member.get("/api/library").json()["series"]
+    assert [s["id"] for s in got] == list(range(5000, 0, -1))  # all of them, the last added first
+    assert calls.count("series list") == 1 and len(calls) == 1 + 15  # the 15 under way among the first 60
+    first, far = got[0]["progress"], got[4000]["progress"]
+    assert (first["status"], first["volume"], first["pages"]) == ("reading", 2, 100)
+    assert far["status"] == "reading" and far["volume"] is None and not far["pages"]  # said, its page comes on demand
+    assert got[1]["progress"]["status"] == "new"
+
+
+def test_positions_of_the_series_on_screen(lire, monkeypatch):
+    main, _ = lire
+    calls, _ = big_kavita(main, monkeypatch, 200, reading=lambda i: True)
+    member, _ = as_user(main, "ami")
+    got = member.get("/api/library/positions?ids=8,12,999,8,x!y").json()["positions"]
+    assert set(got) == {"8", "12"} and got["8"]["volume"] == 2 and got["8"]["pages"] == 100
+    many = ",".join(str(i) for i in range(1, 201))
+    calls.clear()
+    assert len(member.get(f"/api/library/positions?ids={many}").json()["positions"]) == main.POSITIONS
+    assert len(calls) == 2 * main.POSITIONS
+    with main.db() as con:
+        con.execute("UPDATE users SET kavita_key = NULL WHERE username = 'ami'")
+    assert member.get("/api/library/positions?ids=8").json() == {"positions": {}}
+
+
+def test_the_overview_asks_again_only_for_what_was_read_since(lire, monkeypatch):
+    main, features = lire
+    calls, series = big_kavita(main, monkeypatch, 1500, reading=lambda i: i > 1200)
+    member, uid = as_user(main, "ami")
+    stats = member.get("/api/stats").json()
+    assert stats["reading"] == 300 and stats["pages"] == 300 * 120 and calls.count("volumes") == 300
+    calls.clear()
+    series[1300]["pagesRead"] = 150
+    who = next(iter(features._overview))
+    at, data = features._overview[who]
+    features._overview[who] = (at - features.OVERVIEW_TTL - 1, data)
+    assert member.get("/api/stats").json()["pages"] == 300 * 120 + 30
+    assert calls.count("volumes") == 1
+
+
+def test_a_member_sees_every_request_they_made(lire):
+    main, _ = lire
+    member, uid = as_user(main, "ami")
+    with main.db() as con:
+        for i in range(70):
+            con.execute("INSERT INTO requests (user_id, kind, ref, query, lang, title, keys, volumes, status, created_at) "
+                        "VALUES (?, 'manga', ?, '', 'fr', ?, '[]', '[]', 'pending', ?)", (uid, str(i), f"Velmora {i}", i))
+    got = member.get("/api/requests").json()["requests"]
+    assert len(got) == 70 and got[0]["title"] == "Velmora 69"

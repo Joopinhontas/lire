@@ -8,7 +8,7 @@
 // up) is built the same way; the page keeps ONE primary button: the audiobook's action turns secondary when the
 // ebook tile already has the primary one. Its Listen link opens the Audiobookshelf page of the work.
 
-import { locale } from "./i18n.js?v=35";
+import { locale } from "./i18n.js?v=36";
 
 let c = null;
 
@@ -380,7 +380,7 @@ function releaseRows(data, releases = data.releases, format = "ebook") {
       <span class="row-lead" aria-hidden="true">${r.state === "available" ? (format === "audiobook" ? c.ICON.headphones : c.ICON.book) : r.state === "done" ? c.ICON.check : c.ICON.down}</span>
       <div class="row-main">
         <div class="row-title bk-release-title">${esc(r.title)}</div>
-        <div class="row-meta">${r.format ? `<span class="tag">${esc(r.format.toUpperCase())}</span>` : ""}${r.collection ? `<span class="tag state">${esc(c.t("bk.collection"))}</span>` : ""}${r.official ? `<span class="tag good">${esc(c.t("release.official"))}</span>` : ""}<span>${esc([r.size ? c.fmtSize(r.size) : null, c.tn(r.seeders, "n.source")].filter(Boolean).join(" · "))}</span></div>
+        <div class="row-meta">${r.format ? `<span class="tag">${esc(r.format.toUpperCase())}</span>` : ""}${r.collection ? `<span class="tag state">${esc(c.t("bk.collection"))}</span>` : ""}${r.doubt ? `<span class="tag state">${esc(c.t("bk.doubt"))}</span>` : ""}${r.official ? `<span class="tag good">${esc(c.t("release.official"))}</span>` : ""}<span>${esc([r.size ? c.fmtSize(r.size) : null, c.tn(r.seeders, "n.source")].filter(Boolean).join(" · "))}</span></div>
       </div>
       <div class="row-actions">${r.state === "available"
         ? `<button class="btn btn-secondary btn-small" type="button" data-bk="key" data-format="${format}" data-key="${esc(r.key)}">${esc(c.t(ask ? "bk.askThis" : "bk.getThis"))}</button>`
@@ -526,6 +526,7 @@ async function renderAuthor(token, ref, params) {
 
 function followButton(data) {
   const on = Boolean(data.follow);
+  if (on && data.follow.can_edit === false) return `<span class="status" data-tone="done">${c.ICON.check}${esc(c.t("bk.followedByOther"))}</span>`;
   return `<button class="btn btn-follow" type="button" data-follow aria-pressed="${on}">${on ? c.ICON.check : c.ICON.bell}<span>${esc(c.t(on ? "bk.following" : "bk.follow"))}</span></button>`;
 }
 
@@ -561,7 +562,7 @@ function drawAuthor(token, ref, data) {
     </div>`, { nav: "series" });
   c.applyStagger(c.main());
   c.wireSynopsis(c.main());
-  c.main().querySelector("[data-follow]").addEventListener("click", async () => {
+  c.main().querySelector("[data-follow]")?.addEventListener("click", async () => {
     const next = await followSheet(ref, data);
     if (next !== undefined && token === c.token()) drawAuthor(token, ref, { ...data, follow: next });
   });
@@ -622,7 +623,7 @@ function followSheet(ref, data) {
           result = null;
           c.toast(c.t("bk.unfollowed", { name }));
         } else {
-          const res = await c.api(`/api/books/author/${encodeURIComponent(ref)}/follow`, { method: "POST", body: { lang, ebook, audiobook } });
+          const res = await c.api(`/api/books/author/${encodeURIComponent(ref)}/follow`, { method: "POST", body: { lang, ebook, audiobook, edit: Boolean(f) && lang === data.lang } });
           result = lang === data.lang ? res.follow : data.follow;
           c.toast(c.t("bk.followed", { name }));
         }

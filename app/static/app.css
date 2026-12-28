@@ -217,6 +217,7 @@ main:focus { outline: none; }
 /* Account menu: which reader opens the books (Kavita or Komga). The chosen one carries a check mark and the
    signal outline, the other a book icon: never colour alone. */
 .menu-reader { padding: var(--s-2) var(--s-3) var(--s-3); border-bottom: 1px solid var(--line); margin-bottom: var(--s-2); }
+.menu-reader-note { color: var(--ink-3); font-size: var(--fs-2); margin: var(--s-2) 0 0; }
 .menu-reader-label { display: block; color: var(--ink-3); font-size: var(--fs-2); margin-bottom: var(--s-2); }
 .reader-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: var(--r-s); background: var(--surface-2); }
 .reader-switch button {
@@ -770,6 +771,10 @@ body.has-actionbar { --toast-lift: 96px; }
 .lib-find .search-box .input { min-height: 48px; padding-right: var(--s-4); }
 .lib-find .btn { flex: none; }
 #lib-hint { margin-bottom: var(--s-4); }
+/* The end of a list shown in part: how much of it, and the rest. Never the anchor of the scroll, or the covers that
+   come above it would keep it in view and bring all the others. */
+.list-next { display: grid; justify-items: center; gap: var(--s-3); margin-top: var(--s-6); }
+.list-next, #lib ~ * { overflow-anchor: none; }
 .cover-link.managed { position: relative; }
 .cover-link.managed .cover { transform: none; }
 .cover-delete {

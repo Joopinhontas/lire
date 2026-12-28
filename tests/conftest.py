@@ -25,6 +25,7 @@ def fresh_app(monkeypatch, state_dir, **env):
             del sys.modules[name]
     import main  # noqa: PLC0415
     main.bootstrap_admin()
+    main.recall_hashes()  # parse is kept between tests: it must not remember those of another
     return main
 
 

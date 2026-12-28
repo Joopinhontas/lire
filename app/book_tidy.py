@@ -29,11 +29,16 @@ import re
 from pathlib import PurePosixPath
 
 import parse_book as pb
+from pack import hidden
 from parse import tokens
 
 EXTRA = ".extra"
 IGNORED = (".!qb", ".part", ".parts", ".replaced", EXTRA)
-DISC_DIR = re.compile(r"^(?:cd|dis[ck]|disque|part|partie)[\s._-]*\d{1,3}$", re.I)  # 'CD1', 'Disc 2', 'Disque 03'
+# 'CD1', 'Disque 03', 'Disc 1 of 3', 'CD 01 - Debut', 'Chapitre 1', 'Livre 2'
+_PART = r"cd|dis[ck]|disque|parte?|partie|teil|chap(?:itre|ter)?"
+_NUMBERED = r"[\s._-]*\d{1,3}(?:[^\w].*)?$"
+DISC_DIR = re.compile(rf"^(?:{_PART}|livre|book|tome|vol(?:ume)?){_NUMBERED}", re.I)
+PART_DIR = re.compile(rf"^(?:{_PART}){_NUMBERED}", re.I)  # without 'Tome 2': that may well be another book of the series
 
 
 def ext_of(name: str) -> str:
@@ -41,20 +46,18 @@ def ext_of(name: str) -> str:
 
 
 def is_book(name: str) -> bool:
-    return ext_of(name) in pb.EBOOK_FORMATS and not name.lower().endswith(IGNORED)
+    return ext_of(name) in pb.EBOOK_FORMATS and not name.lower().endswith(IGNORED) and not hidden(name)
 
 
 def is_audio(name: str) -> bool:
-    return ext_of(name) in pb.AUDIO_FORMATS and not name.lower().endswith(IGNORED)
+    return ext_of(name) in pb.AUDIO_FORMATS and not name.lower().endswith(IGNORED) and not hidden(name)
 
 
 def release_of(rel: str) -> str:
-    """The release folder an audio file came in, relative to the work folder ('' for the work folder itself): its
-    folder, without a trailing disc folder ('R/CD1/01.mp3' is in 'R', 'CD2/01.mp3' in '')."""
+    """The release folder an audio file came in, relative to the work folder ('' for the work folder itself): the
+    first folder of its path, unless that is a disc's ('R/CD1/01.mp3' is in 'R', 'CD2/01.mp3' in '')."""
     parts = PurePosixPath(rel).parts[:-1]
-    if parts and DISC_DIR.match(parts[-1]):
-        parts = parts[:-1]
-    return "/".join(parts)
+    return "" if not parts or DISC_DIR.match(parts[0]) else parts[0]
 
 
 def stem_of(name: str) -> str:
@@ -107,6 +110,10 @@ def plan_book(folder: str, files, held=None, formats=pb.EBOOK_ORDER) -> dict:
     if alike:  # one file says the work's title: another that shares no word with it is another book, not a double
         unmapped += [r for r in keepers if r not in alike and not inside(r, audio_dirs)]
         keepers = [r for r in keepers if r in alike or inside(r, audio_dirs)]
+    told = {r: odd_words(r, folder) for r in keepers if not inside(r, audio_dirs)}
+    if len(set(told.values())) > 1:  # several titles, never one name: the work's own book is kept, else none is
+        unmapped += [r for r in told if told[r] or not shared_words(r, name)]
+        keepers = [r for r in keepers if r not in unmapped]
     companions = [r for r in keepers if inside(r, audio_dirs)]
     if companions and len(keepers) > len(companions):  # the work has its ebook: the audiobook's copy is set aside
         keepers = [r for r in keepers if r not in companions]
@@ -168,7 +175,11 @@ def plan_audio(name, releases, held, taken, given, formats) -> tuple[list, int, 
         chosen = min(releases, key=rank)
     tracks = releases[chosen]
     moves, clean = [], 0
-    single = len(tracks) == 1 and PurePosixPath(tracks[0]).parent.as_posix() in ("." if not chosen else chosen,)
+    others = sorted(r for r in releases if r != chosen)
+    parts = {PurePosixPath(r).parts[1] for r in tracks if chosen and r.count("/") > 1}
+    single = len(tracks) == 1 and (chosen or "/" not in tracks[0])
+    if not single and any(not DISC_DIR.match(p) for p in parts):  # folders that name no disc: once lifted they would
+        return [], 0, others  # read as several releases, so the book stays whole where it is
     for rel in tracks:
         if single:
             target = f"{name}.{ext_of(rel)}"  # one file: named after the work, like an ebook
@@ -182,7 +193,7 @@ def plan_audio(name, releases, held, taken, given, formats) -> tuple[list, int, 
         moves.append({"from": rel, "to": target, "volume": 1, "special": False, "duplicate": False,
                       "audio": True, "torrent": held.get(rel)})
         given.add(target)
-    return moves, clean, sorted(r for r in releases if r != chosen)
+    return moves, clean, others
 
 
 def title_words(name) -> set:
@@ -193,6 +204,20 @@ def title_words(name) -> set:
 
 def shared_words(rel, name) -> int:
     return len(set(tokens(PurePosixPath(rel).stem)) & title_words(name))
+
+
+def odd_words(rel, folder) -> frozenset:
+    """What a file name says besides the work, its author and the words of a release: another title, another number."""
+    name = kinds_name(folder)
+    position = re.match(r"^0*(\d{1,3}) - ", name)
+    known = set(tokens(name)) | pb.STOP | pb.NOISE | set(tokens(folder.split("/")[0]))
+    words = set(tokens(re.sub(r"\+\d+$", "", stem_of(rel)))) - known  # 'Title+2': the name Lire gives a second copy
+    return frozenset(w for w in words if not (w.isdigit() and (len(w) == 4 or position and int(w) == int(position[1]))))
+
+
+def says_work(rel, folder) -> bool:
+    """A file name that says the whole title of the work and nothing else."""
+    return title_words(kinds_name(folder)) <= set(tokens(stem_of(rel))) and not odd_words(rel, folder)
 
 
 def main_book(groups, folder, formats):

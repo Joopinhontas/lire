@@ -206,6 +206,17 @@ def test_komga_alone_drives_the_library(komga_only):
     assert session["reader"]["name"] == "komga" and session["reader"]["available"] == [{"name": "komga", "label": "Komga"}]
 
 
+def test_positions_of_the_series_on_screen(komga_only):
+    main, fake = komga_only
+    c, uid = member(main, komga_key=None)
+    run(main.link_readers(uid, "ami", "pw"))
+    with main.db() as con:
+        key = con.execute("SELECT komga_key FROM users WHERE id = ?", (uid,)).fetchone()[0]
+    fake.set_progress(fake.keys[key], "B2", page=20)
+    got = c.get("/api/library/positions?ids=S1,NOPE").json()["positions"]
+    assert set(got) == {"S1"} and got["S1"]["volume"] == 2 and got["S1"]["read_url"] == f"{BASE}/book/B2/read"
+
+
 def test_open_at_a_page_and_mark_unread(komga_only):
     main, fake = komga_only
     import komga
@@ -230,6 +241,9 @@ def test_a_text_epub_opens_where_komga_left_it(komga_only):
     c, _ = member(main, komga_key=key)
     r = c.post("/api/library/E1/open", json={"volumeId": "E10", "page": 1}, headers=CSRF)
     assert r.status_code == 200 and r.json()["url"].startswith(f"{BASE}/book/E10/read-epub")
+    assert (fake.keys[key], "E10") not in fake.progress  # "from the start": Komga forgets where it was
+    fake.set_progress(fake.keys[key], "E10", page=4)
+    c.post("/api/library/E1/open", json={"volumeId": "E10", "page": 5}, headers=CSRF)
     assert fake.progress[(fake.keys[key], "E10")]["page"] == 4  # Komga takes no page number here: its own stays
     fake.books["E10"]["media"]["epubDivinaCompatible"] = True  # made of images: it has pages, like a comic
     run(komga.komga.save_progress(key, "E1", "LIBM", "E10", "E10", 1))
@@ -332,6 +346,7 @@ def test_accounts_get_a_twin_in_both_readers(both, monkeypatch):
 
     async def kavita_delete(username):
         made.remove(username)
+        return True
 
     monkeypatch.setattr(main.svc.kavita, "create_user", kavita_user)
     monkeypatch.setattr(main.svc.kavita, "delete_user", kavita_delete)
@@ -577,8 +592,8 @@ def test_an_existing_account_found_on_sign_in_is_not_lires_to_remove(sso):
     fake.users["U7"] = {"id": "U7", "email": "lucas@example.org", "password": "theirs", "roles": ["PAGE_STREAMING"]}
     sign_in(c)
     assert main.get_user_by_id(2)["komga_twin"] is None
-    assert admin(main).delete("/api/admin/users/2", headers=CSRF).json() == {"ok": True}
-    assert "U7" in fake.users
+    out = admin(main).delete("/api/admin/users/2", headers=CSRF).json()
+    assert "U7" in fake.users and out["ok"] and "Komga" in out["note"]  # and the admin is told
 
 
 def test_a_missing_template_library_is_a_plain_reader_error(komga_only):
@@ -586,3 +601,115 @@ def test_a_missing_template_library_is_a_plain_reader_error(komga_only):
     import komga
     with pytest.raises(httpx.HTTPError):
         run(komga.komga.create_library("Mangas EN", "No such library", "/data/manga-lang/en"))
+
+
+# ---------- A reader of their own for the books ----------
+
+def two_shelves(main, fake, monkeypatch):
+    """Kavita and Komga both show the manga and the books; Kavita numbers its series, Komga does not."""
+    asked = []
+    libs = {sh["library"]: i for i, sh in enumerate(main.shelves(), 1)}
+    book_libs = {libs[sh["library"]] for sh in main.shelves() if sh["kind"] == "book"}  # one per language
+    books = next(sh["library"] for sh in main.shelves() if sh["kind"] == "book" and sh["lang"] == main.DEFAULT_LANG)
+
+    async def library(name="Mangas"):
+        return libs.get(name)
+
+    async def recent(limit=24, library_id=None, api_key=None):
+        asked.append(library_id)
+        if library_id in book_libs - {libs[books]}:
+            return []
+        if library_id != libs[books]:
+            return [{"id": 3, "name": "Berserk", "pages": 10, "pagesRead": 5, "coverImage": "c", "libraryId": library_id}]
+        return [{"id": 21, "name": "The Quiet River", "pages": 90, "pagesRead": 30, "coverImage": "c", "libraryId": library_id,
+                 "latestReadDate": "2026-12-28T10:00:00"}]
+
+    async def on_deck(key, libraries, limit=12):
+        asked.extend(libraries)
+        return [s for lib in libraries if lib == libs[books] for s in await recent(library_id=lib)]
+
+    async def volumes(series_id, api_key=None):
+        return [{"id": 210, "minNumber": 1, "maxNumber": 1, "name": "1", "pages": 90, "pagesRead": 30, "chapters": [
+            {"id": 2100, "pages": 90, "pagesRead": 30, "minNumber": 1, "lastReadingProgressUtc": "2026-12-28T10:00:00"}]}]
+
+    async def series(series_id, api_key=None):
+        return (await recent(library_id=libs[books]))[0]
+
+    async def state(s, lib, key):
+        return None
+    for name, fn in (("library", library), ("recent_series", recent), ("on_deck", on_deck), ("volumes", volumes),
+                     ("series", series), ("reading_state", state)):
+        monkeypatch.setattr(main.svc.kavita, name, fn)
+    return asked, book_libs
+
+
+def test_books_open_in_their_own_reader(both, monkeypatch):
+    import komga
+    main, fake = both
+    asked, books = two_shelves(main, fake, monkeypatch)
+    c, uid = member(main, kavita_key="kavita-key", komga_key=run(komga.komga.create_user("ami", "pw")), reader="komga")
+    assert c.get("/api/session").json()["book_reader"] is None  # as long as nobody asks for it, one reader for all
+    assert c.get("/api/library?kind=book").json()["reader"]["name"] == "komga" and not asked
+
+    main.conf.put({"media.book_reader": "kavita"})
+    session = c.get("/api/session").json()
+    assert session["reader"]["name"] == "komga" and session["book_reader"]["name"] == "kavita" and session["book_reader"]["linked"]
+    shelf = c.get("/api/library?kind=book").json()
+    assert shelf["reader"]["label"] == "Kavita" and [s["id"] for s in shelf["series"]] == [21] and set(asked) == books
+    manga = c.get("/api/library?kind=manga").json()
+    assert manga["reader"]["label"] == "Komga" and [s["id"] for s in manga["series"]] == ["S1"]
+
+    # a series is asked to the reader that gave its id, whatever the page
+    assert c.get("/api/library/21/volumes").json()["volumes"][0]["volumeId"] == 210
+    assert len(c.get("/api/library/S1/volumes").json()["volumes"]) == 4
+    assert list(c.get("/api/library/positions?ids=21").json()["positions"]) == ["21"]
+    assert list(c.get("/api/library/positions?ids=S1").json()["positions"]) == ["S1"]
+
+
+def test_continue_and_figures_add_up_the_two_readers(both, monkeypatch):
+    import komga
+    main, fake = both
+    main.features._overview.clear()
+    asked, books = two_shelves(main, fake, monkeypatch)
+    key = run(komga.komga.create_user("ami", "pw"))
+    c, uid = member(main, kavita_key="kavita-key", komga_key=key, reader="komga")
+    main.conf.put({"media.book_reader": "kavita"})
+    assert [s["id"] for s in c.get("/api/continue").json()["series"] if s["kind"] == "book"] == [21]
+    assert set(asked) == books  # Kavita is asked for its books only, never for the manga read in Komga
+    assert c.get("/api/stats?kind=book").json()["pages"] == 30
+    assert c.get("/api/stats?kind=manga").json()["pages"] == 0
+    assert c.get("/api/wrapped?year=2026").json()["pages"] == 30
+
+
+def test_one_silent_reader_leaves_the_other_alone(both, monkeypatch):
+    import httpx
+    import komga
+    main, fake = both
+    main.features._overview.clear()
+    two_shelves(main, fake, monkeypatch)
+    c, uid = member(main, kavita_key="kavita-key", komga_key=run(komga.komga.create_user("ami", "pw")), reader="komga")
+    main.conf.put({"media.book_reader": "kavita"})
+
+    async def silent(*a, **k):
+        raise httpx.ConnectError("down")
+    monkeypatch.setattr(main.svc.kavita, "library", silent)
+    assert c.get("/api/library?kind=manga").status_code == 200
+    down = c.get("/api/library?kind=book")
+    assert down.status_code == 502 and down.json()["error"] == "kavita_down"
+    assert c.get("/api/continue").status_code == 200 and c.get("/api/resume").status_code == 200
+    assert c.get("/api/stats?kind=manga").json()["available"] is True
+    assert c.get("/api/stats?kind=book").json() == {"available": False, "reason": "kavita_down"}
+    assert c.get("/api/wrapped?year=2026").json()["reason"] == "kavita_down"  # a year without its books would be wrong
+
+
+def test_people_without_an_account_there_keep_their_reader(both, monkeypatch):
+    import komga
+    main, fake = both
+    two_shelves(main, fake, monkeypatch)
+    c, uid = member(main, komga_key=run(komga.komga.create_user("ami", "pw")), reader="komga")
+    main.conf.put({"media.book_reader": "kavita"})
+    assert c.get("/api/session").json()["book_reader"] is None
+    assert c.get("/api/library?kind=book").json()["reader"]["name"] == "komga"
+    main.conf.put({"media.book_reader": "komga"})
+    boss = admin(main).get("/api/session").json()  # reads in Kavita, books in Komga
+    assert boss["reader"]["name"] == "kavita" and boss["book_reader"]["name"] == "komga"

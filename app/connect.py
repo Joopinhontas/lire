@@ -161,11 +161,18 @@ TEXT = {
            "solved": "Résolu : {text}", "volume": "tome {v}", "volumes": "tomes {v}", "by": "demandée par {member}", "reason": "Raison : {reason}",
            "files": {"one": "{n} fichier renommé", "other": "{n} fichiers renommés"}, "stalled": "bloqué depuis {h} h",
            "service_down": "{service} ne répond pas ({err}).", "key_refused": "{service} refuse la clé d'API.",
+           "not_admin": "{service} : le compte de Lire n'est pas administrateur.",
+           "library_unnamed": "{service} n'a pas de bibliothèque « {library} ». Trouvé : {found}.",
+           "library_root": "La bibliothèque « {library} » de {service} est sur {found}, pas sur {path}.",
+           "member_unlinked": "{service} n'accepte plus le compte de : {names}.",
            "prowlarr_issue": "Prowlarr : {message}", "loop_dead": "La tâche « {task} » s'est arrêtée.",
            "loop_stalled": "La tâche « {task} » ne termine plus ses passages.",
            "disk_low": "Peu d'espace libre sur {path} ({free} Go).",
            "library_missing": "Dossier de bibliothèque introuvable : {path}",
+           "shelf_lost": "Le dossier {path} est absent, illisible ou vide : ce que Lire y connaît compte toujours comme possédé, rien n'est cherché pour ce rayon.",
+           "reader_empty": "{reader} ne liste plus le contenu de {path} : ce que Lire y connaît compte toujours comme possédé, rien n'est cherché pour ce rayon.",
            "backup_old": "Aucune sauvegarde de la base depuis plus de {hours} h.",
+           "proxy_untrusted": "Reverse proxy non déclaré : {address}. Tous les lecteurs partagent son adresse.",
            "downloads": "Le client de téléchargement"},
     "en": {"grabbed": "Download started", "imported": "Added to the library", "upgraded": "Volume upgraded",
            "renamed": "Files renamed", "failed": "Download stuck", "blocklisted": "Source set aside",
@@ -177,11 +184,18 @@ TEXT = {
            "solved": "Solved: {text}", "volume": "volume {v}", "volumes": "volumes {v}", "by": "requested by {member}", "reason": "Reason: {reason}",
            "files": {"one": "{n} file renamed", "other": "{n} files renamed"}, "stalled": "stuck for {h} h",
            "service_down": "{service} is not answering ({err}).", "key_refused": "{service} refuses the API key.",
+           "not_admin": "{service}: Lire's account is not an administrator.",
+           "library_unnamed": "{service} has no library named \"{library}\". Found: {found}.",
+           "library_root": "The \"{library}\" library of {service} is on {found}, not on {path}.",
+           "member_unlinked": "{service} no longer accepts the account of: {names}.",
            "prowlarr_issue": "Prowlarr: {message}", "loop_dead": "The \"{task}\" task stopped.",
            "loop_stalled": "The \"{task}\" task has not finished a pass for too long.",
            "disk_low": "Little free space on {path} ({free} GB).",
            "library_missing": "Library folder not found: {path}",
+           "shelf_lost": "The folder {path} is missing, unreadable or empty: what Lire knows there still counts as owned, nothing is searched for this shelf.",
+           "reader_empty": "{reader} no longer lists the content of {path}: what Lire knows there still counts as owned, nothing is searched for this shelf.",
            "backup_old": "No database backup for more than {hours} h.",
+           "proxy_untrusted": "Reverse proxy not declared: {address}. All readers share its address.",
            "downloads": "The download client"},
 }
 TEXT |= {code: {**TEXT["en"], **words["notifications"]} for code, words in i18n.OTHERS.items()}
@@ -538,7 +552,7 @@ _gone: dict = {}  # notified problems seen fixed, by passes in a row
 
 def health_key(item) -> str:
     p = item.get("params") or {}
-    return f"{item['code']}:{p.get('service') or p.get('task') or p.get('path') or p.get('message') or ''}"
+    return f"{item['code']}:{p.get('service') or p.get('task') or p.get('path') or p.get('address') or p.get('message') or ''}"
 
 
 async def health_pass():

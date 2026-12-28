@@ -1,14 +1,14 @@
 // Settings: one page per section, fields built from /api/admin/settings. What people change stands first; the rest
 // (addresses, keys, folders, categories) is folded. A field says where its value comes from when it is not the
 // default (saved here, environment); secrets are write-only ("set" / "not set").
-import { h, ICON, badge, busy, fmtDate, ui } from "./ops-core.js?v=35";
-import { settingsPage } from "./settings-frame.js?v=35";
-import * as connections from "./ops-connect.js?v=35";
-import * as kinds from "./kinds.js?v=35";
+import { h, ICON, badge, busy, fmtDate, ui } from "./ops-core.js?v=36";
+import { settingsPage } from "./settings-frame.js?v=36";
+import * as connections from "./ops-connect.js?v=36";
+import * as kinds from "./kinds.js?v=36";
 
 // [section, slug, groups]; group: [name, keys, service to test, advanced keys].
 const SECTIONS = [
-  ["media", "gestion-medias", [["naming", ["media.rename", "media.pack_images", "media.default_reader"]],
+  ["media", "gestion-medias", [["naming", ["media.rename", "media.pack_images", "media.default_reader", "media.book_reader"]],
     ["shelfState", []],
     ["shelves", ["media.manga_save_root", "media.comics_save_root", "media.manga_kavita_root", "media.comics_kavita_root", "media.manga_library", "media.comics_library"]],
     ["bookShelf", ["media.book_save_root", "media.book_kavita_root", "media.book_library"]],
@@ -239,10 +239,17 @@ export async function render(token, parts) {
       const body = { url: form.elements[urlKey].value, user: userKey ? form.elements[userKey].value : "", secret: form.elements[secretKey].value };
       out.innerHTML = "";
       const res = await busy(test, () => h.api(`/api/admin/settings/test/${test.dataset.test}`, { method: "POST", body }));
-      if (res) out.innerHTML = res.ok ? badge(ICON.check, h.t("ops.test.ok", { version: res.version || "" }).trim(), "done") : badge(ICON.alert, h.t(`ops.test.${res.detail}`, { err: res.error || "" }), "bad");
+      if (res) out.innerHTML = res.ok ? badge(ICON.check, h.t("ops.test.ok", { version: res.version || "" }).trim(), "done") : badge(ICON.alert, testText(res), "bad");
     }
     if (key) await apiKey(key, box);
   });
+}
+
+/** Why a test failed. With `params`, a problem System > Health knows too: said in its words, with what to do. */
+function testText(res) {
+  if (!res.params) return h.t(`ops.test.${res.detail}`, { err: res.error || "" });
+  const p = { ...res.params, service: h.t(`ops.svc.${res.params.service}`) };
+  return `${h.t(`ops.health.${res.detail}`, p)} ${h.t(`ops.health.${res.detail}.fix`, p)}`;
 }
 
 async function apiKey(btn, box) {

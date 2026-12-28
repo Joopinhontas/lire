@@ -12,8 +12,10 @@ from fastapi import APIRouter, HTTPException, Request
 from i18n import tr
 from pydantic import BaseModel, Field
 
+import commands
 import events
 import kinds
+import live
 import settings as conf
 
 router = APIRouter()
@@ -23,6 +25,7 @@ STUCK_STATES = {"stalledDL", "metaDL", "error", "missingFiles"}
 STUCK_AFTER = 600
 HASH_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 _overview: dict[tuple, tuple[float, dict]] = {}
+_overview_turn: dict[tuple, asyncio.Lock] = {}
 
 
 def core():
@@ -51,7 +54,7 @@ def volume_rows(volumes):
         read = sum(c.get("pagesRead") or 0 for c in chapters) if read is None else read
         last = max((c.get("lastReadingProgressUtc") or "" for c in chapters if c.get("pagesRead")), default="")
         number = v.get("minNumber") or 0
-        out.append({"id": v["id"], "number": int(number) if 0 < number < 100000 else None, "pages": pages,
+        out.append({"id": v["id"], "number": number if 0 < number < 100000 else None, "pages": pages,
                     "read": read, "last": last, "done": bool(pages) and read >= pages})
     out.sort(key=lambda r: (r["number"] is None, r["number"] or 0))
     return out
@@ -61,7 +64,7 @@ def series_state(s, volumes):
     """Where a reader stands in one series: last volume touched, whether it is finished, the next one."""
     rows = volume_rows(volumes)
     touched = [r for r in rows if r["read"]]
-    current = max(touched, key=lambda r: r["last"]) if touched else None
+    current = max(enumerate(touched), key=lambda ir: (ir[1]["last"], ir[0]))[1] if touched else None  # a tie: the later one
     numbered = [r for r in rows if r["number"] is not None]
     nxt = None
     if current and current["done"] and current["number"] is not None:
@@ -70,34 +73,72 @@ def series_state(s, volumes):
             "last": current["last"] if current else "", "volumes": volumes}
 
 
-async def overview(user):
-    """Every series this person touched, across all of Lire's libraries, with volume detail, in the reader they
-    read in. Cached briefly."""
-    m, key, rd = core(), user["reader_key"], reader_of(user)
-    hit = _overview.get((user["id"], rd.name))
-    if hit and time.time() - hit[0] < OVERVIEW_TTL:
+async def overview(user, kind="", partial=False):
+    """Every series this person touched, across all of Lire's libraries (or in the reader of one kind), with volume
+    detail. An error carries the reader it comes from (`reader`); with `partial`, one that is silent does not hide what
+    the other says."""
+    import readers
+    mine = [(rd, only) for rd, only in readers.all_for(user) if readers.key_of(user, rd) and (not kind or kind in only)]
+    found = await asyncio.gather(*(one_overview(user, rd, only) for rd, only in mine), return_exceptions=True)
+    told = [data for data in found if not isinstance(data, BaseException)]
+    for (rd, _), exc in zip(mine, found):
+        if isinstance(exc, BaseException):
+            exc.reader = rd
+            if not (partial and told and isinstance(exc, httpx.HTTPError)):
+                raise exc
+            core().log.warning("reading overview, without %s: %r", rd.name, exc)
+    return {part: [it for data in told for it in data[part]] for part in ("series", "touched")}
+
+
+async def one_overview(user, rd, only):
+    """The overview of the kinds read in one reader. Cached briefly; one page asks for it twice at once, the reader is
+    asked once."""
+    who = (user["id"], rd.name, *only)
+    async with _overview_turn.setdefault(who, asyncio.Lock()):
+        hit = _overview.get(who)
+        if not hit or time.time() - hit[0] >= OVERVIEW_TTL:
+            hit = _overview[who] = (time.time(), await read_overview(user, rd, only, hit[1] if hit else None))
         return hit[1]
+
+
+def read_mark(s):
+    return s.get("pages"), s.get("pagesRead"), s.get("lastChapterAdded"), s.get("latestReadDate")
+
+
+async def read_overview(user, rd, only, before):
+    """The overview, from the reader. The volumes of a series cost it a question each: only the series read or added to
+    since `before` (the last overview) are asked again."""
+    import readers
+    m, key = core(), readers.key_of(user, rd)
+    known = {str(s["id"]): (read_mark(s), st) for s, _, _, st in before["touched"]} if before else {}
     series = []
     for sh in m.shelves():
-        lib = await rd.library(rd.lib_name(sh))
+        lib = await rd.library(rd.lib_name(sh)) if sh["kind"] in only else None
         if lib:
-            series += [(s, sh, lib) for s in await rd.recent_series(limit=1000, library_id=lib, api_key=key)]
+            series += [(s, sh, lib) for s in await rd.recent_series(limit=m.EVERY_SERIES, library_id=lib, api_key=key)]
     gate = asyncio.Semaphore(6)
 
-    async def volumes(s):
+    async def state(s):
+        mark, st = known.get(str(s["id"]), (None, None))
+        if mark == read_mark(s):
+            return st
         async with gate:
-            return await rd.volumes(s["id"], key)
+            return series_state(s, await rd.volumes(s["id"], key))
 
     touched = [it for it in series if it[0].get("pagesRead")]
-    detail = await asyncio.gather(*(volumes(s) for s, _, _ in touched))
-    data = {"series": series, "touched": [(s, sh, lib, series_state(s, vols)) for (s, sh, lib), vols in zip(touched, detail)]}
-    _overview[(user["id"], rd.name)] = (time.time(), data)
-    return data
+    states = await asyncio.gather(*(state(s) for s, _, _ in touched))
+    return {"series": series, "touched": [(s, sh, lib, st) for (s, sh, lib), st in zip(touched, states)]}
 
 
-def reader_of(user):
+def reader_of(user, kind=""):
     import readers
-    return readers.for_user(user)
+    return readers.for_kind(user, kind)
+
+
+def linked(user, kind="") -> bool:
+    """Has this person an account in a reader they read in (the one of this kind)?"""
+    import readers
+    return any(readers.key_of(user, rd) for rd, only in readers.all_for(user) if not kind or kind in only)
 
 
 def cover_url(s):
@@ -114,15 +155,17 @@ def volume_cover(s, volumes, volume_id):
 async def stats(request: Request, kind: str = ""):
     """Reading figures of one kind's library tab (all kinds without `kind`): volumes read this month, pages,
     series finished, the series furthest along."""
-    user = request.state.user
-    rd = reader_of(user)
-    if not user["reader_key"]:
+    user, kind = request.state.user, kind if kind in kinds.enabled() else ""
+    rd = reader_of(user, kind)
+    if not linked(user, kind):
         return {"available": False, "reason": f"no_{rd.name}"}
     try:
-        data = await overview(user)
-    except httpx.HTTPError:
-        return {"available": False, "reason": f"{rd.name}_down"}
-    if kind in kinds.enabled():
+        data = await overview(user, kind)
+    except httpx.HTTPError as exc:
+        rd = exc.reader
+        unlinked = await core().forget_refused_key(user, rd, exc)
+        return {"available": False, "reason": f"no_{rd.name}" if unlinked else f"{rd.name}_down"}
+    if kind:
         data = {"series": [it for it in data["series"] if it[1]["kind"] == kind],
                 "touched": [it for it in data["touched"] if it[1]["kind"] == kind]}
     month = time.strftime("%Y-%m", time.gmtime())
@@ -145,13 +188,13 @@ async def stats(request: Request, kind: str = ""):
 async def resume(request: Request):
     """Series whose current volume is finished: the next volume when the reader has it, and the gaps to fill."""
     user = request.state.user
-    if not user["reader_key"]:
+    if not linked(user):
         return {"series": []}
     m = core()
     try:
-        data = await overview(user)
+        data = await overview(user, partial=True)
     except httpx.HTTPError as exc:
-        raise m.reader_down(reader_of(user), exc) from exc
+        raise m.reader_down(exc.reader, exc) from exc
     finished = [(s, sh, lib, st) for s, sh, lib, st in data["touched"] if st["current"] and st["current"]["done"]]
     finished.sort(key=lambda it: it[3]["last"], reverse=True)
     out = []
@@ -202,7 +245,14 @@ def request_view(r):
                               "reason", "created_at", "decided_at", "username")}
     view["label"] = m.fmt_volumes(set(r["volumes"] or []))
     view["releases"] = len(r["keys"] or [])
+    view["approving"] = commands.running("approve", r["id"])  # accepted, its files are being sent
+    view["failed"] = failures.get(r["id"]) if r["status"] == "pending" else None  # why the last try sent nothing
+    errors = (r["result"] or {}).get("errors")
+    view["not_sent"] = live.by_reason(errors) if errors else None  # approved, but these files did not leave
     return view
+
+
+failures: dict[int, str] = {}  # request -> why approving it failed, until the next try
 
 
 def is_trusted(uid: int) -> bool:
@@ -227,9 +277,17 @@ def hold(entry, keys, user, lang):
     ref, query = kinds.entry_ref(entry), kinds.entry_query(entry)
     title = entry["fr"][0] if entry["fr"] and lang == "fr" else card["title"]
     with db() as con:
-        old = con.execute("SELECT id, keys FROM requests WHERE user_id = ? AND kind = ? AND ref = ? AND lang = ? "
-                          "AND status = 'pending'", (user["id"], kind, ref, lang)).fetchone()
-        merged = list(dict.fromkeys([*(json.loads(old[1]) if old else []), *picked]))
+        old = sending = None
+        for row in con.execute("SELECT id, keys FROM requests WHERE user_id = ? AND kind = ? AND ref = ? AND lang = ? "
+                               "AND status = 'pending'", (user["id"], kind, ref, lang)).fetchall():
+            if commands.running("approve", row[0]):  # accepted, being sent: what it lacks goes into another one
+                sending = row
+            else:
+                old = row
+        asked = [k for k in picked if not sending or k not in json.loads(sending[1] or "[]")]
+        if not asked:
+            old, asked = sending, []
+        merged = list(dict.fromkeys([*(json.loads(old[1]) if old else []), *asked]))
         releases = [entry["by_key"][k] for k in merged if k in entry["by_key"]]
         volumes = sorted({v for r in releases for v in r.volumes if v >= 1})
         size = sum(r.size or 0 for r in releases)
@@ -262,7 +320,7 @@ async def my_requests(request: Request, kind: str = "", ref: str = "", lang: str
             where.append(f"r.{col} = ?")
             params.append(value[:80])
     clause = f"WHERE {' AND '.join(where)} " if where else ""
-    rows = request_rows(clause + "ORDER BY r.created_at DESC LIMIT 50", tuple(params))
+    rows = request_rows(clause + "ORDER BY r.created_at DESC", tuple(params))
     return {"approval_required": needs_approval(user), "requests": [request_view(r) for r in rows]}
 
 
@@ -273,6 +331,8 @@ async def cancel_request(rid: int, request: Request):
         raise HTTPException(404, tr("request_not_found"))
     if rows[0]["status"] != "pending":
         raise HTTPException(409, tr("request_decided"))
+    if commands.running("approve", rid):
+        raise HTTPException(409, tr("request_running"))
     with db() as con:
         con.execute("DELETE FROM requests WHERE id = ?", (rid,))
     return {"ok": True}
@@ -317,28 +377,57 @@ def approved_before(s) -> bool:
 
 @router.post("/api/admin/requests/{rid}/approve")
 async def approve_request(rid: int, request: Request):
-    """Run the normal grab for the member, with the releases they picked."""
+    """Run the normal grab for the member, with the releases they picked. A long one goes on in the background
+    ({"started": true}); the request stays pending until its files are sent, so a restart leaves it to approve again."""
+    approver = request.state.user
+    if not commands.running("approve", rid):  # a book asked for without a release is approved before its search ends
+        pending_request(rid)
+
+    def left(res, exc):
+        """The admin's page is answered already: they read the end in their notifications, like the member."""
+        r = (request_rows("WHERE r.id = ?", (rid,)) or [None])[0]
+        if r and (exc or (res["errors"] and approver["id"] != r["user_id"])):
+            events.tell("not_sent", r["title"], failures.get(rid) or live.by_reason(res["errors"]), "#/approbations",
+                        users=[approver["id"]])
+
+    done, res = await commands.run(("approve", rid), lambda: carry_out(rid, approver), left)
+    view = request_view(request_rows("WHERE r.id = ?", (rid,))[0])
+    return {**res, "request": view} if done else {"started": True, "request": view}
+
+
+async def carry_out(rid, approver):
+    """An approval from start to end. The member is told when it is done, with the files that did not leave."""
     m, r = core(), pending_request(rid)
-    if not r["keys"] and kinds.get(r["kind"]).source == kinds.OPENLIBRARY:  # a book asked for without a release:
-        import books  # it becomes wanted for the member and is searched now
-        try:
-            res = await books.approve(r, request.state.user)
-        except httpx.HTTPError as exc:
-            raise m.ServiceDown("search_down", exc) from exc
-    else:
-        try:
-            entry = await m.load_entry(r["kind"], r["ref"], r["query"] or "", False, title=r["ref"])
-        except httpx.HTTPError as exc:
-            raise m.ServiceDown("search_down", exc) from exc
-        res = await m.grab_entry(entry, r["keys"], r["user_id"], m.pick_lang(r["lang"]))
-        if not res["added"] and not res["skipped"]:
-            raise HTTPException(409, tr("request_failed"))
+    failures.pop(rid, None)
+    try:
+        res = await grab_request(r, approver)
+    except Exception as exc:
+        failures[rid] = live.reason(exc)
+        raise
     with db() as con:
         con.execute("UPDATE requests SET status = 'approved', decided_at = ?, decided_by = ?, result = ? WHERE id = ?",
-                    (time.time(), request.state.user["id"], json.dumps(res), rid))
-    m.log.info("request %s approved by %s", rid, request.state.user["username"])
-    request_event("request_approved", r, request.state.user["id"])
-    return {**res, "request": request_view(request_rows("WHERE r.id = ?", (rid,))[0])}
+                    (time.time(), approver["id"], json.dumps(res), rid))
+    m.log.info("request %s approved by %s", rid, approver["username"])
+    request_event("request_approved", r, approver["id"])
+    if res["errors"]:
+        events.tell("not_sent", r["title"], live.by_reason(res["errors"]), series_link(r), users=[r["user_id"]])
+    return res
+
+
+async def grab_request(r, approver):
+    m = core()
+    try:
+        if not r["keys"] and kinds.get(r["kind"]).source == kinds.OPENLIBRARY:  # a book asked for without a release:
+            import books  # it becomes wanted for the member and is searched now
+            return await books.approve(r, approver)
+        entry = await m.load_entry(r["kind"], r["ref"], r["query"] or "", False, title=r["ref"])
+    except httpx.HTTPError as exc:
+        raise m.ServiceDown("search_down", exc) from exc
+    res = await m.grab_entry(entry, r["keys"], r["user_id"], m.pick_lang(r["lang"]))
+    if not res["added"] and not res["skipped"]:
+        raise HTTPException(409, tr("request_nothing", why=live.by_reason(res["errors"])) if res["errors"]
+                            else tr("request_failed"))
+    return res
 
 
 def request_event(event, r, decider, **details):
@@ -358,6 +447,8 @@ class Refusal(BaseModel):
 @router.post("/api/admin/requests/{rid}/refuse")
 async def refuse_request(rid: int, body: Refusal, request: Request):
     r = pending_request(rid)
+    if commands.running("approve", rid):
+        raise HTTPException(409, tr("request_running"))
     with db() as con:
         con.execute("UPDATE requests SET status = 'refused', reason = ?, decided_at = ?, decided_by = ? WHERE id = ?",
                     (body.reason.strip() or None, time.time(), request.state.user["id"], rid))

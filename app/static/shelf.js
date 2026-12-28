@@ -2,9 +2,9 @@
 //   drawNow      the library page, "Continue": what this person is reading or listening to
 //   render       #/etagere/<id>: a series of the library, its real volumes, what is missing around them
 //   SeriesShelf  the volumes of a series page, while indexers answer and downloads move
-import * as kinds from "./kinds.js?v=35";
-import { menu } from "./pop.js?v=35";
-import { Rayon, glowOf, land, light, stripOf, takeOff } from "./rayon.js?v=35";
+import * as kinds from "./kinds.js?v=36";
+import { menu } from "./pop.js?v=36";
+import { Rayon, glowOf, land, light, stripOf, takeOff } from "./rayon.js?v=36";
 
 let c = null; // helpers from app.js: api, esc, t, tn, toast, ...
 let shown = null; // the shelf on screen, stopped when the page changes
@@ -277,7 +277,7 @@ export async function render(token, id, params) {
       d?.listen ? { label: c.t("bk.listenAudio"), icon: c.ICON.headphones, href: d.listen.url, external: true } : null,
       sources() ? { label: c.t(kinds.isSingle(kind) ? "sh.sourcesOne" : "sh.sources"), icon: c.ICON.search, href: sources() } : null,
       d?.follow ? { label: c.t("sh.follow"), icon: ICON.sliders, href: `#/series/${d.follow.id}` } : null,
-      d?.url ? { label: c.t("detail.kavita"), icon: c.ICON.open, href: d.url } : null,
+      d?.url ? { label: c.t("detail.kavita", c.inReader(kind)), icon: c.ICON.open, href: d.url } : null,
       d && d.progress.status !== "new" ? { label: c.t("progress.resetShort"), icon: ICON.undo, run: async () => { if (await c.resetProgress(id, d.name)) { forget(); c.route(); } } } : null,
       d && c.me.role === "admin" ? { label: c.t("sh.delete"), icon: c.ICON.trash, danger: true, run: remove } : null,
     ].filter(Boolean);

@@ -10,10 +10,11 @@ import re
 import secrets
 import shutil
 import time
+import unicodedata
 from collections import Counter
 from contextlib import asynccontextmanager
 from functools import partial
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import quote, urlencode
 
 import httpx
@@ -55,8 +56,9 @@ import uploads
 import wrapped
 import settings as conf
 import system
+import upstream
 from i18n import tr
-from parse import DEFAULT_LANG, LANGS, alias_tokens, analyse, fmt_volumes, tokens
+from parse import DEFAULT_LANG, KNOWN_HASHES, LANGS, alias_tokens, analyse, fmt_volumes, release_id, tokens
 from plan import build_plan, default_variant, variants_summary
 
 log = logging.getLogger("lire")
@@ -101,6 +103,7 @@ MAGAZINES_DIR = Path(os.environ.get("LIBRARY_MAGAZINES_DIR", "/library/magazines
 STATIC = Path(__file__).parent / "static"
 SESSION_DAYS = 60
 CACHE_TTL = 900
+UNNAMED_TTL = 60  # an entry made without its French title is soon read again
 USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,30}$")
 
 cache: dict[int, dict] = {}
@@ -108,8 +111,9 @@ attempts: dict[str, list[float]] = {}
 user_failures: dict[str, list[float]] = {}
 api_hits: dict[str, list[float]] = {}
 COVER_DIR = STATE_DIR / "covers"
-RATE_LIMITS = {"/api/series/": (30, 60), "/api/search": (90, 60), "/api/releases": (30, 60),
-               "/api/servarr/series/": (40, 60)}
+RATE_LIMITS = [(re.compile(path), limit, 60) for path, limit in (  # what asks the indexers and catalogues
+    (r"/api/series/", 30), (r"/api/search", 90), (r"/api/releases", 30),
+    (r"/api/servarr/series/\d+/(search|refresh)$", 40))]
 
 
 def db():
@@ -167,8 +171,43 @@ def get_user_by_id(uid: int):
 
 
 def reader_down(rd, exc=None):
-    """ServiceDown naming the reader that failed (kavita_down, komga_down)."""
+    """What a page answers when a call to a reader failed: the reader is down (kavita_down, komga_down) when it gives no
+    answer or an error of its own, else it refused, and why."""
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response.is_client_error and exc.response.status_code != 429:
+        return ReaderRefused(rd, exc)
     return ServiceDown(f"{rd.name}_down", exc)
+
+
+async def forget_refused_key(user, rd, exc) -> bool:
+    """A reader does not take this person's key any more: Lire drops it, so the pages say the account is not linked and
+    the next sign-in links it again (link_readers). Not while the reader refuses Lire's own key too: it is the reader,
+    or what stands in front of it, that refuses everyone."""
+    column = KEY_COLUMNS[rd.name]
+    if not user or user["role"] == "admin" or not isinstance(exc, svc.KeyRefused) or exc.key != user[column]:
+        return False
+    try:
+        if (await rd.probe())["state"] != "ok":
+            return False
+    except (httpx.HTTPError, ValueError):
+        return False
+    with db() as con:
+        con.execute(f"UPDATE users SET {column} = NULL WHERE id = ? AND {column} = ?", (user["id"], exc.key))
+    conf.put_raw(UNLINKED, [*(x for x in conf.get_raw(UNLINKED, []) if x != [user["id"], rd.name]), [user["id"], rd.name]])
+    log.warning("%s refuses the key of %s: it is linked again at the next sign-in", rd.name, user["username"])
+    return True
+
+
+UNLINKED = "readers.unlinked"  # [user id, reader] of the accounts whose key was refused
+
+
+def unlinked_members() -> dict:
+    """{reader name: [usernames]} of the people whose key was refused and who are not linked again yet."""
+    out = {}
+    for uid, name in conf.get_raw(UNLINKED, []):
+        user = get_user_by_id(uid)
+        if user and not user[KEY_COLUMNS[name]]:
+            out.setdefault(name, []).append(user["username"])
+    return out
 
 
 def sign(payload: str) -> str:
@@ -209,6 +248,22 @@ def from_trusted_proxy(request: Request) -> bool:
     except ValueError:
         return False
     return any(peer in net for net in TRUSTED_PROXIES)
+
+
+untrusted_proxies: dict[str, float] = {}  # address -> when it last sent forwarding headers that are ignored
+
+
+def note_proxy(request: Request):
+    """Remember a private address that forwards requests without being in TRUSTED_PROXIES: every reader then shares its
+    address, and eight wrong passwords lock them all out (System > Health says so)."""
+    peer = request.client.host if request.client else ""
+    if ("x-real-ip" in request.headers or "x-forwarded-for" in request.headers) and not from_trusted_proxy(request):
+        try:
+            private = not ipaddress.ip_address(peer).is_global  # anyone on the Internet can send these headers
+        except ValueError:
+            return
+        if private and (peer in untrusted_proxies or len(untrusted_proxies) < 20):
+            untrusted_proxies[peer] = time.time()
 
 
 def client_ip(request: Request) -> str:
@@ -307,15 +362,18 @@ async def ensure_library(sh, refused=None):
     it cannot see the folder); another reader failing only logs, it never blocks a download. When the index reader
     refuses to create it, its reason is added to the refused list.
 
-    Manga and comics copy the default-language library the admin made (kinds.TEMPLATE). Books and magazines are
-    created from scratch as a Kavita Book or Comic library (a plain one in Komga), the default language included,
-    as soon as their folder is mounted. A kind without a Kavita or Komga library (audiobooks) has none here."""
+    A library is created from scratch as soon as its folder is mounted; the other languages of manga and comics copy
+    the default-language one (kinds.TEMPLATE). None is made for manga or comics when a library of another name already
+    shows the default-language folder: it is the reader's own, its name belongs in Settings. A kind without a Kavita or Komga library
+    (audiobooks) has none here."""
     k = kinds.get(sh["kind"])
     if k.library == kinds.NO_LIBRARY:
         return None
     result = None
     for rd in readers.configured() or [readers.index()]:
         primary = rd is readers.index()
+        if primary:  # its id kept from before would hide a reader that is down now
+            rd.libraries.pop(rd.lib_name(sh), None)
         try:
             lib = await rd.library(rd.lib_name(sh))
         except httpx.HTTPError as exc:
@@ -323,14 +381,20 @@ async def ensure_library(sh, refused=None):
                 raise
             log.warning("%s library %s: %s", rd.name, rd.lib_name(sh), exc)
             continue
-        make = sh["lang"] != DEFAULT_LANG if k.library == kinds.TEMPLATE else mounted(sh["kind"])
-        if not lib and make:
+        copy = k.library == kinds.TEMPLATE and sh["lang"] != DEFAULT_LANG
+        if not lib and k.library == kinds.TEMPLATE and (theirs := readers.named_otherwise(rd, sh)):
+            log.warning("%s has no library %s: %s shows the folder %s", rd.name, rd.lib_name(theirs[0]),
+                        ", ".join(theirs[1]), rd.root(theirs[0]))
+            lib = None
+        elif not lib and (copy or mounted(sh["kind"])):
             try:
                 sh["local"].mkdir(parents=True, exist_ok=True)
-                if k.library == kinds.TEMPLATE:
-                    lib = await rd.create_library(rd.lib_name(sh), rd.lib_name(shelf(sh["kind"])), rd.root(sh))
+                template = rd.lib_name(shelf(sh["kind"]))
+                if copy and await rd.library(template):
+                    lib = await rd.create_library(rd.lib_name(sh), template, rd.root(sh))
                 else:
-                    lib = await rd.new_library(rd.lib_name(sh), rd.root(sh), k.library)
+                    lib = await rd.new_library(rd.lib_name(sh), rd.root(sh), k.library if k.library != kinds.TEMPLATE
+                                               else sh["kind"])
                 log.info("%s library %s created on %s", rd.name, rd.lib_name(sh), rd.root(sh))
             except (OSError, httpx.HTTPError) as exc:
                 reason = svc.refusal(exc) if isinstance(exc, httpx.HTTPStatusError) else str(exc)
@@ -360,7 +424,9 @@ def series_folder(t):
 
 async def watchdog_pass():
     await svc.qbit.settle(tidy.to_local)  # finished usenet jobs into their series folder (no seeding to keep)
-    torrents = [t for t in await svc.qbit.torrents() if t.get("category") in CATEGORY_KIND]
+    torrents = [t for t in await svc.qbit.torrents()
+                if t.get("category") in CATEGORY_KIND and t.get("state") != dlclients.OFFLINE]
+    adopt_grabs(torrents)
     await skip_twin_documents(torrents)
     await watchdog(torrents)
 
@@ -422,6 +488,7 @@ def loop_problems() -> dict:
 async def lifespan(_app):
     bootstrap_admin()
     conf.apply()  # settings saved from the Settings page win over the environment
+    recall_hashes()
     for name, (step, every, stale, delay) in LOOP_PLAN.items():
         LOOPS[name] = {"beat": time.time(), "stale": stale + delay, "wake": asyncio.Event()}
         LOOPS[name]["task"] = asyncio.create_task(run_forever(name, step, every, delay))
@@ -454,6 +521,8 @@ SECURITY_HEADERS = {
 async def guard(request: Request, call_next):
     path = request.url.path
     request.state.user = None
+    if path.startswith("/api/"):
+        note_proxy(request)
     i18n.lang.set(i18n.pick(request.headers.get("x-lire-lang") or request.headers.get("accept-language")))
     if (path.startswith("/api/") and path not in ("/api/login", "/api/session", "/api/calendar.ics")
             and not path.startswith("/api/auth/oidc/")):  # the iCal feed carries its own token
@@ -468,9 +537,9 @@ async def guard(request: Request, call_next):
             return JSONResponse({"detail": "csrf"}, status_code=403)
         if path.startswith("/api/admin/") and user["role"] != "admin":
             return JSONResponse({"detail": tr("admin_only")}, status_code=403)
-        for prefix, (limit, window) in RATE_LIMITS.items():
-            if path.startswith(prefix):
-                key = f"{user['id']}:{prefix}"
+        for searches, limit, window in RATE_LIMITS:
+            if searches.match(path):
+                key = f"{user['id']}:{searches.pattern}"
                 if throttled(api_hits, key, limit, window):
                     return JSONResponse({"detail": tr("slow_down")}, status_code=429)
                 api_hits[key].append(time.time())
@@ -494,40 +563,76 @@ class ServiceDown(Exception):
     """A service Lire depends on does not answer. Becomes HTTP 502 {"detail": readable, "error": stable code}."""
 
     def __init__(self, code: str, exc: Exception | None = None):
-        self.code, self.err = code, exc.__class__.__name__ if exc else ""
+        self.code, self.exc = code, exc
+
+    @property
+    def text(self):
+        return down_words(self.code, self.exc)
 
 
-def down_response(code: str, err: str):
-    return JSONResponse({"detail": tr(code, err=err), "error": code}, status_code=502)
+SERVICES = {"anilist_down": "AniList", "kavita_down": "Kavita", "komga_down": "Komga", "prowlarr_down": "Prowlarr"}
+
+
+def down_words(code: str, exc) -> str:
+    """"X is not answering (ConnectError)", or what it did answer when it did."""
+    if upstream.answered(exc):
+        return tr("service_refused", service=SERVICES.get(code) or upstream.public(exc) or tr("a_service"), why=upstream.why(exc))
+    return tr(code, err=exc.__class__.__name__ if exc else "")
+
+
+def down_response(code: str, text: str, exc):
+    """`answered`: the page shows the reason instead of "is not answering"."""
+    said = upstream.answered(exc) or isinstance(exc, dlclients.ClientError) or \
+        (isinstance(exc, svc.QbitDown) and exc.code != "client_down")  # a wrong password, a refused address...
+    return JSONResponse({"detail": text, "error": code, **({"answered": True} if said else {})}, status_code=502)
+
+
+class ReaderRefused(ServiceDown):
+    """A reader that works said no: the message is its reason and what to do, never "not answering"."""
+
+    def __init__(self, rd, exc: httpx.HTTPStatusError):
+        super().__init__(f"{rd.name}_refused", exc)
+        self.rd, self.cause = rd, exc
+        self.status = 404 if exc.response.status_code == 404 else 409
+
+    @property
+    def text(self):
+        if isinstance(self.cause, svc.KeyRefused):
+            theirs = self.cause.key not in (None, "", komga.ADMIN, svc.KAVITA_KEY, komga.KOMGA_KEY)
+            return tr("reader_key_refused" if theirs else "lire_key_refused", reader=self.rd.label)
+        if self.status == 404:
+            return tr("reader_missing", reader=self.rd.label)
+        return tr("reader_refused", reader=self.rd.label, reason=svc.refusal(self.cause))
+
+
+@app.exception_handler(ReaderRefused)
+async def on_reader_refused(request: Request, exc: ReaderRefused):
+    await forget_refused_key(request.state.user, exc.rd, exc.cause)
+    return JSONResponse({"detail": exc.text, "error": exc.code}, status_code=exc.status)
 
 
 @app.exception_handler(ServiceDown)
 async def on_service_down(_request, exc: ServiceDown):
-    return down_response(exc.code, exc.err)
+    return down_response(exc.code, exc.text, exc.exc)
 
 
 @app.exception_handler(httpx.HTTPError)
 async def on_upstream_error(request: Request, exc: httpx.HTTPError):
     """Safety net: an upstream failure no endpoint handled is a 502 naming the service, never a bare 500."""
     code, text = upstream_words(exc)
-    if code == "client_cannot":
+    if isinstance(exc, (svc.Unsupported, svc.NoClient)):  # nothing is down: that client cannot, or there is none
         return JSONResponse({"detail": text, "error": code}, status_code=409)
     log.warning("%s on %s: %r", code, request.url.path, exc)
-    return JSONResponse({"detail": text, "error": code}, status_code=502)
+    return down_response(code, text, exc.__cause__ if isinstance(exc, svc.ProwlarrDown) else exc)
 
 
 def upstream_words(exc: httpx.HTTPError) -> tuple[str, str]:
     """(stable code, readable message) of an upstream failure, for an answer or for work that has none left."""
-    if isinstance(exc, (svc.Unsupported, svc.NoClient)):  # a client that cannot, or none for this protocol
-        text = tr("client_cannot", client=exc.client) if isinstance(exc, svc.Unsupported) else tr("no_client")
-        return "client_cannot", text
-    if isinstance(exc, svc.QbitDown):
-        code, err = "qbittorrent_down", str(exc)
-    elif isinstance(exc, svc.ProwlarrDown):
-        code, err = "prowlarr_down", str(exc)
-    else:
-        code, err = "upstream_down", exc.__class__.__name__
-    return code, tr(code, err=err)
+    if isinstance(exc, (svc.Unsupported, svc.NoClient, svc.QbitDown, dlclients.ClientError)):
+        return dlclients.client_words(exc)
+    if isinstance(exc, svc.ProwlarrDown):
+        return "prowlarr_down", down_words("prowlarr_down", exc.__cause__ or exc)
+    return "upstream_down", down_words("upstream_down", exc)
 
 
 class Login(BaseModel):
@@ -543,19 +648,24 @@ async def session(request: Request):
            "oidc": {"name": OIDC_NAME, "accounts": svc.pocket.enabled} if OIDC_ISSUER else None,
            "kavita_linked": bool(user and user["kavita_key"]), "sso_linked": bool(user and user["sso"])}
     if user:
-        out["reader"] = await reader_view(user)
+        out.update(await reader_views(user))
     return out
 
 
-async def reader_view(user):
-    """The reader this person reads in, the ones they can switch to, and how the page reaches it."""
-    rd = readers.for_user(user)
+async def reader_views(user) -> dict:
+    """`reader`: the one this person reads in; `book_reader`: the one of their books, None when it is the same."""
+    own, books_in = readers.for_user(user), readers.for_kind(user, "book")
+    return {"reader": await reader_view(user, own), "book_reader": await reader_view(user, books_in) if books_in is not own else None}
+
+
+async def reader_view(user, rd):
+    """A reader this person reads in, the ones they can switch to, and how the page reaches it."""
     try:
         web = await rd.web_base()
         sso = await rd.sso_url() if OIDC_ISSUER else None
     except (httpx.HTTPError, ValueError):
         web, sso = "", None
-    return {"name": rd.name, "label": rd.label, "choice": user["reader_choice"], "linked": bool(user["reader_key"]),
+    return {"name": rd.name, "label": rd.label, "choice": user["reader_choice"], "linked": bool(readers.key_of(user, rd)),
             "available": [{"name": r.name, "label": r.label} for r in readers.configured()],
             "web": web, "same_app": web.startswith("/"), "sso": sso,
             "komga_linked": bool(user["komga_key"])}
@@ -575,7 +685,7 @@ async def choose_reader(body: ReaderChoice, request: Request):
     with db() as con:
         con.execute("UPDATE users SET reader = ? WHERE id = ?", (choice, user["id"]))
     log.info("%s now reads in %s", user["username"], choice or "the default reader")
-    return {"reader": await reader_view(get_user_by_id(user["id"]))}
+    return await reader_views(get_user_by_id(user["id"]))
 
 
 @app.post("/api/login")
@@ -611,8 +721,8 @@ def store_key(uid: int, reader: str, key: str):
 
 
 async def link_readers(uid: int, username: str, password: str):
-    """Lire and its readers share credentials for accounts made here: get each reader's key the first time it is
-    missing (Kavita and Komga both hand one out against the twin account's password)."""
+    """Lire and its readers share credentials for accounts made here: get each reader's key when it is missing or
+    not taken any more (Kavita and Komga both hand one out against the twin account's password)."""
     with db() as con:
         row = con.execute("SELECT kavita_key, komga_key, role FROM users WHERE id = ?", (uid,)).fetchone()
     if not row or row[2] == "admin":
@@ -620,7 +730,12 @@ async def link_readers(uid: int, username: str, password: str):
     have = {"kavita": row[0], "komga": row[1]}
     for rd in readers.configured():
         if have[rd.name]:
-            continue
+            try:
+                await rd.key_owner(have[rd.name])
+                continue
+            except (httpx.HTTPError, ValueError) as exc:
+                if not await forget_refused_key(get_user_by_id(uid), rd, exc):
+                    continue
         try:
             key = await rd.login_key(username, password)
         except httpx.HTTPError:
@@ -819,7 +934,11 @@ async def komga_twin(uid: int, username: str, email: str):
         return
     address = email or svc.kavita_email(username)
     try:
-        if await komga.komga.find_user(address) is None:
+        if user["komga_twin"] == address and await komga.komga.find_user(address):  # made by Lire, its key was refused
+            password = secrets.token_urlsafe(24)  # nobody knows the one it had
+            await komga.komga.set_password(username, password, address)
+            store_key(uid, "komga", await komga.komga.key_with_password(address, password))
+        elif await komga.komga.find_user(address) is None:
             key = await komga.komga.create_user(username, secrets.token_urlsafe(24), email=address)
             with db() as con:  # Lire made it: removing the person removes it, never an account found there
                 con.execute("UPDATE users SET komga_twin = ? WHERE id = ?", (address, uid))
@@ -917,7 +1036,8 @@ def release_key(raw):
 
 def fresh_series(anilist_id: int, query: str, refresh: bool):
     hit = cache.get(anilist_id)
-    if hit and not refresh and time.time() - hit["at"] < CACHE_TTL and (not query or query in hit["queries"]):
+    if hit and not refresh and time.time() - hit["at"] < (UNNAMED_TTL if hit.get("unnamed") else CACHE_TTL) \
+            and (not query or query in hit["queries"]):
         return hit
     return None
 
@@ -932,10 +1052,15 @@ async def joined(key):
 
 async def series_base(anilist_id: int, query: str):
     """(entry without its releases, search terms, release reader) of one manga."""
-    hit = cache.get(anilist_id)
+    hit, unnamed = cache.get(anilist_id), None
     card = await svc.series_card(anilist_id)
-    fr, _ = await svc.french_titles(card)
-    synopsis_fr = await svc.french_synopsis(card)
+    try:
+        fr, _ = await svc.french_titles(card)
+        synopsis_fr = await svc.french_synopsis(card)
+    except httpx.HTTPError as exc:  # its French title decides which volumes are owned and where files go
+        log.warning("french titles of %s: %s", anilist_id, upstream.brief(exc))
+        fr, synopsis_fr = monitor.known_french(anilist_id), ""
+        unnamed = None if fr else exc
     queries = set((hit or {}).get("queries", set())) | ({query} if query else set())
     names = svc.match_aliases(card, fr, query)
     aliases = [alias_tokens(a) for a in names]
@@ -944,7 +1069,8 @@ async def series_base(anilist_id: int, query: str):
     complete = card.get("volumes") if card.get("status") == "FINISHED" else None
     entry = {"at": time.time(), "card": card, "fr": fr, "names": names, "queries": queries, "releases": [], "by_key": {},
              "folder": svc.folder_name(card, fr), "kind": "manga", "tag": kinds.tag("manga", anilist_id),
-             "anilist_id": anilist_id, "synopsis_fr": synopsis_fr, "partial": False}
+             "anilist_id": anilist_id, "synopsis_fr": synopsis_fr, "partial": False,
+             "unnamed": unnamed}  # the failure that hides its French title, the one its volumes may be owned under
     return entry, svc.search_terms(card, fr, query), partial(analyse, aliases=aliases, lang=None, loose=loose,
                                                              authors=authors, complete=complete)
 
@@ -953,7 +1079,8 @@ async def filled(entry, terms, read):
     """Search every term, wait for all the indexers and cache the entry."""
     raws, failed = await svc.prowlarr_many(terms)
     releases = [read(r) for r in raws]
-    entry.update(at=time.time(), releases=releases, by_key={release_key(r.raw): r for r in releases}, partial=failed > 0)
+    entry.update(at=time.time(), releases=releases, by_key={release_key(r.raw): r for r in releases},
+                 partial=failed > 0, cut=getattr(raws, "cut", False))
     cache[kinds.get(entry["kind"]).cache_key(kinds.entry_ref(entry))] = entry
     return entry
 
@@ -1051,17 +1178,52 @@ def availability(releases, current):
     return sorted(out, key=lambda a: (-a["volumes"], LANGS.index(a["code"])))
 
 
+class Ownership(tuple):
+    """What `ownership` answers. `unknown`: the exception of a reader that could not say what it holds, else None:
+    then the owned volumes are only those last known. Nothing may be chosen for the reader on that."""
+    unknown = None
+
+
+last_owned: dict[tuple, tuple[set, dict]] = {}  # (kind, ref, language) -> the last answer of the index reader
+
+
+def reader_unknown(own):
+    """ServiceDown when nobody could say what is owned, else None."""
+    exc = getattr(own, "unknown", None)
+    if exc and upstream.public(exc):  # MangaDex: the reader answered, but not for the French title
+        return ServiceDown("upstream_down", exc)
+    return reader_down(readers.index(), exc) if exc else None
+
+
+async def in_reader(rd, entry, sh):
+    """(owned volumes, {series id: name}) as the index reader lists them. Raises when it does not answer."""
+    if not rd.configured or kinds.get(entry["kind"]).library == kinds.NO_LIBRARY:
+        return set(), {}
+    if not await rd.library(rd.lib_name(sh)):
+        return set(), {}  # no library yet: nothing is owned
+    owned, series = await rd.owned_volumes(entry["names"], rd.lib_name(sh), kinds.get(entry["kind"]).albums)
+    if not series and (state := await rd.probe()).get("state") != "ok":  # "nothing" must be an answer, not a silence:
+        raise upstream.BadAnswer(state["state"])  # the library is known from before, a failed search looks empty
+    if not series and entry.get("unnamed"):
+        raise entry["unnamed"]
+    return owned, series
+
+
 async def ownership(entry, lang=DEFAULT_LANG):
     """(owned, downloading, torrents by hash, {series id: name} in the index reader) of one series and language."""
-    sh, rd = shelf(entry["kind"], lang), readers.index()
+    sh, rd, unknown = shelf(entry["kind"], lang), readers.index(), None
+    ref = (entry["kind"], str(kinds.entry_ref(entry)), lang)
     try:
-        if await rd.library(rd.lib_name(sh)):
-            owned, kseries = await rd.owned_volumes(entry["names"], rd.lib_name(sh), kinds.get(entry["kind"]).albums)
-        else:
-            owned, kseries = set(), {}
+        owned, kseries = await in_reader(rd, entry, sh)
+        if len(last_owned) > 2000:
+            last_owned.clear()
+        last_owned[ref] = set(owned), kseries
     except httpx.HTTPError as exc:
-        log.warning("%s: %s", rd.name, exc)
-        owned, kseries = set(), {}
+        log.warning("owned volumes of %s: %s", entry["card"]["title"], upstream.brief(exc))
+        unknown = exc
+        owned, kseries = last_owned.get(ref) or (monitor.known_files(*ref), {})
+        owned = set(owned)
+    owned |= await asyncio.to_thread(monitor.known_owned, entry["kind"], entry["card"]["id"], lang)
     by_hash = {t["hash"].lower(): t for t in await svc.qbit.torrents()}
     downloading = set()
     for r in in_lang(entry["releases"], lang):
@@ -1072,7 +1234,9 @@ async def ownership(entry, lang=DEFAULT_LANG):
             owned |= {v for v in r.volumes if v >= 1}
         else:
             downloading |= {v for v in r.volumes if v >= 1}
-    return owned, downloading - owned, by_hash, kseries
+    out = Ownership((owned, downloading - owned, by_hash, kseries))
+    out.unknown = unknown
+    return out
 
 
 def release_view(key, r, vols, by_hash):
@@ -1130,7 +1294,7 @@ async def comics(q: str, request: Request, variant: str = "", refresh: bool = Fa
 async def reader_links(entry, lang, kseries, user):
     """[(id, name)] and the library id of this series in the reader this person reads in: the index reader's
     matches as they are, another reader is asked by the same names (its ids differ)."""
-    rd, sh = readers.for_user(user), shelf(entry["kind"], lang)
+    rd, sh = readers.for_kind(user, entry["kind"]), shelf(entry["kind"], lang)
     links = kseries
     if kseries and rd is not readers.index():
         try:
@@ -1138,17 +1302,23 @@ async def reader_links(entry, lang, kseries, user):
         except httpx.HTTPError as exc:
             log.warning("%s: %s", rd.name, exc)
             links = {}
-    lib = await rd.library(rd.lib_name(sh)) if links else None
+    try:
+        lib = await rd.library(rd.lib_name(sh)) if links else None
+    except httpx.HTTPError as exc:  # the page works without its links
+        log.warning("%s: %s", rd.name, exc)
+        links, lib = {}, None
     return rd, links, lib
 
 
 async def series_view(entry, variant, lang="", user=None):
     lang = pick_lang(lang)
-    owned, downloading, by_hash, kseries = await ownership(entry, lang)
+    own = await ownership(entry, lang)
+    owned, downloading, by_hash, kseries = own
+    unknown = reader_unknown(own)
     releases, card = in_lang(entry["releases"], lang), entry["card"]
     chosen = variant or default_variant(releases)
     dead = failed_hashes()
-    plan = build_plan([r for r in releases if r.info_hash not in dead], chosen, owned=owned | downloading,
+    plan = build_plan([] if unknown else [r for r in releases if r.info_hash not in dead], chosen, owned=owned | downloading,
                       known_volumes=card.get("volumes"),
                       status=card.get("status"))
     keys = {id(r): k for k, r in entry["by_key"].items()}
@@ -1180,10 +1350,12 @@ async def series_view(entry, variant, lang="", user=None):
                    "missing": len(plan.missing), "dead": len(plan.dead), "horizon": horizon},
         "plan": {"picks": [release_view(keys[id(r)], r, vols, by_hash) for r, vols in plan.picks],
                  "size": plan.size, "label": fmt_volumes(plan.covered)},
-        "others": others[:60],
+        "others": others[:60], "others_total": sum(1 for v in others if v["volumes"]),  # the interactive search has them all
         "rejected": rejected.most_common(6),
         "found": len([r for r in releases if r.reject != "wrong_category"]),
         "partial": entry.get("partial", False),  # some searches failed: the list may be incomplete
+        "cut": entry.get("cut", False),  # an indexer gave a full page only: it may have more
+        "reader_unknown": unknown and tr("reader_unknown", why=unknown.text),  # then no plan: owned = last known
         "kavita": [{"id": sid, "name": name, "url": f"{web}{rd.series_path(lib, sid)}"}
                    for sid, name in links.items()],  # links into the person's reader (named "kavita" before 2.5)
         "kavita_same_app": web.startswith("/"), "reader": {"name": rd.name, "label": rd.label}, "kind": entry["kind"],
@@ -1204,9 +1376,20 @@ def check_grab_size(keys):
 
 
 def learn_hash(r, link) -> str | None:
-    """The info hash of a release, read from its .torrent or magnet when the indexer gave none. An NZB has none."""
-    r.info_hash = r.info_hash or dlclients.payload_hash(*link)
+    """The info hash of a release, read from its .torrent or magnet: what the indexer says may be missing, or the
+    other hash of a hybrid torrent. Remembered, so the next search shows the release for what it is. An NZB has none."""
+    found = dlclients.payload_hash(*link)
+    if found and found != r.info_hash:
+        r.info_hash = KNOWN_HASHES[release_id(r.raw)] = found
+        with db() as con:
+            con.execute("INSERT OR REPLACE INTO release_hashes VALUES (?,?,?)", (release_id(r.raw), found, time.time()))
     return r.info_hash
+
+
+def recall_hashes():
+    KNOWN_HASHES.clear()
+    with db() as con:
+        KNOWN_HASHES.update(con.execute("SELECT release_id, info_hash FROM release_hashes").fetchall())
 
 
 async def add_release(entry, r, user_id, lang=DEFAULT_LANG, override=False, fetched=None):
@@ -1278,10 +1461,13 @@ async def download(entry, body: Grab, user):
     return await grab_entry(entry, body.keys, user["id"], lang)
 
 
+PATIENCE = 300  # seconds a background download may spend waiting on indexers that ask to slow down
+
+
 async def fetch_all(releases, progress=None) -> dict:
     """{release id: its download link read, or the exception}, a few at a time: a series of forty volumes used to
     read them one after the other. `progress(read, total)` is told at the start and after each."""
-    gate, read = asyncio.Semaphore(4), 0
+    gate, read, deadline = asyncio.Semaphore(4), 0, time.monotonic() + PATIENCE
     if progress:
         progress(0, len(releases))
 
@@ -1289,7 +1475,7 @@ async def fetch_all(releases, progress=None) -> dict:
         nonlocal read
         async with gate:
             try:
-                return await svc.fetch_torrent(r.raw["downloadUrl"])
+                return await svc.fetch_patiently(r.raw["downloadUrl"], deadline)
             except Exception as exc:  # noqa: BLE001  reported for that release alone
                 return exc
             finally:
@@ -1308,6 +1494,13 @@ def wake_scanner():
             wake.set()
 
 
+def link_words(exc) -> str:
+    """Why the download link of a release gave no file."""
+    if isinstance(exc, httpx.HTTPError):
+        return tr("link_failed", why=upstream.why(exc))
+    return tr("indexer_refused")
+
+
 async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG, override=False, progress=None):
     target = shelf(entry["kind"], lang)
     rd = readers.index()
@@ -1322,6 +1515,9 @@ async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG, override=False, pr
             raise reader_down(rd, exc) from exc
         if library is None and refused:
             raise HTTPException(409, tr("library_refused", reader=rd.label, library=rd.lib_name(target), reason=refused[0]))
+        if library is None and (theirs := readers.named_otherwise(rd, target)):
+            raise HTTPException(409, tr("library_other_name", reader=rd.label, library=rd.lib_name(theirs[0]),
+                                        found=", ".join(theirs[1]), folder=rd.root(theirs[0])))
         if library is None:
             raise HTTPException(409, tr("no_library", reader=rd.label, library=rd.lib_name(target), folder=rd.root(target)))
     folder = folder_for(entry, lang)
@@ -1340,18 +1536,25 @@ async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG, override=False, pr
         if r.info_hash and r.info_hash in have:
             skipped.append(r.title)
             continue
+        link = links[id(r)]
+        if isinstance(link, Exception):
+            log.warning("grab %s: %s", r.title, link)
+            errors.append({"key": key, "title": r.title, "error": link_words(link)})
+            continue
         try:
-            if isinstance(links[id(r)], Exception):
-                raise links[id(r)]
-            if learn_hash(r, links[id(r)]) in have:  # already there, seen only now that its hash is read
+            announced = r.info_hash
+            if learn_hash(r, link) in have:  # already there, seen only now that its hash is read
                 skipped.append(r.title)
                 continue
-            await add_release(entry, r, user_id, lang, override=override, fetched=links[id(r)])
+            if not override and r.info_hash != announced and r.info_hash in failed_hashes():  # known only now too
+                errors.append({"key": key, "title": r.title, "error": tr("release_blocklisted")})
+                continue
+            await add_release(entry, r, user_id, lang, override=override, fetched=link)
+            have.add(r.info_hash)  # the same torrent from another indexer is not sent again
             added.append(r.title)
         except Exception as exc:
-            log.warning("grab %s: %s", r.title, exc)
-            errors.append({"key": key, "title": r.title,
-                           "error": tr("no_client") if isinstance(exc, svc.NoClient) else tr("indexer_refused")})
+            log.warning("grab %s: %r", r.title, exc)
+            errors.append({"key": key, "title": r.title, "error": dlclients.client_words(exc)[1]})
     series_hashes = {r.info_hash for r in in_lang(entry["releases"], lang) if r.info_hash and not r.reject}
     stray = [t["hash"] for t in torrents if t["hash"].lower() in series_hashes
              and t.get("category") == target["category"] and (t.get("save_path") or "").rstrip("/") != save]
@@ -1430,6 +1633,42 @@ async def entry_for_tag(tag):
     return await load_entry(kind, ref, title, refresh=True)
 
 
+def hashless(releases, h):
+    """The release of a download grabbed before Lire read the hashes itself: the only one without a hash that has the
+    title of the grab."""
+    with db() as con:
+        row = con.execute("SELECT release FROM grabs WHERE info_hash = ? ORDER BY id DESC LIMIT 1", (h,)).fetchone()
+    found = [r for r in releases if row and r.info_hash is None and r.title == row[0]]
+    return found[0] if len(found) == 1 else None
+
+
+def adopt_grabs(torrents):
+    """Grabs recorded without a hash (their indexer gave none, and Lire did not read it itself) find their download
+    again: the one torrent Lire sent for that series under that very name. In doubt, nothing is written."""
+    def plain(name):
+        return re.sub(r"[\W_]+", "", re.sub(r"\.(?:cb[z7r]|pdf|epub|zip|rar)$", "", (name or "").casefold()))
+    with db() as con:
+        grabs: dict[tuple, list] = {}
+        for gid, release, folder in con.execute("SELECT id, release, folder FROM grabs WHERE info_hash IS NULL"):
+            grabs.setdefault((folder, plain(release)), []).append((gid, release))
+        if not grabs:
+            return
+        followed = {row[0] for row in con.execute("SELECT info_hash FROM grabs WHERE info_hash IS NOT NULL")}
+        orphans: dict[tuple, set] = {}
+        for t in torrents:
+            if series_tag(torrent_tags(t)) and t["hash"].lower() not in followed:
+                orphans.setdefault((series_folder(t), plain(t.get("name"))), set()).add(t["hash"].lower())
+        for key, rows in grabs.items():
+            found = orphans.get(key, ())
+            if not key[1] or len(found) != 1:
+                continue
+            [h] = found
+            con.executemany("UPDATE grabs SET info_hash = ? WHERE id = ?", [(h, gid) for gid, _ in rows])
+            con.executemany("UPDATE history SET info_hash = ? WHERE event = 'grabbed' AND info_hash IS NULL AND release = ?",
+                            [(h, release) for release in {release for _, release in rows}])
+            log.info("grab %s matched to its download again", rows[0][1])
+
+
 async def replace_source(info_hash: str, torrents: list | None = None, user_id=None) -> dict:
     """Replace one download by the best live release(s) covering the same volumes.
 
@@ -1450,23 +1689,30 @@ async def replace_source(info_hash: str, torrents: list | None = None, user_id=N
     if tag is None:
         return {"replaced": False, "added": [], "reason": "not_lire"}
     entry = await entry_for_tag(tag)
-    stalled = next((r for r in entry["releases"] if r.info_hash == h), None)
+    stalled = next((r for r in entry["releases"] if r.info_hash == h), None) or hashless(entry["releases"], h)
     if stalled is None or not stalled.volumes:
         return {"replaced": False, "added": [], "reason": "unknown_release"}
-    releases = [r for r in in_lang(entry["releases"], lang) if not r.reject and r.info_hash != h]
-    coming = [r for r in releases if r.info_hash in by_hash and STALLED_TAG not in torrent_tags(by_hash[r.info_hash])]
-    missing = {v for v in stalled.volumes if v >= 1} - set().union(*[r.volumes for r in coming])
-    added = []
-    if missing:
-        dead = failed_hashes()
+    added, links, dead = [], {}, failed_hashes()
+    while True:  # planned again when a pick without a hash turns out to be a torrent already here or set aside
+        releases = [r for r in in_lang(entry["releases"], lang) if not r.reject and r.info_hash != h]
+        coming = [r for r in releases if r.info_hash in by_hash and STALLED_TAG not in torrent_tags(by_hash[r.info_hash])]
+        missing = {v for v in stalled.volumes if v >= 1} - set().union(*[r.volumes for r in coming])
+        if not missing:
+            break
         others = [r for r in releases if r.info_hash not in dead and r.info_hash not in by_hash]
         everything = set().union(*[r.volumes for r in others], missing)
         plan = build_plan(others, stalled.variant, owned=everything - missing)
         if not plan.picks:
             return {"replaced": False, "added": [], "reason": "no_alternative"}
-        for r, _ in plan.picks:
-            await add_release(entry, r, None, lang)
+        for r in [r for r, _ in plan.picks if r.info_hash is None]:
+            links[id(r)] = await svc.fetch_torrent(r.raw["downloadUrl"])
+            learn_hash(r, links[id(r)])
+        if any(r.info_hash and (r.info_hash in dead or r.info_hash in by_hash) for r, _ in plan.picks):
+            continue
+        for r in {r.info_hash or id(r): r for r, _ in plan.picks}.values():
+            await add_release(entry, r, None, lang, fetched=links.get(id(r)))
             added.append(r.title)
+        break
     await svc.qbit.stop([t["hash"]])
     await svc.qbit.add_tags([t["hash"]], STALLED_TAG)
     with db() as con:
@@ -1520,14 +1766,15 @@ STATE_CODES = {
     "downloading": "downloading", "forcedDL": "downloading", "metaDL": "searching", "stalledDL": "waiting",
     "queuedDL": "queued", "checkingDL": "checking", "checkingUP": "checking", "pausedDL": "paused",
     "stoppedDL": "paused", "moving": "moving", "error": "error", "missingFiles": "missing",
-    dlclients.USENET_FAILED: "error",
+    dlclients.USENET_FAILED: "error", dlclients.OFFLINE: "offline",
 }
 _shelved: dict[tuple, tuple[float, set]] = {}
 
 
 async def shelved_folders(kind, lang=DEFAULT_LANG):
     """Folders the index reader has already indexed on one shelf, and the ones above them, refreshed every 8 seconds.
-    None when it cannot tell: it does not answer, or never lists this kind (audiobooks)."""
+    None when it cannot tell: it does not answer, never lists this kind (audiobooks), or its library stands on another
+    path than Settings say."""
     if kinds.get(kind).library == kinds.NO_LIBRARY:
         return None
     hit = _shelved.get((kind, lang))
@@ -1537,8 +1784,10 @@ async def shelved_folders(kind, lang=DEFAULT_LANG):
     folders = set()
     try:
         lib = await rd.library(rd.lib_name(sh))
+        if lib and readers.misplaced(rd, sh):
+            return None
         if lib:
-            for s in await rd.recent_series(limit=1000, library_id=lib):
+            for s in await rd.recent_series(limit=EVERY_SERIES, library_id=lib):
                 parts = readers.folder_of(rd, sh, s).split("/")
                 folders |= {"/".join(parts[:n]) for n in range(kinds.get(kind).depth, len(parts) + 1)}
     except httpx.HTTPError:
@@ -1571,6 +1820,7 @@ async def downloads():
         if progress < 1 and 0 < t.get("eta", 0) < 8640000:
             g["eta"] = max(g["eta"], t["eta"])
         state = "done" if progress >= 1 and t.get("state") != "moving" else STATE_CODES.get(t.get("state"), "waiting")
+        state = "error" if t.get("problem") else state
         g["items"].append({"name": t["name"], "progress": round(progress, 4), "state": state,
                            "speed": t.get("dlspeed", 0), "size": t.get("size", 0), "seeds": t.get("num_seeds", 0)})
     shelved = {key: await shelved_folders(*key) for key in {(g["kind"], g["lang"]) for g in groups.values()}}
@@ -1591,22 +1841,27 @@ async def downloads():
         del g["done"], g["mine"], g["recent"]
         out.append(g)
     out.sort(key=lambda g: (g["status"] == "done", g["progress"] >= 1, -g["added"]))
-    return {"groups": out}
+    return {"groups": out, "offline": svc.qbit.offline()}
 
 
 
 
-async def reading_states(series_list, lib, api_key, rd=None):
-    rd, gate = rd or svc.kavita, asyncio.Semaphore(6)
+def under_way(s) -> bool:
+    return progress_view(s, None, "")["status"] == "reading"
 
-    async def one(s):
+
+async def reading_states(series_list, api_key, rd):
+    """Where this person stands in each (series, library id); None for one the reader does not answer about."""
+    gate = asyncio.Semaphore(6)
+
+    async def one(s, lib):
         async with gate:
             try:
                 return await rd.reading_state(s, lib, api_key)
             except (httpx.HTTPError, KeyError):
                 return None
 
-    return await asyncio.gather(*(one(s) for s in series_list))
+    return await asyncio.gather(*(one(s, lib) for s, lib in series_list))
 
 
 def progress_view(s, state, web):
@@ -1620,13 +1875,18 @@ def progress_view(s, state, web):
     return out
 
 
+EVERY_SERIES = 100_000  # asked of a reader when the whole library is meant
+POSITIONS = 60  # series whose exact position is read at once: each costs the reader a call or more
+
+
 @app.get("/api/library")
 async def library(request: Request, kind: str = kinds.DEFAULT):
     """Every series of one kind, all languages together, as the reader this person reads in lists them; each card
-    knows its library and language."""
-    user, key = request.state.user, request.state.user["reader_key"]
-    rd = readers.for_user(user)
-    kind = kinds.pick(kind)
+    knows its library and language. The listing says what is unread, under way or finished; the volume and page come
+    with the first ones only (one more question to the reader per series), GET /api/library/positions has the others."""
+    user, kind = request.state.user, kinds.pick(kind)
+    rd = readers.for_kind(user, kind)
+    key = readers.key_of(user, rd)
     items = []
     try:
         web = await rd.web_base()
@@ -1635,20 +1895,47 @@ async def library(request: Request, kind: str = kinds.DEFAULT):
             lib = await rd.library(rd.lib_name(sh))
             if not lib:
                 continue
-            series_list = await rd.recent_series(limit=200, library_id=lib, api_key=key)
-            states = await reading_states(series_list, lib, key, rd) if key else [None] * len(series_list)
-            items += [(s, state, lib, lang) for s, state in zip(series_list, states)]
+            items += [(s, lib, lang) for s in await rd.recent_series(limit=EVERY_SERIES, library_id=lib, api_key=key)]
+        items.sort(key=lambda it: it[0].get("lastChapterAdded") or "", reverse=True)
+        first = [(s, lib) for s, lib, _ in items[:POSITIONS] if under_way(s)] if key else []
+        states = dict(zip([str(s["id"]) for s, _ in first], await reading_states(first, key, rd)))
     except httpx.HTTPError as exc:
         raise reader_down(rd, exc) from exc
-    items.sort(key=lambda it: it[0].get("lastChapterAdded") or "", reverse=True)
     return {"can_delete": user["role"] == "admin", "same_app": web.startswith("/"), "kind": kind,
             "has_kavita": bool(key), "reader": {"name": rd.name, "label": rd.label},
             "series": [{"id": s["id"], "name": s["name"], "pages": s.get("pages", 0), "lib": lib,
                         "lang": None if lang == DEFAULT_LANG else lang,
                         "read": s.get("pagesRead", 0) if key else 0, "added": s.get("lastChapterAdded"),
                         "cover": readers.cover_url(s), "url": f"{web}{rd.series_path(lib, s['id'])}",
-                        "progress": progress_view(s if key else {**s, "pagesRead": 0}, state, web)}
-                       for s, state, lib, lang in items]}
+                        "progress": progress_view(s if key else {**s, "pagesRead": 0}, states.get(str(s["id"])), web)}
+                       for s, lib, lang in items]}
+
+
+@app.get("/api/library/positions")
+async def library_positions(request: Request, ids: str = ""):
+    """{series id: progress} of the series on screen (`ids`, comma separated, POSITIONS at most): the volume and page
+    this person is at. A series the reader does not give is left out."""
+    user = request.state.user
+    rd = readers.by_id(user, ids.split(",")[0])  # one page, one kind: all of the same reader
+    key, gate = readers.key_of(user, rd), asyncio.Semaphore(6)
+    if not key:
+        return {"positions": {}}
+
+    async def one(series_id):
+        async with gate:
+            try:
+                return await rd.series(series_id, key)
+            except httpx.HTTPStatusError:  # gone, or not in this person's libraries
+                return None
+
+    try:
+        web = await rd.web_base()
+        asked = [i for i in dict.fromkeys(ids.split(",")) if rd.valid_id(i)][:POSITIONS]
+        found = [s for s in await asyncio.gather(*(one(i) for i in asked)) if s]
+    except httpx.HTTPError as exc:
+        raise reader_down(rd, exc) from exc
+    states = await reading_states([(s, s.get("libraryId")) for s in found], key, rd)
+    return {"positions": {str(s["id"]): progress_view(s, state, web) for s, state in zip(found, states)}}
 
 
 @app.get("/api/continue")
@@ -1666,17 +1953,29 @@ async def continue_reading(request: Request):
 
 
 async def reading_deck(user) -> list:
-    key, rd = user["reader_key"], readers.for_user(user)
-    if not key:
-        return []
+    """The deck of each reader this person reads in. One that is silent does not hide what the other says."""
+    mine = [(rd, only) for rd, only in readers.all_for(user) if readers.key_of(user, rd)]
+    found = await asyncio.gather(*(one_deck(user, rd, only) for rd, only in mine), return_exceptions=True)
+    decks = [deck for deck in found if not isinstance(deck, Exception)]
+    for exc in found:
+        if isinstance(exc, Exception):
+            if not decks or not isinstance(exc, ServiceDown):
+                raise exc
+            log.warning("continue reading, without one reader: %r", exc)
+    if len(decks) < 2:
+        return decks[0] if decks else []
+    return sorted((card for deck in decks for card in deck), key=lambda card: -books.moment(card["at"]))
+
+
+async def one_deck(user, rd, only) -> list:
+    key = readers.key_of(user, rd)
     try:
-        deck = await rd.on_deck(key)
         libs = {}
         for sh in shelves():
-            lib = await rd.library(rd.lib_name(sh))
+            lib = await rd.library(rd.lib_name(sh)) if sh["kind"] in only else None
             if lib:
                 libs[lib] = sh
-        deck = [s for s in deck if s.get("libraryId") in libs]
+        deck = [s for s in await rd.on_deck(key, libs) if s.get("libraryId") in libs] if libs else []
         states = await asyncio.gather(*(rd.reading_state(s, s["libraryId"], key) for s in deck),
                                       return_exceptions=True)
         web = await rd.web_base()
@@ -1742,8 +2041,12 @@ async def series_details(series):
         aid = await anilist_id_for(series)
         if aid:
             card = await svc.series_card(aid)
-            fr_titles, _ = await svc.french_titles(card)
-            synopsis = await svc.french_synopsis(card)
+            try:
+                fr_titles, _ = await svc.french_titles(card)
+                synopsis = await svc.french_synopsis(card)
+            except httpx.HTTPError as exc:  # shown without them this once, not kept
+                log.warning("french titles of %s: %s", aid, upstream.brief(exc))
+                fr_titles, synopsis, cache_key = [], "", None
             info.update(title=fr_titles[0] if fr_titles else series["name"], authors=card["authors"],
                         year=card["year"], status=card["status"], volumes=card["volumes"], anilist_id=aid,
                         synopsis=synopsis or card["description"], synopsis_lang="fr" if synopsis else "en",
@@ -1751,7 +2054,8 @@ async def series_details(series):
     except httpx.HTTPError as exc:
         log.warning("details %s: %s", series["name"], exc)
         return info
-    details_cache[cache_key] = (time.time(), info)
+    if cache_key:
+        details_cache[cache_key] = (time.time(), info)
     return info
 
 
@@ -1795,12 +2099,12 @@ def localized_synopsis(info, lang):
 
 
 def user_reader(request: Request, series_id: str):
-    """(reader, key) for a series id of the reader this person reads in; 404 for an id it cannot have made."""
+    """(reader, key) for a series id of a reader this person reads in; 404 for an id it cannot have made."""
     user = request.state.user
-    rd = readers.for_user(user)
+    rd = readers.by_id(user, series_id)
     if not rd.valid_id(series_id):
         raise HTTPException(404)
-    return rd, user["reader_key"]
+    return rd, readers.key_of(user, rd)
 
 
 def library_shelf(rd, series, kind):
@@ -1818,7 +2122,7 @@ async def library_details(series_id: str, request: Request, kind: str = kinds.DE
         if not key:
             series = {**series, "pagesRead": 0}
         lib = series.get("libraryId") or await rd.library(rd.lib_name(shelf(kind)))
-        state = (await reading_states([series], lib, key, rd))[0] if key else None
+        state = (await reading_states([(series, lib)], key, rd))[0] if key else None
         web = await rd.web_base()
     except httpx.HTTPError as exc:
         raise reader_down(rd, exc) from exc
@@ -1840,47 +2144,82 @@ def _within(path: str, base: str) -> bool:
     return path == base or path.startswith(base + "/")
 
 
+async def strangers_in(rd, paths, target, rel) -> list[str]:
+    """What the folder of a series holds that is not this series, by its name, then by the files its reader lists."""
+    titles = [target.get(k) for k in ("name", "localizedName", "originalName")] + list(target.get("alternates") or [])
+    for row in monitor.series_rows("WHERE kind = ? AND lang = ? AND folder = ?", (paths["kind"], paths["lang"], rel)):
+        titles += [row["title"], *(row["names"] or [])]
+    names = [n for n in dict.fromkeys(titles) if n and alias_tokens(n)]
+    folder, author = paths["local"] / rel, None
+    if kinds.get(paths["kind"]).depth > 1:  # '<Author>/<Title>'
+        author = rel.split("/")[0]
+        names += [rel.split("/")[-1]] if "/" in rel else []
+    found = await asyncio.to_thread(tidy.strangers, folder, names, author)
+    if found:
+        base = f"{rd.root(paths).rstrip('/')}/{rel}/"
+        try:
+            files = [f.get("filePath") or "" for v in await rd.volumes(target["id"])
+                     for c in v.get("chapters") or [] for f in c.get("files") or []]
+        except httpx.HTTPError as exc:
+            log.warning("delete %s: its files are not known: %r", rel, exc)
+            return found
+        ours = frozenset(unicodedata.normalize("NFC", f.removeprefix(base)) for f in files if f.startswith(base))
+        found = await asyncio.to_thread(tidy.strangers, folder, names, author, ours)
+    return found
+
+
 @app.delete("/api/admin/library/{series_id}")
 async def delete_series(series_id: str, request: Request, kind: str = kinds.DEFAULT, lang: str = ""):
-    """Delete a series from the disk (its torrents too); the id is the one the admin's reader showed."""
+    """Delete a series from the disk (its torrents too); the id is the one the admin's reader showed. Everything is
+    checked before anything goes: the folder must be the series' own, in the reader's whole listing and on the disk."""
     paths = shelf(kinds.pick(kind), pick_lang(lang))
     rd, _ = user_reader(request, series_id)
     try:
         target = await rd.series(series_id)
         lib_id = await rd.library(rd.lib_name(paths))
-        others = await rd.recent_series(limit=500, library_id=lib_id)
+        listed = await rd.recent_series(limit=EVERY_SERIES, library_id=lib_id)  # all of them: any may share the folder
     except httpx.HTTPError as exc:
         raise reader_down(rd, exc) from exc
     inside = (target.get("folderPath") or "").startswith(rd.root(paths).rstrip("/") + "/")
     rel = readers.folder_of(rd, paths, target) if inside else ""
-    if not rel or any(part in ("", ".", "..") for part in rel.split("/")):
+    if not rel or any(part in ("", ".", "..") for part in rel.split("/")) \
+            or str(series_id) not in {str(s["id"]) for s in listed}:  # a listing without it is not the whole one
         raise HTTPException(400, tr("not_in_library"))
-    neighbours = [s["name"] for s in others if str(s["id"]) != str(series_id)
+    neighbours = [s["name"] for s in listed if str(s["id"]) != str(series_id)
                   and _within(readers.folder_of(rd, paths, s), rel)]
-    if not neighbours and rel.count("/") + 1 < kinds.get(paths["kind"]).depth and (paths["local"] / rel).is_dir():
+    local_root, local = paths["local"].resolve(), paths["local"] / rel
+    if any((paths["local"] / part).is_symlink() for part in [rel, *map(str, PurePosixPath(rel).parents)][:-1]) \
+            or local_root not in local.resolve().parents:  # a link leads to files kept elsewhere
+        raise HTTPException(409, tr("path_refused"))
+    if not neighbours and rel.count("/") + 1 < kinds.get(paths["kind"]).depth and local.is_dir():
         # An author's folder, not the book's: what else it holds (an audiobook, a book not indexed yet) must stay.
-        neighbours = sorted(p.name for p in (paths["local"] / rel).iterdir() if p.is_dir())
+        neighbours = sorted(p.name for p in local.iterdir() if p.is_dir())
+    if not neighbours and local.is_dir():  # what no reader lists yet, or lists elsewhere, only the disk tells
+        neighbours = await strangers_in(rd, paths, target, rel)
     if neighbours:
         raise HTTPException(409, tr("shared_folder", folder=rel, names=", ".join(neighbours[:3])))
 
     save_path = f"{paths['save'].rstrip('/')}/{rel}"
     torrents = [t for t in await svc.qbit.torrents()
                 if _within(t.get("save_path"), save_path) or _within(t.get("content_path"), save_path)]
+    alone = local.is_dir()  # before the download client empties it
     if torrents:
         await svc.qbit.delete([t["hash"] for t in torrents])
 
-    local_root = paths["local"].resolve()
-    local = (paths["local"] / rel).resolve()
-    if local_root not in local.parents:
-        raise HTTPException(400, tr("path_refused"))
     for _ in range(20 if torrents else 0):
-        if not local.exists() or not any(local.rglob("*.*")):
+        if not local.exists() or (local.is_dir() and not any(local.rglob("*.*"))):
             break
         await asyncio.sleep(0.5)
-    if local.exists():
-        shutil.rmtree(local)
-    for above in local.parents:  # the author's folder goes with their last book
-        if above == local_root or not above.is_dir() or any(above.iterdir()):
+    try:
+        if local.is_dir():
+            await asyncio.to_thread(shutil.rmtree, local)
+        else:  # Komga's one-shots: the series is one file of a folder it shares, only that file goes
+            local.unlink(missing_ok=True)
+    except OSError as exc:
+        log.warning("delete %s: %r", rel, exc)
+        raise HTTPException(409, tr("up_readonly")) from exc
+    for above in local.parents if alone else ():  # the author's folder goes with their last book
+        if above.resolve() == local_root or not above.is_dir() or any(above.iterdir()):
             break
         above.rmdir()
     for each in readers.configured():
@@ -1994,29 +2333,42 @@ async def delete_user(uid: int, request: Request):
         raise HTTPException(404, tr("no_such_user"))
     if user["id"] == request.state.user["id"] or user["role"] == "admin":
         raise HTTPException(400, tr("keep_admin"))
+    kept = []  # where this person can still sign in
     for rd in readers.configured():
         try:
             if rd.name == "komga":
-                await rd.delete_user(user["username"], user["komga_twin"])
+                gone = await rd.delete_user(user["username"], user["komga_twin"])
+                theirs = user["sso_email"] if user["sso_email"] != user["komga_twin"] else None
+                gone = gone and not (theirs and await rd.find_user(theirs))
             else:
-                await rd.delete_user(user["username"])
+                gone = await rd.delete_user(user["username"])
         except httpx.HTTPError as exc:
             log.warning("%s account removal %s: %r", rd.name, user["username"], exc)
-    if user["abs_id"] and audiobookshelf.client.configured:  # only the twin Lire made, never an account found there
+            gone = False
+        if not gone:
+            kept.append(rd.label)
+    if audiobookshelf.client.configured:
         try:
-            await audiobookshelf.client.delete_user(user["abs_id"])
+            if user["abs_id"]:  # only the twin Lire made, never an account found there
+                await audiobookshelf.client.delete_user(user["abs_id"])
+            elif await audiobookshelf.client.find_user(user["sso_email"]):
+                kept.append(audiobookshelf.client.label)
         except httpx.HTTPError as exc:
             log.warning("audiobookshelf account removal %s: %r", user["username"], exc)
+            kept.append(audiobookshelf.client.label)
     if svc.pocket.enabled:
         try:
             await svc.pocket.remove(user["username"])
         except httpx.HTTPError as exc:
             log.warning("sso account removal %s: %s", user["username"], exc)
+            kept.append(OIDC_NAME)
     with db() as con:
         con.execute("DELETE FROM users WHERE id = ?", (uid,))
         con.execute("DELETE FROM notifications WHERE user_id = ?", (uid,))
         con.execute("DELETE FROM connections WHERE user_id = ?", (uid,))
-    return {"ok": True}
+        con.execute("DELETE FROM author_follows WHERE user_id = ?", (uid,))  # nobody left to approve for
+    note = tr("accounts_kept", name=user["username"], services=", ".join(kept)) if kept else None
+    return {"ok": True, **({"note": note} if note else {})}
 
 
 def make_thumbnail(content: bytes) -> bytes:
@@ -2100,6 +2452,8 @@ async def open_at(series_id: str, body: OpenAt, request: Request):
             if page < (chapter.get("pages") or 0):
                 break
             page -= chapter.get("pages") or 0
+        if not any(c.get("pages") for c in volume["chapters"]):  # just imported, or a file it cannot open
+            raise HTTPException(409, tr("volume_not_ready", reader=rd.label))
         page = max(0, min(page, (chapter.get("pages") or 1) - 1))
         if key:
             await rd.save_progress(key, series_id, series["libraryId"], volume["id"], chapter["id"], page)
@@ -2118,10 +2472,6 @@ async def reset_progress(series_id: str, request: Request):
         raise HTTPException(409, tr("no_reader_account", reader=rd.label))
     try:
         await rd.mark_unread(series_id, key)
-    except httpx.HTTPStatusError as exc:
-        if exc.response.status_code < 500:
-            raise HTTPException(404) from exc
-        raise reader_down(rd, exc) from exc
     except httpx.HTTPError as exc:
         raise reader_down(rd, exc) from exc
     return {"ok": True}

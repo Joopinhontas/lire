@@ -1,6 +1,6 @@
 // System: status and health, background tasks, database backups, recent events, the app log.
-import { h, ICON, badge, busy, fmtDate, fmtDuration, fromNow, params, setParams } from "./ops-core.js?v=35";
-import { settingsPage } from "./settings-frame.js?v=35";
+import { h, ICON, badge, busy, fmtDate, fmtDuration, fromNow, params, setParams } from "./ops-core.js?v=36";
+import { settingsPage } from "./settings-frame.js?v=36";
 
 const TABS = { "": "status", taches: "tasks", sauvegardes: "backups", evenements: "events", journaux: "logs" };
 const LEVEL = { ERROR: [ICON.x, "bad"], CRITICAL: [ICON.x, "bad"], WARNING: [ICON.alert, "bad"], INFO: [ICON.info, "idle"], DEBUG: [ICON.info, "idle"] };
@@ -22,11 +22,12 @@ export async function render(token, parts) {
 function healthItem(i) {
   const p = { ...i.params, service: i.params.service ? h.t(`ops.svc.${i.params.service}`) : "", task: i.params.task ? h.t(`ops.task.${i.params.task}`) : "", free: i.params.free ? h.fmtSize(i.params.free) : "" };
   const [icon] = i.level === "error" ? [ICON.x] : [ICON.alert];
-  const fix = FIX_LINK[i.code] || (["service_down", "key_refused"].includes(i.code) ? `#/reglages/${SERVICE_PAGE[i.params.service] || "gestion-medias"}` : "");
+  const fix = FIX_LINK[i.code] || (["service_down", "key_refused", "not_admin", "library_unnamed", "library_root"].includes(i.code) ? `#/reglages/${SERVICE_PAGE[i.params.service] || "gestion-medias"}` : "");
   return `<div class="row ops-health" data-tone="bad">
     <span class="row-lead" aria-hidden="true">${icon}</span>
     <div class="row-main"><div class="row-title">${badge(icon, h.t(`ops.level.${i.level}`), "bad")}<span>${h.esc(h.t(`ops.health.${i.code}`, p))}</span></div>
       <div class="row-meta">${h.esc(h.t(`ops.health.${i.code}.fix`, p))}</div></div>
+    ${i.params.accept ? `<div class="row-actions"><button class="btn btn-secondary btn-small" type="button" data-empty="${h.esc(`${i.params.kind}/${i.params.lang}`)}" data-path="${h.esc(i.params.path)}" data-files="${h.esc(i.params.files)}">${h.esc(h.t("ops.health.empty"))}</button></div>` : ""}
     ${fix ? `<div class="row-actions"><a class="btn btn-secondary btn-small" href="${fix}">${h.esc(h.t("ops.health.go"))}</a></div>` : ""}</div>`;
 }
 
@@ -62,6 +63,10 @@ async function status(token, box, fresh = false) {
   box.querySelector("[data-fresh]").addEventListener("click", async (event) => {
     await busy(event.currentTarget, () => status(token, box, true));
   });
+  box.querySelectorAll("[data-empty]").forEach((btn) => btn.addEventListener("click", async () => {
+    if (!await h.confirmDialog({ title: h.t("ops.health.emptyTitle"), body: h.t("ops.health.emptyBody", btn.dataset), confirm: h.t("ops.health.emptyYes"), danger: true })) return;
+    if (await busy(btn, () => h.api(`/api/admin/system/shelves/${btn.dataset.empty}/empty`, { method: "POST" }))) await status(token, box);
+  }));
 }
 
 async function tasks(token, box) {

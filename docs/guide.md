@@ -47,11 +47,13 @@ flowchart LR
 
 1. **Resolve** the series and gather every alias (French, English, romaji, synonyms).
 2. **Search** Prowlarr with the best few aliases in parallel and merge the results.
-3. **Parse** each release (`app/parse.py`): series match, edition, format, language, volumes.
+3. **Parse** each release (`app/parse.py`): series match, edition, format, language, volumes. An automatic search leaves out what is not the volume you want: an edition with its own numbering (Perfect, Master, VIZBIG...), a light novel, a sample, a language you did not ask for, or a single comic issue ("Title 002 (2019)", "Title #2"). The interactive search still lists them, with the reason.
 4. **Plan** (`app/plan.py`): weighted greedy cover of the missing volumes, then prune redundant picks; implausible volume numbers are capped against the known count.
 5. **Grab**: downloads go to qBittorrent with a per-series save path and tags, and the watchdog swaps stalled ones.
 6. **Import** (`app/importer.py`): pack, rename, set the replaced file aside, ask Kavita and/or Komga to scan, write the history, notify.
 7. **Monitor** (`app/monitor.py`): refresh each series (files, metadata, release dates), search what is wanted on a schedule, read the indexers' latest releases in between.
+
+**When a service does not answer.** Lire says which one and why (not answering, too many requests, access refused, a sign-in page instead of the service). While Kavita or Komga does not say what it holds, a series page shows the volumes last known, chooses nothing for you and downloads nothing: a silent reader never counts as an empty library. An indexer that answers "too many requests" to a download link is asked again a little later, up to three times, in background downloads. When an indexer gives only its first results, the page says that the list may be cut short: Lire reads the next pages of the indexers that have pages (up to 500 results per search).
 
 ## Requirements
 
@@ -67,6 +69,10 @@ flowchart LR
 
 qBittorrent, the reader(s) and Lire must see the same folders: qBittorrent writes to them, Kavita and Komga read them, Lire mounts them to delete series cleanly.
 
+Lire needs an administrator's key or account in each reader. It creates a library with the first download that needs it, once the folder is mounted, and finds libraries by their name. It never changes, renames or moves a library you made: when yours has another name or stands on another path than Settings say, **System** and the **Test** button say which one, and what to correct.
+
+Removing a member from Lire also removes the accounts Lire created for them in the readers. An account that existed before is never touched: Lire tells you where one is left, so you can remove it there.
+
 ## Configuration
 
 Connections and secrets live in `lire.env`; [`lire.env.example`](../lire.env.example) documents each variable. Most of them only set a default: **Settings** in the app shows every option, where its value comes from, and saves changes without a restart. The ones people usually touch:
@@ -81,19 +87,20 @@ Connections and secrets live in `lire.env`; [`lire.env.example`](../lire.env.exa
 | `KAVITA_PUBLIC_URL` | `KAVITA_URL` | Address readers open |
 | `KOMGA_URL` / `KOMGA_API_KEY` | empty | Komga, instead of Kavita or next to it (see below) |
 | `DEFAULT_READER` | `kavita` | Reader of the accounts that have not picked one |
+| `BOOK_READER` | empty | Reader of the books for everyone, `kavita` or `komga`; empty: the same as everything else |
 | `OLLAMA_URL` | empty | Enables synopsis translation |
 | `MEMBER_APPROVAL` | `true` | Members' downloads wait for an admin's approval |
 | `WANTED_SEARCH_HOURS` / `WANTED_SEARCH_MAX` | `24` / `3` | Hours between two automatic searches of a series, and series searched per pass |
 | `RSS_SYNC_MINUTES` | `30` | Minutes between two reads of the indexers' latest releases |
 | `GOOGLE_BOOKS_API_KEY` | empty | Release dates for the calendar |
 | `FOLLOW_INTERVAL_HOURS` | `12` | Hours between two reads of the AniList lists linked by readers |
-| `GRAB_MAX` | `60` | Most files one download may ask for (1 to 400). Reading their links takes as long as the indexer's rate limit needs (100 files, one every 4 s: about 7 minutes). **Download** of several files on a series page goes on in the background and can be left; approving a member's request still waits for it, so if you raise `GRAB_MAX`, raise the read timeout of your reverse proxy too (nginx: `proxy_read_timeout`, 60 s by default). A restart of Lire drops what it had not sent yet |
+| `GRAB_MAX` | `60` | Most files one download may ask for (1 to 400). Reading their links takes as long as the indexer's rate limit needs (100 files, one every 4 s: about 7 minutes). **Download** of several files on a series page, approving a member's request and **Search missing** go on in the background and the page can be left: the result, with the reason of each file that could not be sent, comes on the page or in the notifications. A restart of Lire drops what it had not sent yet; a request being approved then goes back to pending |
 | `STALL_HOURS` / `BLACKLIST_DAYS` | `6` / `14` | When a download counts as stalled, and how long its release stays blocklisted |
 | `LOG_LEVEL` | `INFO` | Level of the log shown in System |
 
 ## Download clients
 
-qBittorrent stays the default, and Lire can drive any number of clients side by side: **Settings > Downloads > Download clients** adds, tests, enables, orders and removes them. Each one has its address, login, a category and a save folder per shelf (as that client sees them; empty fields use the defaults of the page and of Media management) and a priority: a release goes to the first enabled client of its protocol. Passwords and API keys are write-only.
+qBittorrent stays the default, and Lire can drive any number of clients side by side: **Settings > Downloads > Download clients** adds, tests, enables, orders and removes them. Each one has its address, login, a category and a save folder per shelf (as that client sees them; empty fields use the defaults of the page and of Media management) and a priority: a release goes to the first enabled client of its protocol that answers. A client that stops answering only holds back its own downloads: they stay in the list as Lire last saw them, marked as such, and the other clients go on. Passwords and API keys are write-only.
 
 | Client | Protocol | What it cannot do |
 | --- | --- | --- |
@@ -104,33 +111,36 @@ qBittorrent stays the default, and Lire can drive any number of clients side by 
 | SABnzbd | usenet | No recheck; Lire renames on disk, nothing seeds |
 | NZBGet | usenet | No recheck, never deletes files |
 
-The page lists the same limits per client, and Activity only offers the actions a download's client can do. Usenet results show up in searches once a usenet client is enabled; seeders and minimum-seeder rules do not apply to them. In the usenet client, point each category to a subfolder of its shelf (for example `/data/manga/.usenet`): when a job is done Lire moves it into the series folder, never overwriting anything. A database from 2.4 keeps working: its `QBIT_*` settings become the first client, and a qBittorrent client whose address, login or password is left empty keeps following them. SABnzbd checks host names: add the name Lire uses to reach it to its `host_whitelist`.
+The page lists the same limits per client, and Activity only offers the actions a download's client can do. Usenet results show up in searches once a usenet client is enabled; seeders and minimum-seeder rules do not apply to them. In the usenet client, point each category to a subfolder of its shelf (for example `/data/manga/.usenet`): when a job is done Lire moves it into the series folder, never overwriting anything; a job it cannot move (a folder Lire does not see, no permission) shows the reason in Activity. A database from 2.4 keeps working: its `QBIT_*` settings become the first client, and a qBittorrent client whose address, login or password is left empty keeps following them. SABnzbd checks host names: add the name Lire uses to reach it to its `host_whitelist`.
 
 ## Books and audiobooks
 
 Books work like series, with one book per page. **Search > Books** finds works and authors (Open Library first, Google Books when Open Library has nothing), with the editions that exist in your language. A book page shows one tile per format: **Ebook**, and **Audiobook** once Audiobookshelf is set up. Each tile says where the book stands in words and with an icon: in your library, wanted, not out yet, no edition in your language.
 
-- **Want a book**: Lire searches for it every day and grabs it as soon as a release shows up, like a missing volume.
-- **Follow an author**: books published from today on are fetched automatically. Ebooks only by default; tick Audiobook in the same sheet to get both. Books you already have are left alone.
+- **Want a book**: Lire searches for it every day and grabs it as soon as a release shows up, like a missing volume. A release that may be another book (two titles in its name, an author the catalogue only writes in another alphabet) is never taken on its own: the book page lists it with the tag "To check".
+- **Follow an author**: books published from today on are fetched automatically. Ebooks only by default; tick Audiobook in the same sheet to get both. Books you already have are left alone. An author is followed once per language for the whole server: whoever followed them first, a trusted account or an admin can change or stop it, the others see that it is followed.
 - **Free books**: public domain ebooks from Project Gutenberg (found through Gutendex) and audiobooks from LibriVox are downloaded straight from them, no indexer needed.
 - **One folder per work**: `<Author>/<Title>/`, for the ebook and the audiobook alike, so Audiobookshelf shows both as one item. "Rename and tidy volumes on import" applies to books too.
 - **A pack is shared out**: when one release holds several books of a series, each file goes to the folder of its own book, and those books are not searched again. The download keeps its files and goes on seeding; the ones given away get the `.extra` suffix there, so your reader does not list them twice. Only sure matches move; the rest waits in [Manual import](#manual-import). When another program fills the library after the import, or Lire cannot write to it, a book whose file sits in the folder of another book of its series counts as in your library: it is not moved, and not downloaded again.
+- **Books another program files** count as in your library whatever the folder is called, as long as the title and the author are both there: `Title (2025)`, Calibre's `Title (12)`, `Last, First/Title`, `Author/Series/Title`, or a single file such as `Author - Title.epub`. Folders that are links are followed. When Lire is not sure (another number, another author, an extract, two books that could claim the file), the book stays wanted. Reading them never changes a file.
 
 Mount the books folder in Lire at `/library/books` (and `/library/books-lang` for other languages), in qBittorrent and in Kavita/Komga, the same way as manga: the commented lines of `docker-compose.yml` show how. Lire creates a **Books** library in Kavita (type Book) and in Komga on first use. Categories: `BOOK_CATEGORIES` (`7000,7020`) and `AUDIOBOOK_CATEGORIES` (`3030`).
 
-**Audiobookshelf.** In **Settings > Libraries > Media**, give its address and an API key (Audiobookshelf 2.26 or later: Settings > API Keys), then press **Test**. Lire creates an Audiobooks library on the books folder (`ABS_BOOKS_ROOT` when Audiobookshelf sees it under another path), set to audiobooks only so ebook folders stay out of it. After an import, Lire flattens what came in (a single m4b, a folder of MP3, CD1/CD2 folders) into the work folder, moving files that still seed through the download client, then asks Audiobookshelf to scan and match the book against Audible. The book page then shows the narrator and the length, and a **Listen** button that opens the book in Audiobookshelf (`ABS_PUBLIC_URL` when browsers reach it at another address). "Continue" on the library mixes what you read and what you listen to.
+**Audiobookshelf.** In **Settings > Libraries > Media**, give its address and an API key (Audiobookshelf 2.26 or later: Settings > API Keys), then press **Test**. Lire creates an Audiobooks library on the books folder (`ABS_BOOKS_ROOT` when Audiobookshelf sees it under another path), set to audiobooks only so ebook folders stay out of it. An Audiobooks library that is already there is used as it is. After an import, Lire flattens what came in (a single m4b, a folder of MP3, CD1/CD2 folders) into the work folder, moving files that still seed through the download client, then asks Audiobookshelf to scan and match the book against Audible. The book page then shows the narrator and the length, and a **Listen** button that opens the book in Audiobookshelf (`ABS_PUBLIC_URL` when browsers reach it at another address). "Continue" on the library mixes what you read and what you listen to.
 
 ## Magazines
 
 **Search > Magazines** takes a magazine's name. Lire finds its record (Wikidata and your indexers in parallel), tells you in one line what it found ("21 issues, from #118 to #140, about every two months, in French") and how often it comes out, and you press **Follow**. New issues arrive on their own; **Get the back issues** fetches the old ones, with their count and size shown first.
 
-- **Numbered or dated**: each issue is filed as `Title #130 (2026-03).pdf`, `Title #202603.pdf` for a magazine numbered by date, or `Title #261217 (2026-12-17).pdf` for a weekly, names that Kavita and Komga sort correctly.
+- **Numbered or dated**: each issue is filed as `Title #130 (2026-03).pdf`, `Title #202603.pdf` for a magazine numbered by date, or `Title #261217 (2026-12-17).pdf` for a weekly, names that Kavita and Komga sort correctly. A double issue goes by its first month: December-January 2026 is `#202512`. One file that holds several numbers keeps them all, `Title #130-131 (2026-07).pdf`, and each of them counts as owned.
 - **Trends**: before you type anything, the tab shows the magazines being shared now, by shelf. Covers are those of the latest issue on sale, from the public lists of journaux.fr and newsstand.co.uk.
 - **Hors-série** (specials) are their own series, with their own page and their own button, so they never mix with the regular run.
 - **Calendar**: the next issue appears on its expected date with a clock, a dotted outline and the word "expected", then "late" once the date has passed.
 - **Free magazines**: Paged Out!, PoC||GTFO and Phrack (converted to EPUB) come straight from their publishers, back issues included. An admin can add any other free magazine by the address of its feed; Lire checks it every 12 hours.
 
 Mount the magazines folder at `/library/magazines` (and `/library/magazines-lang`), in qBittorrent and in the readers. Lire creates a **Magazines** library (type Comic in Kavita), one per language. Category: `MAGAZINE_CATEGORIES` (`7010`), plus the press categories of your indexers, read from Prowlarr once a day; a list set in Settings replaces them.
+
+**Magazines shown one by one in Kavita, under odd names?** Kavita was naming them after the title written inside each PDF. The Magazines libraries Lire creates now have this switched off; Lire does not change one that already exists, because Kavita then renames its series and may forget how far each reader was. To do it yourself: in Kavita, open the settings of the Magazines library, turn off "Enable Metadata", save, then scan the library with "force". Leave it on for the Books library: Kavita reads the author and the series of an EPUB there (a PDF book with a wrong title inside is better corrected in Kavita, on its series).
 
 ## More than one language
 
@@ -142,7 +152,7 @@ French is the default, but a series can be fetched in English, Japanese (raw), S
 
 Lire drives [Komga](https://komga.org/) like Kavita: library and owned volumes, scans, covers (AniList artwork pushed as the series poster), reading progress, "Continue reading", mark as unread, progress kept across a tidy, stats and year in review, twin accounts from Settings > Accounts, and one library per language. Set `KOMGA_URL` (with `/komga` if Komga runs with `SERVER_SERVLET_CONTEXT_PATH=/komga`) and either `KOMGA_API_KEY` (an API key of a Komga administrator) or `KOMGA_USER` / `KOMGA_PASSWORD`; everything is also in **Settings > Media**, with a test button.
 
-- **Both readers at once**: they index the same folders. Each person switches from the account menu; `DEFAULT_READER` (or Settings) is the reader of everyone who has not chosen. Ownership (what Lire counts as downloaded) is read from Kavita when it is set up, from Komga otherwise; scans, new libraries, covers and accounts reach both.
+- **Both readers at once**: they index the same folders. Each person switches from the account menu; `DEFAULT_READER` (or Settings) is the reader of everyone who has not chosen. Books can have their own: `BOOK_READER`, or Settings > Media > Reader for books (Kavita has more text settings, Komga is made for comics). Ownership (what Lire counts as downloaded) is read from Kavita when it is set up, from Komga otherwise; scans, new libraries, covers and accounts reach both.
 - **Different paths or names**: `KOMGA_MANGA_ROOT`, `KOMGA_COMICS_ROOT`, `KOMGA_LIBRARY` and `KOMGA_COMICS_LIBRARY` default to the Kavita values.
 - **Differences**: Komga scans a whole library, not one folder, so an import rescans the library that holds it. Komga never reads loose images, so there is nothing to switch off there (Lire still packs them into CBZ). Lire does not use Kavita's reading profiles, so there is nothing to port; Komga keeps its own reading direction per series. Komga only lets an account create its own API keys: Lire creates each twin with a password, mints the key with it, and for an account that already existed in Komga it takes the key from that person's Komga session the first time they open Lire with Komga signed in.
 
@@ -181,6 +191,8 @@ location /komga/ {
     gzip_types text/css text/javascript application/javascript application/json application/manifest+json image/svg+xml font/ttf;
 }
 ```
+
+While a book is open, the button shows for a few seconds, then each time you tap the middle of the page (with the reader's own bars), so it never covers the text.
 
 Lire serves these three files with `Cache-Control: no-cache`, so a browser checks them again on every page and never keeps an old copy, whatever the `?v=` in your proxy.
 
@@ -226,7 +238,7 @@ A reader may also get their own news (request approved or refused, requested vol
 The generic webhook receives a JSON `POST` (with `Authorization: Bearer <token>` when a token is set):
 
 ```json
-{"app": "lire", "version": "3.3.0", "event": "grabbed", "title": "Download started",
+{"app": "lire", "version": "3.4.0", "event": "grabbed", "title": "Download started",
  "message": "Berserk, volumes 7-9\nBerserk T07-09 [CBZ]", "url": "https://lire.example.org/#/activite",
  "at": "2026-12-12T09:49:04Z", "series": "Berserk", "volumes": "7-9", "release": "Berserk T07-09 [CBZ]",
  "details": {"kind": "manga", "lang": "fr"}}
@@ -240,6 +252,8 @@ The generic webhook receives a JSON `POST` (with `Authorization: Bearer <token>`
 
 **Already in Kavita or Komga?** Nothing to do: Lire takes over the libraries it is connected to by itself.
 
+**If the disk goes away.** When a library folder is suddenly missing, unreadable or empty, or when your reader stops listing it, Lire does not take your books for deleted: they still count as owned, nothing is searched or downloaded for that shelf, and **System > Status** says so. Mount the disk again and everything resumes on its own. If you really emptied the shelf, press **This shelf is empty** there: its files then count as missing.
+
 **My files** (admins). Drop files or folders, or pick them. Lire accepts the formats of each shelf (CBZ, CBR, CB7, PDF, EPUB and so on; no audiobooks and no loose images). It reads the series and volume from the file itself when it says so (ComicInfo.xml, EPUB), else from its name and folders, Calibre's included. Nothing enters the library before you press **File**: check the list first, and use **Correct** to fix a guess in manual import. A file you already own is set apart and never replaces yours. Files travel in pieces of 8 MB at most: after a cut, or if you closed the page, drop the same files again and the upload resumes. Until they are filed, they wait in a hidden `.lire-depot` folder of the shelf, under a `.depot` suffix so that no reader lists them. Lire always leaves 1 GB free on the disk. If a reverse proxy in front of Lire limits request sizes, Lire goes down to 256 KB pieces by itself.
 
 **My list** (everyone). Give an export (Goodreads, MyAnimeList, Babelio, Calibre), any CSV with a title column, or titles typed one per line (`One Piece T01-T12`). Say whether the list is what you have or what you want to read. Lire looks each title up, then you choose:
@@ -248,11 +262,11 @@ The generic webhook receives a JSON `POST` (with `Authorization: Bearer <token>`
 - a book or a finished series you already have is left alone: there is nothing to download;
 - a title that only looks like yours is never ticked for you.
 
-A list holds up to 3000 titles. AniList accounts have their own page, [without a file](#anilist). A member's choices become requests, 20 at a time.
+When a table has both the length of a series and the volumes you own, the volumes you own count. A list holds up to 3000 titles; the page says how many lines were left out beyond that. AniList accounts have their own page, [without a file](#anilist). A member's choices become requests, 20 at a time.
 
 ## Manual import
 
-When Lire cannot read a file name (no volume number, chapters, a release folder at the root of a shelf), the file stays where it is and shows up in **Activity > "..." > Manual import** (also linked from the tidy plan). Each file comes with Lire's guess: series, volume or special (issue or hors-série for a magazine), shelf, edition. Correct it (a series Lire knows, one found on AniList, or a new folder), check the name it will get and what is in the way, then import one file or a whole selection; for a selection the volume numbers are read from each name. A name already taken gives a `+2` duplicate; a volume already owned is only replaced when you tick it, and the old file is set aside with the `.replaced` suffix, never deleted. Files a torrent holds move through qBittorrent so they keep seeding (a move out of the torrent's folder is refused). Reading progress is kept, Kavita rescans, the history records the import, and the series chosen for a release name is remembered for the next one. **Browse a folder** lists every book of any folder of your shelves, and nothing outside them.
+When Lire cannot read a file name (no volume number, chapters, a numbered artbook or guide, a spin-off, a release folder at the root of a shelf), the file stays where it is and shows up in **Activity > "..." > Manual import** (also linked from the tidy plan). Each file comes with Lire's guess: series, volume or special (issue or hors-série for a magazine), shelf, edition. Correct it (a series Lire knows, one found on AniList, or a new folder), check the name it will get and what is in the way, then import one file or a whole selection; for a selection the volume numbers are read from each name. A name already taken gives a `+2` duplicate; a volume already owned is only replaced when you tick it, and the old file is set aside with the `.replaced` suffix, never deleted. A selection is filed as a whole: volumes shifted by one or swapped only change names, and if a file cannot move the old one goes back in place. Files a torrent holds move through qBittorrent so they keep seeding (a move out of the torrent's folder is refused). Reading progress is kept, Kavita rescans, the history records the import, and the series chosen for a release name is remembered for the next one. **Browse a folder** lists every book of any folder of your shelves, and nothing outside them.
 
 ## AniList
 
@@ -279,7 +293,8 @@ Books and magazines follow the same rule: `BOOKS_SAVE_ROOT` and `MAGAZINES_SAVE_
 ## Security
 
 - Sessions: HMAC signed `__Host-` cookie, `HttpOnly`, `SameSite=Lax`, revoked on password reset.
-- Passwords hashed with scrypt; login throttled per IP and per username, with constant time checks.
+- Passwords hashed with scrypt; login throttled per IP and per username, with constant time checks. Eight tries in ten minutes from one address lock that address out for a while.
+- Behind a reverse proxy, that address comes from its `X-Real-IP` header, which Lire only reads from the proxies in `TRUSTED_PROXIES` (default: this machine and the Docker networks, `127.0.0.0/8,172.16.0.0/12`). **When your proxy runs on another machine, add its address** (for example `TRUSTED_PROXIES=127.0.0.0/8,172.16.0.0/12,10.0.0.5/32`) and restart Lire. Otherwise all your readers share the proxy's address, and one person's wrong passwords lock everybody out: **System > Health** warns about it and gives the address. Never put a whole network of readers there: anyone in it could then write the address they like.
 - CSRF header on every write, admin only routes, per user rate limits on searches.
 - Secrets saved from Settings are write-only, and API keys of other services stay out of logs and URLs.
 - Strict CSP, COOP, CORP, `Permissions-Policy`, `no-referrer`.

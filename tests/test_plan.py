@@ -1,8 +1,8 @@
 import json
 from pathlib import Path
 
-from parse import alias_tokens, analyse  # noqa: E402
-from plan import build_plan, default_variant  # noqa: E402
+from parse import Release, alias_tokens, analyse  # noqa: E402
+from plan import build_plan, default_variant, plausible_cap  # noqa: E402
 
 FIX = Path(__file__).parent / "fixtures"
 
@@ -54,3 +54,17 @@ def test_every_fixture_produces_a_plan_without_rejected_releases():
         releases = load(f.stem, [f.stem.replace("_", " ")])
         plan = build_plan(releases, default_variant(releases))
         assert all(r.reject is None and r.seeders > 0 for r, _ in plan.picks), f.stem
+
+
+def pack(first, last, title=None):
+    volumes = set(range(first, last + 1))
+    return Release(title=title or f"T{first}-T{last}", seeders=5, size=1, info_hash=f"{first}-{last}", indexer_id=1, categories=set(), volumes=volumes)
+
+
+def test_a_gap_filled_by_owned_volumes_hides_nothing():
+    old, new = pack(1, 5), pack(30, 30)
+    assert build_plan([old, new], "Standard", owned=set(range(1, 30))).covered == {30}
+    assert build_plan([old, new], "Standard", owned=set(range(1, 6)), known=set(range(1, 31))).covered == {30}
+    assert build_plan([old, new], "Standard", owned=set(range(1, 6))).covered == set()  # nothing between: a bad number
+    assert plausible_cap(None, None, {1, 2, 40}) == plausible_cap(None, None, {1, 2, 40}, {1, 2, 3}) - 1 == 2
+    assert plausible_cap(None, None, {30}, {1, 2}) is None  # owned volumes never lower the limit

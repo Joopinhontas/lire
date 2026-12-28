@@ -2,7 +2,7 @@
 // Loaded on demand by features.js, which hands over the app helpers. Swipe = native scroll snapping; arrows,
 // Home/End and Escape drive it from a keyboard; off-screen cards are inert so Tab stays on the visible one.
 
-import { locale } from "./i18n.js?v=35";
+import { locale } from "./i18n.js?v=36";
 
 let c = null;
 const MOTION = () => !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -237,8 +237,9 @@ export async function render(token, params, helpers) {
   if (token !== c.token()) return;
   const year = d.year || asked || d.years.default;
   if (!d.available || d.empty) {
+    const silent = /komga/.test(d.reason) ? "Komga" : /kavita/.test(d.reason) ? "Kavita" : "";
     const why = !d.available ? (/^no_(kavita|komga)$/.test(d.reason) ? "wr.noKavita" : "wr.down") : "wr.empty";
-    view(shell(year, d.years, `<div class="wr-solo">${c.stateHtml({ title: c.t(`${why}.title`, { year }), body: c.t(`${why}.body`, { year }),
+    view(shell(year, d.years, `<div class="wr-solo">${c.stateHtml({ title: c.t(`${why}.title`, { year }), body: c.t(`${why}.body`, { year, ...(silent && { reader: silent }) }),
       actions: `<a class="btn btn-secondary" href="#/">${c.esc(c.t("wr.toLibrary"))}</a>` })}</div>`));
     document.getElementById("wr").focus();
     return;
