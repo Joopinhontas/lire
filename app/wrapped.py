@@ -29,7 +29,7 @@ def stamp_in(stamp, year):
 
 def numbered(v):
     number = v.get("minNumber") or 0
-    return int(number) if 0 < number < SPECIAL else None
+    return number if 0 < number < SPECIAL else None
 
 
 def wrap(year, items):

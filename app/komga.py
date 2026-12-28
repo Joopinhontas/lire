@@ -57,7 +57,18 @@ def strip_series(stem, series):
 def is_special(rest):
     import tidy
     return bool(re.fullmatch(r"[^a-z0-9]*sp\d{1,3}(?:\+\d+)?", rest)) or (
-        not any(parse_volumes(rest)[:2]) and bool(set(rest.split()) & tidy.SPECIAL_WORDS))
+        not any(parse_volumes(rest)[:2]) and bool(set(rest.split()) & (tidy.SPECIAL_WORDS | {"annual"})))
+
+
+def album_number(stem, rest):
+    """The number of a book without a volume marker: the issue after '#' ("Weekly #3906 (2027-01)", of any length),
+    else the first number after the series name. 12.1 stays 12.1, an issue of its own."""
+    found = re.findall(r"#0*(\d{1,6}(?:\.\d(?!\d))?)", stem)
+    if not found or not re.search(rf"(?<!\d)0*{re.escape(found[-1])}(?!\d)", rest):  # a '#' of the series name
+        found = re.findall(r"(?<!\d)(?<!\d\.)0*(\d{1,3}(?:\.\d(?!\d))?)(?!\d)", rest)[:1]
+    if not found:
+        return 0
+    return float(found[-1]) if "." in found[-1] else int(found[-1])
 
 
 def chapter_of(book):
@@ -74,29 +85,27 @@ def chapter_of(book):
 
 def volumes_of(books, series_name):
     """Komga books of one series grouped into Kavita-shaped volumes, numbered by Lire's file name parser."""
+    import services
     groups: dict[tuple, dict] = {}
     for book in sorted(books, key=lambda b: ((b.get("metadata") or {}).get("numberSort") or 0, b.get("name") or "")):
         stem = PurePosixPath(book.get("url") or book.get("name") or "").stem or book.get("name") or ""
         rest = strip_series(stem, series_name)
         chapter = chapter_of(book)
-        numbers = set() if is_special(rest) else {n for n in parse_volumes(rest)[0] if 0 < n < 400}
-        if parse_volumes(rest)[1] and not numbers:
-            numbers = set()
+        numbers = [] if is_special(rest) else sorted(services.named_volumes(rest))
         if numbers:
-            lo, hi = min(numbers), max(numbers)
+            lo, hi = numbers[0], numbers[-1]
             chapter.update(minNumber=lo, isSpecial=False)
-            key = (lo, hi)
+            key = tuple(numbers)
         elif is_special(rest):
             chapter.update(minNumber=0, isSpecial=True)
             lo = hi = SPECIAL
             key = ("special",)
         else:
-            album = re.search(r"(?<!\d)0*(\d{1,3})(?!\d)", rest)
-            chapter.update(minNumber=int(album.group(1)) if album else 0, isSpecial=False)
+            chapter.update(minNumber=album_number(stem, rest), isSpecial=False)
             lo = hi = LOOSE
             key = ("loose",)
         volume = groups.setdefault(key, {"id": book["id"], "minNumber": lo, "maxNumber": hi, "name": str(lo),
-                                         "lastModified": book.get("lastModified"), "chapters": []})
+                                         "numbers": numbers, "lastModified": book.get("lastModified"), "chapters": []})
         volume["chapters"].append(chapter)
     out = []
     for volume in groups.values():

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -10,7 +11,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from dlclients import USENET, ClientDown, Config, Downloads, ItemStore, NoClient, QBittorrent, Unsupported  # noqa: F401
-from parse import alias_tokens, fold, parse_volumes, tokens
+from parse import MARKER, alias_tokens, fold, parse_volumes, tokens
 
 log = logging.getLogger("lire")
 PROWLARR_URL = os.environ["PROWLARR_URL"].rstrip("/")
@@ -411,28 +412,46 @@ def volume_number(volume):
     return number if 0 < number < 100000 else None
 
 
+DECIMAL_RE = re.compile(rf"{MARKER}[\s.]*#?\d{{1,3}}\.\d(?!\d)")  # "v12.5", never "T01.02" (two volumes)
+BARE_LIST_RE = re.compile(rf"({MARKER}[\s._]*#?(\d{{1,3}}))((?:[\s._]+\d{{1,3}}(?!\d))+)(?=([\s._]*[a-z]{{2}})?)")
+
+
+def named_volumes(name) -> set:
+    """Whole volumes a file name states. A file is counted as owned on this, so less is said than in a release name:
+    "v12.5" is a side volume, neither 12 nor 5, and the 100 of "v07 100 Demons" belongs to the title. Numbers without
+    their own marker count only when they go on from the one before ("T01 02 03") and no word follows."""
+    def bare(m):
+        numbers = [int(m.group(2)), *map(int, re.findall(r"\d+", m.group(3)))]
+        follows = all(b == a + 1 for a, b in zip(numbers, numbers[1:])) and not m.group(4)
+        return m.group(0) if follows else m.group(1) + " "
+
+    return {n for n in parse_volumes(BARE_LIST_RE.sub(bare, DECIMAL_RE.sub(" ", fold(name))))[0] if 0 < n < 400}
+
+
 def volume_files(volumes, albums=False):
     """({volume number: [file paths]}, number of books without a volume number) from Kavita's volume list.
     Kavita's own parse comes first (a "T01-T03" file counts for 1, 2 and 3). A book it filed as a chapter still
     counts when its file name states a volume ("Tome #01") and, on a comics shelf (`albums`) holding no numbered
-    volume at all, under its album number ("Series - 03 - Title"). Everything else (chapters, one-shots, guides)
-    is only counted."""
+    volume at all, under its album number ("Series - 03 - Title"). Everything else (chapters, one-shots, guides,
+    side volumes such as 12.5) is only counted. A volume that lists its `numbers` (Komga's "v01, v05") holds those
+    only, not what stands between."""
     out: dict[int, list] = {}
     rest = []
     for v in volumes:
-        lo, hi = int(v.get("minNumber") or 0), int(v.get("maxNumber") or 0)
+        lo, hi = v.get("minNumber") or 0, v.get("maxNumber") or 0
         chapters = v.get("chapters") or []
-        if not 0 < lo <= hi < 400:
+        numbers = v.get("numbers") or range(math.ceil(lo), math.floor(hi) + 1) if 0 < lo <= hi < 400 else ()
+        if not numbers:
             rest += [(c, lo) for c in chapters]
             continue
         paths = [f["filePath"] for c in chapters for f in c.get("files") or [] if f.get("filePath")]
-        for n in range(lo, hi + 1):
+        for n in numbers:
             out.setdefault(n, []).extend(paths or [""])
     albums = albums and not out
     loose = 0
     for c, lo in rest:
         paths = [f["filePath"] for f in c.get("files") or [] if f.get("filePath")]
-        named = set().union(*(parse_volumes(Path(p).stem)[0] for p in paths)) if paths else set()
+        named = set().union(*(named_volumes(Path(p).stem) for p in paths)) if paths else set()
         number = c.get("minNumber") or 0
         if not named and albums and lo < 0 and not c.get("isSpecial") and number == int(number) and 0 < number < 400:
             named = {int(number)}
@@ -447,10 +466,12 @@ def owned_numbers(volumes, albums=False):
 
 
 def resume_point(volumes):
-    """Where to pick up: the chapter read most recently, or the next one when it is finished.
+    """Where to pick up: the chapter read most recently, or when it is finished the first unfinished one after it,
+    then before it. Everything read: the one after it, someone is reading the series again.
 
     Kavita's own continue point is the first unfinished chapter in order, so someone who started at volume 2
-    would be sent back to page 0 of volume 1."""
+    would be sent back to page 0 of volume 1. Volumes marked read in one go carry the same date (or dates in any
+    order): the later one counts, and none of them is offered again."""
     ordered = []
     for volume in sorted(volumes, key=lambda v: (v.get("minNumber") or 0) if 0 < (v.get("minNumber") or 0) < 100000 else 10**6):
         for chapter in sorted(volume.get("chapters") or [], key=lambda c: c.get("minNumber") or 0):
@@ -458,10 +479,15 @@ def resume_point(volumes):
     touched = [i for i, (_, c) in enumerate(ordered) if (c.get("pagesRead") or 0) > 0]
     if not touched:
         return None
-    last = max(touched, key=lambda i: ordered[i][1].get("lastReadingProgressUtc") or "")
+    def finished(i):  # without a page count, the reader has not analysed it: not read
+        chapter = ordered[i][1]
+        return bool(chapter.get("pages")) and (chapter.get("pagesRead") or 0) >= chapter["pages"]
+
+    last = max(touched, key=lambda i: (ordered[i][1].get("lastReadingProgressUtc") or "", i))
+    if finished(last):
+        left = [i for i in range(len(ordered)) if not finished(i)]
+        last = next((i for i in left if i > last), left[0] if left else min(last + 1, len(ordered) - 1))
     volume, chapter = ordered[last]
-    if (chapter.get("pagesRead") or 0) >= (chapter.get("pages") or 0) and last + 1 < len(ordered):
-        volume, chapter = ordered[last + 1]
     return {"volume": volume_number(volume), "page": chapter.get("pagesRead") or 0,
             "pages": chapter.get("pages") or 0, "chapter": chapter["id"], "of": volume}
 
