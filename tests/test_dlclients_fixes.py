@@ -474,6 +474,24 @@ def test_a_copy_that_fails_leaves_the_source_and_nothing_else(usenet, monkeypatc
     assert sorted(p.name for p in usenet.lire.iterdir()) == [".usenet", "Series 1"]
 
 
+def test_a_name_taken_during_the_copy_is_never_written_over(usenet, monkeypatch):
+    fill(usenet.lire / ".usenet", "Rel 1.cbz")
+    usenet.job(1, "/downloads/manga/.usenet/Rel 1.cbz")
+    across_disks(monkeypatch)
+    real, series = dc.shutil.copy2, usenet.lire / "Series 1"
+
+    def slow(a, b, **kw):
+        real(a, b, **kw)
+        (series / "Rel 1.cbz").write_bytes(b"another file")
+
+    monkeypatch.setattr(dc.shutil, "copy2", slow)
+    assert usenet.settle()[0]["problem"]["code"] == "not_moved"
+    assert (series / "Rel 1.cbz").read_bytes() == b"another file"
+    monkeypatch.setattr(dc.shutil, "copy2", real)
+    [t] = usenet.settle()
+    assert t["content_path"] == "/data/manga/Series 1/Rel 1 (2).cbz" and t["problem"] is None
+
+
 def test_a_job_finished_where_lire_cannot_see_says_so(usenet):
     usenet.job(1, "/config/complete/Rel 1")
     [t] = usenet.settle()

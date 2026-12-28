@@ -1468,8 +1468,9 @@ class Downloads:
             raise Stays("shared_folder", "the series folder is inside it")
         dst_dir.mkdir(parents=True, exist_ok=True)
         dst, n = dst_dir / src.name, 2
+        stem, ext = (src.stem, src.suffix) if src.is_file() else (src.name, "")  # a file keeps its extension last
         while dst.exists():
-            dst, n = dst_dir / f"{src.name} ({n})", n + 1
+            dst, n = dst_dir / f"{stem} ({n}){ext}", n + 1
         # Beside the series folder and hidden, so that no pass of Lire or of a reader looks into a half made copy.
         part = dst_dir.parent / f".lire-{hashlib.sha1(key.encode()).hexdigest()[:16]}.part"
         copied = await asyncio.to_thread(relocate, src, dst, part)
@@ -1510,6 +1511,8 @@ def relocate(src: Path, dst: Path, part: Path) -> bool:
             shutil.copytree(src, part, symlinks=True)
         else:
             shutil.copy2(src, part)
+        if dst.exists():  # taken while the copy went on: the next pass picks another name
+            raise FileExistsError(errno.EEXIST, "name taken", str(dst))
         os.rename(part, dst)
     except (OSError, shutil.Error):
         discard(part)
