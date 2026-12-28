@@ -67,14 +67,29 @@ function fail(token, err, retry) {
   if (box) c.showError(box, err, retry);
 }
 
-/** Toast describing what a search did. */
-function reportSearch(name, res, s = {}) {
-  const r = res.result;
-  if (r.grabbed.length) c.toast(c.t("srv.res.grabbed", { name, vols: c.humanVolumes(r.grabbed, true, s.kind, s.ref) }));
+/** The end of a search that goes on in the background: its series then, or null once the page is left. */
+async function searched(token, id) {
+  for (;;) {
+    await new Promise((done) => setTimeout(done, 3000));
+    if (token !== c.token()) return null;
+    try {
+      const data = await c.api(`/api/servarr/series/${id}`);
+      if (!data.searching) return data;
+    } catch (err) {
+      if (err instanceof c.AuthError || err.status === 404) return null;
+    }
+  }
+}
+
+/** Toast describing what a search did (its result, or the `last_result` of the series). */
+function reportSearch(name, r, s = {}) {
+  if (r.not_sent) c.toast(c.t("srv.res.notSent", { name, why: r.not_sent }), true);
+  if (r.error) c.toast(c.t("srv.res.error", { name, err: r.error }), true);
+  else if (r.grabbed.length) c.toast(c.t("srv.res.grabbed", { name, vols: c.humanVolumes(r.grabbed, true, s.kind, s.ref) }));
   else if (r.upgraded.length) c.toast(c.t("srv.res.upgraded", { name, vols: c.humanVolumes(r.upgraded, true, s.kind, s.ref) }));
   else if (r.requested) c.toast(c.t("srv.res.requested", { name }));
   else if (r.review.length) c.toast(c.t("srv.res.review", { name }));
-  else c.toast(c.t("srv.res.nothing", { name }));
+  else if (!r.not_sent) c.toast(c.t("srv.res.nothing", { name }));
 }
 
 export async function render(token, parts, params) {
@@ -252,7 +267,7 @@ function volRow(v, data) {
   const tags = [v.format ? `<span class="tag">${esc(v.format.toUpperCase())}</span>` : "",
     v.cutoff_unmet ? `<span class="tag state">${ICON.upgrade}${esc(c.t("srv.cutoffUnmet"))}</span>` : "",
     v.upgrading ? `<span class="tag state">${c.ICON.down}${esc(c.t("srv.upgrading"))}</span>` : ""].join("");
-  const canSearch = data.searchable && v.state !== "downloaded" && v.state !== "downloading" && v.state !== "unreleased";
+  const canSearch = data.searchable && !data.searching && v.state !== "downloaded" && v.state !== "downloading" && v.state !== "unreleased";
   return `<li class="srv-vol" data-state="${v.state}">
     <span class="srv-vol-n tnum" aria-hidden="true">${esc(volShort(data, v.number))}</span>
     <div class="srv-vol-main"><strong class="visually-hidden">${esc(name)}</strong>${stateHtml(v.state)}
@@ -271,6 +286,8 @@ async function renderDetail(token, id) {
   drawDetail(token, id, data);
 }
 
+let following = null; // the page (its token) that waits for the end of a search
+
 function drawDetail(token, id, data) {
   const box = document.getElementById("srv-body");
   if (!box) return;
@@ -286,7 +303,7 @@ function drawDetail(token, id, data) {
       <aside class="series-cover">
         <div class="cover">${c.coverHtml(data.cover, data.title, "(max-width: 699px) 120px, (max-width: 900px) 160px, 300px")}</div>
         <div class="series-actions">
-          ${data.searchable ? `<button class="btn btn-primary" type="button" id="srv-search"${cnt.missing ? "" : " disabled"}>${c.ICON.search} ${esc(c.t("srv.searchMissing"))}</button>` : ""}
+          ${data.searchable ? `<button class="btn btn-primary" type="button" id="srv-search"${cnt.missing && !data.searching ? "" : " disabled"}>${data.searching ? `${c.spinner} ${esc(c.t("srv.searching"))}` : `${c.ICON.search} ${esc(c.t("srv.searchMissing"))}`}</button>` : ""}
           ${data.can_edit ? `<button class="btn btn-follow" type="button" id="srv-monitor" aria-pressed="${data.monitored}">${data.monitored ? c.ICON.bell : ICON.bellOff} <span>${esc(c.t(data.monitored ? "srv.monitored" : "srv.monitorOn"))}</span></button>` : monitorHtml(data.monitored)}
           ${data.releases_link ? `<a class="btn btn-secondary" href="${esc(data.releases_link)}">${c.ICON.books} ${esc(c.t("srv.releases"))}</a>` : ""}
           <button class="btn btn-quiet" type="button" id="srv-refresh">${c.ICON.refresh} ${esc(c.t("srv.refresh"))}</button>
@@ -303,7 +320,7 @@ function drawDetail(token, id, data) {
           <div class="stat"><dd class="tnum">${cnt.unreleased}</dd><dt>${esc(c.t("srv.stat.unreleased"))}</dt></div>
           <div class="stat">${data.next ? `<dd>${esc(c.t("srv.next", { n: data.next.number, date: fmtDate(data.next.date, { day: "numeric", month: "short" }) }))}</dd>` : `<dd class="srv-dd-quiet">${esc(c.t("srv.nextNone"))}</dd>`}<dt>${esc(c.t("srv.stat.next"))}</dt></div>
         </dl>
-        <p class="hint srv-last"${last?.error ? ' data-tone="bad"' : ""}>${esc(lastLine)}${last?.error ? ` · ${esc(c.t("srv.res.error", { name: data.title, err: last.error }))}` : ""}${!last?.error && last?.review?.length ? ` · ${esc(c.t("srv.res.review", { name: data.title }))}` : ""}</p>
+        <p class="hint srv-last"${last?.error || last?.not_sent ? ' data-tone="bad"' : ""}>${esc(lastLine)}${last?.error ? ` · ${esc(c.t("srv.res.error", { name: data.title, err: last.error }))}` : ""}${last?.not_sent ? ` · ${esc(c.t("srv.res.notSent", { name: data.title, why: last.not_sent }))}` : ""}${!last?.error && last?.review?.length ? ` · ${esc(c.t("srv.res.review", { name: data.title }))}` : ""}</p>
         ${data.can_edit ? `
         <details class="more srv-settings">
           <summary><span>${ICON.sliders} ${esc(c.t("srv.settings"))}</span>${c.ICON.chevron}</summary>
@@ -327,6 +344,15 @@ function drawDetail(token, id, data) {
     </div>`;
   c.applyStagger(box);
   const redraw = (next) => { if (token === c.token()) drawDetail(token, id, next); };
+  if (data.searching && following !== token) { // asked for here or before: the page says how it ends
+    following = token;
+    searched(token, id).then((next) => {
+      following = null;
+      if (!next) return;
+      reportSearch(next.title, next.last_result, next);
+      redraw(next);
+    });
+  }
   const busy = async (btn, fn) => {
     if (btn) btn.disabled = true;
     try { await fn(); } catch (err) {
@@ -338,7 +364,8 @@ function drawDetail(token, id, data) {
     const btn = e.currentTarget;
     btn.innerHTML = `${c.spinner} ${esc(c.t("srv.searching"))}`;
     const res = await c.api(`/api/servarr/series/${id}/search`, { method: "POST", body: {} });
-    reportSearch(data.title, res, data);
+    if (res.started) c.toast(c.t("srv.searchStarted", { name: data.title }));
+    else reportSearch(data.title, res.result, data);
     redraw(res.series);
   }));
   box.querySelector("#srv-monitor")?.addEventListener("click", (e) => busy(e.currentTarget, async () => {
@@ -376,7 +403,8 @@ function drawDetail(token, id, data) {
       find.innerHTML = c.spinner;
       busy(find, async () => {
         const res = await c.api(`/api/servarr/series/${id}/search`, { method: "POST", body: { numbers: [n] } });
-        reportSearch(`${data.title} ${kinds.volumeLabel(data.kind, n, data.ref) ?? `T${n}`}`, res, data);
+        if (res.started) c.toast(c.t("srv.searchStarted", { name: data.title }));
+        else reportSearch(`${data.title} ${kinds.volumeLabel(data.kind, n, data.ref) ?? `T${n}`}`, res.result, data);
         redraw(res.series);
       });
     }
@@ -397,7 +425,7 @@ function wantedRow(g, kind) {
       <div class="row-title"><a href="#/series/${g.series_id}">${esc(g.title)}</a>${langTag(g.lang)}</div>
       <div class="row-meta"><span>${esc(line)}</span><span class="hint">${esc(g.searchable ? when : c.t("srv.unmatched"))}</span></div>
     </div>
-    <div class="row-actions">${g.searchable ? `<button class="btn btn-secondary btn-small" type="button" data-search="${g.series_id}" data-numbers="${g.numbers.join(",")}" data-name="${esc(g.title)}" data-kind="${esc(g.kind)}" data-ref="${esc(g.ref || "")}">${c.ICON.search} ${esc(c.t("srv.searchMissing"))}</button>` : ""}</div>
+    <div class="row-actions">${g.searchable ? `<button class="btn btn-secondary btn-small" type="button"${g.searching ? " disabled" : ""} data-search="${g.series_id}" data-numbers="${g.numbers.join(",")}" data-name="${esc(g.title)}" data-kind="${esc(g.kind)}" data-ref="${esc(g.ref || "")}">${g.searching ? `${c.spinner} ${esc(c.t("srv.searching"))}` : `${c.ICON.search} ${esc(c.t("srv.searchMissing"))}`}</button>` : ""}</div>
   </div>`;
 }
 
@@ -416,7 +444,13 @@ export async function searchSeries(b) {
   b.innerHTML = `${c.spinner} ${esc(c.t("srv.searching"))}`;
   try {
     const res = await c.api(`/api/servarr/series/${b.dataset.search}/search`, { method: "POST", body: { numbers: b.dataset.numbers.split(",").map(Number) } });
-    reportSearch(b.dataset.name, res, { kind: b.dataset.kind, ref: b.dataset.ref });
+    let { result } = res;
+    if (res.started) {
+      c.toast(c.t("srv.searchStarted", { name: b.dataset.name }));
+      result = (await searched(c.token(), b.dataset.search))?.last_result;
+      if (!result) return false;
+    }
+    reportSearch(b.dataset.name, result, { kind: b.dataset.kind, ref: b.dataset.ref });
     return true;
   } catch (err) {
     if (!(err instanceof c.AuthError)) c.toast(c.errText(err), true);
@@ -458,6 +492,8 @@ async function renderWanted(token, kind) {
     </div>
     ${groups.length ? `<div class="list srv-wanted">${groups.map((g) => wantedRow(g, kind)).join("")}</div>` : empty}`;
   box.querySelector("#srv-all")?.addEventListener("click", (e) => searchAll(e.currentTarget));
+  const busy = groups.find((g) => g.searching); // started before this page was opened
+  if (busy) searched(token, busy.series_id).then((done) => done && renderWanted(token, kind));
   box.querySelectorAll("[data-search]").forEach((b) => b.addEventListener("click", async () => {
     if (await searchSeries(b) && token === c.token()) renderWanted(token, kind);
   }));

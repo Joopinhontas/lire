@@ -697,3 +697,23 @@ def test_manual_import_keeps_both_issues_and_never_sets_a_double_aside_for_one(m
     assert plan[0]["label"] == "#130-131" and not plan[0]["warnings"]
     assert not plan[1]["replace"] and plan[1]["warnings"] == ["owned"]  # 141 would be lost
     assert plan[2]["replace"] and plan[2]["owned"] == ["Byte Notes #150.pdf", "Byte Notes #151.pdf"]
+
+
+def test_a_free_magazine_waits_while_its_shelf_is_away(mags, monkeypatch):
+    import magazines
+    import monitor
+    fetched, lost = [], [True]
+
+    async def feed_series(s, **kw):
+        fetched.append(s["title"])
+
+    async def shelf_lost(kind, lang):
+        return lost[0]
+    monkeypatch.setattr(magazines, "rows", lambda *a, **k: [{"monitored": 1, "card": {"feed": "x"}, "ref": "m:byte", "lang": "fr", "title": "Byte Notes"}])
+    monkeypatch.setattr(magazines, "feed_series", feed_series)
+    monkeypatch.setattr(monitor, "shelf_lost", shelf_lost)
+    run(magazines.feeds_pass())
+    assert not fetched
+    lost[0] = False
+    run(magazines.feeds_pass())
+    assert fetched == ["Byte Notes"]

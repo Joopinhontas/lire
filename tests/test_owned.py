@@ -239,7 +239,7 @@ def test_a_reader_that_lists_nothing_any_more_does_not_empty_the_shelf(reader, s
     s = monitor.series_rows()[0]
     with pytest.raises(main.HTTPException):
         run(monitor.search_series(s))
-    entry = {"kind": "manga", "card": {"id": s["ref"]}, "names": ["Berserk"], "releases": []}
+    entry = {"kind": "manga", "anilist_id": s["ref"], "card": {"id": s["ref"]}, "names": ["Berserk"], "releases": []}
 
     async def no_torrents(**kw):
         return []

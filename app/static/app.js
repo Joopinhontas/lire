@@ -50,7 +50,8 @@ const ICON = {
 
 class AuthError extends Error {}
 class ApiError extends Error {
-  constructor(message, status, code = null) { super(message); this.status = status; this.code = code; }
+  /** answered: the service did answer, so "is not answering" would be wrong: the server's sentence says it all. */
+  constructor(message, status, code = null, answered = false) { super(message); Object.assign(this, { status, code, answered }); }
 }
 
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({
@@ -191,7 +192,7 @@ async function request(path, { method, body, signal, watch }) {
   }
   if (!response.ok) {
     // Server contract: {"detail": readable message, "error": stable code} (code only for services that are down).
-    throw new ApiError(refusal(data), response.status, typeof data?.error === "string" ? data.error : null);
+    throw new ApiError(refusal(data), response.status, typeof data?.error === "string" ? data.error : null, Boolean(data?.answered));
   }
   return data;
 }
@@ -199,6 +200,7 @@ async function request(path, { method, body, signal, watch }) {
 /** Human title and explanation for any failure, in the interface language. */
 function errorInfo(err) {
   const code = err?.code;
+  if (err?.answered && err.message) return { title: t("err.title"), body: err.message };
   if (code && code !== "offline" && code !== "timeout" && has(`err.${code}`)) return { title: t(`err.${code}`), body: t(`err.${code}.body`) };
   if (code === "offline" || err?.status === 0) return { title: t("err.offlineTitle"), body: t("err.offline") };
   if (code === "timeout") return { title: t("err.timeout"), body: t("err.timeout.body") };
@@ -206,12 +208,15 @@ function errorInfo(err) {
   return { title: t("err.title"), body: err?.message || t("err.status", { status: err?.status ?? "?" }) };
 }
 
-/** Banner for answers that came back incomplete: `partial` (some source searches failed) or `news_error` (a code). */
+/** Banner for answers that came back incomplete: `partial` (some source searches failed), `cut` (an indexer gave only
+ * its first results), `reader_unknown` (a sentence: what is owned is not known) or `news_error` (a code). */
 function partialBanner(data) {
-  const text = data?.news_error ? t("err.partialNews", { what: has(`err.${data.news_error}`) ? t(`err.${data.news_error}`) : t("err.server") })
-    : data?.partial ? t("err.partialSources") : "";
-  return text ? `<div class="banner banner-warn" role="status">${ICON.alert}<p>${esc(text)}</p></div>` : "";
+  const texts = [data?.reader_unknown, data?.news_error ? t("err.partialNews", { what: has(`err.${data.news_error}`) ? t(`err.${data.news_error}`) : t("err.server") })
+    : data?.partial ? t("err.partialSources") : data?.cut ? t("err.cutSources") : ""];
+  return texts.filter(Boolean).map(warnBanner).join("");
 }
+
+const warnBanner = (text) => `<div class="banner banner-warn" role="status">${ICON.alert}<p>${esc(text)}</p></div>`;
 
 function stateHtml({ error = false, icon = "", title, body = "", actions = "", compact = false }) {
   return `<div class="state${error ? " state-error" : ""}${compact ? " state-compact" : ""}"${error ? ' role="alert"' : ""}>
@@ -937,8 +942,9 @@ function verdict(data) {
   const c = data.counts;
   const picks = data.plan.picks;
   if (data.search?.running && !picks.length && !(c.horizon && c.owned >= c.horizon)) return [t("verdict.searching"), t("verdict.searchingSub")];
-  if (data.search?.error && !data.found) return [t(`err.${data.search.error}`), t(`err.${data.search.error}.body`)];
+  if (data.search?.error && !data.found) return [t("err.search_down"), data.search.why || t("err.search_down.body")];
   if (!data.found) return [t("verdict.nothing"), t("verdict.nothingSub")];
+  if (data.reader_unknown) return [t("verdict.unknown"), t("verdict.unknownSub")];
   if (picks.length) {
     const vols = picks.flatMap((p) => p.volumes).filter((n) => n >= 1);
     return [t("verdict.toGet", { vols: humanVolumes(vols) }),
@@ -1122,7 +1128,7 @@ function seriesParts(data, chosen) {
   const rejected = data.rejected.map(([reason, n]) => `${t(`reject.${reason}`)} (${n})`).join(", ");
   const down = data.search?.error;
   return {
-    banner: down && data.found ? `<div class="banner banner-warn" role="status">${ICON.alert}<p>${esc(t("series.stale"))}</p></div>` : partialBanner(data),
+    banner: down && data.found ? warnBanner(`${data.search.why || t("err.search_down")} ${t("series.stale")}`) + partialBanner({ reader_unknown: data.reader_unknown }) : partialBanner(data),
     choices: languages || editions ? `<div class="choices">${languages}${editions}</div>` : "",
     verdict: `<div class="verdict-box"><p class="verdict">${esc(headline)}</p><p class="verdict-sub">${esc(sub + deadNote)}</p>${down && !data.found ? `<p><button class="btn btn-secondary" type="button" data-refresh>${ICON.refresh} ${esc(t("err.retry"))}</button></p>` : ""}</div>`,
     plan: data.plan.picks.length ? `
@@ -1310,7 +1316,7 @@ function drawSeries(token, sp, query, first, rack) {
     const vols = boxes.flatMap((b) => b.dataset.vols.split(",").filter(Boolean).map(Number)).filter((n) => n >= 1);
     const size = boxes.reduce((sum, b) => sum + Number(b.dataset.size || 0), 0);
     const complete = data.counts.horizon && data.counts.owned >= data.counts.horizon;
-    go.hidden = !boxes.length && !data.plan.picks.length && !(running && !complete);
+    go.hidden = !boxes.length && !data.plan.picks.length && !(running && !complete && !data.reader_unknown);
     showBar();
     if (sending) return;
     if (data.search?.wanted) {
@@ -1321,7 +1327,7 @@ function drawSeries(token, sp, query, first, rack) {
       abSub.textContent = t("series.wantedSub");
       return;
     }
-    label(ICON.down, go.dataset.featLabel || t(running ? "series.getAll" : "series.download"));
+    label(ICON.down, go.dataset.featLabel || t(running && !data.reader_unknown ? "series.getAll" : "series.download"));
     abTitle.textContent = boxes.length ? humanVolumes(vols) || tn(boxes.length, "n.release") : t(running ? "series.asking" : "series.noneSelected");
     abSub.textContent = boxes.length ? `${tn(boxes.length, "n.torrent")} · ${fmtSize(size)}` : t(running ? "series.getAllHint" : "series.tickOne");
     go.disabled = again.disabled = !boxes.length && !running;
@@ -1408,7 +1414,7 @@ function drawSeries(token, sp, query, first, rack) {
     go.disabled = again.disabled = true;
     label(spinner, t("series.sending"));
     try {
-      if (data.search?.running) { // the best sources may still be on their way: Lire picks them once all answered
+      if (data.search?.running && !data.reader_unknown) { // the best sources may still be on their way: Lire picks them once all answered
         const said = (on) => [...chosen].filter(([, v]) => v === on).map(([k]) => k);
         try {
           await api(`${live}/want`, { method: "POST", body: { lang: data.lang, variant: data.variant, skip: said(false), extra: said(true) } });

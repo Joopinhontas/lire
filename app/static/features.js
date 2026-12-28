@@ -181,7 +181,10 @@ function applyFilters() {
 const REQ_ICON = { approved: () => ICON.check, refused: () => ICON.cross, pending: () => ICON.clock };
 const REQ_TONE = { approved: "done", refused: "bad", pending: "idle" };
 const reqIcon = (status) => (REQ_ICON[status] || REQ_ICON.pending)();
-const reqState = (status) => `<span class="status" data-tone="${REQ_TONE[status] || "idle"}">${reqIcon(status)}${c.esc(c.t(`feat.req.${status}`))}</span>`;
+const reqState = (r) => r.approving ? `<span class="status" data-tone="live">${c.spinner}${c.esc(c.t("feat.appr.busy"))}</span>`
+  : `<span class="status" data-tone="${REQ_TONE[r.status] || "idle"}">${reqIcon(r.status)}${c.esc(c.t(`feat.req.${r.status}`))}</span>`;
+/** Under a request: why it was refused, or which files of an accepted one did not leave. */
+const reqNotes = (r) => [r.reason ? c.t("feat.req.reason", { reason: r.reason }) : "", r.not_sent ? c.t("feat.req.notSent", { why: r.not_sent }) : ""].filter(Boolean);
 
 function requestLine(r, { withTitle = false } = {}) {
   const when = r.status === "pending" ? c.relTime(r.created_at) : c.relTime(r.decided_at || r.created_at);
@@ -208,11 +211,11 @@ export async function seriesDrawn(token, data) {
   const html = shown.map((r) => `
     <div class="banner feat-req${r.status === "refused" ? " banner-warn" : ""}" data-status="${c.esc(r.status)}">
       ${reqIcon(r.status)}
-      <p><strong>${c.esc(c.t(`feat.req.${r.status}Line`, { who: r.username || "" }))}</strong>
+      <p><strong>${c.esc(c.t(r.approving ? "feat.req.approvingLine" : `feat.req.${r.status}Line`, { who: r.username || "" }))}</strong>
         <span>${c.esc(requestLine(r))}</span>
-        ${r.reason ? `<span class="feat-req-reason">${c.esc(c.t("feat.req.reason", { reason: r.reason }))}</span>` : ""}</p>
+        ${reqNotes(r).map((note) => `<span class="feat-req-reason">${c.esc(note)}</span>`).join("")}</p>
       ${r.status === "pending" && !res.approval_required && c.me.role === "admin" ? `<a class="btn btn-secondary btn-small" href="#/approbations">${c.esc(c.t("feat.appr.open"))}</a>` : ""}
-      ${r.status === "pending" && c.me.role !== "admin" ? `<button class="btn btn-quiet btn-small" type="button" data-cancel-req="${r.id}">${c.esc(c.t("feat.req.cancel"))}</button>` : ""}
+      ${r.status === "pending" && !r.approving && c.me.role !== "admin" ? `<button class="btn btn-quiet btn-small" type="button" data-cancel-req="${r.id}">${c.esc(c.t("feat.req.cancel"))}</button>` : ""}
     </div>`).join("");
   const anchor = document.querySelector("#h-shelf")?.closest("section");
   if (!anchor) return;
@@ -269,9 +272,9 @@ function reqRow(r, { who = false } = {}) {
       <div class="row-main">
         <div class="row-title"><a href="${c.esc(seriesHref(r))}">${c.esc(r.title)}</a><span class="tag">${c.esc(c.t(`mi.kind.${r.kind || "manga"}`))}</span></div>
         <div class="row-meta">${c.esc([who ? r.username : null, requestLine(r)].filter(Boolean).join(" · "))}</div>
-        ${r.reason ? `<div class="row-meta feat-req-reason">${c.esc(c.t("feat.req.reason", { reason: r.reason }))}</div>` : ""}
+        ${reqNotes(r).map((note) => `<div class="row-meta feat-req-reason">${c.esc(note)}</div>`).join("")}
       </div>
-      <div class="row-side">${reqState(r.status)}</div>
+      <div class="row-side">${reqState(r)}</div>
     </div>`;
 }
 
@@ -332,12 +335,35 @@ export function pendingCard(r, i) {
         <h3><a href="${c.esc(seriesHref(r))}">${c.esc(r.title)}</a>${lang}${kind}</h3>
         <p class="appr-vols">${c.esc(r.volumes?.length ? c.humanVolumes(r.volumes, true, r.kind, r.ref) : c.tn(r.releases, "n.release"))}</p>
         <p class="appr-meta tnum">${c.esc([c.tn(r.releases, "n.torrent"), r.size ? c.fmtSize(r.size) : null].filter(Boolean).join(" · "))}</p>
-        <div class="appr-actions">
+        ${r.failed && !r.approving ? `<p class="appr-meta feat-req-reason">${c.esc(r.failed)}</p>` : ""}
+        <div class="appr-actions">${r.approving ? `<span class="status" role="status" data-tone="live">${c.spinner}${c.esc(c.t("feat.appr.sending"))}</span>` : `
           <button class="btn btn-on btn-small" type="button" data-approve="${r.id}">${ICON.check}<span>${c.esc(c.t("feat.appr.approve"))}</span></button>
-          <button class="btn btn-small" type="button" data-refuse="${r.id}">${ICON.cross}<span>${c.esc(c.t("feat.appr.refuse"))}</span></button>
+          <button class="btn btn-small" type="button" data-refuse="${r.id}">${ICON.cross}<span>${c.esc(c.t("feat.appr.refuse"))}</span></button>`}
         </div>
       </div>
     </article>`;
+}
+
+const sent = new Set(); // requests approved from this tab whose files are still being sent
+
+function approved(r, errors = []) {
+  c.toast(c.t("feat.appr.approved", { title: r.title, who: r.username || "" }));
+  for (const e of errors) c.toast(c.t("grab.error", { title: e.title || c.t("grab.unknown"), error: e.error }), true);
+  if (!errors.length && r.not_sent) c.toast(c.t("feat.req.notSent", { why: r.not_sent }), true);
+  c.refreshBadge();
+}
+
+/** Hook: the requests were read again (answer of /api/admin/requests). Says how the approvals that went on in the
+ * background ended; true while one still runs: the page asks again soon. */
+export function settled(data) {
+  for (const id of sent) {
+    const r = [...data.pending, ...data.recent].find((x) => x.id === id);
+    if (r?.approving) continue;
+    sent.delete(id);
+    if (r?.status === "approved") approved(r);
+    else if (r?.failed) c.toast(r.failed, true);
+  }
+  return data.pending.some((r) => r.approving);
 }
 
 /** Answer a request from its "Approve" or "Refuse" button. True once the lists have to be read again. */
@@ -349,9 +375,10 @@ export async function answer(btn, pending) {
       btn.disabled = true;
       btn.innerHTML = `${c.spinner} ${c.esc(c.t("feat.appr.busy"))}`;
       const res = await c.api(`/api/admin/requests/${approve}/approve`, { method: "POST" });
-      c.toast(c.t("feat.appr.approved", { title: res.request.title, who: res.request.username || "" }));
-      for (const e of res.errors || []) c.toast(c.t("grab.error", { title: e.title || c.t("grab.unknown"), error: e.error }), true);
-      c.refreshBadge();
+      if (res.started) { // many files: they are sent one after the other, without this page
+        sent.add(res.request.id);
+        c.toast(c.t("feat.appr.started", { title: res.request.title }));
+      } else approved(res.request, res.errors);
     } else {
       const reason = await askReason(r);
       if (reason === null) return false;
@@ -372,12 +399,14 @@ export async function renderApprovals(token) {
     <div class="page-head"><div><h1 class="page-title">${c.esc(activityTitle())}</h1><p class="page-sub">${c.esc(c.t("feat.appr.hint"))}</p></div>${activityTabs("approvals")}</div>
     <div id="feat-appr">${c.loadingLine()}</div></div>`, { nav: "approvals" });
   const box = document.getElementById("feat-appr");
-  let data;
+  let data, again;
 
   async function load() {
     data = await c.api("/api/admin/requests");
     if (token !== c.token()) return;
     refreshCount(data);
+    clearTimeout(again);
+    if (settled(data)) again = setTimeout(() => token === c.token() && load().catch(() => {}), 3000);
     const off = data.approval ? "" : `<div class="banner">${c.ICON.alert}<p>${c.esc(c.t("feat.appr.off"))}</p></div>`;
     const pending = data.pending.length
       ? `<section aria-labelledby="h-feat-pending"><div class="section-head"><h2 id="h-feat-pending">${c.esc(c.t("feat.appr.pending"))}</h2><span class="count">${c.esc(c.tn(data.pending.length, "feat.n.toApprove"))}</span></div>

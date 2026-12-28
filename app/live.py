@@ -47,6 +47,7 @@ class Job:
         self.key, self.entry = key, entry
         self.rev = self.done = self.total = 0
         self.running, self.error, self.ended = True, "", 0.0
+        self.why = ""  # the sentence that goes with `error`
         self.task = None
         self.news = asyncio.Event()
         self.wants: dict[tuple, asyncio.Task] = {}  # (user, language) -> its "get everything" or its download
@@ -61,6 +62,7 @@ class Job:
     def state(self, who=None):
         sending = self.sending.get(who)
         return {"running": self.running, "done": self.done, "total": self.total, "rev": self.rev, "error": self.error,
+                "why": self.why,
                 "wanted": who in self.wants, "result": self.results.get(who),
                 "sending": sending and {"done": sending["done"], "total": sending["total"]}}
 
@@ -94,15 +96,17 @@ def start(entry, terms, analyse, categories=None, previous=None):
 async def fill(job, entry, terms, analyse, categories):
     m, fresh = core(), job.entry is entry
     answered = failed = 0
+    cut, last = False, None
     try:
         async for total, raws in m.svc.prowlarr_stream(terms, categories):
             job.total = total
             job.done += 1
             if isinstance(raws, Exception):
-                failed += 1
+                failed, last = failed + 1, raws
                 log.warning("live search: %s", raws.__class__.__name__)
             elif raws is not None:  # None: an indexer set aside, neither an answer nor a failure
                 answered += 1
+                cut |= getattr(raws, "cut", False)
                 for raw in raws:
                     k = m.release_key(raw)
                     if k not in entry["by_key"]:
@@ -112,11 +116,11 @@ async def fill(job, entry, terms, analyse, categories):
     except Exception as exc:  # noqa: BLE001  a bug here must show on the page, never leave it waiting
         log.warning("live search failed: %r", exc, exc_info=True)
         answered = 0
-    entry.update(at=time.time(), partial=failed > 0)
+    entry.update(at=time.time(), partial=failed > 0, cut=cut)
     if answered:
         job.entry = m.cache[job.key] = entry
     else:
-        job.error = "prowlarr_down"
+        job.error, job.why = "prowlarr_down", m.down_words("prowlarr_down", last)
         if fresh:
             m.cache.pop(job.key, None)
     job.running, job.ended = False, time.time()
@@ -132,7 +136,7 @@ async def view(job, entry, variant, lang, user):
         job = jobs.get(kinds.get(entry["kind"]).cache_key(kinds.entry_ref(entry)))
         job = job if job and job.wants else None
     out["search"] = job.state((user["id"], out["lang"])) if job else {"running": False, "done": 0, "total": 0, "rev": 0,
-                                                                     "error": "", "wanted": False, "result": None,
+                                                                     "error": "", "why": "", "wanted": False, "result": None,
                                                                      "sending": None}
     return out
 
@@ -246,6 +250,7 @@ def send(entry, keys, user, lang):
 
 async def dispatch(job, who, entry, keys, user, lang):
     m, result = core(), nothing()
+    m.svc.patient.set(True)
 
     def read(done, total):
         job.sending[who].update(done=done, total=total)
@@ -267,7 +272,7 @@ def reason(exc):
     if isinstance(exc, HTTPException):
         return str(exc.detail)
     if isinstance(exc, m.ServiceDown):
-        return tr(exc.code, err=exc.err)
+        return exc.text
     if isinstance(exc, httpx.HTTPError):
         return m.upstream_words(exc)[1]
     return tr("live_failed")
@@ -284,6 +289,7 @@ def by_reason(errors):
 
 async def fulfil(job, who, body, user, lang):
     m = core()
+    m.svc.patient.set(True)
     await job.task
     result, title = nothing(), ""
     left = 0
@@ -291,8 +297,10 @@ async def fulfil(job, who, body, user, lang):
         entry = job.entry
         title = subject(entry, lang)
         if job.error:
-            raise HTTPException(502, tr("live_no_source"))
+            raise HTTPException(502, job.why)
         page = await m.series_view(entry, body.variant, lang, user)
+        if page["reader_unknown"]:  # what is owned already is not known: everything would be downloaded again
+            raise HTTPException(502, page["reader_unknown"])
         free = [r["key"] for r in page["plan"]["picks"] if r["state"] == "available" and r["key"] not in body.skip]
         free += [r["key"] for r in page["others"] if r["state"] == "available" and r["key"] in body.extra]
         keys = list(dict.fromkeys(free))
@@ -302,13 +310,11 @@ async def fulfil(job, who, body, user, lang):
         keys = keys[:limit]
         result = features.hold(entry, keys, user, lang) or await m.grab_entry(entry, keys, user["id"], lang)
         left = asked - limit
-    except HTTPException as exc:
-        result["errors"].append({"title": title, "error": str(exc.detail)})
     except Exception as exc:  # noqa: BLE001
         log.warning("live grab of %s: %r", title, exc)
-        result["errors"].append({"title": title, "error": tr("live_failed")})
-    if result["errors"] and not result["added"]:  # the reader may have left: say it in their notifications too
-        events.tell("failed", title, "", link(job.entry), users=[user["id"]])
+        result["errors"].append({"title": title, "error": reason(exc)})
+    if result["errors"]:  # the reader may have left: the reasons stay in their notifications
+        events.tell("not_sent", title, by_reason(result["errors"]), link(job.entry), users=[user["id"]])
     if left > 0:  # after the notification above: what was sent did not fail
         said = "files_left_request" if result.get("request") else "files_left"  # requested files stay ticked
         result["errors"].append({"title": title, "error": tr(said, left=left, asked=asked, limit=limit)})

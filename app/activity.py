@@ -362,6 +362,7 @@ async def releases(request: Request, kind: str = kinds.DEFAULT, ref: str = "", q
     return {"kind": kind, "ref": kinds.entry_ref(entry), "query": kinds.entry_query(entry),
             "title": entry["fr"][0] if entry["fr"] and lang == "fr" else card["title"], "cover": card.get("cover"),
             "lang": lang, "volume": volume or None, "partial": entry.get("partial", False),
+            "cut": entry.get("cut", False),
             "volumes": sorted({v for r in entry["releases"] if not r.reject for v in r.volumes if v >= 1}),
             "releases": rows, "approval": features.needs_approval(user),
             "can_override": not features.needs_approval(user)}

@@ -843,6 +843,8 @@ async def feeds_pass():
         for s in rows():
             if s["monitored"] and (s["card"] or {}).get("feed") and not s["ref"].endswith(HS):
                 try:
+                    if await monitor.shelf_lost(KIND, s["lang"]):  # its disk is away: nothing is known to be missing
+                        continue
                     await feed_series(s)
                 except Exception as exc:  # one broken feed must not stop the others
                     log.warning("feed %s: %r", s["title"], exc)

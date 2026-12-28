@@ -23,12 +23,14 @@ import disk
 import kinds
 import monitor
 import settings as conf
+import upstream
 from i18n import tr
 
 router = APIRouter()
 log = logging.getLogger("lire")
 VERSION = "3.3.0"
 STARTED = time.time()
+PROXY_SEEN = 86400  # an undeclared proxy is reported while it was seen in the last day
 BACKUP_RE = re.compile(r"^lire-\d{8}-\d{6}(-[a-z]+)?\.db$")
 
 
@@ -102,7 +104,10 @@ async def probe(name: str) -> dict:
             if r.status_code == 401:
                 return {"state": "key_refused"}
             r.raise_for_status()
-            issues = [{"type": i.get("type"), "message": i.get("message")} for i in r.json() if isinstance(i, dict)]
+            found = r.json()
+            if not isinstance(found, list):
+                raise upstream.BadAnswer("no list of issues")
+            issues = [{"type": i.get("type"), "message": i.get("message")} for i in found if isinstance(i, dict)]
             return {"state": "ok", "issues": issues[:10]}
         if name == "downloads":
             return await probe_clients(svc.qbit.enabled())
@@ -117,7 +122,7 @@ async def probe(name: str) -> dict:
                 found["match"] = (await audiobookshelf.client.auth_settings()).get("authOpenIDMatchExistingBy")
             return found
     except (httpx.HTTPError, ValueError) as exc:
-        return {"state": "down", "error": exc.__class__.__name__}
+        return {"state": "down", "error": upstream.brief(exc)}
     return {"state": "down"}
 
 
@@ -126,7 +131,7 @@ async def probe_clients(clients) -> dict:
     if not clients:
         return {"state": "down", "error": "no client"}
     found = await asyncio.gather(*(c.version() for c in clients), return_exceptions=True)
-    down = [f"{c.cfg.name}: {v.__class__.__name__}" for c, v in zip(clients, found) if isinstance(v, Exception)]
+    down = [f"{c.cfg.name}: {upstream.brief(v)}" for c, v in zip(clients, found) if isinstance(v, Exception)]
     if down:
         return {"state": "down", "error": ", ".join(down)}
     return {"state": "ok", "version": ", ".join(f"{c.cfg.name} {v}" for c, v in zip(clients, found))[:120]}
@@ -209,6 +214,9 @@ async def health(fresh: bool = False):
     newest = max((p.stat().st_mtime for p in backup_files()), default=0)
     if every and time.time() - max(newest, STARTED) > 2 * every * 3600:
         out.append({"level": "warning", "code": "backup_old", "params": {"hours": round(every)}})
+    for address, at in list(m.untrusted_proxies.items()):
+        if time.time() - at < PROXY_SEEN:
+            out.append({"level": "warning", "code": "proxy_untrusted", "params": {"address": address}})
     return {"items": out}
 
 

@@ -338,6 +338,24 @@ def test_a_member_following_an_author_gets_requests_not_downloads(bk):
     assert member.delete("/api/books/author/OL9A/follow?lang=en", headers=CSRF).json() == {"follow": None}
 
 
+@pytest.mark.parametrize("how", ["deleted now", "deleted by an earlier version"])
+def test_the_follow_of_a_deleted_member_downloads_nothing(bk, how):
+    main, books, cat, root, grabbed = bk
+    member = as_user(main, "ami")
+    assert member.post("/api/books/author/OL9A/follow", json={"lang": "en"}, headers=CSRF).status_code == 200
+    if how == "deleted now":
+        assert as_user(main, "admin").delete(f"/api/admin/users/{uid(main, 'ami')}", headers=CSRF).status_code == 200
+        assert not books.follow_rows()
+    else:
+        with main.db() as con:
+            con.execute("DELETE FROM users WHERE username = 'ami'")
+    cat.works["OL21W"] = {"title": "Glass Harbor", "author": "OL9A", "year": 2026, "editions": {"en": "Glass Harbor"}}
+    with main.db() as con:
+        con.execute("UPDATE author_follows SET last_check = 0")
+    run(books.authors_pass())
+    assert books.row_of("OL21W", "en") is None and not grabbed and not books.follow_rows()
+
+
 # ---------- Books already on disk ----------
 
 def test_scan_links_book_folders_to_their_work(bk):

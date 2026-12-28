@@ -17,6 +17,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 import kinds
+import upstream
 from i18n import LANGS, tr
 
 router = APIRouter()
@@ -331,8 +332,14 @@ class Probe(BaseModel):
     secret: str = Field(default="", max_length=300)
 
 
+def expect(answer, field):
+    if not isinstance(answer, dict) or not answer.get(field):
+        raise upstream.BadAnswer(f"no {field}")
+
+
 async def test_service(service: str, url: str, user: str, secret: str) -> dict:
-    """{"ok", "detail"} for one service with the given values (blank ones fall back to the current settings)."""
+    """{"ok", "detail"} for one service with the given values (blank ones fall back to the current settings). The answer
+    is read, not only its status: a sign-in page, or another service on that port, also answers 200."""
     svc, http = core().svc, core().svc.http
     try:
         if service == "prowlarr":
@@ -340,15 +347,21 @@ async def test_service(service: str, url: str, user: str, secret: str) -> dict:
             if r.status_code == 401:
                 return {"ok": False, "detail": "key_refused"}
             r.raise_for_status()
-            return {"ok": True, "detail": "version", "version": r.json().get("version")}
+            about = r.json()
+            if not isinstance(about, dict) or not about.get("version") or about.get("appName", "Prowlarr") != "Prowlarr":
+                raise upstream.BadAnswer("not Prowlarr")
+            return {"ok": True, "detail": "version", "version": about["version"]}
         if service == "qbittorrent":
-            async with httpx.AsyncClient(base_url=f"{url}/api/v2", timeout=10, headers={"Referer": url, **svc.UA}) as c:
+            async with httpx.AsyncClient(base_url=f"{url}/api/v2", timeout=10, headers={"Referer": url, **svc.UA},
+                                         event_hooks=upstream.API_HOOKS) as c:
                 r = await c.post("/auth/login", data={"username": user, "password": secret})
                 if r.status_code == 403 or r.text.strip() == "Fails.":
                     return {"ok": False, "detail": "login_refused"}
                 r.raise_for_status()
                 v = await c.get("/app/version")
                 v.raise_for_status()
+                if not re.match(r"v?\d+\.\d", v.text.strip()):
+                    raise upstream.BadAnswer("not qBittorrent")
                 return {"ok": True, "detail": "version", "version": v.text.strip()[:40]}
         if service == "kavita":
             r = await http.post(f"{url}/api/Plugin/authenticate", params={"apiKey": secret, "pluginName": "lire"},
@@ -356,6 +369,7 @@ async def test_service(service: str, url: str, user: str, secret: str) -> dict:
             if r.status_code in (400, 401):
                 return {"ok": False, "detail": "key_refused"}
             r.raise_for_status()
+            expect(r.json(), "token")
             return {"ok": True, "detail": "connected"}
         if service == "komga":  # an API key, or else the account and password
             headers = {"X-Requested-With": "XMLHttpRequest", **({"X-API-Key": secret} if secret else {})}
@@ -364,6 +378,7 @@ async def test_service(service: str, url: str, user: str, secret: str) -> dict:
             if r.status_code in (401, 403):
                 return {"ok": False, "detail": "key_refused"}
             r.raise_for_status()
+            expect(r.json(), "email")
             return {"ok": True, "detail": "connected"}
         if service == "audiobookshelf":
             import abs as audiobookshelf
@@ -373,8 +388,11 @@ async def test_service(service: str, url: str, user: str, secret: str) -> dict:
             if found["state"] == "key_refused":
                 return {"ok": False, "detail": "key_refused"}
             return {"ok": False, "detail": "unreachable", "error": found.get("error", "")}
-    except (httpx.HTTPError, ValueError) as exc:
-        return {"ok": False, "detail": "unreachable", "error": exc.__class__.__name__}
+    except ValueError:  # not JSON
+        return {"ok": False, "detail": "not_service", "error": tr("why_page")}
+    except httpx.HTTPError as exc:
+        return {"ok": False, "detail": "not_service" if upstream.answered(exc) else "unreachable",
+                "error": upstream.brief(exc)}
     raise HTTPException(404)
 
 

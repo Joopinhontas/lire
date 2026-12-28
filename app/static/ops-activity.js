@@ -101,7 +101,7 @@ async function renderNow(token) {
       <ul class="dls" id="act-dls"></ul><div id="act-none">${h.loadingLine()}</div><div class="list" id="act-done"></div></section>
     <div id="act-miss"></div>`;
   const at = (id) => box.querySelector(`#act-${id}`);
-  let items = [], asks = null, doneHtml = "", sideAt = 0;
+  let items = [], asks = null, doneHtml = "", sideAt = 0, again;
 
   /** Requests and missing volumes change slowly: once a minute, and after an answer. */
   async function side() {
@@ -110,6 +110,8 @@ async function renderNow(token) {
     if (token !== h.token()) return;
     if (req.value) {
       asks = req.value;
+      clearTimeout(again);
+      if (features.settled(asks)) again = setTimeout(() => token === h.token() && side(), 3000);
       at("asks").innerHTML = asks.pending.length ? `<div class="appr-list act-asks">${asks.pending.map(features.pendingCard).join("")}</div>` : "";
     }
     if (miss.value) at("miss").innerHTML = servarr.missingBrief(miss.value.items);

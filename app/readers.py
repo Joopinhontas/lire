@@ -16,8 +16,10 @@ import kinds
 import komga as komga_module
 import services as svc
 import settings as conf
+import upstream
 
 NAMES = ("kavita", "komga")
+komga_module.komga.client.event_hooks = upstream.API_HOOKS
 
 
 def get(name):

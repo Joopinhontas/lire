@@ -281,9 +281,9 @@ async def resolve_target(t: Target, sh, cache) -> dict:
         else:
             try:
                 card = await m.svc.series_card(t.anilist_id)
-                fr, _ = await m.svc.french_titles(card)
             except httpx.HTTPError as exc:
-                raise HTTPException(502, tr("anilist_down", err=exc.__class__.__name__)) from exc
+                raise m.ServiceDown("anilist_down", exc) from exc
+            fr, _ = await m.svc.french_titles(card)  # its folder depends on it: no import on a guess
             folder = m.svc.folder_name(card, fr if lang == "fr" else [])
             title = fr[0] if fr and lang == "fr" else card.get("title") or folder
             out = {"kind": "manga", "lang": lang, "folder": clean_folder(folder), "title": title,
