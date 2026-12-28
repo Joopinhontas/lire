@@ -8,6 +8,7 @@ not yet tagged 'lire-scanned'. A folder is never imported while a tidy run is mo
 Reading progress is saved before a rename (tidy.snapshot) and put back by the tidy task once the readers rescanned.
 Nothing downloaded is deleted here: a replaced file only gets a '.replaced' suffix."""
 import asyncio
+import errno
 import logging
 import time
 from pathlib import Path
@@ -16,6 +17,7 @@ from urllib.parse import quote, urlencode
 import httpx
 
 import book_packs
+import book_tidy
 import events
 import kinds
 import monitor
@@ -23,8 +25,8 @@ import profiles
 import readers
 import settings as conf
 import tidy
-from pack import ARCHIVES, pack_images
-from parse import fmt_volumes
+from pack import ARCHIVES, hidden, pack_images
+from parse import fmt_volumes, parse_volumes
 
 log = logging.getLogger("lire")
 SCANNED_TAG = "lire-scanned"
@@ -50,6 +52,10 @@ def local_path(t, path):
     return Path(str(sh["local"]) + path[len(root):])
 
 
+class DiskFull(Exception):
+    """No room to pack a download: it is not imported yet, a later pass tries again."""
+
+
 async def pack_torrent(t):
     """CBZ for every loose-image volume of a finished torrent; returns the files written."""
     m = core()
@@ -60,9 +66,12 @@ async def pack_torrent(t):
     if kinds.get(m.torrent_shelf(t)["kind"]).folder == kinds.AUTHOR_TITLE:  # a book's cover is no comic page
         return []
     try:
-        made = await asyncio.to_thread(pack_images, content, series_dir, m.series_folder(t))
-    except OSError as exc:
-        log.warning("pack %s: %s", t.get("name"), exc)
+        folder = m.series_folder(t)
+        made = await asyncio.to_thread(pack_images, content, series_dir, folder, lambda stem: tidy.volumes_held(stem, folder))
+    except Exception as exc:  # noqa: BLE001  one odd release (a page Lire cannot read) never blocks the others
+        log.warning("pack %s: %r", t.get("name"), exc)
+        if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
+            raise DiskFull(str(exc)) from exc
         return []
     if made:
         log.info("packed %s into %s", t.get("name"), made)
@@ -128,46 +137,100 @@ async def start():
     try:
         for t in await m.svc.qbit.torrents():
             if t.get("category") in m.CATEGORY_KIND and "lire" in m.torrent_tags(t) and t.get("progress", 0) >= 1:
-                scan["rescan"] |= bool(await pack_torrent(t))
+                try:
+                    scan["rescan"] |= bool(await pack_torrent(t))
+                except DiskFull:  # logged; the next start packs it
+                    continue
     except Exception as exc:  # noqa: BLE001
         log.warning("startup pack: %r", exc)
 
 
 # ---------- One series folder ----------
 
-def volume_file(series_dir: Path, folder: str, number: int, old: Path | None, old_fmt, prof):
+def file_ids(folder: Path) -> dict:
+    """{path: identity on disk} of the files of a folder: a file is found again under the name tidy gives it."""
+    out = {}
+    for path in folder.rglob("*") if folder.is_dir() else ():
+        try:
+            st = path.stat()
+        except OSError:  # a dead link
+            continue
+        out[path] = (st.st_dev, st.st_ino)
+    return out
+
+
+def replaced_file(sh, folder: str, s, old_file, before) -> Path | None:
+    """The file an upgrade replaces, where it is now. Books keep Lire's own path, the others the reader's."""
+    old = monitor.local_file(s["kind"], s["lang"], old_file)
+    if old is None and old_file and s["kind"] == book_packs.KIND and sh["local"] / folder in Path(old_file).parents:
+        old = Path(old_file)
+    if old is None or old.is_file():
+        return old
+    known = (before or {}).get(old)
+    return next((path for path, same in file_ids(sh["local"] / folder).items() if known and same == known), None)
+
+
+def volume_file(series_dir: Path, folder: str, number: int, old: Path | None, old_fmt, prof, names=()):
     """The file of the series folder that holds volume `number` in a better format than the one it replaces."""
     rank = profiles.format_rank(old_fmt, prof)
-    for path in sorted(p for p in series_dir.rglob("*") if p.is_file() and p.suffix.lower() in ARCHIVES):
-        if path != old and path.stat().st_size and tidy.classify(path.stem, folder) == ("T", number) \
+    for path in sorted(p for p in series_dir.rglob("*") if p.suffix.lower() in ARCHIVES and p.is_file()):
+        rel = path.relative_to(series_dir).as_posix()
+        kind, volume, title = tidy.read_name(path.stem, folder, names)
+        if path != old and (kind, volume) == ("T", number) and not title and not hidden(rel) and path.stat().st_size \
+                and not tidy.misplaced(rel, title, volume, folder, names, {}) \
                 and profiles.format_rank(profiles.file_format(path.name), prof) < rank:
             return path
     return None
 
 
-async def finish_upgrades(sh, folder, hashes):
+def book_file(work: Path, folder: str, old: Path | None, old_fmt, prof):
+    """The same for a book: a file whose name says this work and nothing else (a pack leaves other books there)."""
+    import books
+    rank = profiles.format_rank(old_fmt, prof)
+    found = [p for p in books.book_files(work) if p != old and book_tidy.says_work(p.name, folder)
+             and profiles.format_rank(profiles.file_format(p.name), prof) < rank]
+    return min(found, key=lambda p: profiles.format_rank(profiles.file_format(p.name), prof), default=None)
+
+
+async def finish_upgrades(sh, folder, hashes, before=None):
     """Upgrades these downloads bring: once the better file is in the series folder, the file it replaces is set
-    aside. Returns [(series row, volume number)] of the upgrades that ended (replaced, or old file kept)."""
+    aside. A file of several volumes ('T01-T03') stays until each of them has its better file. `before`: file_ids from
+    before the folder was tidied. Returns [(series row, volume number)] of the volumes that have their better file."""
     marks = ",".join("?" * len(hashes))
     with core().db() as con:
         rows = con.execute(f"SELECT id, series_id, number, old_file, old_fmt FROM upgrades WHERE status = 'grabbed' "
                            f"AND info_hash IN ({marks})", [h.lower() for h in hashes]).fetchall()
-    done = []
+    done, series_dir = [], sh["local"] / folder
     for uid, sid, number, old_file, old_fmt in rows:
         s = monitor.one_series(sid)
-        old = monitor.local_file(s["kind"], s["lang"], old_file)
-        new = volume_file(sh["local"] / folder, folder, number, old, old_fmt, profiles.profile(s["profile_id"], s["kind"]))
-        replaced = False
-        if new and old and old.is_file():  # never touch the old file before the new one is really there
-            try:
-                await tidy.snapshot(sh, folder)
-                replaced = await tidy.set_aside(old)
-            except (httpx.HTTPError, OSError) as exc:
-                log.warning("upgrade %s T%s: old file kept (%r)", folder, number, exc)
+        old = replaced_file(sh, folder, s, old_file, before)
+        prof = profiles.profile(s["profile_id"], s["kind"])
+
+        def better(n):
+            if s["kind"] == book_packs.KIND:
+                return book_file(series_dir, folder, old, old_fmt, prof)
+            return volume_file(series_dir, folder, n, old, old_fmt, prof, s["names"] or ())
+        new, replaced = better(number), False
+        if new and old and old.name.endswith(tidy.REPLACED):  # another volume of the same file came first
+            replaced = True
+        elif new and old and old.is_file():  # never touch the old file before the new one is really there
+            holds = {number}
+            if s["kind"] != book_packs.KIND:
+                holds |= parse_volumes(tidy.strip_series(old.stem, folder))[0] | {
+                    v["number"] for v in monitor.volume_rows(sid) if v["file"] == old_file}
+            if all(better(n) for n in holds):
+                try:
+                    await tidy.snapshot(sh, folder)
+                    replaced = bool(await tidy.set_aside(old))
+                except (httpx.HTTPError, OSError) as exc:
+                    log.warning("upgrade %s T%s: old file kept (%r)", folder, number, exc)
+            else:
+                log.info("upgrade %s T%s: %s stays, it holds other volumes", folder, number, old.name)
         with core().db() as con:
             con.execute("UPDATE upgrades SET status = ?, done_at = ? WHERE id = ?",
                         ("done" if replaced else "kept", time.time(), uid))
-        done.append((s, number))
+        if new:
+            done.append((s, number))
     return done
 
 
@@ -203,21 +266,31 @@ def page_of(kind, torrents):
 
 
 async def import_folder(kind, lang, folder, torrents):
-    """The whole pipeline for the finished downloads of one series folder."""
+    """The whole pipeline for the finished downloads of one series folder; False when it has to wait for a later pass."""
     m = core()
     sh = m.shelf(kind, lang)
     hashes = [t["hash"] for t in torrents]
-    for t in torrents:
-        await pack_torrent(t)
+    try:
+        for t in torrents:
+            await pack_torrent(t)
+    except DiskFull:  # neither announced nor tagged: the next pass finds it again
+        return False
+    if tidy.state["running"]:  # a run started while the pages were packed: this folder waits for the next pass
+        return False
     upgraded, given = [], []
+    before = file_ids(sh["local"] / folder)
     try:  # a pack of books: each file to the folder of its own book, before anything is renamed
         given = await tidy.guarded(book_packs.share(sh, folder))
+    except tidy.Running:
+        return False
     except Exception as exc:  # noqa: BLE001  never block an import: the files stay for the manual import
         log.warning("import %s: pack not shared out: %r", folder, exc)
     try:
         if conf.get("media.rename"):  # clean names before Kavita first sees the files
             await tidy.tidy_folder(kind, lang, folder, scan=False)
-        upgraded = await finish_upgrades(sh, folder, hashes)
+        upgraded = await tidy.guarded(finish_upgrades(sh, folder, hashes, before))
+    except tidy.Running:  # a run pressed on the page meanwhile: what is left is done in the next pass
+        return False
     except Exception as exc:  # noqa: BLE001  renaming is a nicety, never block an import
         log.warning("import %s: tidy or upgrade step failed: %r", folder, exc)
     if kinds.get(kind).library == kinds.NO_LIBRARY:  # an audiobook: Audiobookshelf scans it, Kavita and Komga
@@ -241,6 +314,7 @@ async def import_folder(kind, lang, folder, torrents):
     for s, number in upgraded:
         events.emit("upgraded", series=s["title"], volumes=fmt_volumes({number}), kind=kind, lang=lang, ref=s["ref"],
                     admins=True, link=f"#/series/{s['id']}")
+    return True
 
 
 async def scanner_pass():
@@ -266,11 +340,16 @@ async def scanner_pass():
             scan["rescan"] = True
         elif t.get("progress", 0) >= 1:
             ready.setdefault((m.CATEGORY_KIND[t["category"]], m.torrent_lang(t), m.series_folder(t)), []).append(t)
+    failed = None
     for (kind, lang, folder), found in ready.items():
         if tidy.state["running"]:  # a tidy run is moving files: this folder waits for the next pass
             continue
-        await import_folder(kind, lang, folder, found)
-        scan["rescan"] = True
+        try:
+            if await import_folder(kind, lang, folder, found):
+                scan["rescan"] = True
+        except Exception as exc:  # noqa: BLE001  one folder that fails never holds back the others
+            log.warning("import %s: %r", folder, exc)
+            failed = failed or exc
     busy = any("lire" in m.torrent_tags(t) and (t.get("dlspeed", 0) > 0 or t.get("state") in ("moving", "metaDL"))
                for t in torrents if t.get("progress", 0) < 1 or t.get("state") == "moving")
     # Whole libraries are read once the downloads are over, or every FULL_EVERY while they last: each series folder was
@@ -285,4 +364,6 @@ async def scanner_pass():
                 except httpx.HTTPError as exc:
                     log.warning("%s scan of %s failed: %r", rd.name, rd.lib_name(sh), exc)
         scan["rescan"] = False
+    if failed:  # tried again next pass; the supervisor still sees that something is wrong
+        raise failed
     return SOON if busy or scan["rescan"] else None

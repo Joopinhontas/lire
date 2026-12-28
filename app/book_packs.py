@@ -19,9 +19,9 @@ is, for the manual import. Nothing is deleted.
 The import may find nothing to share: the library is filled by another program afterwards, or Lire cannot write to it.
 A wanted book then counts as owned while its file sits in the folder of another book of its series (elsewhere), so it
 is not downloaded again. Nothing is moved."""
+import asyncio
 import logging
 import os
-import shutil
 from pathlib import Path, PurePosixPath
 
 import httpx
@@ -200,16 +200,14 @@ def place(src: Path, dst: Path):
     """The same file under a second name; a copy where the disk cannot link. Never over another file."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     try:
-        os.link(src, dst)
+        if src.is_symlink():  # a hard link would keep the way a relative link leads, wrong from another folder
+            tidy.link_to_same(src, dst)
+        else:
+            os.link(src, dst)
     except FileExistsError:
         raise
     except OSError:
-        part = dst.with_name(dst.name + ".part")
-        shutil.copy2(src, part)
-        if dst.exists():
-            part.unlink()
-            raise FileExistsError(dst) from None
-        part.rename(dst)
+        tidy.copy_whole(src, dst)
 
 
 async def share(sh, folder) -> list[str]:
@@ -253,7 +251,8 @@ async def hand_over(sh, work, rels, ref, held) -> str | None:
     formats = book_tidy.formats_for(KIND, lang, target)
     best = book_tidy.pick([PurePosixPath(r).name for r in rels], formats)
     keep = next(r for r in rels if PurePosixPath(r).name == best)
-    place(work / keep, sh["local"] / target / f"{book_tidy.kinds_name(target)}.{book_tidy.ext_of(keep)}")
+    await asyncio.to_thread(place, work / keep,
+                            sh["local"] / target / f"{book_tidy.kinds_name(target)}.{book_tidy.ext_of(keep)}")
     row = books.ensure_row({"card": card, "names": [card["title"], *card["editions"].values()], "folders": {lang: target},
                             "kind": KIND}, lang, monitored=False)
     for rel in rels:

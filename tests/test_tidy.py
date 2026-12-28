@@ -247,7 +247,9 @@ def test_setting_a_file_aside_never_deletes_or_overwrites(lib):
     assert asyncio.run(tidy.set_aside(held))  # a file a torrent holds moves through qBittorrent: it keeps seeding
     assert qb["renamed"] == [("h1", f"{PACK}/One.Piece.T01.cbz", f"{PACK}/One.Piece.T01.cbz.replaced")]
     loose.write_text("again")
-    assert not asyncio.run(tidy.set_aside(loose)) and loose.read_text() == "again"  # the name is taken: nothing moves
+    assert asyncio.run(tidy.set_aside(loose)).name == "One Piece T04.cbz.2.replaced"  # beside the older one, never over it
+    assert (root / "One Piece T04.cbz.2.replaced").read_text() == "again" and not loose.exists()
+    assert (root / "One Piece T04.cbz.replaced").read_text() == "One Piece T04.cbz"
 
 
 # ---------- Admin API and the import hook ----------
