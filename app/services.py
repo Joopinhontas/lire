@@ -537,6 +537,7 @@ class Kavita:
         self.libraries: dict[str, int] = {}
         self.roots: dict[str, list] = {}  # library name -> its folders as Kavita sees them
         self.listed = 0.0
+        self.image_key = False  # True once a Kavita that wants its key in the URL of pictures has been detected
         self.legacy = False  # True once a Kavita too old for the x-api-key header has been detected
 
     @property
@@ -784,13 +785,22 @@ class Kavita:
         return True
 
     async def cover(self, series_id):
-        params = {"seriesId": series_id, **({"apiKey": KAVITA_KEY} if self.legacy else {})}
-        r = await self.request("GET", "/image/series-cover", params=params)
-        return r.content, r.headers.get("content-type", "image/png")
+        return await self.image("/image/series-cover", seriesId=series_id)
 
     async def volume_cover(self, volume_id):
-        params = {"volumeId": volume_id, **({"apiKey": KAVITA_KEY} if self.legacy else {})}
-        r = await self.request("GET", "/image/volume-cover", params=params)
+        return await self.image("/image/volume-cover", volumeId=volume_id)
+
+    async def image(self, path, **params):
+        """Kavita 0.8 takes the key of a picture in the URL only, even when it takes it in a header elsewhere."""
+        if not (self.legacy or self.image_key):
+            try:
+                r = await self.request("GET", path, params=params)
+                return r.content, r.headers.get("content-type", "image/png")
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code != 400:
+                    raise
+        r = await self.request("GET", path, params={**params, "apiKey": KAVITA_KEY})
+        self.image_key = True
         return r.content, r.headers.get("content-type", "image/png")
 
     # ---------- What the reader interface adds (readers.py): same calls on Kavita and Komga ----------

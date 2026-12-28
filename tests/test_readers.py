@@ -147,6 +147,16 @@ def test_a_kavita_sign_in_links_the_key(kv, named):
     assert main.get_user_by_id(uid)["kavita_key"] == "key-2"
 
 
+def test_kavita_covers_show_whatever_way_it_takes_the_key(kv):
+    main, fake = kv
+    kavita = main.svc.kavita
+    assert run(kavita.cover(1)) == (b"png", "image/png")
+    assert all("apiKey" not in q for _, path, q, _ in fake.calls if path.startswith("/image/"))  # not in a URL for nothing
+    fake.api_key = False
+    assert run(kavita.cover(1)) == run(kavita.volume_cover(2)) == (b"png", "image/png")
+    assert [path for _, path, _, _ in fake.calls if path.startswith("/image/")].count("/image/volume-cover") == 1
+
+
 def test_a_kavita_failure_is_not_a_refused_key(kv):
     main, fake = kv
     c, uid = member(main, kavita_key="key-2")

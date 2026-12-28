@@ -18,7 +18,7 @@ class FakeKavita:
         self.delete_param = "userId"  # "username" before 0.9.2
         self.down = False
         self.search_down = False
-        self.api_key = True  # False: the sign-in answer of 0.8.9
+        self.api_key = True  # False: 0.8.9, which signs in without it and wants it in the URL of pictures
 
     def add_library(self, name, folder, lid=None):
         lib = {"id": lid or len(self.libraries) + 1, "name": name, "type": 0, "folders": [folder], "libraryFileTypes": [1]}
@@ -65,6 +65,10 @@ class FakeKavita:
                 return httpx.Response(400, json={"errors": {"queryString": ["The queryString field is required."]}})
             found = [s for s in self.series.values() if q["queryString"].lower() in s["name"].lower()]
             return httpx.Response(200, json={"series": [{**s, "seriesId": s["id"]} for s in found]})
+        if path.startswith("/image/"):
+            if self.api_key or "apiKey" in q:
+                return httpx.Response(200, content=b"png", headers={"content-type": "image/png"})
+            return httpx.Response(400, json={"errors": {"apiKey": ["The apiKey field is required."]}})
         if path == "/Series/on-deck":
             found = [s for s in self.deck if not int(q["libraryId"]) or s["libraryId"] == int(q["libraryId"])]
             return httpx.Response(200, json=found[:int(q["PageSize"])])
