@@ -219,7 +219,7 @@ async def share(sh, folder) -> list[str]:
     if sh["kind"] != KIND:
         return []
     work = sh["local"] / folder
-    files = [p.relative_to(work).as_posix() for p in books.book_files(work)]
+    files = [p.relative_to(work).as_posix() for p in books.book_files(work, links=False)]  # they get renamed
     if len(books_of(files)) < 2:
         return []
     lang = sh["lang"]

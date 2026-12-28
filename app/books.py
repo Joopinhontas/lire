@@ -31,7 +31,9 @@ from pydantic import BaseModel, Field
 
 import abs as audiobookshelf
 import book_packs
+import book_tidy
 import direct
+import disk
 import events
 import googlebooks as gb
 import gutendex
@@ -41,6 +43,7 @@ import librivox
 import meta
 import monitor
 import openlibrary as ol
+import owned
 import parse_book as pb
 import profiles
 import releases_calendar as rc
@@ -61,6 +64,8 @@ FREE_TTL = 7 * 86400
 BOOK_EXTS = tuple(f".{x}" for x in pb.EBOOK_FORMATS)
 AUDIO_EXTS = tuple(f".{x}" for x in pb.AUDIO_FORMATS)
 EXTS = {KIND: BOOK_EXTS, AUDIO: AUDIO_EXTS}
+PART_DIR = re.compile(r"^(?:part|partie|chapter|chapitre|book|livre|section|side)[\s._-]*"
+                      r"(?:\d+|[ivx]+|one|two|three|four|five|un|deux|trois|quatre|cinq)\b", re.I)  # of an audiobook
 SKIPPED_SUFFIXES = (".part", ".!qb", ".replaced", ".extra")
 AUDIBLE_TTL = 7 * 86400  # narrator and length of a work's audiobook (Audible, through Audiobookshelf)
 FREE_AUDIO_MAX = 2 * 2**30  # a whole free audiobook (LibriVox: 64 kbps MP3, rarely above 500 MB)
@@ -309,14 +314,12 @@ async def load_book(ref, query="", refresh=False, title="", kind=KIND):
 
 # ---------- What is owned, wanted, on its way ----------
 
-def book_files(folder: Path, kind=KIND) -> list[Path]:
-    """The ebook files (or, for the audiobook kind, the audio files) of a work folder, disc folders included."""
-    if not folder.is_dir():
-        return []
+def book_files(folder: Path, kind=KIND, links=True) -> list[Path]:
+    """The ebook files (or, for the audiobook kind, the audio files) of a work folder, disc folders included. `links`:
+    linked folders too, not for a caller that renames what it finds."""
     exts = EXTS[kind]  # hidden folders hold downloads under way (free audiobooks): not owned yet
-    return sorted(p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in exts
-                  and not p.name.lower().endswith(SKIPPED_SUFFIXES) and p.stat().st_size > 0
-                  and not any(x.startswith(".") for x in p.relative_to(folder).parts))
+    return sorted(p for p in (folder / rel for rel in disk.walk(folder, links)) if p.suffix.lower() in exts
+                  and not p.name.lower().endswith(SKIPPED_SUFFIXES) and owned.whole_file(p))
 
 
 def disk_file(lang, folder, kind=KIND) -> Path | None:
@@ -439,7 +442,11 @@ async def format_view(entry, lang, user, by_hash, released=None):
     folder = (s or {}).get("folder") or entry["folders"].get(lang) or entry["folder"]
     found = disk_file(lang, folder, kind)
     v = volume_of(s)
-    owned = bool(found) or bool(v and v["has_file"])
+    if not found and not (v and v["has_file"]):  # on the shelf under another name, as far as Lire read it already
+        hit = await owned.find({"kind": kind, "ref": ref, "lang": lang, "folder": folder, "title": None}, entry["card"],
+                               now=False)
+        found = hit and hit.file
+    have = bool(found) or bool(v and v["has_file"])
     downloading = ref in await downloading_refs(lang, kind)
     prof = profiles.profile(s["profile_id"] if s else None, kind)
     ok = acceptable(entry, lang, prof)
@@ -449,7 +456,7 @@ async def format_view(entry, lang, user, by_hash, released=None):
     in_shelf = m.in_lang(entry["releases"], lang)
     others = [release_view(m, keys[id(r)], r, by_hash) for r in in_shelf if not r.reject]
     others.sort(key=lambda x: (x["collection"], x["state"] != "available", -x["seeders"]))
-    tile = {"state": state_of(s, owned, downloading, asked, released, bool(ok)), "date": released,
+    tile = {"state": state_of(s, have, downloading, asked, released, bool(ok)), "date": released,
             "file": found.name if found else Path((v or {}).get("file") or "").name or None,
             "best": release_view(m, keys[id(ok[0])], ok[0], by_hash) if ok else None,
             "monitored": bool(s and s["monitored"]), "series_id": s["id"] if s else None, "request": asked}
@@ -568,34 +575,61 @@ async def refresh(s):
     date_value = full_date(await published_date(card, s["lang"])) if kind == KIND else None
     if date_value:
         card.setdefault("published", {})[s["lang"]] = date_value
-    folder = s["folder"] or folder_for(card, s["lang"])
-    found = disk_file(s["lang"], folder, kind) or await book_packs.elsewhere(s, card)
+    s["folder"] = folder = s["folder"] or folder_for(card, s["lang"])
+    v = volume_of(s) or {"file": None, "has_file": 0, "fmt": None}
+    found = await asyncio.to_thread(disk_file, s["lang"], folder, kind) or kept_file(s, v)
+    found = found or await book_packs.elsewhere(s, card)
+    if not found and (hit := await owned.find(s, card)):
+        found, folder = hit.file, hit.folder or folder
+    have, file, fmt = bool(found), found and str(found), found and profiles.file_format(found.name)
+    if not found and v["has_file"] and (await monitor.shelf_lost(kind, s["lang"])
+                                        or disk.maybe_there(v["file"] or "", owned.shelf_root(s["lang"]))):
+        have, file, fmt = True, v["file"], v["fmt"]  # its disk is not there: what was known still stands
     with db() as con:
         con.execute("INSERT OR IGNORE INTO series_volumes (series_id, number, monitored) VALUES (?, 1, ?)",
                     (s["id"], int(s["monitored"])))
         con.execute("UPDATE series_volumes SET has_file = ?, file = ?, fmt = ? WHERE series_id = ?",
-                    (int(bool(found)), str(found) if found else None,
-                     profiles.file_format(found.name) if found else None, s["id"]))
+                    (int(have), file, fmt, s["id"]))
         if date_value:
             con.execute("UPDATE series_volumes SET release_date = ? WHERE series_id = ?", (date_value, s["id"]))
         con.execute("UPDATE series_monitor SET card = ?, folder = ?, title = ?, status = 'FINISHED', total = 1, "
                     "cover = COALESCE(cover, ?), refreshed_at = ? WHERE id = ?",
                     (json.dumps(card), folder, s["title"] or title_in(card, s["lang"]), card.get("cover"),
                      time.time(), s["id"]))
-    return {"files": int(bool(found)), "dates": int(bool(date_value))}
+    return {"files": int(have), "dates": int(bool(date_value))}
+
+
+def kept_file(s, v) -> Path | None:
+    """The file a refresh found outside the book's own folder (owned.py, book_packs.elsewhere), while it is there."""
+    path = Path(v["file"]) if v["has_file"] and v["file"] else None
+    ours = path and owned.shelf_root(s["lang"]) in path.parents and path.suffix.lower() in EXTS[s["kind"]]
+    return path if ours and owned.whole_file(path) else None
+
+
+async def landed_file(s) -> Path | None:
+    """The file in the book's own folder once a download of Lire's went through: another program may bring it there
+    hours after the last refresh. What a download set aside left there is not the book."""
+    with db() as con:
+        failed = [r[0] for r in con.execute("SELECT f.info_hash IS NOT NULL FROM grabs g LEFT JOIN failed f ON "
+                                            "f.info_hash = g.info_hash WHERE g.folder = ?", (s["folder"],))]
+    found = disk_file(s["lang"], s["folder"], s["kind"]) if failed and not any(failed) else None
+    try:
+        return found if found and found not in await owned.arriving(owned.shelf_root(s["lang"])) else None
+    except (httpx.HTTPError, RuntimeError):
+        return None
 
 
 async def note_pack(s) -> bool:
-    """Mark a book as owned when a pack brought its file since the last refresh. True when it did."""
+    """Mark a book as owned when its file came since the last refresh: through a pack, or under another folder name.
+    True when it did."""
     v = volume_of(s)
     if not v or v["has_file"]:
         return False
-    found = await book_packs.elsewhere(s, s["card"])
-    if found:
-        with db() as con:
-            con.execute("UPDATE series_volumes SET has_file = 1, file = ?, fmt = ? WHERE series_id = ?",
-                        (str(found), profiles.file_format(found.name), s["id"]))
-    return bool(found)
+    found = await landed_file(s) or await book_packs.elsewhere(s, s["card"])
+    hit = owned.Hit(found, None) if found else await owned.find(s, s["card"])
+    if hit:
+        owned.keep((s, hit))
+    return bool(hit)
 
 
 def due_later(s) -> bool:
@@ -673,7 +707,7 @@ async def approve(r, approver):
                     (time.time(), approver["id"], r["id"]))
     try:
         result = await monitor.search_series(s, numbers={1}, entry=entry)
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, HTTPException) as exc:
         log.warning("approved book %s: search failed (%r), left to the wanted search", r["title"], exc)
         result = {"grabbed": []}
     titles = [r["title"]] if result.get("grabbed") else []
@@ -1100,20 +1134,40 @@ LOOP_PLAN = {"authors": (authors_pass, 3600, 3 * 86400, 900)}
 
 # ---------- Books already on disk ----------
 
-def work_folders(root: Path) -> list[str]:
-    """Work folders of a books shelf: '<Author>/<Title>', and '<Author>/<Series>/<NN> - <Title>' inside a series."""
+def work_folders(root: Path, works=None) -> list[str]:
+    """Work folders of a books shelf: '<Author>/<Title>', '<Author>/<Series>/<NN> - <Title>' inside a series, and
+    '<Author>/<Series>/<Title>' when a folder without a book of its own holds several, each under its title. A folder
+    of `works` (by default those Lire's rows name) is a book, not a series: what else it holds came with a release."""
     out = []
-    if not root.is_dir():
-        return out
-    for author in sorted(p for p in root.iterdir() if p.is_dir() and not p.name.startswith(".")):
-        for title in sorted(p for p in author.iterdir() if p.is_dir() and not p.name.startswith(".")):
-            numbered = [p for p in title.iterdir() if p.is_dir() and re.match(r"^\d{1,3} - ", p.name)]
-            if numbered and not any(p.is_file() and p.suffix.lower() in BOOK_EXTS + AUDIO_EXTS
-                                    for p in title.iterdir()):
-                out += [f"{author.name}/{title.name}/{p.name}" for p in sorted(numbered)]
-            else:
-                out.append(f"{author.name}/{title.name}")
+    if works is None:
+        with db() as con:
+            works = {r[0] for r in con.execute("SELECT folder FROM series_monitor WHERE kind IN (?, ?)", (KIND, AUDIO))}
+    for author in disk.folders(root):
+        for title in disk.folders(root / author):
+            here = f"{author}/{title}"
+            inside = [] if holds_book(root / here) else disk.folders(root / here)
+            found = [p for p in inside if re.match(r"^\d{1,3} - ", p)]
+            if here not in works:
+                named = [p for p in inside if p not in found and holds_book(root / here / p)]
+                titles = {own_words(p, author, title) for p in named} - {frozenset()}
+                if len(found) + len(titles) > 1:
+                    found += named
+            out += [f"{here}/{p}" for p in sorted(found)] or [here]
     return out
+
+
+def holds_book(folder: Path) -> bool:
+    """A book file lies directly in this folder."""
+    return any(e.name.lower().endswith(BOOK_EXTS + AUDIO_EXTS) for e in disk.listing(folder))
+
+
+def own_words(name, author, title) -> frozenset:
+    """What a folder's name says beyond the folder above and the author: nothing for a release of the same book, a disc
+    ('CD1'), a part or a format, so those never pass for books of a series."""
+    words = set(pb.norm(tokens(name)))
+    if book_tidy.DISC_DIR.match(name) or PART_DIR.match(name) or words & (set(pb.EBOOK_FORMATS) | set(pb.AUDIO_FORMATS)):
+        return frozenset()
+    return frozenset(w for w in words - set(tokens(author)) - set(tokens(title)) - pb.NOISE - pb.STOP if not w.isdigit())
 
 
 async def find_work(title, author, lang, isbn="") -> dict | None:
@@ -1136,11 +1190,17 @@ async def find_work(title, author, lang, isbn="") -> dict | None:
 
 
 async def match_folder(folder, lang) -> str | None:
-    """The Open Library work of a book folder, when one of its titles and its author's surname agree."""
+    """The Open Library work of a book folder, when one of its titles and its author's surname agree. Another number
+    than the work's own ('Glass 2' for 'Glass') is another book; a year or Calibre's number in brackets is neither."""
     parts = folder.split("/")
     author, title = parts[0], re.sub(r"^\d{1,3} - ", "", parts[-1])
+    title = re.sub(r"\s*\(\d{1,6}\)$", "", title) or title
     work = await find_work(title, "" if author == "Unknown" else author, lang)
-    return work["ref"] if work else None
+    if not work:
+        return None
+    known = set(tokens(f"{work['title']} {work.get('edition_title') or ''}"))
+    numbers = {int(x) for x in set(tokens(title)) - known if x.isdigit() and len(x) < 4}
+    return work["ref"] if numbers <= {pb._number((work.get("series") or {}).get("position"))} else None
 
 
 async def scan_library(limit=SCAN_MAX) -> int:
@@ -1154,11 +1214,15 @@ async def scan_library(limit=SCAN_MAX) -> int:
     scanned = (KIND, AUDIO) if audio_ready() else (KIND,)
     for lang in LANGS:
         root = m.shelf(KIND, lang)["local"]
+        if not disk.is_dir(Path(root)):
+            continue
+        await owned.attach_all(lang)  # the books already asked for first: no need to ask Open Library who they are
+        shelf = await owned.shelf_index(root)
         with db() as con:
             known = {k: {r[0] for r in con.execute("SELECT folder FROM series_monitor WHERE kind = ? AND lang = ? AND "
                                                    "folder IS NOT NULL", (k, lang))} for k in scanned}
-        for folder in work_folders(Path(root)):
-            here = [k for k in scanned if folder not in known[k] and book_files(Path(root) / folder, k)]
+        for folder in await asyncio.to_thread(work_folders, Path(root), ()):
+            here = [k for k in scanned if folder not in known[k] and folder in shelf.inside[k]]
             if not here:
                 continue
             if time.time() - _scan_tried.get(f"{lang}:{folder}", 0) < SCAN_RETRY:
