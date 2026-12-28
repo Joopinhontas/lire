@@ -293,6 +293,31 @@ def test_magazine_issues_are_not_named_after_their_pdf(kv, monkeypatch, tmp_path
     assert [b["enableMetadata"] for b in fake.created] == [False, True]  # an EPUB says its author and its series
 
 
+def test_owned_volumes_are_never_guessed_when_the_kavita_search_fails(kv):
+    main, fake = kv
+    kavita = main.svc.kavita
+    volume = {"id": 7, "minNumber": 1, "maxNumber": 2, "chapters": [{"id": 70, "pages": 10, "minNumber": 1}]}
+    fake.series[1] = {"id": 1, "libraryId": 1, "name": "Iron Fox", "volumes": [volume]}
+    assert run(kavita.owned_volumes(["Iron Fox", ""], "Mangas")) == ({1, 2}, {1: "Iron Fox"})
+    assert run(kavita.owned_volumes(["Half Moon"], "Mangas")) == (set(), {})  # nothing found is an answer
+    fake.search_down = True
+    with pytest.raises(httpx.HTTPError):  # no answer is not "nothing owned": it would all be fetched again
+        run(kavita.owned_volumes(["Iron Fox"], "Mangas"))
+
+
+def test_owned_volumes_are_never_guessed_when_komga_fails(km):
+    main, fake = km
+    import komga
+    assert run(komga.komga.owned_volumes(["Iron Fox"], "Mangas"))[0] == {1, 2, 3}
+    assert run(komga.komga.owned_volumes(["Half Moon"], "Mangas")) == (set(), {})
+
+    def broken(request):
+        return httpx.Response(500) if request.url.path.endswith("/list") else fake.handler(request)
+    komga.komga.client = httpx.AsyncClient(base_url=f"{BASE}/api", transport=httpx.MockTransport(broken))
+    with pytest.raises(httpx.HTTPError):
+        run(komga.komga.owned_volumes(["Iron Fox"], "Mangas"))
+
+
 def test_import_reads_a_library_past_a_thousand_series(km, monkeypatch):
     main, fake = km
     import monitor

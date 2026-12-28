@@ -622,13 +622,10 @@ class Kavita:
         lib = await self.library(library_name)
         wanted = {" ".join(tokens(a)) for a in aliases}
         owned, series = set(), {}
-        found = await asyncio.gather(*(self.request("GET", "/Search/search", params={"queryString": alias})
-                                       for alias in list(dict.fromkeys(aliases))[:4]), return_exceptions=True)
-        for res in found:
-            if isinstance(res, httpx.HTTPError):
-                continue
-            if isinstance(res, BaseException):
-                raise res
+        # A search that fails raises: "nothing found" would have volumes already here fetched again.
+        asked = [alias for alias in dict.fromkeys(aliases) if alias.strip()][:4]
+        for res in await asyncio.gather(*(self.request("GET", "/Search/search", params={"queryString": alias})
+                                          for alias in asked)):
             for s in res.json().get("series", []):
                 names = {" ".join(tokens(s.get(k) or "")) for k in ("name", "localizedName", "originalName")}
                 if s.get("libraryId") == lib and names & wanted:

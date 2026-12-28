@@ -17,6 +17,7 @@ class FakeKavita:
         self.created, self.scans, self.calls = [], [], []
         self.delete_param = "userId"  # "username" before 0.9.2
         self.down = False
+        self.search_down = False
 
     def add_library(self, name, folder, lid=None):
         lib = {"id": lid or len(self.libraries) + 1, "name": name, "type": 0, "folders": [folder], "libraryFileTypes": [1]}
@@ -53,6 +54,13 @@ class FakeKavita:
             return httpx.Response(401)
         if path == "/Library/libraries":
             return httpx.Response(200, json=self.libraries)
+        if path == "/Search/search":
+            if self.search_down:
+                return httpx.Response(500)
+            if not q["queryString"].strip():
+                return httpx.Response(400, json={"errors": {"queryString": ["The queryString field is required."]}})
+            found = [s for s in self.series.values() if q["queryString"].lower() in s["name"].lower()]
+            return httpx.Response(200, json={"series": [{**s, "seriesId": s["id"]} for s in found]})
         if path == "/Series/on-deck":
             found = [s for s in self.deck if not int(q["libraryId"]) or s["libraryId"] == int(q["libraryId"])]
             return httpx.Response(200, json=found[:int(q["PageSize"])])
