@@ -1,0 +1,135 @@
+"""What a file of a series folder is, from its name: a volume, a special, or something Lire leaves alone. A wrong answer
+renames an artbook to volume 1, hides a volume behind it, or packs nothing because a guide holds the number."""
+import pytest
+from pack import files_under, hidden, pack_images
+from tidy import classify, is_numbered_special, plan_folder, volumes_held
+
+S = "Hana Saga"
+
+
+def moves(plan):
+    return {m["from"]: m["to"] for m in plan["moves"]}
+
+
+@pytest.mark.parametrize("stem,volume", [
+    ("Hana Saga T01", 1), ("Hana.Saga.T01.FRENCH.CBZ-x", 1), ("Hana Saga Tome 1 - Le Guide du voyageur", 1),
+    ("Hana Saga 05 - Roman d'hiver", 5), ("Hana Saga T01 + bonus", 1), ("Hana Saga Edition Originale Tome 1", 1),
+    ("Hana Saga Perfect Edition T01", 1), ("Hana Saga 3-in-1 T02", 2), ("Hana Saga v01 (3-in-1)", 1),
+    ("Hana Saga 2024 T03", 3), ("Hana Saga #04", 4), ("Hana Saga n\u00b04", 4), ("[Team] Hana Saga - 03", 3),
+    ("100% Kumo - Hana Saga - 01 - Un titre", 1), ("T01", 1), ("012", 12), ("hs_t05", 5), ("Hana Saga T01+2", 1)])
+def test_a_volume_is_read(stem, volume):
+    if stem != "hs_t05":  # 'hs' says hors-série
+        assert classify(stem, S) == ("T", volume)
+    else:
+        assert classify(stem, S) is None
+
+
+@pytest.mark.parametrize("stem", [
+    "Hana Saga - Artbook 1", "Hana Saga T01 (Artbook)", "Hana Saga - Guide officiel 3", "Hana Saga Fanbook 2",
+    "Hana Saga HS01", "Hana Saga HS 3", "Hana Saga Hors-s\u00e9rie 2", "Hana Saga Roman T02"])
+def test_the_number_of_a_special_is_no_volume(stem):
+    assert classify(stem, S) is None and is_numbered_special(stem, S) and not volumes_held(stem, S)
+
+
+@pytest.mark.parametrize("stem", ["Hana Saga Z T01", "Hana Saga Super 05", "Shin Hana Saga T01", "Hana Saga 2 T01",
+                                  "Hana Saga T12.5", "Hana Saga Chapitre 12", "Hana Saga T01-T10"])
+def test_spin_offs_halves_chapters_and_ranges_are_left_alone(stem):
+    assert classify(stem, S) is None
+
+
+def test_specials_without_a_number_and_other_titles_of_the_series():
+    assert classify("Hana Saga - Artbook", S) == ("SP", None) == classify("Hana Saga SP01+2", S)
+    assert classify("Kaiju No. 8 - Le Guide", "Kaiju No. 8") == ("SP", None)
+    assert classify("Flower Tale T02", S, ("Flower Tale",)) == ("T", 2)
+    assert classify("Flower Tale Z T02", S, ("Flower Tale",)) is None
+
+
+def test_the_volumes_an_archive_stands_for():
+    assert volumes_held("Hana Saga T01-T03", S) == {1, 2, 3} and volumes_held("Hana Saga T04", S) == {4}
+    for stem in ("Hana Saga T01-T10 (extraits)", "Hana Saga T12.5", "Hana Saga - Artbook Tome 5", "Hana Saga Z T01-T03"):
+        assert volumes_held(stem, S) == set(), stem
+
+
+def test_the_real_volumes_get_their_names_beside_an_artbook_and_a_spin_off():
+    files = ["P/Hana Saga - Artbook 1.cbz", "P/Hana Saga - Guide 3.cbz", "P/Hana.Saga.T01.cbz", "P/Hana Saga Z T01.cbz"]
+    plan = plan_folder(S, files)
+    assert moves(plan) == {"P/Hana.Saga.T01.cbz": "Hana Saga T01.cbz"}
+    assert sorted(plan["unmapped"]) == sorted(set(files) - {"P/Hana.Saga.T01.cbz"})
+
+
+def test_a_bare_number_is_what_its_folder_says():
+    left = ["Chapitre 012/012.cbz", "Tome 01/01.cbz", "Tome 01/02.cbz", "Tome 02/01.cbz", "Artbooks/T07.cbz",
+            "Hana Saga Z/T08.cbz", "Bonus/T10.cbz"]
+    assert moves(plan_folder(S, left)) == {}
+    assert moves(plan_folder(S, ["R/Tome 05/05.cbz", "Hana Saga T01-T03/02.cbz", "Hana.Saga.FRENCH-x/T09.cbz",
+                                 "Hana Saga T11-T12 + bonus/11.cbz"])) == {
+        "R/Tome 05/05.cbz": "Hana Saga T05.cbz", "Hana Saga T01-T03/02.cbz": "Hana Saga T02.cbz",
+        "Hana.Saga.FRENCH-x/T09.cbz": "Hana Saga T09.cbz", "Hana Saga T11-T12 + bonus/11.cbz": "Hana Saga T11.cbz"}
+
+
+def test_a_title_lire_does_not_know_never_takes_the_name_of_an_owned_volume():
+    assert moves(plan_folder(S, ["x/Fleur T05.cbz", "Hana Saga T04.cbz"])) == {"x/Fleur T05.cbz": "Hana Saga T05.cbz"}
+    assert moves(plan_folder(S, ["x/Fleur T04.cbz", "Hana Saga T04.cbz"])) == {}
+    assert moves(plan_folder(S, ["x/Fleur T04.cbz", "x/Kumo T05.cbz"])) == {}
+    assert moves(plan_folder(S, ["x/Fleur T04.cbz", "Hana Saga T04.cbz"], names=["Fleur"])) == {
+        "x/Fleur T04.cbz": "Hana Saga T04+2.cbz"}
+
+
+def test_hidden_and_system_files_are_not_tidied():
+    files = ["._Hana.Saga.T01.cbz", ".stversions/Hana Saga T02.cbz", "@eaDir/Hana.Saga.T03.cbz", "Hana.Saga.T01.cbz"]
+    assert moves(plan_folder(S, files)) == {"Hana.Saga.T01.cbz": "Hana Saga T01.cbz"}
+    assert hidden("#recycle/x") and hidden("a/.x") and not hidden("#Hana/T01.cbz")
+
+
+# ---------- Books ----------
+
+def test_books_of_several_titles_never_share_a_name():
+    from book_tidy import plan_book
+    folder = "Maeve Calloway/The Lantern Road"
+    for files in (["A Crown of Reeds/A Crown of Reeds.epub", "The Salt Gate/The Salt Gate.epub"],
+                  ["01 Glass.epub", "02 Ember.epub"],
+                  ["a/The Lantern Road 1 - Reeds.epub", "b/The Lantern Road 2 - Gate.epub"]):
+        plan = plan_book(folder, files)
+        assert plan["moves"] == [] and plan["unmapped"] == files
+    plan = plan_book(folder, ["a/The.Lantern.Road.epub", "b/The Lantern Road 2 - Gate.epub"])  # the work's own book is
+    assert moves(plan) == {"a/The.Lantern.Road.epub": "The Lantern Road.epub"}
+    plan = plan_book(folder, ["The Lantern Road.epub", "b/Calloway - The Lantern Road (2019).epub"])  # a real second copy
+    assert moves(plan) == {"b/Calloway - The Lantern Road (2019).epub": "The Lantern Road+2.epub"}
+
+
+@pytest.mark.parametrize("dirs,lifted", [
+    (("Disc 1 of 3", "Disc 2 of 3"), True), (("CD 01 - Debut", "CD 02 - Milieu"), True), (("Chapitre 1", "Chapitre 2"), True),
+    (("Livre 1/CD1", "Livre 1/CD2", "Livre 2/CD1"), True), (("Debut", "Suite"), False)])
+def test_an_audiobook_in_several_folders_is_never_split(dirs, lifted):
+    from book_tidy import plan_book
+    folder = "Claire Vautrin/La Maison des Brumes"
+    files = [f"Release-x/{d}/{n:02d}.mp3" for i, d in enumerate(dirs) for n in range(1, 3 + i)]
+    plan = plan_book(folder, files)
+    assert moves(plan) == ({f: f.split("/", 1)[1] for f in files} if lifted else {})
+    after = [moves(plan).get(f, f) for f in files]
+    assert plan_book(folder, after)["moves"] == []  # and stays that way
+
+
+# ---------- Images packed ----------
+
+@pytest.mark.parametrize("beside,made", [
+    ("Hana Saga T12.5.cbz", True), ("Hana Saga - Artbook Tome 5.pdf", True), ("Hana Saga T01-T10 (extraits).cbz", True),
+    ("Hana Saga T01-T10.cbz", False), ("Hana Saga T05.cbr", False)])
+def test_images_are_packed_unless_an_archive_holds_the_volume(tmp_path, beside, made):
+    folder = tmp_path / S
+    (folder / "Tome 5").mkdir(parents=True)
+    (folder / "Tome 5" / "1.jpg").write_bytes(b"page")
+    (folder / beside).write_bytes(b"there")
+    assert pack_images(folder / "Tome 5", folder, S, lambda stem: volumes_held(stem, S)) == (["Hana Saga T05.cbz"] if made else [])
+    assert (folder / beside).read_bytes() == b"there"
+
+
+def test_every_file_of_a_folder_is_listed_once(tmp_path):
+    for rel in ("b/2.cbz", "a.cbz", "b/c/3.cbz"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_bytes(b"x")
+    (tmp_path / "loop").symlink_to(tmp_path)
+    (tmp_path / "dead.cbz").symlink_to("nowhere")
+    (tmp_path / "0.cbz").symlink_to("0.cbz")
+    (tmp_path / "link.cbz").symlink_to("a.cbz")
+    assert files_under(tmp_path) == ["a.cbz", "b/2.cbz", "b/c/3.cbz", "link.cbz"] and files_under(tmp_path / "no") == []

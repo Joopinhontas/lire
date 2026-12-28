@@ -280,7 +280,7 @@ def test_upgrade_keeps_the_old_file_when_the_better_one_is_not_there(lire, monke
         con.execute("INSERT INTO upgrades (series_id, number, old_file, old_fmt, info_hash, release, created_at) "
                     "VALUES (?, 1, '/manga/Berserk/Berserk T01.pdf', 'pdf', 'ab', 'r', 0)", (s["id"],))
     sh = main.shelf("manga", "fr")
-    assert asyncio.run(importer.finish_upgrades(sh, "Berserk", ["AB"])) == [(monitor.one_series(s["id"]), 1)]
+    assert asyncio.run(importer.finish_upgrades(sh, "Berserk", ["AB"])) == []  # nothing better: no "upgraded" is told
     assert old.read_bytes() == b"old"
     with monitor.db() as con:
         assert con.execute("SELECT status FROM upgrades").fetchone()[0] == "kept"

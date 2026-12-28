@@ -10,10 +10,11 @@ import re
 import secrets
 import shutil
 import time
+import unicodedata
 from collections import Counter
 from contextlib import asynccontextmanager
 from functools import partial
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import quote, urlencode
 
 import httpx
@@ -1700,7 +1701,7 @@ async def shelved_folders(kind, lang=DEFAULT_LANG):
     try:
         lib = await rd.library(rd.lib_name(sh))
         if lib:
-            for s in await rd.recent_series(limit=1000, library_id=lib):
+            for s in await rd.recent_series(limit=EVERY_SERIES, library_id=lib):
                 parts = readers.folder_of(rd, sh, s).split("/")
                 folders |= {"/".join(parts[:n]) for n in range(kinds.get(kind).depth, len(parts) + 1)}
     except httpx.HTTPError:
@@ -2044,47 +2045,82 @@ def _within(path: str, base: str) -> bool:
     return path == base or path.startswith(base + "/")
 
 
+async def strangers_in(rd, paths, target, rel) -> list[str]:
+    """What the folder of a series holds that is not this series, by its name, then by the files its reader lists."""
+    titles = [target.get(k) for k in ("name", "localizedName", "originalName")] + list(target.get("alternates") or [])
+    for row in monitor.series_rows("WHERE kind = ? AND lang = ? AND folder = ?", (paths["kind"], paths["lang"], rel)):
+        titles += [row["title"], *(row["names"] or [])]
+    names = [n for n in dict.fromkeys(titles) if n and alias_tokens(n)]
+    folder, author = paths["local"] / rel, None
+    if kinds.get(paths["kind"]).depth > 1:  # '<Author>/<Title>'
+        author = rel.split("/")[0]
+        names += [rel.split("/")[-1]] if "/" in rel else []
+    found = await asyncio.to_thread(tidy.strangers, folder, names, author)
+    if found:
+        base = f"{rd.root(paths).rstrip('/')}/{rel}/"
+        try:
+            files = [f.get("filePath") or "" for v in await rd.volumes(target["id"])
+                     for c in v.get("chapters") or [] for f in c.get("files") or []]
+        except httpx.HTTPError as exc:
+            log.warning("delete %s: its files are not known: %r", rel, exc)
+            return found
+        ours = frozenset(unicodedata.normalize("NFC", f.removeprefix(base)) for f in files if f.startswith(base))
+        found = await asyncio.to_thread(tidy.strangers, folder, names, author, ours)
+    return found
+
+
 @app.delete("/api/admin/library/{series_id}")
 async def delete_series(series_id: str, request: Request, kind: str = kinds.DEFAULT, lang: str = ""):
-    """Delete a series from the disk (its torrents too); the id is the one the admin's reader showed."""
+    """Delete a series from the disk (its torrents too); the id is the one the admin's reader showed. Everything is
+    checked before anything goes: the folder must be the series' own, in the reader's whole listing and on the disk."""
     paths = shelf(kinds.pick(kind), pick_lang(lang))
     rd, _ = user_reader(request, series_id)
     try:
         target = await rd.series(series_id)
         lib_id = await rd.library(rd.lib_name(paths))
-        others = await rd.recent_series(limit=500, library_id=lib_id)
+        listed = await rd.recent_series(limit=EVERY_SERIES, library_id=lib_id)  # all of them: any may share the folder
     except httpx.HTTPError as exc:
         raise reader_down(rd, exc) from exc
     inside = (target.get("folderPath") or "").startswith(rd.root(paths).rstrip("/") + "/")
     rel = readers.folder_of(rd, paths, target) if inside else ""
-    if not rel or any(part in ("", ".", "..") for part in rel.split("/")):
+    if not rel or any(part in ("", ".", "..") for part in rel.split("/")) \
+            or str(series_id) not in {str(s["id"]) for s in listed}:  # a listing without it is not the whole one
         raise HTTPException(400, tr("not_in_library"))
-    neighbours = [s["name"] for s in others if str(s["id"]) != str(series_id)
+    neighbours = [s["name"] for s in listed if str(s["id"]) != str(series_id)
                   and _within(readers.folder_of(rd, paths, s), rel)]
-    if not neighbours and rel.count("/") + 1 < kinds.get(paths["kind"]).depth and (paths["local"] / rel).is_dir():
+    local_root, local = paths["local"].resolve(), paths["local"] / rel
+    if any((paths["local"] / part).is_symlink() for part in [rel, *map(str, PurePosixPath(rel).parents)][:-1]) \
+            or local_root not in local.resolve().parents:  # a link leads to files kept elsewhere
+        raise HTTPException(409, tr("path_refused"))
+    if not neighbours and rel.count("/") + 1 < kinds.get(paths["kind"]).depth and local.is_dir():
         # An author's folder, not the book's: what else it holds (an audiobook, a book not indexed yet) must stay.
-        neighbours = sorted(p.name for p in (paths["local"] / rel).iterdir() if p.is_dir())
+        neighbours = sorted(p.name for p in local.iterdir() if p.is_dir())
+    if not neighbours and local.is_dir():  # what no reader lists yet, or lists elsewhere, only the disk tells
+        neighbours = await strangers_in(rd, paths, target, rel)
     if neighbours:
         raise HTTPException(409, tr("shared_folder", folder=rel, names=", ".join(neighbours[:3])))
 
     save_path = f"{paths['save'].rstrip('/')}/{rel}"
     torrents = [t for t in await svc.qbit.torrents()
                 if _within(t.get("save_path"), save_path) or _within(t.get("content_path"), save_path)]
+    alone = local.is_dir()  # before the download client empties it
     if torrents:
         await svc.qbit.delete([t["hash"] for t in torrents])
 
-    local_root = paths["local"].resolve()
-    local = (paths["local"] / rel).resolve()
-    if local_root not in local.parents:
-        raise HTTPException(400, tr("path_refused"))
     for _ in range(20 if torrents else 0):
-        if not local.exists() or not any(local.rglob("*.*")):
+        if not local.exists() or (local.is_dir() and not any(local.rglob("*.*"))):
             break
         await asyncio.sleep(0.5)
-    if local.exists():
-        shutil.rmtree(local)
-    for above in local.parents:  # the author's folder goes with their last book
-        if above == local_root or not above.is_dir() or any(above.iterdir()):
+    try:
+        if local.is_dir():
+            await asyncio.to_thread(shutil.rmtree, local)
+        else:  # Komga's one-shots: the series is one file of a folder it shares, only that file goes
+            local.unlink(missing_ok=True)
+    except OSError as exc:
+        log.warning("delete %s: %r", rel, exc)
+        raise HTTPException(409, tr("up_readonly")) from exc
+    for above in local.parents if alone else ():  # the author's folder goes with their last book
+        if above.resolve() == local_root or not above.is_dir() or any(above.iterdir()):
             break
         above.rmdir()
     for each in readers.configured():

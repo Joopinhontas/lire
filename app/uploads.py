@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import shutil
+import threading
 import time
 import xml.etree.ElementTree as ET
 import zipfile
@@ -48,6 +49,7 @@ GENERIC = {"manga", "mangas", "comic", "comics", "bd", "bds", "livre", "livres",
 PLAIN = {"fr", "en", "vf", "vo", "new", "nouveau"}  # these say nothing at all: '/One Piece/FR/T01.cbz' is One Piece
 MARK = re.compile(r"(?i)[\s\-,:]*\b(?:t|tomes?|vol(?:ume)?s?\.?|v)\s*\.?\s*\d+.*$")  # 'T01', 'Vol. 3-5' and after
 _uploads: dict[str, dict] = {}
+_naming = threading.Lock()  # two files that end at once never take the same free name
 _records: dict[tuple, dict] = {}
 
 
@@ -155,7 +157,9 @@ async def begin(body: Begin, request: Request):
     _uploads[uid] = {"part": part, "final": depot / rel, "size": body.size, "user": request.state.user["id"],
                      "lock": old["lock"] if old else asyncio.Lock()}
     if have == body.size:  # the last piece came, its answer was lost
-        return {"id": uid, "offset": have, **await asyncio.to_thread(finish, uid)}
+        async with _uploads[uid]["lock"]:
+            done = await asyncio.to_thread(finish, uid) if uid in _uploads else {"done": True}  # announced twice at once
+        return {"id": uid, "offset": have, **done}
     return {"id": uid, "offset": have, "done": False}
 
 
@@ -172,7 +176,8 @@ def finish(uid) -> dict:
         raise HTTPException(422, tr(f"up_{why}"))
     try:
         final.parent.mkdir(parents=True, exist_ok=True)
-        part.rename(free_name(final))
+        with _naming:
+            part.rename(free_name(final))
     except OSError as exc:
         raise disk_error(exc) from exc
     try:
@@ -222,7 +227,7 @@ def xml_of(z: zipfile.ZipFile, name: str):
         with z.open(name) as f:
             data = f.read(RECORD_MAX)
         return None if b"<!ENTITY" in data else ET.fromstring(data)
-    except (KeyError, ET.ParseError, zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError, ValueError):
+    except Exception:  # noqa: BLE001  damaged, encrypted, unknown encoding: whatever is wrong with it, no record
         return None
 
 

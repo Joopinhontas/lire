@@ -294,7 +294,7 @@ def says_another(path, w: Wanted, kind=KIND) -> bool:
     """True when a file of the book's own folder (its path in it) is clearly another book: a folder named like the book
     may be its series'. It takes the number of another volume, and nothing that says this book; the title right before
     that number ('Les Veilleurs - Tome 2') is the series' name. Any other name is left to the book."""
-    names = [d for d in PurePosixPath(path).parts[:-1] if not book_tidy.DISC_DIR.match(d)]
+    names = [d for d in PurePosixPath(path).parts[:-1] if not book_tidy.PART_DIR.match(d)]
     stem = PurePosixPath(path).stem
     said = volumes_said(stem, kind == AUDIO).union(*map(volumes_said, names))
     if kind != AUDIO:  # 'Les Veilleurs 02 - Title'
@@ -427,7 +427,7 @@ class Shelf:
         files = self.inside[unit.kind].get(folder, [])
         if sure:
             files = [f for f in files if not says_another(f[len(folder) + 1:], w, unit.kind)]
-        inner = [d for d in unit.dirs[folder.count("/") + 1:] if not book_tidy.DISC_DIR.match(d)]
+        inner = [d for d in unit.dirs[folder.count("/") + 1:] if not book_tidy.PART_DIR.match(d)]
         if not sure and not all(says(d, w) is not None or fits(d, w) for d in inner):
             return None
         if unit.kind == AUDIO:

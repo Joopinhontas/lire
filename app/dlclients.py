@@ -1183,7 +1183,7 @@ class Downloads:
         self.where: dict[str, tuple[Client, str]] = {}
         self.seen: dict[int, list] = {}  # {client id: what it listed last}, for the time it does not answer
         self.lost: dict[int, tuple[float, ClientDown]] = {}  # {client id: (when, why)} it did not answer
-        self.problems: dict[tuple, dict] = {}  # {(client id, job): why settle() left a finished job where it is}
+        self.problems: dict[tuple, dict] = {}  # {(client id, job): why a finished job is not in its series folder}
         self.loader = None  # called once before first use when nothing configured the clients yet
         self.configured = False
 
@@ -1244,11 +1244,12 @@ class Downloads:
                     category = self.categories.get(k)
         save = swap_root(item.get("save_path") or "", c.roots, self.roots, shelf)
         content = swap_root(item.get("content_path") or "", c.roots, self.roots, shelf)
-        state, h, problem = item.get("state"), (item.get("hash") or "").lower(), None
+        state, h, problem = item.get("state"), (item.get("hash") or "").lower(), self.problems.get((c.id, item["remote"]))
         if client.protocol == TORRENT and meta and meta.get("info_hash"):
             h = meta["info_hash"]  # a hybrid torrent this client lists under its v2 hash
         if client.protocol == USENET:
             h = (meta or {}).get("info_hash") or hashlib.sha1(f"{c.id}:{item['remote']}".encode()).hexdigest()
+            problem = None
             if meta and meta.get("save_path"):
                 save = meta["save_path"]
                 if meta.get("moved_to"):

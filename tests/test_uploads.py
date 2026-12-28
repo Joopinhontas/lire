@@ -210,3 +210,44 @@ def test_series_of_a_heap_of_files():
     assert mixed == {"Ma BD/A lire"}
     assert [up.series_of(f, {}, names, mixed) for f in files] == [
         "Naruto", "Bleach", "One Piece", "One Piece", "scan final", "One Piece", "One Piece", "", "Dandadan", "Berserk"]
+
+
+@pytest.mark.parametrize("record", ["<ComicInfo><Series>Hana</Series", '<?xml version="1.0" encoding="x-nope"?><ComicInfo/>', "\x00"])
+def test_a_record_that_cannot_be_read_does_not_break_the_page(lib, record):
+    main, _ = lib
+    c = admin(main)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("1.jpg", "x")
+        z.writestr("ComicInfo.xml", record)
+    assert send(c, "Hana Saga T05.cbz", out.getvalue()).json()["done"]
+    assert c.get("/api/admin/manual-import").status_code == 200
+    assert plans(c)["Hana Saga T05.cbz"]["plan"]["volume"] == 5
+
+
+@pytest.mark.parametrize("byte,value", [(8, 1), (10, 99)])  # locked with a password, packed in an unknown way
+def test_a_record_locked_or_packed_oddly_is_no_record(lib, byte, value):
+    import uploads
+    data = bytearray(comic("<Series>Hana</Series>"))
+    data[data.rfind(b"PK\x01\x02") + byte] = value
+    with zipfile.ZipFile(io.BytesIO(bytes(data))) as z:
+        assert uploads.xml_of(z, "ComicInfo.xml") is None
+
+
+def test_files_that_end_at_once_never_take_the_same_name(lib):
+    import threading
+    import uploads
+    _, tmp = lib
+    depot = tmp / "manga" / uploads.DEPOT
+    (depot / uploads.PARTIAL).mkdir(parents=True)
+    texts = [comic(f"<Series>Hana {n}</Series>") for n in range(12)]
+    for n, data in enumerate(texts):
+        part = depot / uploads.PARTIAL / f"{n}.part"
+        part.write_bytes(data)
+        uploads._uploads[f"u{n}"] = {"part": part, "final": depot / "Hana Saga T01.cbz", "size": len(data)}
+    jobs = [threading.Thread(target=uploads.finish, args=(f"u{n}",)) for n in range(12)]
+    for job in jobs:
+        job.start()
+    for job in jobs:
+        job.join()
+    assert sorted(p.read_bytes() for p in depot.iterdir() if p.is_file()) == sorted(texts)

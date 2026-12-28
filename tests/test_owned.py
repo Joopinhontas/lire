@@ -603,8 +603,9 @@ def test_a_folder_named_with_another_number_is_another_book(bk, folder, ref):
     assert run(bk[1].match_folder(folder, "en")) == ref
 
 
-def test_a_full_page_of_series_is_never_a_lost_shelf(reader):
+def test_a_full_page_of_series_is_never_a_lost_shelf(reader, monkeypatch):
     main, fake, monitor, root, on_disk, refresh = reader
+    monkeypatch.setattr(monitor, "LISTED", 1000)
     import settings
     with main.db() as con:
         ids = [con.execute("INSERT INTO series_monitor (kind, ref, lang, title, added_at) VALUES ('manga', ?, 'fr', 'x', 0)",

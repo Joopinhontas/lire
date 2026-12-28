@@ -66,7 +66,7 @@ _search_lock = asyncio.Lock()
 HOOKS: dict[str, dict] = {}
 IMPORTERS: list = []
 SEEN = "monitor.shelves_seen"  # shelves of manga and comics Lire itself has seen files on
-LISTED = 1000  # series asked to the reader at most: a full page says nothing of what is not on it
+LISTED = 100_000  # series asked to the reader at most: a full page says nothing of what is not on it
 EMPTIED = "monitor.shelves_emptied"  # shelves of manga and comics whose series the reader suddenly stopped listing
 _lost: set = set()  # shelves already told as lost
 

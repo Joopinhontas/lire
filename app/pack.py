@@ -4,14 +4,47 @@ Kavita files loose images under a separate series, so a series mixing CBZ packs 
 twice. Lire packs the images next to the other volumes and its Kavita libraries skip loose images entirely;
 the original files stay where they are so the torrent keeps seeding.
 """
+import errno
+import os
 import re
+import shutil
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from parse import parse_volumes
 
 IMAGES = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".bmp"}
 ARCHIVES = {".cbz", ".cbr", ".cb7", ".zip", ".rar", ".7z", ".pdf", ".epub"}
+# Folders a NAS, a sync tool or a system keeps for itself: what lies in them is no book of the library.
+SYSTEM_DIRS = {"#recycle", "#snapshot", "@eadir", "@recycle", "@recently-snapshot", "@tmp", "$recycle.bin", "lost+found",
+               "system volume information"}
+
+
+def hidden(rel) -> bool:
+    """A path (relative to its shelf or folder) nobody should tidy: '._x.cbz', '.stversions/', '#recycle/'..."""
+    return any(p.startswith(".") or p.lower() in SYSTEM_DIRS for p in PurePosixPath(rel).parts)
+
+
+def files_under(folder) -> list[str]:
+    """Every file under a folder, as sorted paths relative to it. Folders that are links, or that cannot be read, are
+    not entered. One look per folder: a library of thousands of series is read in seconds."""
+    out, todo = [], [("", str(folder))]
+    while todo:
+        rel, path = todo.pop()
+        try:
+            with os.scandir(path) as found:
+                entries = list(found)
+        except OSError:
+            continue
+        for e in entries:
+            try:
+                if e.is_dir(follow_symlinks=False):
+                    todo.append((f"{rel}{e.name}/", e.path))
+                elif e.is_file():
+                    out.append(rel + e.name)
+            except OSError:  # a link that leads to itself: the others still count
+                continue
+    return sorted(out)
 
 
 def natural_key(path: Path):
@@ -75,22 +108,31 @@ def volume_name(series: str, volume: int, ext: str = ".cbz", width: int = 2) -> 
     return f"{series} {marker}{volume:0{width}d}{ext}"
 
 
-def pack_images(content: Path, series_dir: Path, series: str) -> list[str]:
-    """Write '<series> T<nn>.cbz' for every volume shipped as images the series has no archive for yet."""
+def pack_images(content: Path, series_dir: Path, series: str, holds=None) -> list[str]:
+    """Write '<series> T<nn>.cbz' for every volume shipped as images the series has no archive for yet. `holds`: the
+    volumes an archive of the series stands for, from its name (tidy.volumes_held); a half volume or an artbook is not
+    the volume. A page keeps no date a zip cannot write (before 1980), and nothing unfinished stays behind."""
+    holds = holds or (lambda stem: {volume_of(stem)} - {None})
     have = set()
     for archive in series_dir.rglob("*"):
-        if archive.is_file() and archive.suffix.lower() in ARCHIVES:
-            have |= parse_volumes(archive.stem)[0]
+        if archive.suffix.lower() in ARCHIVES and not hidden(archive.relative_to(series_dir)) and archive.is_file():
+            have |= holds(archive.stem)
     made = []
     for volume, images in volume_dirs(content):
-        if volume in have:
-            continue
         target = series_dir / volume_name(series, volume, width=3 if volume >= 100 else 2)
+        if volume in have or target.exists():
+            continue
+        if shutil.disk_usage(series_dir).free < sum(image.stat().st_size for image in images):
+            raise OSError(errno.ENOSPC, "not enough room for", str(target))  # known before writing for nothing
         partial = target.with_name(target.name + ".part")
-        with zipfile.ZipFile(partial, "w", zipfile.ZIP_STORED) as archive:
-            for index, image in enumerate(images, 1):
-                archive.write(image, f"{index:04d}{image.suffix.lower()}")
-        partial.replace(target)
+        try:
+            with zipfile.ZipFile(partial, "w", zipfile.ZIP_STORED, strict_timestamps=False) as archive:
+                for index, image in enumerate(images, 1):
+                    archive.write(image, f"{index:04d}{image.suffix.lower()}")
+            partial.replace(target)
+        except BaseException:
+            partial.unlink(missing_ok=True)  # a '.part' left there would read as a download under way for ever
+            raise
         have.add(volume)
         made.append(target.name)
     return made
