@@ -309,12 +309,11 @@ def lib_name(sh) -> str:
 
 
 def library_problems(libraries) -> list:
-    """[(health code, params)]: the audiobook libraries that stand on another folder than the books shelf, where what
-    Lire imports is never found."""
-    import readers
+    """[(health code, params)]: the audiobook libraries that do not stand on the books shelf itself. Audiobookshelf
+    gives an item's folder from its library's: on the folder above or below, what Lire imports is never found."""
     for sh in audio_shelves():
-        roots = [r for r in libraries.get(lib_name(sh)) or [] if r]
-        if roots and not readers.holds(roots, root(sh)):
+        roots = [r or "/" for r in libraries.get(lib_name(sh)) or []]
+        if roots and root(sh) not in roots:
             return [("library_root", {"library": lib_name(sh), "path": root(sh), "found": ", ".join(roots)})]
     return []
 

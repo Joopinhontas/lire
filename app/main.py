@@ -360,7 +360,7 @@ async def ensure_library(sh, refused=None):
             log.warning("%s library %s: %s", rd.name, rd.lib_name(sh), exc)
             continue
         copy = k.library == kinds.TEMPLATE and sh["lang"] != DEFAULT_LANG
-        if not lib and k.library == kinds.TEMPLATE and not copy and (theirs := readers.named_otherwise(rd, sh)):
+        if not lib and k.library == kinds.TEMPLATE and not copy and (theirs := ", ".join(readers.named_otherwise(rd, sh))):
             log.warning("%s has no library %s: %s shows the folder %s", rd.name, rd.lib_name(sh), theirs, rd.root(sh))
             lib = None
         elif not lib and (copy or mounted(sh["kind"])):

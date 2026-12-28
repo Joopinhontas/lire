@@ -373,9 +373,10 @@ def test_an_audiobookshelf_library_lire_did_not_make_keeps_its_settings(app_modu
     assert len(fake.items) == 1 and run(audiobookshelf.item_of(sh, "Jane Doe/Quiet River")) is None  # an ebook only
     probe = run(audiobookshelf.client.probe())
     assert probe["admin"] and audiobookshelf.library_problems(probe["libraries"]) == []
-    fake.libraries["mine"]["folders"] = [{"fullPath": "/audio"}]
-    found = audiobookshelf.library_problems(run(audiobookshelf.client.probe())["libraries"])
-    assert [code for code, _ in found] == ["library_root"]
+    for elsewhere in ("/audio", "/books/Jane Doe", "/"):  # its items are named from its own folder
+        fake.libraries["mine"]["folders"] = [{"fullPath": elsewhere}]
+        found = audiobookshelf.library_problems(run(audiobookshelf.client.probe())["libraries"])
+        assert [code for code, _ in found] == ["library_root"]
     uid = fake.add_user("reader", None)
     fake.key_of = uid
     assert run(audiobookshelf.client.probe())["admin"] is False
