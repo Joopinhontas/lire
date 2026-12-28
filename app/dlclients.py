@@ -1435,8 +1435,9 @@ class Downloads:
                 try:  # one job that cannot move never holds back the others
                     if src is None or dst_dir is None or not src.exists():
                         raise Stays("unseen_folder", "a folder Lire cannot see")
-                    if (not (item.get("name") or "").strip() or any(p.startswith(path + "/") for p in places)
-                            or path in {r.rstrip("/") for r in c.roots.values() if r}):
+                    shared = (not (item.get("name") or "").strip() or any(p.startswith(path + "/") for p in places)
+                              or path in {r.rstrip("/") for r in c.roots.values() if r})
+                    if shared and dst_dir not in (src, src.parent):  # unless nothing has to move
                         raise Stays("shared_folder", "the folder of other downloads too")
                     await self.bring(src, dst_dir, f"{c.id}:{item['remote']}", done)
                     log.info("%s: %s is in %s", c.name, item["name"], dst_dir)
