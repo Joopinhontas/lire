@@ -264,3 +264,104 @@ def test_the_language_comes_from_the_tag_then_the_month_and_else_fits_both():
     for title, want in langs.items():
         assert pm.analyse(raw(title), ALIAS, ()).langs == want, title
     assert pm.said_langs(["byte", "notes", "usa", "octobre", "fr"]) == {"fr"} and pm.said_langs(["usa"]) == {"en"}
+
+
+# ---------- Another title, or ours ----------
+
+def test_a_word_anywhere_before_the_issue_makes_another_title():
+    for title in ("Byte Notes et Jardin N°12", "Byte Notes à Table N°12", "Byte Notes and Garden - Issue 5",
+                  "Byte Notes Magazine Junior N°12", "Byte Notes Magazine Junior - Mars 2026", "Byte Notes Collection Jardin N°12",
+                  "Byte Notes The Garden Edition - March 2026", "Byte Notes Complete Manual - Issue 5", "Byte Notes 3D N°12",
+                  "Byte Notes Dimanche N°12", "Byte Notes Mer N°12", "Byte Notes du Jardin N°12"):
+        for numbering in (pm.NUMBER, pm.DATE):
+            assert keys_of(title, numbering)[0] == "other_title", title
+
+
+def test_what_a_release_writes_around_the_issue_stays_ours():
+    for title in ("Byte Notes Magazine N°12", "Byte Notes France N°12 Mars 2026", "Byte Notes N°12 Cuisine et Jardin Mars 2026",
+                  "Byte Notes Magazine French PDF N°12", "Byte Notes Numéro Double N°12", "Byte Notes Revue Numéro 12",
+                  "Byte Notes - Mars 2026 - N°12 - Spring Garden", "Byte Notes The Magazine Issue 12", "Byte Notes 12 Jardin 2026"):
+        assert keys_of(title, pm.NUMBER) == (None, {12}), title
+    for title in ("Byte Notes - Mars 2026", "Byte.Notes.2026-03.FRENCH.PDF", "Byte Notes USA - March 2026",
+                  "Byte Notes UK March 2026", "Byte Notes (US) - March 2026", "Byte Notes Magazine Mars 2026 Jardin"):
+        assert keys_of(title, pm.DATE) == (None, {202603}), title
+    for title in ("Byte Notes Hors-Série N°4", "Byte Notes Hors-Série Cuisine N°4", "Byte Notes Magazine HS 4 Jardin"):
+        assert keys_of(title, pm.NUMBER, hs=True) == (None, {4}), title
+    siblings = [["byte", "notes", "hors", "serie", "cuisine"]]
+    assert keys_of("Byte Notes Hors-Série Cuisine N°4", pm.NUMBER, hs=True, siblings=siblings)[0] == "other_title"
+    assert keys_of("Byte Notes Australia - March 2026", pm.DATE)[0] == "other_title"  # another edition
+
+
+# ---------- Dates ----------
+
+def test_a_double_issue_is_its_first_month_in_the_right_year():
+    cases = {"Décembre-Janvier 2026": 202512, "December/January 2026": 202512, "Dec-Jan 2026": 202512,
+             "Décembre 2025-Janvier 2026": 202512, "December 2025 - January 2026": 202512, "Nov-Dec-Jan 2026": 202511,
+             "Juillet-Août 2026": 202607, "Juillet.Aout.2026": 202607, "July & August 2026": 202607,
+             "Janvier/Février/Mars 2026": 202601, "January to March 2026": 202601, "Janvier à Mars 2026": 202601,
+             "2026 March": 202603, "2026, Mars": 202603, "2026 03": 202603, "2026 12": 202612, "Décembre 2026": 202612}
+    for text, month in cases.items():
+        assert keys_of(f"Byte Notes - {text} PDF", pm.DATE) == (None, {month}), text
+    assert keys_of("Byte Notes 2025 10 recettes", pm.DATE)[0] == "no_volumes"
+
+
+def test_january_to_december_is_the_whole_year():
+    for text in ("January-December 2025", "Janvier à Décembre 2025", "Jan-Dec 2025", "2025 (Complete)"):
+        assert keys_of(f"Byte Notes - {text}", pm.DATE) == (None, {202500 + m for m in range(1, 13)}), text
+
+
+def test_a_year_after_the_number_is_not_the_end_of_a_pack():
+    for title in ("Byte Notes N°130 - 2026", "Byte Notes Issue 130 - 2026", "Byte Notes - No.130 - 2026 PDF",
+                  "Byte Notes N°130-2026", "Byte Notes Number 130"):
+        assert keys_of(title, pm.NUMBER) == (None, {130}), title
+    assert keys_of("Byte Notes N°1990 - 2026", pm.NUMBER) == (None, {1990})
+    assert keys_of("Byte Notes N°1990-1995", pm.NUMBER) == (None, set(range(1990, 1996)))
+    assert keys_of("Byte Notes N°120 - 130", pm.NUMBER) == (None, set(range(120, 131)))
+    assert pm.issue_of("Volume 42, Number 3, March 2026").numbers == pm.issue_of("v42n03").numbers == {4203}
+
+
+def test_days_written_with_their_weekday_or_across_two_months():
+    cases = {"du 30 mars au 5 avril 2026": 20260330, "Samedi 14 mars 2026": 20260314, "Sat 14 March 2026": 20260314,
+             "Saturday, March 14, 2026": 20260314, "March 28 - April 3, 2026": 20260328, "20260314": 20260314,
+             "December 28 - January 3, 2026": 20251228, "March 14-20, 2026": 20260314}
+    for text, day in cases.items():
+        assert keys_of(f"Byte Notes {text}", pm.DAY) == (None, {day}), text
+
+
+def test_long_names_are_read_quickly():
+    import time
+    start = time.perf_counter()
+    for piece in ("mars ", "mars - ", " ", "2026 mars ", "14 mars ", "n° 1 - ", "v1 "):
+        pm.issue_of("n°12 " + piece * 400)
+    assert time.perf_counter() - start < 2
+
+
+# ---------- Several issues in one ----------
+
+def test_the_numbers_of_a_double_issue_are_all_read():
+    for text in ("N°130-131", "N°130 & 131", "N°130/131", "N°130_131", "N130.131", "N°130 et 131", "N°130 + 131", "130-131",
+                 "Issue 130 and 131", "N°130 & N°131", "N°130-131 Juillet-Août 2026", "N°130/131 Jardin"):
+        assert keys_of(f"Byte Notes {text}", pm.NUMBER) == (None, {130, 131}), text
+    assert keys_of("Byte Notes Issues 120, 121, 122 PDF", pm.NUMBER)[1] == {120, 121, 122}
+    assert keys_of("Byte Notes HS 25-26", pm.NUMBER, hs=True)[1] == {25, 26}
+    assert pm.issue_of("Vol 42 No 3-4").numbers == {4203, 4204}
+    assert pm.issue_of("N°130-131").double and not pm.issue_of("N°130-132").double
+
+
+def test_a_number_that_is_not_the_next_issue_is_left_alone():
+    for text in ("#130-2026", "N°130 - 2026", "N°130, 2026", "N°130 & 7 jeux", "N°130, 131 recettes", "N°130 131 idées",
+                 "N°130 14 mars 2026", "N°130 Mars 2026 131 pages"):
+        assert keys_of(f"Byte Notes {text}", pm.NUMBER) == (None, {130}), text
+    assert keys_of("Byte Notes N°2025, 2026", pm.NUMBER)[1] == {2025}
+    assert keys_of("Byte Notes N°12 13 Décembre 2026", pm.NUMBER)[1] == {12}
+    assert keys_of("Byte Notes Spécial 6-7 ans", pm.NUMBER, hs=True)[1] == {6}
+
+
+def test_a_file_with_two_issues_keeps_both_numbers_in_its_name():
+    name = pm.file_name("Byte Notes", 9, 3, ".pdf", "2026-07-01", 10)
+    assert name == "Byte Notes #009-010 (2026-07).pdf" and kavita(name[:-4])[:2] == ("Byte Notes", "009")
+    assert pm.parse_names(name[:-4]) == ("Byte Notes", (9, 10)) and pm.parse_name(name[:-4]) == ("Byte Notes", 9)
+    assert pm.parse_names("Byte Notes #009-010 (2026-07)+2") == ("Byte Notes", (9, 10))
+    assert pm.parse_names("Byte Notes #130-2026") is None and pm.parse_names("Byte Notes #130-12") is None
+    dated = pm.known_dates(releases(["Byte Notes N°130-131 Juillet-Août 2026"]), pm.NUMBER)
+    assert dated == {130: 202607, 131: 202607}

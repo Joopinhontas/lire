@@ -431,10 +431,10 @@ def trends_of(raws, fr: dict, en: dict, today: date) -> list:
         if not ok:
             continue
         issue = parse_mag.issue_of(rest)
-        if issue.hs or issue.pack or (said & {"epub", "mobi", "azw3"} and not said & {"pdf"}):
+        if issue.hs or (issue.pack and not issue.double) or (said & {"epub", "mobi", "azw3"} and not said & {"pdf"}):
             continue
-        if not issue.numbers and not issue.months and (n := parse_mag.bare_number(rest)) is not None:
-            issue.numbers.add(n)
+        if not issue.numbers and not issue.months:
+            issue.numbers |= parse_mag.bare_numbers(rest)
         if not recent(issue, raw.get("publishDate") or "", today):
             continue
         at = (issue.days or issue.months or [None])[0]

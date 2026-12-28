@@ -124,7 +124,7 @@ Monte le dossier des livres dans Lire en `/library/books` (et `/library/books-la
 
 **Chercher > Magazines** prend le nom d'un magazine. Lire trouve sa fiche (Wikidata et tes indexeurs en parallèle), te dit en une ligne ce qu'il a trouvé (« 21 numéros, du n°118 au n°140, environ tous les deux mois, en français ») et à quel rythme il sort, et tu appuies sur **Suivre**. Les nouveaux numéros arrivent tout seuls ; **Récupérer les anciens** va chercher les précédents, avec leur nombre et leur taille affichés avant.
 
-- **Numérotés ou datés** : chaque numéro est rangé en `Titre #130 (2026-03).pdf`, `Titre #202603.pdf` pour un magazine numéroté par date, ou `Titre #261217 (2026-12-17).pdf` pour un hebdomadaire, des noms que Kavita et Komga trient correctement.
+- **Numérotés ou datés** : chaque numéro est rangé en `Titre #130 (2026-03).pdf`, `Titre #202603.pdf` pour un magazine numéroté par date, ou `Titre #261217 (2026-12-17).pdf` pour un hebdomadaire, des noms que Kavita et Komga trient correctement. Un numéro double porte son premier mois : décembre-janvier 2026 devient `#202512`. Un fichier qui contient plusieurs numéros les garde tous, `Titre #130-131 (2026-07).pdf`, et chacun compte comme possédé.
 - **Tendances** : avant même de taper un nom, l'onglet montre les magazines partagés en ce moment, par rayon. Les couvertures sont celles du dernier numéro en vente, d'après les listes publiques de journaux.fr et newsstand.co.uk.
 - **Les hors-série** sont une série à part, avec leur page et leur bouton, pour ne jamais se mélanger aux numéros normaux.
 - **Calendrier** : le prochain numéro apparaît à sa date attendue avec une horloge, un contour en pointillé et le mot « attendu », puis « en retard » une fois la date passée.
@@ -248,7 +248,7 @@ Le webhook générique reçoit un JSON en `POST` (avec `Authorization: Bearer <j
 - un livre ou une série terminée que tu as déjà est laissé tranquille : il n'y a rien à télécharger ;
 - un titre qui ressemble seulement au tien n'est jamais coché d'office.
 
-Une liste contient jusqu'à 3000 titres. Les comptes AniList ont leur page, [sans fichier](#anilist). Les choix d'un membre deviennent des demandes, 20 à la fois.
+Quand un tableau donne la longueur d'une série et les tomes que tu possèdes, ce sont tes tomes qui comptent. Une liste contient jusqu'à 3000 titres ; au-delà, la page dit combien de lignes ont été laissées de côté. Les comptes AniList ont leur page, [sans fichier](#anilist). Les choix d'un membre deviennent des demandes, 20 à la fois.
 
 ## Import manuel
 

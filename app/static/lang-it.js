@@ -1514,6 +1514,7 @@ export default {
   "imp.naming": "{done} di {total} cercati",
   "imp.leave": "Puoi lasciare la pagina, Lire va avanti.",
   "imp.n.line": { one: "titolo", other: "titoli" },
+  "imp.n.left": { one: "riga esclusa: una lista contiene al massimo 3000 titoli. Inseriscila in un'altra lista quando questa è finita.", other: "righe escluse: una lista contiene al massimo 3000 titoli. Inseriscile in un'altra lista quando questa è finita." },
   "imp.again": "Un'altra lista",
   "imp.againTitle": "Cambiare lista?",
   "imp.againBody": "Questa viene dimenticata. Ciò che segui già resta seguito.",

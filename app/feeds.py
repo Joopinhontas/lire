@@ -264,8 +264,8 @@ def item_key(item: dict, numbering: str = parse_mag.NUMBER) -> tuple[int | None,
     if numbering == parse_mag.DATE:
         month = issue.months[0] if issue.months else parse_mag.month_of(item.get("date"))
         return month, issue.hs
-    if len(issue.numbers) == 1:
-        return next(iter(issue.numbers)), issue.hs
+    if len(issue.numbers) == 1 or issue.double:
+        return min(issue.numbers), issue.hs
     stem = PurePosixPath(urlsplit(item["url"]).path).name
     found = re.search(r"(?<!\d)0*(\d{1,4})(?!\d)", re.sub(r"0x(?=\d)", "", stem, flags=re.I))
     return (int(found.group(1)) if found else None), issue.hs

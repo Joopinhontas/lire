@@ -416,7 +416,7 @@ function itemRow(i, tick) {
           : i.found === "down" ? badge(ICON.alert, h.t("imp.st.down"), "bad")
             : i.state && i.state !== "missing" ? badge(ICON.check, h.t(`imp.st.${i.state === "followed" && i.kind === "book" ? "wanted" : i.state}`), "done") : "";
   const asked = i.found === "maybe" ? `<span class="hint">${t("imp.asked", { name: i.asked })}</span>` : "";
-  const upto = tick && i.kind !== "book" ? `<label class="imp-upto">${t("imp.upto")}<input class="input tnum" type="number" inputmode="numeric" min="0" max="400" value="${p.upto || ""}" placeholder="0" data-upto="${i.id}"></label>` : "";
+  const upto = tick && i.kind !== "book" ? `<label class="imp-upto">${t("imp.upto")}<input class="input tnum" type="number" inputmode="numeric" min="0" max="999" value="${p.upto || ""}" placeholder="0" data-upto="${i.id}"></label>` : "";
   return `<div class="row imp-item" data-id="${i.id}">
     ${tick ? `<label class="mi-pick"><input type="checkbox" data-tick="${i.id}"${p.on ? " checked" : ""} aria-label="${esc(i.title)}"></label>` : ""}
     ${i.ref ? cover : ""}<div class="row-main"><div class="row-title">${link ? `<a href="${esc(link)}">${esc(i.title)}</a>` : esc(i.title)}</div>
@@ -455,9 +455,10 @@ function drawState(b) {
   const share = list.total ? list.named / list.total : 1;
   const naming = list.named < list.total;
   const warn = !list.books_ready && b.todo.some((i) => i.kind === "book") ? `<div class="banner banner-warn">${ICON.alert}<p>${t("imp.noBooks")}</p></div>` : "";
+  const left = list.left ? `<div class="banner banner-warn">${ICON.alert}<p>${esc(h.tn(list.left, "imp.n.left"))}</p></div>` : "";
   box.innerHTML = naming ? `<div class="live-progress imp-live"><div class="row-meta">${h.spinner}<b>${esc(h.t("imp.naming", { done: list.named, total: list.total }))}</b></div>
-      <div class="bar" role="progressbar" aria-label="${t("imp.tab.list")}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(share * 100)}"><span></span></div><p class="hint">${t("imp.leave")}</p></div>${warn}`
-    : `<div class="imp-sum"><p>${list.name ? `<b>${esc(list.name)}</b> · ` : ""}${esc(h.tn(list.total, "imp.n.line"))}</p><button class="btn btn-small btn-quiet" type="button" data-again>${t("imp.again")}</button></div>${warn}`;
+      <div class="bar" role="progressbar" aria-label="${t("imp.tab.list")}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(share * 100)}"><span></span></div><p class="hint">${t("imp.leave")}</p></div>${left}${warn}`
+    : `<div class="imp-sum"><p>${list.name ? `<b>${esc(list.name)}</b> · ` : ""}${esc(h.tn(list.total, "imp.n.line"))}</p><button class="btn btn-small btn-quiet" type="button" data-again>${t("imp.again")}</button></div>${left}${warn}`;
   box.querySelector(".bar span")?.style.setProperty("--p", String(share));
   box.querySelector("[data-again]")?.addEventListener("click", async (e) => {
     if (!await h.confirmDialog({ title: h.t("imp.againTitle"), body: h.t("imp.againBody"), confirm: h.t("imp.again") })) return;
@@ -486,7 +487,7 @@ function wireList(box) {
     const id = Number(e.target.dataset.upto);
     if (!id) return;
     const p = picks.get(id);
-    p.upto = Math.max(0, Math.min(400, Number(e.target.value) || 0));
+    p.upto = Math.max(0, Math.min(999, Math.trunc(Number(e.target.value)) || 0));
     if (p.upto && !p.on) { // giving the number is the answer Lire was waiting for
       p.on = true;
       root.querySelector(`[data-tick="${id}"]`).checked = true;
