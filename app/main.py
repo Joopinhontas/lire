@@ -1203,6 +1203,12 @@ def check_grab_size(keys):
         raise HTTPException(422, tr("too_many_files", asked=asked, limit=limit))
 
 
+def learn_hash(r, link) -> str | None:
+    """The info hash of a release, read from its .torrent or magnet when the indexer gave none. An NZB has none."""
+    r.info_hash = r.info_hash or dlclients.payload_hash(*link)
+    return r.info_hash
+
+
 async def add_release(entry, r, user_id, lang=DEFAULT_LANG, override=False, fetched=None):
     """Hand one release to its download client, remember the grab and record the event. `fetched`: its download link
     already read (fetch_all)."""
@@ -1210,6 +1216,7 @@ async def add_release(entry, r, user_id, lang=DEFAULT_LANG, override=False, fetc
     folder = folder_for(entry, lang)
     save = f"{target['save']}/{folder}"
     kind, payload = fetched or await svc.fetch_torrent(r.raw["downloadUrl"])
+    learn_hash(r, (kind, payload))  # without it the grab is never matched to its download again
     extra = conf.get("download.extra_tags").strip(" ,")
     # An audiobook lands straight in its work folder (no release folder) when that folder is still empty: nothing
     # there can be written over. Otherwise its release folder is lifted on import (book_tidy).
@@ -1336,6 +1343,9 @@ async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG, override=False, pr
         try:
             if isinstance(links[id(r)], Exception):
                 raise links[id(r)]
+            if learn_hash(r, links[id(r)]) in have:  # already there, seen only now that its hash is read
+                skipped.append(r.title)
+                continue
             await add_release(entry, r, user_id, lang, override=override, fetched=links[id(r)])
             added.append(r.title)
         except Exception as exc:
