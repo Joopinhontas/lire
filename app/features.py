@@ -73,14 +73,31 @@ def series_state(s, volumes):
             "last": current["last"] if current else "", "volumes": volumes}
 
 
-async def overview(user):
-    """Every series this person touched, across all of Lire's libraries, with volume detail, in the reader they
-    read in. Cached briefly; one page asks for it twice at once, the reader is asked once."""
-    who = (user["id"], reader_of(user).name)
+async def overview(user, kind="", partial=False):
+    """Every series this person touched, across all of Lire's libraries (or in the reader of one kind), with volume
+    detail. An error carries the reader it comes from (`reader`); with `partial`, one that is silent does not hide what
+    the other says."""
+    import readers
+    mine = [(rd, only) for rd, only in readers.all_for(user) if readers.key_of(user, rd) and (not kind or kind in only)]
+    found = await asyncio.gather(*(one_overview(user, rd, only) for rd, only in mine), return_exceptions=True)
+    told = [data for data in found if not isinstance(data, BaseException)]
+    for (rd, _), exc in zip(mine, found):
+        if isinstance(exc, BaseException):
+            exc.reader = rd
+            if not (partial and told and isinstance(exc, httpx.HTTPError)):
+                raise exc
+            core().log.warning("reading overview, without %s: %r", rd.name, exc)
+    return {part: [it for data in told for it in data[part]] for part in ("series", "touched")}
+
+
+async def one_overview(user, rd, only):
+    """The overview of the kinds read in one reader. Cached briefly; one page asks for it twice at once, the reader is
+    asked once."""
+    who = (user["id"], rd.name, *only)
     async with _overview_turn.setdefault(who, asyncio.Lock()):
         hit = _overview.get(who)
         if not hit or time.time() - hit[0] >= OVERVIEW_TTL:
-            hit = _overview[who] = (time.time(), await read_overview(user, hit[1] if hit else None))
+            hit = _overview[who] = (time.time(), await read_overview(user, rd, only, hit[1] if hit else None))
         return hit[1]
 
 
@@ -88,14 +105,15 @@ def read_mark(s):
     return s.get("pages"), s.get("pagesRead"), s.get("lastChapterAdded"), s.get("latestReadDate")
 
 
-async def read_overview(user, before):
+async def read_overview(user, rd, only, before):
     """The overview, from the reader. The volumes of a series cost it a question each: only the series read or added to
     since `before` (the last overview) are asked again."""
-    m, key, rd = core(), user["reader_key"], reader_of(user)
+    import readers
+    m, key = core(), readers.key_of(user, rd)
     known = {str(s["id"]): (read_mark(s), st) for s, _, _, st in before["touched"]} if before else {}
     series = []
     for sh in m.shelves():
-        lib = await rd.library(rd.lib_name(sh))
+        lib = await rd.library(rd.lib_name(sh)) if sh["kind"] in only else None
         if lib:
             series += [(s, sh, lib) for s in await rd.recent_series(limit=m.EVERY_SERIES, library_id=lib, api_key=key)]
     gate = asyncio.Semaphore(6)
@@ -112,9 +130,15 @@ async def read_overview(user, before):
     return {"series": series, "touched": [(s, sh, lib, st) for (s, sh, lib), st in zip(touched, states)]}
 
 
-def reader_of(user):
+def reader_of(user, kind=""):
     import readers
-    return readers.for_user(user)
+    return readers.for_kind(user, kind)
+
+
+def linked(user, kind="") -> bool:
+    """Has this person an account in a reader they read in (the one of this kind)?"""
+    import readers
+    return any(readers.key_of(user, rd) for rd, only in readers.all_for(user) if not kind or kind in only)
 
 
 def cover_url(s):
@@ -131,16 +155,17 @@ def volume_cover(s, volumes, volume_id):
 async def stats(request: Request, kind: str = ""):
     """Reading figures of one kind's library tab (all kinds without `kind`): volumes read this month, pages,
     series finished, the series furthest along."""
-    user = request.state.user
-    rd = reader_of(user)
-    if not user["reader_key"]:
+    user, kind = request.state.user, kind if kind in kinds.enabled() else ""
+    rd = reader_of(user, kind)
+    if not linked(user, kind):
         return {"available": False, "reason": f"no_{rd.name}"}
     try:
-        data = await overview(user)
+        data = await overview(user, kind)
     except httpx.HTTPError as exc:
+        rd = exc.reader
         unlinked = await core().forget_refused_key(user, rd, exc)
         return {"available": False, "reason": f"no_{rd.name}" if unlinked else f"{rd.name}_down"}
-    if kind in kinds.enabled():
+    if kind:
         data = {"series": [it for it in data["series"] if it[1]["kind"] == kind],
                 "touched": [it for it in data["touched"] if it[1]["kind"] == kind]}
     month = time.strftime("%Y-%m", time.gmtime())
@@ -163,13 +188,13 @@ async def stats(request: Request, kind: str = ""):
 async def resume(request: Request):
     """Series whose current volume is finished: the next volume when the reader has it, and the gaps to fill."""
     user = request.state.user
-    if not user["reader_key"]:
+    if not linked(user):
         return {"series": []}
     m = core()
     try:
-        data = await overview(user)
+        data = await overview(user, partial=True)
     except httpx.HTTPError as exc:
-        raise m.reader_down(reader_of(user), exc) from exc
+        raise m.reader_down(exc.reader, exc) from exc
     finished = [(s, sh, lib, st) for s, sh, lib, st in data["touched"] if st["current"] and st["current"]["done"]]
     finished.sort(key=lambda it: it[3]["last"], reverse=True)
     out = []

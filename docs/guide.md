@@ -87,6 +87,7 @@ Connections and secrets live in `lire.env`; [`lire.env.example`](../lire.env.exa
 | `KAVITA_PUBLIC_URL` | `KAVITA_URL` | Address readers open |
 | `KOMGA_URL` / `KOMGA_API_KEY` | empty | Komga, instead of Kavita or next to it (see below) |
 | `DEFAULT_READER` | `kavita` | Reader of the accounts that have not picked one |
+| `BOOK_READER` | empty | Reader of the books for everyone, `kavita` or `komga`; empty: the same as everything else |
 | `OLLAMA_URL` | empty | Enables synopsis translation |
 | `MEMBER_APPROVAL` | `true` | Members' downloads wait for an admin's approval |
 | `WANTED_SEARCH_HOURS` / `WANTED_SEARCH_MAX` | `24` / `3` | Hours between two automatic searches of a series, and series searched per pass |
@@ -151,7 +152,7 @@ French is the default, but a series can be fetched in English, Japanese (raw), S
 
 Lire drives [Komga](https://komga.org/) like Kavita: library and owned volumes, scans, covers (AniList artwork pushed as the series poster), reading progress, "Continue reading", mark as unread, progress kept across a tidy, stats and year in review, twin accounts from Settings > Accounts, and one library per language. Set `KOMGA_URL` (with `/komga` if Komga runs with `SERVER_SERVLET_CONTEXT_PATH=/komga`) and either `KOMGA_API_KEY` (an API key of a Komga administrator) or `KOMGA_USER` / `KOMGA_PASSWORD`; everything is also in **Settings > Media**, with a test button.
 
-- **Both readers at once**: they index the same folders. Each person switches from the account menu; `DEFAULT_READER` (or Settings) is the reader of everyone who has not chosen. Ownership (what Lire counts as downloaded) is read from Kavita when it is set up, from Komga otherwise; scans, new libraries, covers and accounts reach both.
+- **Both readers at once**: they index the same folders. Each person switches from the account menu; `DEFAULT_READER` (or Settings) is the reader of everyone who has not chosen. Books can have their own: `BOOK_READER`, or Settings > Media > Reader for books (Kavita has more text settings, Komga is made for comics). Ownership (what Lire counts as downloaded) is read from Kavita when it is set up, from Komga otherwise; scans, new libraries, covers and accounts reach both.
 - **Different paths or names**: `KOMGA_MANGA_ROOT`, `KOMGA_COMICS_ROOT`, `KOMGA_LIBRARY` and `KOMGA_COMICS_LIBRARY` default to the Kavita values.
 - **Differences**: Komga scans a whole library, not one folder, so an import rescans the library that holds it. Komga never reads loose images, so there is nothing to switch off there (Lire still packs them into CBZ). Lire does not use Kavita's reading profiles, so there is nothing to port; Komga keeps its own reading direction per series. Komga only lets an account create its own API keys: Lire creates each twin with a password, mints the key with it, and for an account that already existed in Komga it takes the key from that person's Komga session the first time they open Lire with Komga signed in.
 

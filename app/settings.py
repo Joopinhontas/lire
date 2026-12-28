@@ -49,6 +49,7 @@ FIELDS = {
     "media.kavita_url": ("media", "KAVITA_URL", "url", "", None),
     "media.kavita_key": ("media", "KAVITA_API_KEY", "secret", "", None),
     "media.default_reader": ("media", "DEFAULT_READER", "choice", "kavita", READERS),
+    "media.book_reader": ("media", "BOOK_READER", "choice", "", ("", *READERS)),  # empty: the reader of everything else
     "media.komga_url": ("media", "KOMGA_URL", "url", "", None),
     "media.komga_key": ("media", "KOMGA_API_KEY", "secret", "", None),
     "media.komga_user": ("media", "KOMGA_USER", "str", "", None),

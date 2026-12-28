@@ -648,19 +648,24 @@ async def session(request: Request):
            "oidc": {"name": OIDC_NAME, "accounts": svc.pocket.enabled} if OIDC_ISSUER else None,
            "kavita_linked": bool(user and user["kavita_key"]), "sso_linked": bool(user and user["sso"])}
     if user:
-        out["reader"] = await reader_view(user)
+        out.update(await reader_views(user))
     return out
 
 
-async def reader_view(user):
-    """The reader this person reads in, the ones they can switch to, and how the page reaches it."""
-    rd = readers.for_user(user)
+async def reader_views(user) -> dict:
+    """`reader`: the one this person reads in; `book_reader`: the one of their books, None when it is the same."""
+    own, books_in = readers.for_user(user), readers.for_kind(user, "book")
+    return {"reader": await reader_view(user, own), "book_reader": await reader_view(user, books_in) if books_in is not own else None}
+
+
+async def reader_view(user, rd):
+    """A reader this person reads in, the ones they can switch to, and how the page reaches it."""
     try:
         web = await rd.web_base()
         sso = await rd.sso_url() if OIDC_ISSUER else None
     except (httpx.HTTPError, ValueError):
         web, sso = "", None
-    return {"name": rd.name, "label": rd.label, "choice": user["reader_choice"], "linked": bool(user["reader_key"]),
+    return {"name": rd.name, "label": rd.label, "choice": user["reader_choice"], "linked": bool(readers.key_of(user, rd)),
             "available": [{"name": r.name, "label": r.label} for r in readers.configured()],
             "web": web, "same_app": web.startswith("/"), "sso": sso,
             "komga_linked": bool(user["komga_key"])}
@@ -680,7 +685,7 @@ async def choose_reader(body: ReaderChoice, request: Request):
     with db() as con:
         con.execute("UPDATE users SET reader = ? WHERE id = ?", (choice, user["id"]))
     log.info("%s now reads in %s", user["username"], choice or "the default reader")
-    return {"reader": await reader_view(get_user_by_id(user["id"]))}
+    return await reader_views(get_user_by_id(user["id"]))
 
 
 @app.post("/api/login")
@@ -1289,7 +1294,7 @@ async def comics(q: str, request: Request, variant: str = "", refresh: bool = Fa
 async def reader_links(entry, lang, kseries, user):
     """[(id, name)] and the library id of this series in the reader this person reads in: the index reader's
     matches as they are, another reader is asked by the same names (its ids differ)."""
-    rd, sh = readers.for_user(user), shelf(entry["kind"], lang)
+    rd, sh = readers.for_kind(user, entry["kind"]), shelf(entry["kind"], lang)
     links = kseries
     if kseries and rd is not readers.index():
         try:
@@ -1879,9 +1884,9 @@ async def library(request: Request, kind: str = kinds.DEFAULT):
     """Every series of one kind, all languages together, as the reader this person reads in lists them; each card
     knows its library and language. The listing says what is unread, under way or finished; the volume and page come
     with the first ones only (one more question to the reader per series), GET /api/library/positions has the others."""
-    user, key = request.state.user, request.state.user["reader_key"]
-    rd = readers.for_user(user)
-    kind = kinds.pick(kind)
+    user, kind = request.state.user, kinds.pick(kind)
+    rd = readers.for_kind(user, kind)
+    key = readers.key_of(user, rd)
     items = []
     try:
         web = await rd.web_base()
@@ -1910,8 +1915,9 @@ async def library(request: Request, kind: str = kinds.DEFAULT):
 async def library_positions(request: Request, ids: str = ""):
     """{series id: progress} of the series on screen (`ids`, comma separated, POSITIONS at most): the volume and page
     this person is at. A series the reader does not give is left out."""
-    user, rd = request.state.user, readers.for_user(request.state.user)
-    key, gate = user["reader_key"], asyncio.Semaphore(6)
+    user = request.state.user
+    rd = readers.by_id(user, ids.split(",")[0])  # one page, one kind: all of the same reader
+    key, gate = readers.key_of(user, rd), asyncio.Semaphore(6)
     if not key:
         return {"positions": {}}
 
@@ -1947,13 +1953,26 @@ async def continue_reading(request: Request):
 
 
 async def reading_deck(user) -> list:
-    key, rd = user["reader_key"], readers.for_user(user)
-    if not key:
-        return []
+    """The deck of each reader this person reads in. One that is silent does not hide what the other says."""
+    mine = [(rd, only) for rd, only in readers.all_for(user) if readers.key_of(user, rd)]
+    found = await asyncio.gather(*(one_deck(user, rd, only) for rd, only in mine), return_exceptions=True)
+    decks = [deck for deck in found if not isinstance(deck, Exception)]
+    for exc in found:
+        if isinstance(exc, Exception):
+            if not decks or not isinstance(exc, ServiceDown):
+                raise exc
+            log.warning("continue reading, without one reader: %r", exc)
+    if len(decks) < 2:
+        return decks[0] if decks else []
+    return sorted((card for deck in decks for card in deck), key=lambda card: -books.moment(card["at"]))
+
+
+async def one_deck(user, rd, only) -> list:
+    key = readers.key_of(user, rd)
     try:
         libs = {}
         for sh in shelves():
-            lib = await rd.library(rd.lib_name(sh))
+            lib = await rd.library(rd.lib_name(sh)) if sh["kind"] in only else None
             if lib:
                 libs[lib] = sh
         deck = [s for s in await rd.on_deck(key, libs) if s.get("libraryId") in libs] if libs else []
@@ -2080,12 +2099,12 @@ def localized_synopsis(info, lang):
 
 
 def user_reader(request: Request, series_id: str):
-    """(reader, key) for a series id of the reader this person reads in; 404 for an id it cannot have made."""
+    """(reader, key) for a series id of a reader this person reads in; 404 for an id it cannot have made."""
     user = request.state.user
-    rd = readers.for_user(user)
+    rd = readers.by_id(user, series_id)
     if not rd.valid_id(series_id):
         raise HTTPException(404)
-    return rd, user["reader_key"]
+    return rd, readers.key_of(user, rd)
 
 
 def library_shelf(rd, series, kind):

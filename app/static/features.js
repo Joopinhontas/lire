@@ -94,7 +94,7 @@ async function loadStats(token, kind) {
   if (token !== c.token() || !box) return;
   if (!s.available) {
     if (/^(kavita|komga)_down$/.test(s.reason)) {
-      box.innerHTML = `<h2 class="visually-hidden" id="h-feat-stats">${c.esc(c.t("feat.stats.title"))}</h2><div class="banner">${c.ICON.alert}<p>${c.esc(c.t("feat.stats.down"))}</p></div>`;
+      box.innerHTML = `<h2 class="visually-hidden" id="h-feat-stats">${c.esc(c.t("feat.stats.title"))}</h2><div class="banner">${c.ICON.alert}<p>${c.esc(c.t("feat.stats.down", c.inReader(kind)))}</p></div>`;
       box.hidden = false;
     }
     return;

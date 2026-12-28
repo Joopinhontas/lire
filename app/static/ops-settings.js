@@ -8,7 +8,7 @@ import * as kinds from "./kinds.js?v=36";
 
 // [section, slug, groups]; group: [name, keys, service to test, advanced keys].
 const SECTIONS = [
-  ["media", "gestion-medias", [["naming", ["media.rename", "media.pack_images", "media.default_reader"]],
+  ["media", "gestion-medias", [["naming", ["media.rename", "media.pack_images", "media.default_reader", "media.book_reader"]],
     ["shelfState", []],
     ["shelves", ["media.manga_save_root", "media.comics_save_root", "media.manga_kavita_root", "media.comics_kavita_root", "media.manga_library", "media.comics_library"]],
     ["bookShelf", ["media.book_save_root", "media.book_kavita_root", "media.book_library"]],

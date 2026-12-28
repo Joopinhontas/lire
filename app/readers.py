@@ -4,7 +4,9 @@ Both clients answer the same calls with the same shapes (services.Kavita, komga.
 volumes with the reader's progress, reading position, scans, covers, accounts. Callers pick one here:
 
 - `for_user(user)`: the reader a person reads in (their choice in the account menu, else the default of Settings);
-  every "open", resume point, progress, stat and year in review follows it;
+- `for_kind(user, kind)`: the same for one kind: books can have a reader of their own (Settings > Media management).
+  Every "open", resume point, progress, stat and year in review follows it;
+- `by_id(user, series_id)`: the one of the two that gave this id;
 - `index()`: the reader whose listing says what Lire owns (monitored series, tidy, the downloads still being
   indexed). Kavita when it is configured, Komga otherwise: ownership is the same files either way;
 - `configured()`: every reader, for what must reach all of them (scans, new language libraries, covers, twin
@@ -133,6 +135,35 @@ def resolve(choice):
 
 def for_user(user):
     return get(user["reader"]) if user else index()
+
+
+def for_kind(user, kind):
+    """The reader this person opens a kind in. The one of Settings for books serves the people with an account there:
+    the others keep reading everything in their own."""
+    own = for_user(user)
+    wanted = conf.get("media.book_reader") if kind == "book" and user else ""
+    return get(wanted) if wanted in names() and key_of(user, get(wanted)) else own
+
+
+def all_for(user):
+    """[(reader, the enabled kinds this person reads there)], their own reader first."""
+    own, found = for_user(user), {}
+    for kind in kinds.enabled():
+        found.setdefault(for_kind(user, kind).name, []).append(kind)
+    return [(get(name), found[name]) for name in sorted(found, key=lambda name: name != own.name)]
+
+
+def by_id(user, series_id):
+    """The reader that gave a series id, among those this person reads in: Kavita counts, Komga draws 13 characters."""
+    mine = [rd for rd, _ in all_for(user)]
+    if len(mine) > 1:
+        return svc.kavita if svc.kavita.valid_id(series_id) else komga_module.komga
+    return mine[0]
+
+
+def key_of(user, rd):
+    """This person's key in a reader, None when their account there is not linked."""
+    return user["reader_key"] if rd.name == user["reader"] else user.get(f"{rd.name}_key")
 
 
 def cover_url(s):

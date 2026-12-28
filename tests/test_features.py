@@ -447,8 +447,9 @@ def test_the_overview_asks_again_only_for_what_was_read_since(lire, monkeypatch)
     assert stats["reading"] == 300 and stats["pages"] == 300 * 120 and calls.count("volumes") == 300
     calls.clear()
     series[1300]["pagesRead"] = 150
-    at, data = features._overview[(uid, "kavita")]
-    features._overview[(uid, "kavita")] = (at - features.OVERVIEW_TTL - 1, data)
+    who = next(iter(features._overview))
+    at, data = features._overview[who]
+    features._overview[who] = (at - features.OVERVIEW_TTL - 1, data)
     assert member.get("/api/stats").json()["pages"] == 300 * 120 + 30
     assert calls.count("volumes") == 1
 

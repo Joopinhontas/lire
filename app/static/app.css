@@ -217,6 +217,7 @@ main:focus { outline: none; }
 /* Account menu: which reader opens the books (Kavita or Komga). The chosen one carries a check mark and the
    signal outline, the other a book icon: never colour alone. */
 .menu-reader { padding: var(--s-2) var(--s-3) var(--s-3); border-bottom: 1px solid var(--line); margin-bottom: var(--s-2); }
+.menu-reader-note { color: var(--ink-3); font-size: var(--fs-2); margin: var(--s-2) 0 0; }
 .menu-reader-label { display: block; color: var(--ink-3); font-size: var(--fs-2); margin-bottom: var(--s-2); }
 .reader-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: var(--r-s); background: var(--surface-2); }
 .reader-switch button {

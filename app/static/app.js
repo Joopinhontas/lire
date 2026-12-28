@@ -275,7 +275,7 @@ function storageSet(store, key, value) {
   try { store.setItem(key, value); } catch { /* private mode: nothing to remember */ }
 }
 
-const me = { username: "", role: "", oidc: null, kavitaLinked: true, ssoLinked: false, reader: null };
+const me = { username: "", role: "", oidc: null, kavitaLinked: true, ssoLinked: false, reader: null, bookReader: null };
 
 async function loadSession() {
   const s = await api("/api/session");
@@ -284,7 +284,7 @@ async function loadSession() {
   me.oidc = s.oidc || null;
   me.kavitaLinked = Boolean(s.kavita_linked);
   me.ssoLinked = Boolean(s.sso_linked);
-  useReader(s.reader);
+  useReader(s.reader, s.book_reader);
   nav.build(me.role);
   document.getElementById("me-name").textContent = me.username;
   document.getElementById("sso-link").hidden = !(s.auth && s.oidc && !s.sso_linked);
@@ -467,24 +467,34 @@ function ssoError() {
 
 /* ---------- Reader: Kavita or Komga ---------- */
 
-/** The reader this person reads in (session): names it in every string, and draws the account menu switch. */
-function useReader(reader) {
+/** The reader this person reads in (session): names it in every string, and draws the account menu switch.
+ * `bookReader`: the one of the books when Settings gives them their own. */
+function useReader(reader, bookReader) {
   me.reader = reader || null;
+  me.bookReader = bookReader || null;
   const available = reader?.available || [];
   setReader(reader?.label || "Kavita", available.map((r) => r.label));
   const box = document.getElementById("menu-reader");
   box.hidden = available.length < 2; // the switch only exists when both readers are set up
+  const note = document.getElementById("menu-book-reader");
+  note.hidden = !bookReader;
+  note.textContent = bookReader ? t("reader.books", { reader: bookReader.label }) : "";
   box.querySelector(".reader-switch").innerHTML = available.map((r) => {
     const on = r.name === reader.name;
     return `<button type="button" data-reader="${esc(r.name)}" aria-pressed="${on}">${on ? ICON.check : ICON.book}<span>${esc(r.label)}</span></button>`;
   }).join("");
 }
 
+/** The reader a kind opens in, and the one a page belongs to. */
+const readerOf = (kind) => (kind === "book" && me.bookReader) || me.reader;
+const inReader = (kind) => (readerOf(kind) ? { reader: readerOf(kind).label } : {}); // for the strings that name it
+const readerAt = (url) => [me.reader, me.bookReader].find((r) => r?.web?.startsWith("/") && url.startsWith(`${r.web}/`)) || me.reader;
+
 async function chooseReader(name) {
   if (name === me.reader?.name) return;
   try {
     const res = await api("/api/me/reader", { method: "PUT", body: { reader: name } });
-    useReader(res.reader);
+    useReader(res.reader, res.book_reader);
     shelf.forget();
     menu.hidePopover();
     toast(t("reader.switched", { reader: res.reader.label }));
@@ -518,7 +528,7 @@ async function kavitaSignedOut(web) {
  * land on the page asked for. Komga always lands on its home page, where the script the proxy injects reads lire_next;
  * Kavita goes back to returnUrl. People who sign in to Kavita with a password are never sent to the provider. */
 async function goReader(url) {
-  const rd = me.reader;
+  const rd = readerAt(url);
   if (rd?.sso && rd.name === "komga" && url.startsWith("/komga/") && !(await komgaSession())) {
     const secure = location.protocol === "https:" ? "; secure" : "";
     document.cookie = `lire_next=${encodeURIComponent(url)}; path=/; max-age=300; samesite=lax${secure}`;
@@ -546,7 +556,7 @@ async function linkKomgaFromSession() {
     if (!key) return;
     await api("/api/me/komga-key", { method: "POST", body: { key } });
     me.reader.komga_linked = true;
-    if (me.reader.name === "komga") me.reader.linked = true;
+    for (const r of [me.reader, me.bookReader]) if (r?.name === "komga") r.linked = true;
   } catch { /* no Komga session yet: the library offers to open Komga once */ }
 }
 
@@ -1823,11 +1833,12 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
   segScroll(main.querySelector(".lib-bar .seg"));
   Promise.all([linkKavitaFromSession(), linkKomgaFromSession()]).then(() => {
     const note = main.querySelector("#lib-link");
-    const komga = me.reader?.name === "komga";
-    const linked = komga ? me.reader.linked : me.kavitaLinked;
+    const rd = readerOf(kind);
+    const komga = rd?.name === "komga";
+    const linked = komga ? rd.linked : me.kavitaLinked;
     if (!note || linked || token !== renderToken) return;
-    const href = komga ? (me.reader.sso || `${me.reader.web}/`) : "/kavita/";
-    note.innerHTML = `${ICON.book}<p>${esc(t("lib.linkKavita"))}</p><a class="btn btn-small btn-secondary" href="${esc(href)}">${esc(t("lib.openKavita"))}</a>`;
+    const href = komga ? (rd.sso || `${rd.web}/`) : "/kavita/";
+    note.innerHTML = `${ICON.book}<p>${esc(t("lib.linkKavita", inReader(kind)))}</p><a class="btn btn-small btn-secondary" href="${esc(href)}">${esc(t("lib.openKavita", inReader(kind)))}</a>`;
     note.hidden = false;
   });
   const box = main.querySelector("#lib");
@@ -2069,17 +2080,17 @@ translateDom();
 syncLangButton();
 shelf.init({ // hook: helpers handed to shelf.js
   api, esc, t, tn, toast, percent, errText, AuthError, me, ICON, setView, backLink, applyStagger, showError, synopsisHtml, wireSynopsis,
-  followTranslation, resetProgress, deleteSeries, goReader, listenTime, route, token: () => renderToken,
+  followTranslation, resetProgress, deleteSeries, goReader, inReader, listenTime, route, token: () => renderToken,
   fmtDay: (day) => ops.fmtDate(Date.parse(day) / 1000, { time: false }),
 });
 features.init({ // hook: helpers handed to features.js
   api, esc, t, tn, num, percent, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, fmtSize, relTime,
   refreshBadge, spinner, ICON, AuthError, me, token: () => renderToken, errText, stateHtml, statusHtml,
-  setCount: nav.setCount, goReader,
+  setCount: nav.setCount, goReader, inReader,
 });
 servarr.init({ // hook: helpers handed to servarr.js
   api, esc, t, tn, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, relTime, spinner, ICON, AuthError,
-  me, token: () => renderToken, errText, stateHtml, showError, coverHtml, backLink,
+  me, token: () => renderToken, errText, stateHtml, showError, coverHtml, backLink, inReader,
 });
 books.init({ // hook: helpers handed to books.js
   api, esc, t, tn, toast, setView, loadingLine, applyStagger, fmtSize, spinner, ICON, AuthError, me, token: () => renderToken,
@@ -2101,7 +2112,7 @@ document.getElementById("menu-reader").addEventListener("click", (event) => {
 });
 document.addEventListener("click", (event) => { // a reader's link under Lire's domain: refresh its session first
   const link = event.target.closest('a[href^="/komga/"], a[href^="/kavita/"]');
-  if (!link || !me.reader?.sso || event.metaKey || event.ctrlKey || event.shiftKey || event.button) return;
+  if (!link || !readerAt(link.getAttribute("href"))?.sso || event.metaKey || event.ctrlKey || event.shiftKey || event.button) return;
   event.preventDefault();
   goReader(link.getAttribute("href"));
 });

@@ -337,7 +337,7 @@ function drawDetail(token, id, data) {
           <div class="srv-vols-head"><h2 class="block-title" id="h-srv-vols">${esc(c.t(kinds.LABELERS[data.kind] ? "mag.issues" : "srv.volumes"))} <small>${cnt.total}</small></h2>
             ${data.can_edit && data.volumes.length ? `<div class="srv-vols-tools"><button class="btn btn-quiet btn-small" type="button" data-all="1">${c.ICON.bell} ${esc(c.t("srv.monitorAll"))}</button><button class="btn btn-quiet btn-small" type="button" data-all="0">${ICON.bellOff} ${esc(c.t("srv.monitorNone"))}</button></div>` : ""}</div>
           ${data.volumes.length ? `<ol class="srv-vols">${data.volumes.map((v) => volRow(v, data)).join("")}</ol>`
-            : c.stateHtml({ title: data.loose ? c.tn(data.loose, "srv.n.loose") : c.t("srv.noVolumes"), body: c.t(data.loose ? "srv.looseHint" : "srv.noVolumesHint"), compact: true })}
+            : c.stateHtml({ title: data.loose ? c.tn(data.loose, "srv.n.loose") : c.t("srv.noVolumes"), body: c.t(data.loose ? "srv.looseHint" : "srv.noVolumesHint", c.inReader(data.kind)), compact: true })}
           ${data.loose && data.volumes.length ? `<p class="hint">${esc(c.t("srv.looseAlso", { books: c.tn(data.loose, "srv.n.loose") }))}</p>` : ""}
         </section>
       </article>

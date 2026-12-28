@@ -8,6 +8,7 @@ A release about trust. @nicodarge kept finding real bugs, so the whole of Lire w
 
 ### Added
 - **A way back to Lire while you read.** The button was hidden as long as a book was open. It now shows for a few seconds when the book opens, then each time you tap the middle of the page, above the bars of Komga or Kavita. Nothing to change in your proxy.
+- **A reader for books.** With both Kavita and Komga, Settings > Media can open the books in one of them and leave the rest where it is: Kavita has more text settings, Komga is made for comics. The library, "Continue", the progress and the figures follow.
 - "To check" on releases Lire is not sure about: shown, never taken by itself.
 - Settings > Test and System > Health say what is really wrong: a sign-in page instead of the service, a key without the rights, a library with another name or path, a shelf that looks empty because its disk is not mounted, a proxy missing from `TRUSTED_PROXIES`.
 

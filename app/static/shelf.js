@@ -277,7 +277,7 @@ export async function render(token, id, params) {
       d?.listen ? { label: c.t("bk.listenAudio"), icon: c.ICON.headphones, href: d.listen.url, external: true } : null,
       sources() ? { label: c.t(kinds.isSingle(kind) ? "sh.sourcesOne" : "sh.sources"), icon: c.ICON.search, href: sources() } : null,
       d?.follow ? { label: c.t("sh.follow"), icon: ICON.sliders, href: `#/series/${d.follow.id}` } : null,
-      d?.url ? { label: c.t("detail.kavita"), icon: c.ICON.open, href: d.url } : null,
+      d?.url ? { label: c.t("detail.kavita", c.inReader(kind)), icon: c.ICON.open, href: d.url } : null,
       d && d.progress.status !== "new" ? { label: c.t("progress.resetShort"), icon: ICON.undo, run: async () => { if (await c.resetProgress(id, d.name)) { forget(); c.route(); } } } : null,
       d && c.me.role === "admin" ? { label: c.t("sh.delete"), icon: c.ICON.trash, danger: true, run: remove } : null,
     ].filter(Boolean);

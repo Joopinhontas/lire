@@ -84,6 +84,7 @@ Connexions et secrets vivent dans `lire.env` ; [`lire.env.example`](../lire.env.
 | `KAVITA_MANGA_ROOT` / `KAVITA_COMICS_ROOT` | `/manga` / `/comics` | Les mêmes dossiers vus par Kavita |
 | `KOMGA_URL` / `KOMGA_API_KEY` | vide | Komga, à la place de Kavita ou à côté (voir plus bas) |
 | `DEFAULT_READER` | `kavita` | Liseuse des comptes qui n'en ont pas choisi |
+| `BOOK_READER` | vide | Liseuse des livres pour tout le monde, `kavita` ou `komga` ; vide : la même que pour le reste |
 | `PROWLARR_CATEGORIES` | `7000` | Catégories interrogées |
 | `MANGA_CATEGORIES` / `COMICS_CATEGORIES` | `7030` | Catégories qu'une sortie doit porter pour compter (les ids propres à ton indexeur s'il en a) |
 | `KAVITA_PUBLIC_URL` | `KAVITA_URL` | Adresse ouverte par les lecteurs |
@@ -151,7 +152,7 @@ Le français est la langue par défaut, mais une série peut aussi être récup�
 
 Lire pilote [Komga](https://komga.org/) comme Kavita : bibliothèque et tomes possédés, scans, couvertures (l'illustration AniList poussée comme affiche de la série), progression de lecture, « Reprendre », marquer comme non lu, progression gardée après un rangement, statistiques et bilan de l'année, comptes jumeaux depuis la page Comptes, et une bibliothèque par langue. Renseigne `KOMGA_URL` (avec `/komga` si Komga tourne avec `SERVER_SERVLET_CONTEXT_PATH=/komga`) et soit `KOMGA_API_KEY` (une clé d'API d'un administrateur Komga), soit `KOMGA_USER` / `KOMGA_PASSWORD` ; tout se règle aussi dans **Réglages > Médias**, avec un bouton de test.
 
-- **Les deux liseuses à la fois** : elles indexent les mêmes dossiers. Chacun bascule depuis le menu de son compte ; `DEFAULT_READER` (ou les Réglages) fixe la liseuse de ceux qui n'ont pas choisi. Ce que Lire compte comme téléchargé se lit dans Kavita quand il est configuré, sinon dans Komga ; scans, nouvelles bibliothèques, couvertures et comptes vont dans les deux.
+- **Les deux liseuses à la fois** : elles indexent les mêmes dossiers. Chacun bascule depuis le menu de son compte ; `DEFAULT_READER` (ou les Réglages) fixe la liseuse de ceux qui n'ont pas choisi. Les livres peuvent avoir la leur : `BOOK_READER`, ou Réglages > Médias > Liseuse des livres (Kavita a plus de réglages de texte, Komga est fait pour la BD). Ce que Lire compte comme téléchargé se lit dans Kavita quand il est configuré, sinon dans Komga ; scans, nouvelles bibliothèques, couvertures et comptes vont dans les deux.
 - **Chemins ou noms différents** : `KOMGA_MANGA_ROOT`, `KOMGA_COMICS_ROOT`, `KOMGA_LIBRARY` et `KOMGA_COMICS_LIBRARY` reprennent par défaut les valeurs de Kavita.
 - **Différences** : Komga scanne une bibliothèque entière, pas un dossier, donc un import rescanne la bibliothèque qui le contient. Komga ne lit jamais les images en vrac, il n'y a donc rien à désactiver (Lire les emballe toujours en CBZ). Lire n'utilise pas les profils de lecture de Kavita, il n'y a donc rien à reporter ; Komga garde son propre sens de lecture par série. Komga ne laisse un compte créer que ses propres clés d'API : Lire crée chaque jumeau avec un mot de passe et en tire la clé, et pour un compte qui existait déjà dans Komga il prend la clé dans la session Komga de la personne, la première fois qu'elle ouvre Lire avec Komga connecté.
 
