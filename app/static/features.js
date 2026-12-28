@@ -46,7 +46,7 @@ function setHashParams(updates) {
     else params.delete(k);
   }
   const qs = params.toString();
-  history.replaceState(null, "", `${path || "#/"}${qs ? `?${qs}` : ""}`); // no hashchange: no re-render
+  history.replaceState(history.state, "", `${path || "#/"}${qs ? `?${qs}` : ""}`); // no hashchange: no re-render
 }
 
 const fold = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -123,14 +123,14 @@ async function loadStats(token, kind) {
   box.hidden = false;
 }
 
-let lib = null; // grid currently shown: { box, data, counts }
+let lib = null; // grid currently shown: { box, data, show, counts, choice }
 
-/** Hook: the library grid was (re)drawn. Applies the filter and search kept in the URL. */
-export function libraryDrawn({ box, data }) {
+/** Hook: the library has something to show. `show(series, fresh)` draws those the filter and search kept in the URL let through. */
+export function libraryDrawn({ box, data, show }) {
   const bar = document.getElementById("feat-filters");
   if (!bar) return;
   if (!data.series.length) { bar.hidden = true; return; }
-  lib = { box, data, counts: Object.fromEntries(FILTERS.map((f) => [f, data.series.filter((s) => matches(s, f)).length])) };
+  lib = { box, data, show, choice: lib?.box === box ? lib.choice : null, counts: Object.fromEntries(FILTERS.map((f) => [f, data.series.filter((s) => matches(s, f)).length])) };
   if (!bar.dataset.ready) {
     bar.innerHTML = `
       <div class="search-box search-box-compact feat-find">${ICON.search}
@@ -161,23 +161,19 @@ function currentFilter() {
 function applyFilters() {
   const bar = document.getElementById("feat-filters");
   if (!bar || !lib) return;
-  const { box, data } = lib;
+  const { box, data, show } = lib;
   const f = currentFilter(), q = fold(hashParams().get("q"));
   const btn = bar.querySelector("#feat-filter");
   btn.classList.toggle("btn-on", f !== "all");
   btn.setAttribute("aria-label", `${c.t("sh.filter.label")} : ${c.t(`feat.filter.${f}`)}`);
   btn.innerHTML = `<span>${c.esc(c.t(`feat.filter.${f}`))}</span>${c.ICON.chevron}`;
-  const byId = new Map(data.series.map((s) => [String(s.id), s]));
-  let shown = 0;
-  for (const card of box.querySelectorAll(".covers > *")) {
-    const s = byId.get(card.dataset.id);
-    const visible = Boolean(s) && matches(s, f) && (!q || fold(s.name).includes(q));
-    card.hidden = !visible;
-    shown += visible ? 1 : 0;
-  }
+  const found = data.series.filter((s) => matches(s, f) && (!q || fold(s.name).includes(q)));
+  const choice = `${f} ${q}`;
+  show(found, lib.choice !== null && lib.choice !== choice);
+  lib.choice = choice;
   box.querySelector(".feat-none")?.remove();
-  if (!shown) box.insertAdjacentHTML("beforeend", `<div class="feat-none">${c.stateHtml({ icon: ICON.search, title: c.t("feat.filter.none"), body: c.t("feat.filter.noneHint") })}</div>`);
-  bar.querySelector("#feat-count").textContent = f === "all" && !q ? "" : c.t("feat.filter.count", { shown, total: data.series.length });
+  if (!found.length) box.insertAdjacentHTML("beforeend", `<div class="feat-none">${c.stateHtml({ icon: ICON.search, title: c.t("feat.filter.none"), body: c.t("feat.filter.noneHint") })}</div>`);
+  bar.querySelector("#feat-count").textContent = f === "all" && !q ? "" : c.t("feat.filter.count", { shown: c.num(found.length), total: c.num(data.series.length) });
 }
 
 /* ---------- Requests: series sheet ---------- */

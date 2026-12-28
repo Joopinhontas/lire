@@ -348,6 +348,7 @@ API_ROUTES = [
     ("GET", "/api/series/{anilist_id}", "One manga series: releases found, download plan, shelf of volumes."),
     ("GET", "/api/comics", "One comics series by name (q): releases found and download plan."),
     ("GET", "/api/library", "Series in the reader's libraries (Kavita or Komga) of one kind (kind=manga or comics)."),
+    ("GET", "/api/library/positions", "Volume and page the reader is at in some series of the library (ids, 60 at most)."),
     ("GET", "/api/downloads", "Downloads grouped by series, with progress and status."),
     ("GET", "/api/servarr/series", "Monitored series, with owned, missing and total volume counts."),
     ("GET", "/api/servarr/series/{sid}", "One monitored series and its volumes."),

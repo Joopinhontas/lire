@@ -335,6 +335,23 @@ function parseRoute() {
   return { parts: path.split("/").filter(Boolean), params: new URLSearchParams(qs || "") };
 }
 
+/* Where the library was left, by depth in the history: coming back finds the same covers at the same height. Kept in
+   the tab's storage, because reading a book leaves Lire altogether. */
+const PLACES = "lire:places";
+let cardsShown = null; // the library on screen: how many covers are drawn (null on another page)
+const places = () => { try { return JSON.parse(storageGet(sessionStorage, PLACES)) || {}; } catch { return {}; } };
+
+function keepPlace() {
+  if (cardsShown === null) return;
+  storageSet(sessionStorage, PLACES, JSON.stringify({ ...places(), [depth]: { y: Math.round(window.scrollY), cards: cardsShown() } }));
+}
+
+function forgetPlace() {
+  const kept = places();
+  delete kept[depth];
+  storageSet(sessionStorage, PLACES, JSON.stringify(kept));
+}
+
 /** How deep inside Lire this history entry is: "Retour" uses history.back() only when it stays in the app. */
 function trackDepth() {
   const s = history.state;
@@ -342,6 +359,7 @@ function trackDepth() {
   else {
     depth = booted ? depth + 1 : 0;
     history.replaceState({ ...(s || {}), lireDepth: depth }, "");
+    forgetPlace(); // a page opened anew starts at the top
   }
   booted = true;
 }
@@ -368,6 +386,8 @@ async function route() {
   stopPolling();
   inflight?.abort("nav");
   inflight = null;
+  keepPlace();
+  cardsShown = null;
   trackDepth();
   const token = ++renderToken;
   const { parts, params } = parseRoute();
@@ -1613,23 +1633,108 @@ function errText(err) {
 function progressLabel(p) {
   if (!p || p.status === "new") return t("progress.new");
   if (p.status === "done") return t("progress.done");
+  if (!p.pages) return t("feat.filter.reading"); // the page is not known (yet)
   return p.volume ? t("progress.volume", { v: p.volume, page: p.page, pages: p.pages }) : t("progress.page", { page: p.page, pages: p.pages });
 }
 
 const langCode = (l) => (l === "ja" ? "JP" : l.toUpperCase());
 
-function libraryCard(s, i, { manage = false } = {}) {
+const coverMeta = (p) => `${p?.status === "done" ? ICON.check : ""}${esc(progressLabel(p))}`;
+
+function libraryCard(s, manage) {
   const pct = s.pages ? Math.min(1, s.read / s.pages) : 0;
   const badge = s.lang ? `<span class="lang-badge"><span aria-hidden="true">${esc(langCode(s.lang))}</span><span class="visually-hidden">${esc(t(`lang.${s.lang}`))}</span></span>` : "";
   const done = s.progress?.status === "done";
   const inner = `<div class="cover"><img src="${esc(s.cover)}" alt="" loading="lazy" decoding="async">${badge}</div>
     <div class="cover-title">${esc(s.name)}</div>
     ${pct > 0 && !done ? `<div class="cover-progress" aria-hidden="true"><span data-p="${pct.toFixed(3)}"></span></div>` : ""}
-    <div class="cover-meta">${done ? ICON.check : ""}${esc(progressLabel(s.progress))}</div>`;
+    <div class="cover-meta">${coverMeta(s.progress)}</div>`;
   if (manage) {
-    return `<div class="cover-link managed" data-i="${Math.min(i, 24)}" data-id="${s.id}">${inner}<button class="cover-delete" type="button" data-delete="${s.id}" data-kind="${esc(s.kind || kinds.DEFAULT)}" data-lang="${esc(s.lang || "")}" data-name="${esc(s.name)}" aria-label="${esc(t("lib.deleteLabel", { name: s.name }))}">${ICON.trash}</button></div>`;
+    return `<div class="cover-link managed" data-id="${s.id}">${inner}<button class="cover-delete" type="button" data-delete="${s.id}" data-kind="${esc(s.kind || kinds.DEFAULT)}" data-lang="${esc(s.lang || "")}" data-name="${esc(s.name)}" aria-label="${esc(t("lib.deleteLabel", { name: s.name }))}">${ICON.trash}</button></div>`;
   }
-  return `<a class="cover-link" href="${esc(shelf.href(s.id, s.kind))}" data-fly data-i="${Math.min(i, 24)}" data-id="${s.id}">${inner}</a>`;
+  return `<a class="cover-link" href="${esc(shelf.href(s.id, s.kind))}" data-fly data-id="${s.id}">${inner}</a>`;
+}
+
+const STEP = 120; // covers drawn at once: the next ones come while scrolling
+
+/** The covers of a library of any size. The page only holds those reached so far: scrolling near the end brings the
+ * next ones, and so does the button there, for who does not scroll. What stays on screen from one show() to the next is
+ * left alone: its picture, its focus. */
+function coverGrid(box, { manage, start, onDrawn }) {
+  box.innerHTML = `<div class="covers stagger"></div>
+    <div class="list-next" hidden><p class="hint tnum" id="lib-reach"></p><button class="btn btn-secondary" type="button" aria-describedby="lib-reach">${esc(t("notif.more"))}</button></div>`;
+  const covers = box.querySelector(".covers");
+  const next = box.querySelector(".list-next");
+  const button = next.querySelector("button");
+  const cards = new Map(); // id -> {html, el}
+  let list = [];
+  let limit = start || STEP;
+
+  function draw() {
+    const shown = list.slice(0, limit);
+    const ids = new Set(shown.map((s) => String(s.id)));
+    for (const [id, card] of cards) if (!ids.has(id)) card.el.remove();
+    const first = !cards.size && !start; // the first covers come in one after the other, the others at once
+    let at = covers.firstElementChild;
+    shown.forEach((s, i) => {
+      const id = String(s.id);
+      const html = libraryCard(s, manage());
+      let card = cards.get(id);
+      if (card?.html !== html) {
+        const holder = document.createElement("template");
+        holder.innerHTML = html;
+        applyStagger(holder.content);
+        const el = holder.content.firstElementChild;
+        el.style.setProperty("--i", first ? Math.min(i, 24) : 0);
+        if (card?.el === at) at = at?.nextElementSibling ?? null;
+        card?.el.remove();
+        card = { html, el };
+        cards.set(id, card);
+      }
+      if (card.el === at) at = at.nextElementSibling;
+      else covers.insertBefore(card.el, at);
+    });
+    covers.hidden = !shown.length;
+    next.hidden = shown.length >= list.length;
+    next.querySelector("p").textContent = t("feat.filter.count", { shown: num(shown.length), total: num(list.length) });
+    onDrawn(shown);
+  }
+
+  function more() {
+    const from = limit;
+    const here = document.activeElement === button;
+    limit += STEP;
+    draw();
+    const card = covers.children[from];
+    if (here) (card?.querySelector("button") || card)?.focus(); // someone on the button goes on with the first new cover, not pushed down with it
+  }
+
+  button.addEventListener("click", more);
+  const near = new IntersectionObserver((entries) => {
+    if (!box.isConnected) return near.disconnect();
+    if (!entries.some((e) => e.isIntersecting)) return;
+    more();
+    near.unobserve(next); // observed anew: it says at once whether the end is still near
+    near.observe(next);
+  }, { rootMargin: "800px 0px" });
+  near.observe(next);
+
+  return {
+    count: () => limit,
+    /** Show these series; `fresh` when it is another choice (filter, words), which starts from its beginning. */
+    show(series, fresh) {
+      list = series;
+      if (fresh) limit = STEP;
+      draw();
+    },
+    /** What this person is at in a series, found out after its cover was drawn. */
+    locate(s) {
+      const card = cards.get(String(s.id));
+      if (!card) return;
+      card.html = libraryCard(s, manage());
+      card.el.querySelector(".cover-meta").innerHTML = coverMeta(s.progress);
+    },
+  };
 }
 
 let dialogSeq = 0;
@@ -1724,6 +1829,28 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
   const notice = main.querySelector("#lib-importing");
   let data = { series: [], can_delete: false };
   let signature = null;
+  let grid = null;
+  const back = places()[depth]; // this page was left lower down: it opens there again
+  const located = new Map(); // id -> {read, progress}: what the reader said already, or is being asked
+
+  /** The list says who is under way; the volume and page cost the reader a question per series: only for what is drawn. */
+  async function locate(shown) {
+    const ask = shown.filter((s) => s.progress.status === "reading" && !s.progress.pages && located.get(s.id)?.read !== s.read);
+    for (const s of ask) located.set(s.id, { read: s.read, progress: s.progress });
+    for (let i = 0; i < ask.length; i += 60) {
+      const some = ask.slice(i, i + 60);
+      let found;
+      try { found = (await api(`/api/library/positions?ids=${some.map((s) => encodeURIComponent(s.id)).join(",")}`)).positions; } catch { return; } // "Reading" is said all the same
+      if (token !== renderToken) return;
+      for (const s of some) {
+        const now = found[s.id];
+        if (!now?.pages) continue;
+        located.set(s.id, { read: s.read, progress: now });
+        s.progress = now;
+        grid?.locate(s);
+      }
+    }
+  }
 
   function draw() {
     hint.hidden = !manage;
@@ -1731,11 +1858,14 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
     tools.innerHTML = manage
       ? `<button class="btn btn-on" type="button" id="manage">${ICON.check} <span>${esc(t("lib.doneManaging"))}</span></button>`
       : `<button class="btn btn-icon round" type="button" id="lib-more" aria-haspopup="menu" aria-label="${esc(t("sh.lib.more"))}">${shelf.ICON.more}</button>`;
-    box.innerHTML = data.series.length
-      ? `<div class="covers stagger">${data.series.map((s, i) => libraryCard(s, i, { manage })).join("")}</div>`
-      : stateHtml({ title: t(kinds.libKey(kind, "empty")), body: t(kinds.libKey(kind, "emptyHint")), actions: `<a class="btn btn-secondary" href="${homeHash(kind, "")}">${ICON.search} ${esc(t("dl.search"))}</a><a class="btn btn-quiet" href="#/importer">${esc(t("imp.nav"))}</a>` });
-    applyStagger(box);
-    features.libraryDrawn({ box, data }); // hook: filters and search
+    if (data.series.length) {
+      grid ??= coverGrid(box, { manage: () => manage, start: back?.cards, onDrawn: locate });
+      cardsShown = grid.count;
+    } else {
+      grid = cardsShown = null;
+      box.innerHTML = stateHtml({ title: t(kinds.libKey(kind, "empty")), body: t(kinds.libKey(kind, "emptyHint")), actions: `<a class="btn btn-secondary" href="${homeHash(kind, "")}">${ICON.search} ${esc(t("dl.search"))}</a><a class="btn btn-quiet" href="#/importer">${esc(t("imp.nav"))}</a>` });
+    }
+    features.libraryDrawn({ box, data, show: grid?.show }); // hook: filters and search
     tools.querySelector("#manage")?.addEventListener("click", () => { manage = false; draw(); });
     tools.querySelector("#lib-more")?.addEventListener("click", (event) => popMenu(event.currentTarget, [
       me.role === "admin" ? { label: t("sh.lib.followed"), icon: ICON.bell, href: "#/series" } : null,
@@ -1756,7 +1886,11 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
       return null;
     }
     if (token !== renderToken) return null;
-    lib.series.forEach((s) => { s.kind = kind; });
+    lib.series.forEach((s) => {
+      s.kind = kind;
+      const known = located.get(s.id);
+      if (!s.progress.pages && known?.read === s.read) s.progress = known.progress;
+    });
     shelf.remember(lib.series, kind);
     const importing = dls.groups.filter((g) => g.status === "importing" && g.kind === kind)
       .map((g) => g.folder.split("/").pop().replace(/^\d{1,3} - /, "")); // "<Author>/<Title>": the title is enough
@@ -1765,8 +1899,10 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
     const next = lib.series.map((s) => `${s.id}:${s.read}:${s.cover}`).join("|");
     data = lib;
     if (next !== signature && !(manage && signature)) {
+      const first = signature === null;
       signature = next;
       draw();
+      if (first && back && window.scrollY < 50) window.scrollTo({ top: back.y }); // unless the person moved meanwhile
     }
     return importing.length ? 15000 : null;
   }
@@ -1962,6 +2098,8 @@ document.addEventListener("click", (event) => { // a reader's link under Lire's 
   goReader(link.getAttribute("href"));
 });
 window.addEventListener("hashchange", route);
+window.addEventListener("pagehide", keepPlace);
+history.scrollRestoration = "manual"; // pages are drawn after the browser would scroll them
 document.addEventListener("error", (event) => {
   const img = event.target;
   if (!(img instanceof HTMLImageElement) || img.dataset.failed || !img.closest(".cover")) return;

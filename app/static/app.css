@@ -770,6 +770,10 @@ body.has-actionbar { --toast-lift: 96px; }
 .lib-find .search-box .input { min-height: 48px; padding-right: var(--s-4); }
 .lib-find .btn { flex: none; }
 #lib-hint { margin-bottom: var(--s-4); }
+/* The end of a list shown in part: how much of it, and the rest. Never the anchor of the scroll, or the covers that
+   come above it would keep it in view and bring all the others. */
+.list-next { display: grid; justify-items: center; gap: var(--s-3); margin-top: var(--s-6); }
+.list-next, #lib ~ * { overflow-anchor: none; }
 .cover-link.managed { position: relative; }
 .cover-link.managed .cover { transform: none; }
 .cover-delete {
