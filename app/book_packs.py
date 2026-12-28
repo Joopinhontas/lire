@@ -110,8 +110,21 @@ def holds_parts(name, known) -> bool:
     if "+" in name or "&" in name or words & {"and", "et"}:  # something else comes with it, unless it is all samples
         rest -= {"and", "et"}
     else:
-        rest -= known | pb.STOP | (pb.NOISE - {"complete", "complet"})
+        rest -= known | pb.STOP | (pb.NOISE - {"complete", "complet", "edition", "editions"})
     return bool(words & PART_WORDS - known) and not rest
+
+
+def mentions_parts(rel, work, series) -> bool:
+    """A folder above the file says sample or guide outside the title and the series, whatever else it says. Stricter
+    than holds_parts: a sample counted as the book would never be replaced."""
+    titles = [pb.norm(tokens(text)) for text in (series, *(t for t, _ in work.titles))]
+    titles = [tuple(t[1:] if t[:1] == ["the"] else t) for t in titles if set(t) - PART_WORDS - pb.STOP]
+    for name in PurePosixPath(rel).parts[:-1]:
+        words = pb.norm(tokens(name))
+        said = {i + n for title in titles for i in pb._find(words, title) for n in range(len(title))}
+        if any(w in PART_WORDS for i, w in enumerate(words) if i not in said):
+            return True
+    return False
 
 
 async def series_of(card, lang) -> tuple[dict, str]:
@@ -153,7 +166,7 @@ async def elsewhere(s, card) -> Path | None:
             work = root / row["folder"]
             files = [p.relative_to(work).as_posix() for p in books.book_files(work)]
             sent = given(files, works, other, series, lang).get(ref, [])
-            rels = [r for r in sent if sure(r, works[ref], series, lang)]
+            rels = [r for r in sent if sure(r, works[ref], series, lang) and not mentions_parts(r, works[ref], series)]
             best = pb.best_format([PurePosixPath(r).name for r in rels], book_tidy.formats_for(KIND, lang, s["folder"]))
             if best:
                 _, busy = await tidy.torrent_files(work)

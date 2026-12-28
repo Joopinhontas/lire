@@ -299,7 +299,8 @@ def test_a_folder_of_samples_holds_no_whole_book(packs, folder):
 @pytest.mark.parametrize("folder", [
     "The Lantern Road (Complete + Reading Guide)", "The Lantern Road (Complete + Bonus Preview)",
     "The Lantern Road Complete and Reading Guide", "The Lantern Road (Complete) (Reading Guide)",
-    "The Lantern Road & Study Guide", "The Lantern Road and Summary", "The Salt Gate (with bonus excerpt)"])
+    "The Lantern Road & Study Guide", "The Lantern Road and Summary",
+    "The Lantern Road (Reading Guide Edition)", "The Salt Gate (with bonus excerpt)"])
 def test_a_folder_that_also_names_a_sample_or_a_guide_holds_the_books(packs, folder):
     files = [f"{folder}/{n}.epub" for n in ("The Lantern Road", "A Crown of Reeds", "The Salt Gate")]
     both = {"OL72W": [files[1]], "OL73W": [files[2]]}
@@ -446,6 +447,34 @@ def test_in_doubt_the_book_stays_wanted(pack, monkeypatch, why):
         (here / "Bonus" / "Letters.epub").rename(here / "Bonus" / "A Crown of Reeds (illustrated).epub")
     run(books.refresh(books.row_of("OL72W", "en")))
     assert not state(books)["has_file"]
+
+
+def test_a_file_under_a_folder_that_mentions_a_sample_is_not_the_book(pack, monkeypatch):
+    main, books, root, qb, land, settings = pack
+    import book_packs
+    import parse_book as pb
+    qb["tags"] = "lire"
+    series, titles = "Salt and Reeds", ("Salt and Reeds", "The Glass Preview", "Harbour of Glass")
+    among = {f"OL7{n}W": pb.Work(titles=[(t, None)], authors=["Maeve J. Calloway"], position=str(n))
+             for n, t in enumerate(titles, 1)}
+
+    async def series_of(card, lang):
+        return among, series
+    monkeypatch.setattr(book_packs, "series_of", series_of)
+    s, card = books.row_of("OL72W", "en"), {"series": SERIES}
+    for folder, there in (
+            ("Salt and Reeds (Complete)", True), ("The Glass Preview", True), ("Salt and Reeds 2 - The Glass Preview", True),
+            ("Salt and Reeds Samples", False), ("Salt and Reeds Study Guide", False), ("Salt & Reeds Extracts", False),
+            ("Salt and Reeds - Maeve J. Calloway Samples", False), ("The Glass Preview (with bonus excerpt)", False),
+            ("Salt and Reeds (Complete + Reading Guide)", False), ("Samples 1", False), ("Preview", False),
+            ("The Glass Preview/Preview", False)):
+        files = [root / FIRST / folder / f"{t}.epub" for t in titles]
+        for f in files:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(b"PK")
+        assert run(book_packs.elsewhere(s, card)) == (files[1] if there else None), folder
+        for f in files:
+            f.unlink()
 
 
 def test_its_own_file_comes_first(pack):
