@@ -441,6 +441,121 @@ def test_a_download_brought_by_another_program_is_seen_before_the_next_search(bk
     assert bool(grabbed) is failed
 
 
+# ---------- Another book in the book's own folder ----------
+
+SERIES = "Claire Vautrin/Les Veilleurs"
+# (files in the own folder, the one that is the book or None): 'Les Veilleurs' is the first of a series the catalogue
+# does not know about, so its own folder is the one another program uses for the series.
+OWN_FOLDER = [
+    (["02 - La Maison des Brumes.epub"], None), (["Tome 2.epub"], None), (["T02.epub"], None), (["#2.epub"], None),
+    (["Les Veilleurs - Tome 2.epub"], None), (["Les.Veilleurs.T02.La.Maison.des.Brumes.epub"], None),
+    (["Claire Vautrin - Les Veilleurs - 02 - La Maison des Brumes.epub"], None), (["02 - La Maison des Brumes/x.epub"], None),
+    (["Tome 2.epub", "03. Le Dernier Port.epub"], None), (["Les Veilleurs #2 - La Maison des Brumes.epub"], None),
+    (["Vol. 2 - 4.epub"], None), (["Les Veilleurs 02 - La Maison des Brumes.epub"], None),
+    (["Tome 2.epub", "Tome 1.epub"], "Tome 1.epub"), (["02 - La Maison des Brumes.epub", "Les Veilleurs.mobi"], "Les Veilleurs.mobi"),
+    (["02 - La Maison des Brumes.epub", "01 - L'Eveil.epub"], "01 - L'Eveil.epub"),
+    (["Tome 2.epub", "abc.epub"], "abc.epub"),
+    *(([name], name) for name in (
+        "Les Veilleurs.epub", "x.epub", "Veilleurs.epub", "La Maison des Brumes.epub", "Tome 1.epub", "T01-T03.epub",
+        "Tome 1 a 3.epub", "02 - Les Veilleurs.epub", "La Garde 3 - Les Veilleurs.epub", "Les Veilleurs - La Garde, tome 3.epub",
+        "1984.epub", "2019 - La Garde.epub", "Les Veilleurs (2019).epub", "Les Veilleurs v2.epub", "Les Veilleurs (2).epub",
+        "Catch 22.epub", "Les Veilleurs/x.epub", "CD2/x.epub")),
+]
+
+
+@pytest.mark.parametrize("folder", [SERIES, SERIES.lower()])
+def test_another_volume_in_the_own_folder_is_not_the_book(bk, folder):
+    main, books, cat, root, grabbed = bk
+    import owned
+    cat.works["OL7W"] = {"title": "Les Veilleurs", "author": "OL1A", "year": 2019, "editions": {"fr": "Les Veilleurs"}}
+    follow(main, books, "OL7W")
+    wrong = []
+    for files, book in OWN_FOLDER:
+        shutil.rmtree(root)
+        put(root, *(f"{folder}/{f}" for f in files))
+        owned._shelves.clear()
+        with main.db() as con:  # owned until now: the rule corrects what an older version believed
+            con.execute("UPDATE series_monitor SET folder = ?", (SERIES,))
+            con.execute("UPDATE series_volumes SET has_file = 1, file = ?", (str(root / folder / files[0]),))
+        run(books.refresh(books.row_of("OL7W", "fr")))
+        v = books.volume_of(books.row_of("OL7W", "fr"))
+        if v["file"] != (book and str(root / folder / book)) or v["has_file"] != bool(book):
+            wrong.append((files, v["file"]))
+        page = as_user(main, "admin").get("/api/books/OL7W?lang=fr").json()
+        if (page["ebook"]["state"] == "owned") != bool(book):
+            wrong.append((files, page["ebook"]["state"]))
+    assert not wrong
+
+
+def test_a_book_believed_owned_through_another_volume_is_wanted_again(bk):
+    main, books, cat, root, grabbed = bk
+    import monitor
+    cat.works["OL1W"]["series"] = {"key": "/s/1", "name": "Les Veilleurs", "position": "3"}
+    s = follow(main, books)
+    folder = books.row_of("OL1W", "fr")["folder"]
+    put(root, f"{folder}/Tome 2.epub")
+    with main.db() as con:
+        con.execute("UPDATE series_volumes SET has_file = 1, file = ?", (str(root / folder / "Tome 2.epub"),))
+    run(books.refresh(books.row_of("OL1W", "fr")))
+    assert not books.volume_of(s)["has_file"]
+    run(monitor.search_pass(None, 0))
+    assert len(grabbed) == 1
+    put(root, f"{folder}/Tome 3.epub")
+    run(books.refresh(books.row_of("OL1W", "fr")))
+    assert books.volume_of(s)["file"].endswith("Tome 3.epub")
+
+
+def test_the_own_folder_is_read_against_the_number_and_the_title_of_the_book(bk):
+    import owned
+    main, books, cat, root, grabbed = bk
+
+    def another(name, title, position=None, kind="book", folder="A/B"):
+        card = {"title": title, "authors": ["Claire Vautrin"], "position": position, "series": {"name": "Les Veilleurs"}}
+        return owned.says_another(name, owned.wanted({"lang": "fr", "title": None, "folder": folder}, card), kind)
+    assert not another("Tome 2.epub", "La Maison des Brumes", 2) and another("Tome 1.epub", "La Maison des Brumes", 2)
+    assert not another("03 - Maison Brumes.epub", "La Maison des Brumes")  # cut, but it says the book
+    assert not another("Tome 3.epub", "La Garde", "2.5")  # nobody knows what number that one has
+    assert not another("Tome 2.epub", "Les Veilleurs, tome 2") and another("Tome 3.epub", "Les Veilleurs, tome 2")
+    assert not another("Tome 3.epub", "La Garde", folder="A/B/03 - La Garde")
+    for title in ("1984", "Catch 22", "13", "300 jours", "Fahrenheit 451"):
+        assert not another(f"{title}.epub", title) and not another(f"{title} - Claire Vautrin.epub", title), title
+    assert not another("22 - Catch.epub", "Catch 22") and another("Catch 22 - Tome 2.epub", "Catch 22")
+    for track in ("13 - Les Veilleurs.mp3", "13 - Chapitre.mp3", "T02.mp3", "#2.mp3", "Les Veilleurs 02 - x.mp3", "CD2/02 - x.mp3", "Part 2/01.mp3"):
+        assert not another(track, "Les Veilleurs", kind="audiobook"), track
+    for track in ("Tome 2.m4b", "Tome 2/01.mp3", "02 - La Maison des Brumes/01.mp3"):
+        assert another(track, "Les Veilleurs", kind="audiobook"), track
+
+
+@pytest.mark.parametrize("files,found", [
+    (["01 - Un.mp3", "02 - Deux.mp3", "13 - Treize.mp3"], True), (["CD2/01.mp3", "CD2/02.mp3"], True),
+    (["13 - Les Veilleurs.mp3"], True), (["01 - Partie/a.mp3", "02 - Partie/b.mp3"], True),
+    (["Tome 2/01.mp3", "Tome 2/02.mp3"], False), (["Les Veilleurs, tome 2.m4b"], False)])
+def test_tracks_and_discs_of_an_audiobook_are_not_volumes(bk, files, found):
+    main, books, cat, root, grabbed = bk
+    cat.works["OL7W"] = {"title": "Les Veilleurs", "author": "OL1A", "year": 2019, "editions": {"fr": "Les Veilleurs"}}
+    put(root, *(f"{SERIES}/{f}" for f in files))
+    s = follow(main, books, "OL7W", kind="audiobook")
+    assert bool(books.volume_of(s)["has_file"]) is found
+    run(books.refresh(s))
+    assert bool(books.volume_of(s)["has_file"]) is found
+
+
+def test_a_download_that_landed_beside_another_volume(bk):
+    main, books, cat, root, grabbed = bk
+    import monitor
+    cat.works["OL7W"] = {"title": "Les Veilleurs", "author": "OL1A", "year": 2019, "editions": {"fr": "Les Veilleurs"}}
+    follow(main, books, "OL7W")
+    with main.db() as con:
+        con.execute("INSERT INTO grabs (info_hash, folder, title, created_at, volumes, lang) VALUES (?,?,'x',1,'1','fr')"
+                    if {"title", "volumes"} <= {r[1] for r in con.execute("PRAGMA table_info(grabs)")} else
+                    "INSERT INTO grabs (info_hash, folder) VALUES (?,?)", ("a1" * 20, SERIES))
+    put(root, f"{SERIES}/Tome 2.epub")
+    assert not run(books.landed_file(books.row_of("OL7W", "fr")))
+    put(root, f"{SERIES}/Les Veilleurs.epub")
+    run(monitor.search_series(books.row_of("OL7W", "fr")))
+    assert books.volume_of(books.row_of("OL7W", "fr"))["file"].endswith("Les Veilleurs.epub")
+
+
 # ---------- Series folders, links ----------
 
 def test_work_folders_of_every_layout(bk):
@@ -486,6 +601,19 @@ def test_files_behind_a_link_are_never_renamed_by_the_pack_sharing(bk, tmp_path)
                                         ("Nora Quill/Glass (2022)", "OL20W"), ("Nora Quill/Glass 2", None)])
 def test_a_folder_named_with_another_number_is_another_book(bk, folder, ref):
     assert run(bk[1].match_folder(folder, "en")) == ref
+
+
+def test_a_full_page_of_series_is_never_a_lost_shelf(reader):
+    main, fake, monitor, root, on_disk, refresh = reader
+    import settings
+    with main.db() as con:
+        ids = [con.execute("INSERT INTO series_monitor (kind, ref, lang, title, added_at) VALUES ('manga', ?, 'fr', 'x', 0)",
+                           (f"m{n}",)).lastrowid for n in range(10050)]
+        con.executemany("INSERT INTO series_volumes (series_id, number, monitored, has_file) VALUES (?,1,1,1)",
+                        [(i,) for i in ids])
+    for listed, lost in ((999, True), (1000, False)):
+        monitor.note_listing(main.shelf("manga"), listed)
+        assert settings.get_raw(EMPTIED, []) == (["manga:fr"] if lost else []), listed
 
 
 def test_the_reader_answering_an_error_keeps_what_was_known(reader, monkeypatch):

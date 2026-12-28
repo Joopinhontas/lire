@@ -155,12 +155,13 @@ def sure(rel, work, series, lang) -> bool:
 async def elsewhere(s, card) -> Path | None:
     """The file of a book in the folder of another book of its series, where a pack left it; None when in doubt."""
     import books
+    import owned
     if s["kind"] != KIND or not (card or {}).get("series"):
         return None
     kept = (books.volume_of(s) or {}).get("file")
-    if kept and Path(kept).is_file():  # found before: a catalogue that is down must not make it wanted again
-        return Path(kept)
     ref, lang, root = s["ref"], s["lang"], books.core().shelf(KIND, s["lang"])["local"]
+    if kept and Path(kept).is_file() and not owned.in_own_folder(s, kept):
+        return Path(kept)  # found before: a catalogue that is down must not make it wanted again
     try:
         works, series = await series_of(card, lang)
         for other, row in books.rows_by_ref([r for r in works if r != ref], lang).items() if ref in works else ():
@@ -242,13 +243,14 @@ async def share(sh, folder) -> list[str]:
 async def hand_over(sh, work, rels, ref, held) -> str | None:
     """One book of a pack put in its own folder, in the best format there is; the pack's files are set aside."""
     import books
+    import owned
     lang = sh["lang"]
     card = await books.card_for(ref, lang)
     if not card:
         return None
     row = books.row_of(ref, lang)
     target = (row or {}).get("folder") or books.folder_for(card, lang)
-    if books.disk_file(lang, target):
+    if books.disk_file(lang, target, KIND, owned.wanted({"lang": lang, "folder": target, "title": None}, card)):
         return None
     formats = book_tidy.formats_for(KIND, lang, target)
     best = book_tidy.pick([PurePosixPath(r).name for r in rels], formats)

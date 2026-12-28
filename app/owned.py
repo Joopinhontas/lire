@@ -42,6 +42,12 @@ SERIES_TAG = re.compile(r"^(.*[^\W\d_].*?)[\s,]*#\s*(\d{1,3})(?:\.\d+)?$")  # 'L
 LEADING = re.compile(r"^\s*\d{1,3}(?:\.\d+)?\s*[-._)]+\s")  # '02 - Title': an order on the shelf
 DATED = re.compile(r"\b\d{4}\s*[-.]\s")  # '2019 - Title'
 NUMBER_WORDS = {"book", "tome", "t", "vol", "volume", "livre", "band", "libro", "volumen", "deel"}
+# '2', '1-3', '1 a 3'
+TO_NUMBER = r"0*(\d{1,3})(?!\w)(?:\s*(?:-|&|a|\u00e0|to)\s*(?:tome|vol\.?|t)?\s*0*(\d{1,3})(?!\w))?"
+VOLUME = re.compile(rf"(?<![\w'\u2019])(?:{'|'.join(sorted(NUMBER_WORDS - {'t'}, key=len, reverse=True))})[\s.-]*"
+                    rf"{TO_NUMBER}", re.I)
+VOLUME_MARK = re.compile(rf"(?:(?<![\w'\u2019])t[\s.]?|#\s?){TO_NUMBER}", re.I)  # 'T02', '#2': a track, for an audio file
+VOLUME_ORDER = re.compile(r"(?:^|\s[-\u2013]\s*)0*(\d{1,3})(?:\.\d+)?\s*[-.)\u2013]+\s")  # '02 - Title', 'Series - 02 - Title'
 BY = {"by", "par", "de", "von", "di", "por"}
 SUFFIXES = {"jr", "sr", "ii", "iii", "iv", "phd", "md"}
 # What may stand after a title, or in brackets, without making it another title. Narrower than parse_book.NOISE, which
@@ -274,6 +280,46 @@ def fits(stem, w: Wanted) -> bool:
     return not {x for x in extra - known if len(x) > 1 and not x.isdigit()} or pb.match_title(stem, w.work)[0] is not None
 
 
+def volumes_said(name, track=False) -> set:
+    """The numbers a name gives in a form that is a volume's; `track`: the name of an audio file, whose bare numbers are
+    tracks."""
+    name, found = name.replace("_", " "), set()
+    for m in [m for form in ((VOLUME,) if track else (VOLUME, VOLUME_MARK)) for m in form.finditer(name)]:
+        first, last = int(m[1]), int(m[2] or m[1])
+        found |= set(range(first, last + 1)) or {first, last}
+    return found if track else found | {int(m[1]) for m in VOLUME_ORDER.finditer(name)}
+
+
+def says_another(path, w: Wanted, kind=KIND) -> bool:
+    """True when a file of the book's own folder (its path in it) is clearly another book: a folder named like the book
+    may be its series'. It takes the number of another volume, and nothing that says this book; the title right before
+    that number ('Les Veilleurs - Tome 2') is the series' name. Any other name is left to the book."""
+    names = [d for d in PurePosixPath(path).parts[:-1] if not book_tidy.DISC_DIR.match(d)]
+    stem = PurePosixPath(path).stem
+    said = volumes_said(stem, kind == AUDIO).union(*map(volumes_said, names))
+    if kind != AUDIO:  # 'Les Veilleurs 02 - Title'
+        said |= {int(n) for t in w.titles for n in re.findall(r"\b" + r"\W+".join(t) + r"\W+0*(\d{1,3})\s+-\s", fold(stem))}
+    said -= {int(x) for x in w.words if x.isdigit()}
+    own = {w.position} if w.position is not None else volumes_said(w.folder[-1] if w.folder else "")
+    if not said or said & (own or {1}) or w.position is None and w.work.position not in (None, ""):
+        return False
+    telling = {x for x in w.words - pb.STOP - NUMBER_WORDS if not x.isdigit()} or w.words
+    for name in (*names, stem):
+        if any(n in flat(name) for n in w.names) and foreign(name):
+            return False
+        words = pb.norm(tokens(name))
+        for title in w.titles:
+            for i in reversed(list(pb._find(words, title))):
+                j = i + len(title)
+                while j < len(words) and words[j] in NUMBER_WORDS:
+                    j += 1
+                if j < len(words) and re.fullmatch(r"t?\d+", words[j]) and int(words[j].lstrip("t")) in said:
+                    del words[i:j]
+        if telling & set(words):
+            return False
+    return True
+
+
 # ---------- What a shelf holds ----------
 
 @dataclass(slots=True)
@@ -379,6 +425,8 @@ class Shelf:
         """The file of the book in a folder that says its title: the best format of the only book there, or of the one
         that says the title among several."""
         files = self.inside[unit.kind].get(folder, [])
+        if sure:
+            files = [f for f in files if not says_another(f[len(folder) + 1:], w, unit.kind)]
         inner = [d for d in unit.dirs[folder.count("/") + 1:] if not book_tidy.DISC_DIR.match(d)]
         if not sure and not all(says(d, w) is not None or fits(d, w) for d in inner):
             return None
@@ -468,6 +516,15 @@ async def arriving(root) -> set[Path]:
         if save and (save == root or root in save.parents or save in root.parents):
             busy |= {save / f["name"] for f in await m.svc.qbit.files(t["hash"])}
     return busy
+
+
+def in_own_folder(s, path) -> bool:
+    """The file lies in the folder of this row, however that is spelled: books.disk_file and claim() judge it anew."""
+    own = [flat_part(d) for d in (s["folder"] or "").split("/") if d]
+    try:
+        return bool(own) and [flat_part(d) for d in Path(path).relative_to(shelf_root(s["lang"])).parts[:len(own)]] == own
+    except ValueError:
+        return False
 
 
 def whole_file(path) -> bool:

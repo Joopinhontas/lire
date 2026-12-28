@@ -322,13 +322,16 @@ def book_files(folder: Path, kind=KIND, links=True) -> list[Path]:
                   and not p.name.lower().endswith(SKIPPED_SUFFIXES) and owned.whole_file(p))
 
 
-def disk_file(lang, folder, kind=KIND) -> Path | None:
+def disk_file(lang, folder, kind=KIND, book: owned.Wanted | None = None) -> Path | None:
     """The book file of a work folder on a shelf: in the best format there, the one named most like the work (a pack
-    leaves other books there too); None when there is none. For an audiobook: its first audio file of the best format."""
+    leaves other books there too); None when there is none. For an audiobook: its first audio file of the best format.
+    `book`: a file that clearly is another volume does not count (owned.says_another)."""
     if not folder:
         return None
     root = core().shelf(kind, lang)["local"]
     files = book_files(root / folder, kind)
+    if book:
+        files = [p for p in files if not owned.says_another(p.relative_to(root / folder).as_posix(), book, kind)]
     if not files:
         return None
     best = pb.best_format([p.name for p in files], pb.AUDIO_ORDER if kind == AUDIO else pb.EBOOK_ORDER)
@@ -440,11 +443,11 @@ async def format_view(entry, lang, user, by_hash, released=None):
     kind, ref = entry["kind"], entry["card"]["id"]
     s = row_of(ref, lang, kind)
     folder = (s or {}).get("folder") or entry["folders"].get(lang) or entry["folder"]
-    found = disk_file(lang, folder, kind)
+    asking = {"kind": kind, "ref": ref, "lang": lang, "folder": folder, "title": (s or {}).get("title")}
+    found = disk_file(lang, folder, kind, owned.wanted(asking, entry["card"]))
     v = volume_of(s)
     if not found and not (v and v["has_file"]):  # on the shelf under another name, as far as Lire read it already
-        hit = await owned.find({"kind": kind, "ref": ref, "lang": lang, "folder": folder, "title": None}, entry["card"],
-                               now=False)
+        hit = await owned.find(asking, entry["card"], now=False)
         found = hit and hit.file
     have = bool(found) or bool(v and v["has_file"])
     downloading = ref in await downloading_refs(lang, kind)
@@ -554,7 +557,7 @@ def ensure_row(entry, lang, *, monitored, user_id=None, author_ref=None) -> dict
         released = full_date((card.get("published") or {}).get(lang)) if kind == KIND else None
         if released:
             con.execute("UPDATE series_volumes SET release_date = ? WHERE series_id = ?", (released, sid))
-    found = disk_file(lang, folder, kind)
+    found = disk_file(lang, folder, kind, owned.wanted({"lang": lang, "folder": folder, "title": title}, card))
     if found:
         with db() as con:
             con.execute("UPDATE series_volumes SET has_file = 1, file = ?, fmt = ? WHERE series_id = ?",
@@ -577,7 +580,7 @@ async def refresh(s):
         card.setdefault("published", {})[s["lang"]] = date_value
     s["folder"] = folder = s["folder"] or folder_for(card, s["lang"])
     v = volume_of(s) or {"file": None, "has_file": 0, "fmt": None}
-    found = await asyncio.to_thread(disk_file, s["lang"], folder, kind) or kept_file(s, v)
+    found = await asyncio.to_thread(disk_file, s["lang"], folder, kind, owned.wanted(s, card)) or kept_file(s, v)
     found = found or await book_packs.elsewhere(s, card)
     if not found and (hit := await owned.find(s, card)):
         found, folder = hit.file, hit.folder or folder
@@ -603,7 +606,7 @@ def kept_file(s, v) -> Path | None:
     """The file a refresh found outside the book's own folder (owned.py, book_packs.elsewhere), while it is there."""
     path = Path(v["file"]) if v["has_file"] and v["file"] else None
     ours = path and owned.shelf_root(s["lang"]) in path.parents and path.suffix.lower() in EXTS[s["kind"]]
-    return path if ours and owned.whole_file(path) else None
+    return path if ours and not owned.in_own_folder(s, path) and owned.whole_file(path) else None
 
 
 async def landed_file(s) -> Path | None:
@@ -612,7 +615,8 @@ async def landed_file(s) -> Path | None:
     with db() as con:
         failed = [r[0] for r in con.execute("SELECT f.info_hash IS NOT NULL FROM grabs g LEFT JOIN failed f ON "
                                             "f.info_hash = g.info_hash WHERE g.folder = ?", (s["folder"],))]
-    found = disk_file(s["lang"], s["folder"], s["kind"]) if failed and not any(failed) else None
+    found = (disk_file(s["lang"], s["folder"], s["kind"], owned.wanted(s, s["card"]))
+             if failed and not any(failed) else None)
     try:
         return found if found and found not in await owned.arriving(owned.shelf_root(s["lang"])) else None
     except (httpx.HTTPError, RuntimeError):
