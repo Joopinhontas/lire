@@ -197,10 +197,18 @@ def test_collections_are_flagged_not_refused():
                        ("Le Dernier Port - Hugo Ferrand (Coffret 3 romans) epub", PORT),
                        ("Paul Ravel - Les Veilleurs Integrale T01-T03 (La Tour de sel, Le Fleuve noir) [EPUB]", FLEUVE),
                        ("Claire Vautrin - La Maison des Brumes + 4 romans (Collection) epub", MAISON),
-                       ("Claire Vautrin - La Maison des Brumes - Box Set [EPUB]", MAISON)):
+                       ("Claire Vautrin - La Maison des Brumes - Box Set [EPUB]", MAISON),
+                       ("The House of Mists - 5 Book Series - Claire Vautrin [epub]", MAISON),
+                       ("Claire Vautrin - The House of Mists eBook - 5 Book Series", MAISON),
+                       ("Claire Vautrin - The House of Mists (7-Book Bundle) [EPUB]", MAISON),
+                       ("Claire Vautrin - The House of Mists - 7 ebooks", MAISON)):
         r = pb.analyse(raw(name), work)
         assert r.reject is None and r.collection, (name, r.reject)
     assert not pb.analyse(raw("Claire Vautrin - La Maison des Brumes [EPUB]"), MAISON).collection
+    for name in ("Paul Ravel - The Black River (Book 2) eBooks", "Paul Ravel - Le Fleuve noir Tome 2 ebooks",
+                 "Paul.Ravel.The.Black.River.Vol.2.eBooks-GRP", "Paul Ravel - The Black River (Book 2) Book Series"):
+        r = pb.analyse(raw(name), FLEUVE)  # the number of the book, not a count
+        assert r.reject is None and not r.collection, (name, r.reject)
 
 
 def test_language_comes_from_tags_then_from_the_title_matched_then_defaults():

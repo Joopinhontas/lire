@@ -49,7 +49,9 @@ COLLECTION_WORDS = {"collection", "integrale", "integral", "coffret", "boxset", 
                     "tetralogie", "pentalogie", "anthology", "anthologie", "collected", "compilation", "pack"}
 COLLECTION_PHRASES = ("box set", "boxed set", "oeuvres completes", "complete works", "complete series",
                       "complete collection", "the complete")
-COUNT_RE = re.compile(r"\b(\d{1,3})\s+(?:romans|livres|books|novels|tomes|volumes)\b")
+COUNT_RE = re.compile(r"\b\d{1,3}\s+(?:romans|livres|books|novels|tomes|volumes)\b"
+                      r"|(?<!\bbook )(?<!\btome )(?<!\blivre )(?<!\bvol )(?<!\bvolume )"  # 'Book 2 eBooks' is one book
+                      r"\b\d{1,3}\s+(?:ebooks|book\s+(?:series|saga|set|bundle))\b")
 RANGE_RE = re.compile(r"\b(?:tomes?|t|books?|vol(?:ume)?s?|livres?)\s*0*(\d{1,3})\s*(?:a|au|-|to|>|~|et|&)\s*"
                       r"(?:tomes?|t|books?|vol(?:ume)?s?|livres?)?\s*0*(\d{1,3})\b")
 SAMPLE_WORDS = {"sample", "extrait", "extraits", "preview", "excerpt", "teaser", "apercu"}

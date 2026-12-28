@@ -319,8 +319,8 @@ def book_files(folder: Path, kind=KIND) -> list[Path]:
 
 
 def disk_file(lang, folder, kind=KIND) -> Path | None:
-    """The book file of a work folder on a shelf, the best format first; None when there is none. For an
-    audiobook: its first audio file of the best format."""
+    """The book file of a work folder on a shelf: in the best format there, the one named most like the work (a pack
+    leaves other books there too); None when there is none. For an audiobook: its first audio file of the best format."""
     if not folder:
         return None
     root = core().shelf(kind, lang)["local"]
@@ -328,7 +328,17 @@ def disk_file(lang, folder, kind=KIND) -> Path | None:
     if not files:
         return None
     best = pb.best_format([p.name for p in files], pb.AUDIO_ORDER if kind == AUDIO else pb.EBOOK_ORDER)
-    return next((p for p in files if p.name == best), files[0])
+    first = next((p for p in files if p.name == best), files[0])
+    if kind == AUDIO:
+        return first
+    wanted = set(tokens(re.sub(r"^\d{1,3} - ", "", folder.split("/")[-1])))
+    wanted = wanted - pb.STOP or wanted
+
+    def likeness(p):
+        words = set(tokens(p.stem))
+        return (len(words & wanted), -len(words - wanted)) if words & wanted else (0, 0)
+    fmt = profiles.file_format(first.name)
+    return max([first, *(p for p in files if profiles.file_format(p.name) == fmt)], key=likeness)
 
 
 def row_of(ref, lang, kind=KIND):
