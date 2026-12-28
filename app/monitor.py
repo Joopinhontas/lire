@@ -29,11 +29,13 @@ from parse import EXTRAS, alias_tokens, analyse, match_series, tokens
 from plan import build_plan, plausible_cap
 from pydantic import BaseModel, Field
 
+import commands
 import events
 import kinds
 import profiles
 import releases_calendar as rc
 import settings as conf
+import upstream
 
 router = APIRouter()
 ROUTERS = [router, profiles.router, rc.router]
@@ -121,6 +123,21 @@ def volume_state(v, series_monitored, downloading, today):
     if not (series_monitored and v["monitored"]):
         return "unmonitored"
     return "missing"
+
+
+def known_files(kind, ref, lang) -> set:
+    """The volumes on disk at the last refresh of a series, for when the reader does not answer."""
+    with db() as con:
+        return {r[0] for r in con.execute("SELECT number FROM series_volumes v JOIN series_monitor s ON s.id = v.series_id "
+                                          "WHERE s.kind = ? AND s.ref = ? AND s.lang = ? AND v.has_file = 1",
+                                          (kind, ref, lang))}
+
+
+def known_french(anilist_id) -> list:
+    """[French title] of a manga as last seen, for when MangaDex does not answer."""
+    with db() as con:
+        return [r[0] for r in con.execute("SELECT title FROM series_monitor WHERE kind = 'manga' AND ref = ? AND "
+                                          "lang = 'fr' AND title != ''", (str(anilist_id),))]
 
 
 def parse_label(label):
@@ -284,7 +301,10 @@ async def follow(body: FollowIn, request: Request):
     entry = m.cache.get(kinds.get(body.kind).cache_key(body.ref))
     if not entry:
         raise HTTPException(409, tr("reload_series"))
-    owned, downloading, _, _ = await m.ownership(entry, lang)
+    own = await m.ownership(entry, lang)
+    if down := m.reader_unknown(own):  # followed "after volume 0", everything owned would be downloaded again
+        raise down
+    owned, downloading, _, _ = own
     card = entry["card"]
     monitor_series(body.kind, body.ref, lang, title=entry["fr"][0] if entry["fr"] and lang == "fr" else card["title"],
                    cover=card.get("cover"), query=body.query, variant=body.variant or None,
@@ -431,7 +451,12 @@ async def metadata(s):
     m = core()
     if kinds.get(s["kind"]).source == kinds.ANILIST and s["ref"].isdigit():
         card = await m.svc.series_card(int(s["ref"]))
-        fr, _ = await m.svc.french_titles(card)
+        try:
+            fr, _ = await m.svc.french_titles(card)
+        except httpx.HTTPError:
+            if not s["folder"]:
+                raise
+            return card, s["names"], s["folder"], s["title"], card.get("status"), card.get("volumes")
         names = m.svc.match_aliases(card, fr, s["query"] or "")
         title = fr[0] if fr and s["lang"] == "fr" else card["title"]
         folder = m.svc.folder_name(card, fr if s["lang"] == "fr" else [])
@@ -615,6 +640,7 @@ async def grab(s, entry, picks, user=None):
         held = features.hold(entry, wanted_keys, owner, s["lang"])
         return set(), held.get("request")
     res = await m.grab_entry(entry, wanted_keys, owner["id"] if owner else None, s["lang"])
+    s["not_sent"] = res["errors"]  # for run_search
     return set(res["added"]) | set(res["skipped"]), None
 
 
@@ -695,6 +721,33 @@ async def search_series(s, numbers=None, user=None, entry=None):
     return result
 
 
+_searching: dict[int, asyncio.Lock] = {}
+
+
+async def run_search(s, *args):
+    """search_series, one at a time for a series: two at once would download the same volumes twice. `not_sent` of the
+    result says which files did not leave, and why."""
+    import live
+    async with _searching.setdefault(s["id"], asyncio.Lock()):
+        result = await search_series(s, *args)
+        if errors := s.get("not_sent"):
+            result["not_sent"] = live.by_reason(errors)
+            keep_result(s, result)
+        return result
+
+
+def keep_result(s, result):
+    with db() as con:
+        con.execute("UPDATE series_monitor SET last_result = ? WHERE id = ?", (json.dumps(result), s["id"]))
+
+
+def failed_result(exc) -> dict:
+    import live
+    known = isinstance(exc, (HTTPException, httpx.HTTPError, core().ServiceDown))
+    return {"at": time.time(), "grabbed": [], "upgraded": [], "review": [], "missing": [],
+            "error": live.reason(exc) if known else exc.__class__.__name__}
+
+
 def due_for_search(limit=None):
     """Monitored series to search, oldest search first: those with wanted volumes, and continuing ones (their next
     volume may already be out). Series whose last download failed come first."""
@@ -731,18 +784,18 @@ async def search_pass(limit=0, gap=None):
     """One run of the wanted search: `limit` series (0: the setting, None: all of them), one after the other."""
     if _search_lock.locked():
         return
+    core().svc.patient.set(True)
     async with _search_lock:
         for i, s in enumerate(due_for_search(conf.get("indexers.search_max") if limit == 0 else limit)):
             if i:
                 await asyncio.sleep(SEARCH_GAP if gap is None else gap)
             try:
-                await search_series(s)
+                await run_search(s)
             except Exception as exc:  # an indexer refusing one series must not stop the run
                 log.warning("wanted search %s: %r", s["title"], exc)
                 with db() as con:
                     con.execute("UPDATE series_monitor SET searched_at = ?, last_result = ? WHERE id = ?",
-                                (time.time(), json.dumps({"at": time.time(), "grabbed": [], "upgraded": [], "review": [],
-                                                          "missing": [], "error": exc.__class__.__name__}), s["id"]))
+                                (time.time(), json.dumps(failed_result(exc)), s["id"]))
 
 
 # ---------- RSS sync ----------
@@ -851,8 +904,8 @@ def series_view(s, vols, downloading, today):
             "ended": s["status"] == "FINISHED", "status": s["status"], "total": s["total"], "counts": c,
             "next": next_release(vols, today), "searchable": searchable(s), "releases_link": link,
             "searched_at": s["searched_at"] or None, "refreshed_at": s["refreshed_at"] or None,
-            "last_result": s["last_result"], "shelf": core().shelf(s["kind"], s["lang"])["library"],
-            "loose": s["loose"]}
+            "last_result": s["last_result"], "searching": commands.running("search", s["id"]),
+            "shelf": core().shelf(s["kind"], s["lang"])["library"], "loose": s["loose"]}
 
 
 @router.get("/api/servarr/series")
@@ -959,17 +1012,34 @@ class SearchIn(BaseModel):
 @router.post("/api/servarr/series/{sid}/search")
 async def search_now(sid: int, body: SearchIn, request: Request):
     """Search a series by hand (all its wanted volumes, or the given ones). Members waiting on approval get a
-    request instead of a download, like on the series page."""
-    s = one_series(sid)
+    request instead of a download, like on the series page. A long search goes on in the background ({"started": true}):
+    `searching` and `last_result` of the series then tell how it goes."""
+    s, user = one_series(sid), request.state.user
     if not searchable(s):
         raise HTTPException(409, tr("series_unmatched"))
-    try:
-        result = await search_series(s, set(body.numbers) if body.numbers else None, request.state.user)
-    except core().svc.ProwlarrDown:
-        raise
-    except httpx.HTTPError as exc:
-        raise core().ServiceDown("search_down", exc) from exc
-    return {"result": result, "series": await series_detail(sid, request)}
+
+    async def work():
+        try:
+            return await run_search(s, set(body.numbers) if body.numbers else None, user)
+        except core().svc.ProwlarrDown:
+            raise
+        except httpx.HTTPError as exc:
+            raise core().ServiceDown("search_down", exc) from exc
+
+    def left(result, exc):
+        """The page was answered before the end: the result waits in the series and in the notifications."""
+        if exc:
+            result = failed_result(exc)
+            keep_result(s, result)
+        page = f"#/series/{sid}"
+        if result["grabbed"] or result["upgraded"]:
+            events.tell("grabbed", s["title"], single_body(s, {*result["grabbed"], *result["upgraded"]}), page,
+                        users=[user["id"]])
+        if why := result["error"] or result.get("not_sent"):
+            events.tell("not_sent", s["title"], why, page, users=[user["id"]])
+
+    done, result = await commands.run(("search", sid, user["id"], *sorted(body.numbers or ())), work, left)
+    return {"result": result, "series": await series_detail(sid, request), **({} if done else {"started": True})}
 
 
 @router.post("/api/servarr/series/{sid}/refresh")
@@ -980,7 +1050,7 @@ async def refresh_now(sid: int, request: Request):
     try:
         await refresh_series(s)
     except httpx.HTTPError as exc:
-        raise core().ServiceDown("kavita_down", exc) from exc
+        raise core().ServiceDown("upstream_down" if upstream.public(exc) else f"{index_reader().name}_down", exc) from exc
     return await series_detail(sid, request)
 
 
@@ -1003,7 +1073,8 @@ async def wanted(kind: str = "missing"):
                              "lang": s["lang"],
                              "cover": cover_of(s), "number": v["number"], "date": v["release_date"], "format": v["fmt"],
                              "cutoff": prof["cutoff"], "profile": prof["name"], "upgrades": prof["upgrades"],
-                             "searchable": searchable(s), "searched_at": s["searched_at"] or None})
+                             "searchable": searchable(s), "searching": commands.running("search", s["id"]),
+                             "searched_at": s["searched_at"] or None})
     return {"kind": "cutoff" if kind == "cutoff" else "missing", "items": rows[:1000], "total": len(rows)}
 
 

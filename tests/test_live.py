@@ -224,7 +224,8 @@ def test_get_everything_with_nothing_to_get_tells_the_reader(web):
             page = (await c.get(f"/api/live/manga/30002?since={page['search']['rev']}")).json()
         assert page["search"]["result"]["errors"][0]["title"] == "Berserk"
         with main.db() as con:
-            assert con.execute("SELECT count(*) FROM notifications WHERE kind = 'failed'").fetchone()[0] == 1
+            told = con.execute("SELECT kind, body FROM notifications").fetchall()
+            assert [kind for kind, _ in told] == ["not_sent"] and told[0][1]  # with the reason
     run(scenario)
 
 

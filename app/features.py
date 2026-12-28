@@ -12,8 +12,10 @@ from fastapi import APIRouter, HTTPException, Request
 from i18n import tr
 from pydantic import BaseModel, Field
 
+import commands
 import events
 import kinds
+import live
 import settings as conf
 
 router = APIRouter()
@@ -202,7 +204,14 @@ def request_view(r):
                               "reason", "created_at", "decided_at", "username")}
     view["label"] = m.fmt_volumes(set(r["volumes"] or []))
     view["releases"] = len(r["keys"] or [])
+    view["approving"] = commands.running("approve", r["id"])  # accepted, its files are being sent
+    view["failed"] = failures.get(r["id"]) if r["status"] == "pending" else None  # why the last try sent nothing
+    errors = (r["result"] or {}).get("errors")
+    view["not_sent"] = live.by_reason(errors) if errors else None  # approved, but these files did not leave
     return view
+
+
+failures: dict[int, str] = {}  # request -> why approving it failed, until the next try
 
 
 def is_trusted(uid: int) -> bool:
@@ -227,9 +236,17 @@ def hold(entry, keys, user, lang):
     ref, query = kinds.entry_ref(entry), kinds.entry_query(entry)
     title = entry["fr"][0] if entry["fr"] and lang == "fr" else card["title"]
     with db() as con:
-        old = con.execute("SELECT id, keys FROM requests WHERE user_id = ? AND kind = ? AND ref = ? AND lang = ? "
-                          "AND status = 'pending'", (user["id"], kind, ref, lang)).fetchone()
-        merged = list(dict.fromkeys([*(json.loads(old[1]) if old else []), *picked]))
+        old = sending = None
+        for row in con.execute("SELECT id, keys FROM requests WHERE user_id = ? AND kind = ? AND ref = ? AND lang = ? "
+                               "AND status = 'pending'", (user["id"], kind, ref, lang)).fetchall():
+            if commands.running("approve", row[0]):  # accepted, being sent: what it lacks goes into another one
+                sending = row
+            else:
+                old = row
+        asked = [k for k in picked if not sending or k not in json.loads(sending[1] or "[]")]
+        if not asked:
+            old, asked = sending, []
+        merged = list(dict.fromkeys([*(json.loads(old[1]) if old else []), *asked]))
         releases = [entry["by_key"][k] for k in merged if k in entry["by_key"]]
         volumes = sorted({v for r in releases for v in r.volumes if v >= 1})
         size = sum(r.size or 0 for r in releases)
@@ -273,6 +290,8 @@ async def cancel_request(rid: int, request: Request):
         raise HTTPException(404, tr("request_not_found"))
     if rows[0]["status"] != "pending":
         raise HTTPException(409, tr("request_decided"))
+    if commands.running("approve", rid):
+        raise HTTPException(409, tr("request_running"))
     with db() as con:
         con.execute("DELETE FROM requests WHERE id = ?", (rid,))
     return {"ok": True}
@@ -317,28 +336,57 @@ def approved_before(s) -> bool:
 
 @router.post("/api/admin/requests/{rid}/approve")
 async def approve_request(rid: int, request: Request):
-    """Run the normal grab for the member, with the releases they picked."""
+    """Run the normal grab for the member, with the releases they picked. A long one goes on in the background
+    ({"started": true}); the request stays pending until its files are sent, so a restart leaves it to approve again."""
+    approver = request.state.user
+    if not commands.running("approve", rid):  # a book asked for without a release is approved before its search ends
+        pending_request(rid)
+
+    def left(res, exc):
+        """The admin's page is answered already: they read the end in their notifications, like the member."""
+        r = (request_rows("WHERE r.id = ?", (rid,)) or [None])[0]
+        if r and (exc or (res["errors"] and approver["id"] != r["user_id"])):
+            events.tell("not_sent", r["title"], failures.get(rid) or live.by_reason(res["errors"]), "#/approbations",
+                        users=[approver["id"]])
+
+    done, res = await commands.run(("approve", rid), lambda: carry_out(rid, approver), left)
+    view = request_view(request_rows("WHERE r.id = ?", (rid,))[0])
+    return {**res, "request": view} if done else {"started": True, "request": view}
+
+
+async def carry_out(rid, approver):
+    """An approval from start to end. The member is told when it is done, with the files that did not leave."""
     m, r = core(), pending_request(rid)
-    if not r["keys"] and kinds.get(r["kind"]).source == kinds.OPENLIBRARY:  # a book asked for without a release:
-        import books  # it becomes wanted for the member and is searched now
-        try:
-            res = await books.approve(r, request.state.user)
-        except httpx.HTTPError as exc:
-            raise m.ServiceDown("search_down", exc) from exc
-    else:
-        try:
-            entry = await m.load_entry(r["kind"], r["ref"], r["query"] or "", False, title=r["ref"])
-        except httpx.HTTPError as exc:
-            raise m.ServiceDown("search_down", exc) from exc
-        res = await m.grab_entry(entry, r["keys"], r["user_id"], m.pick_lang(r["lang"]))
-        if not res["added"] and not res["skipped"]:
-            raise HTTPException(409, tr("request_failed"))
+    failures.pop(rid, None)
+    try:
+        res = await grab_request(r, approver)
+    except Exception as exc:
+        failures[rid] = live.reason(exc)
+        raise
     with db() as con:
         con.execute("UPDATE requests SET status = 'approved', decided_at = ?, decided_by = ?, result = ? WHERE id = ?",
-                    (time.time(), request.state.user["id"], json.dumps(res), rid))
-    m.log.info("request %s approved by %s", rid, request.state.user["username"])
-    request_event("request_approved", r, request.state.user["id"])
-    return {**res, "request": request_view(request_rows("WHERE r.id = ?", (rid,))[0])}
+                    (time.time(), approver["id"], json.dumps(res), rid))
+    m.log.info("request %s approved by %s", rid, approver["username"])
+    request_event("request_approved", r, approver["id"])
+    if res["errors"]:
+        events.tell("not_sent", r["title"], live.by_reason(res["errors"]), series_link(r), users=[r["user_id"]])
+    return res
+
+
+async def grab_request(r, approver):
+    m = core()
+    try:
+        if not r["keys"] and kinds.get(r["kind"]).source == kinds.OPENLIBRARY:  # a book asked for without a release:
+            import books  # it becomes wanted for the member and is searched now
+            return await books.approve(r, approver)
+        entry = await m.load_entry(r["kind"], r["ref"], r["query"] or "", False, title=r["ref"])
+    except httpx.HTTPError as exc:
+        raise m.ServiceDown("search_down", exc) from exc
+    res = await m.grab_entry(entry, r["keys"], r["user_id"], m.pick_lang(r["lang"]))
+    if not res["added"] and not res["skipped"]:
+        raise HTTPException(409, tr("request_nothing", why=live.by_reason(res["errors"])) if res["errors"]
+                            else tr("request_failed"))
+    return res
 
 
 def request_event(event, r, decider, **details):
@@ -358,6 +406,8 @@ class Refusal(BaseModel):
 @router.post("/api/admin/requests/{rid}/refuse")
 async def refuse_request(rid: int, body: Refusal, request: Request):
     r = pending_request(rid)
+    if commands.running("approve", rid):
+        raise HTTPException(409, tr("request_running"))
     with db() as con:
         con.execute("UPDATE requests SET status = 'refused', reason = ?, decided_at = ?, decided_by = ? WHERE id = ?",
                     (body.reason.strip() or None, time.time(), request.state.user["id"], rid))
