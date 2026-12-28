@@ -4,15 +4,17 @@ A magazine is numbered one of three ways (`card.numbering`), and an issue is one
 - "number": the issue number printed on the cover ('N°130', 'No 130', 'n130', '#130', 'Issue 130', 'Numéro 130').
   'Vol 42 No 3' (journals restarting their numbers each volume) is issue 4203: volume * 100 + number;
 - "date": YYYYMM of the cover month, for magazines without issue numbers ('Mars-Avril 2026' is 202603, the first
-  month of a double issue; 'Spring 2026' is 202603: Spring 03, Summer 06, Autumn 09, Winter 12; '2026-03', '03.2026');
+  month of a double issue, so 'Décembre-Janvier 2026' is 202512; 'Spring 2026' is 202603: Spring 03, Summer 06,
+  Autumn 09, Winter 12; '2026-03', '03.2026');
 - "day": YYYYMMDD of the cover day, for weeklies without issue numbers ('17 au 23 Décembre 2026' is 20261217).
 Hors-série issues ('HS 25', 'HS n°25', 'Hors-Série 25', 'Special 25') are numbered on their own track.
 Packs name several issues: 'N°120 à 130', '#120-130', and whole years ('2025 complete', 'Collection 2025', 'Année
-2025'), which only mean the issues of that year Lire already knows the dates of.
+2025', 'January-December 2025'), which only mean the issues of that year Lire already knows the dates of.
 
 Magazine families share words ('Kernel Pratique' and 'GNU/Kernel Magazine'): a release names a magazine only when
-every word of its title is there, in order, after nothing but noise, and when it does not name a longer known title
-(a sibling) as well. Fixtures use made-up titles only."""
+every word of its title is there, in order, after nothing but noise, when no other title word stands between it and
+the issue ('Kernel et Jardin N°12' is not 'Kernel'), and when it does not name a longer known title (a sibling) as
+well. Fixtures use made-up titles only."""
 import math
 import re
 from dataclasses import dataclass, field
@@ -38,6 +40,7 @@ SAID = {
     "en": {"january", "february", "feb", "march", "april", "apr", "may", "june", "july", "august", "aug", "september",
            "october", "november", "december", "usa", "uk"} | LANG_WORDS["en"],
 }
+COUNTRIES = {"france", "usa", "us", "uk"}  # the home edition of a language, not another magazine
 UNSAID = frozenset({"fr", "en", DEFAULT_LANG})  # 'Kernel Weekly 313': good for whichever edition is asked for
 SEASONS = {"spring": 3, "printemps": 3, "summer": 6, "ete": 6, "autumn": 9, "fall": 9, "automne": 9, "winter": 12,
            "hiver": 12}
@@ -45,12 +48,16 @@ CADENCES = (7, 14, 30, 61, 91, 182)  # a week, two weeks, a month, two, three an
 MONTH_WORD = "|".join(sorted(MONTHS, key=len, reverse=True))
 SEASON_WORD = "|".join(SEASONS)
 YEAR = r"((?:19|20)\d\d)"
-MARK = r"(?:#|\bn(?:o|um|umero|r)?\.?|\bissues?|\bnumeros?)"  # 'N°' folds to 'n'
+MARK = r"(?:#|\bn(?:o|um|umero|r)?\.?|\bissues?|\bnumeros?|\bnumber)"  # 'N°' folds to 'n'
 NUM_RE = re.compile(rf"{MARK}\s*0*(\d{{1,4}})(?!\d)")
-RANGE_RE = re.compile(rf"{MARK}\s*0*(\d{{1,4}})\s*(?:a|au|-|to|~|>)\s*(?:{MARK})?\s*0*(\d{{1,4}})(?!\d)")
+RANGE_RE = re.compile(rf"{MARK}\s*0*(\d{{1,4}})(\s*(?:a|au|-|to|~|>)\s*(?:{MARK})?)\s*0*(\d{{1,4}})(?!\d)")
 HS_RE = re.compile(r"\b(?:hs|hors\s*-?\s*series?|specials?|speciale)\b\s*(?:(?:n(?:o|umero)?\.?|#|issue)\s*)?0*(\d{1,4})?(?!\d)")
-VOL_RE = re.compile(r"\bvol(?:ume)?\.?\s*0*(\d{1,3})\s*[,-]?\s*(?:no|n|nr|issue|numero|#)\.?\s*0*(\d{1,3})(?!\d)")
-MONTH_RE = re.compile(rf"\b({MONTH_WORD})\.?(?:\s*(?:-|/|&|et|and|a)\s*(?:{MONTH_WORD})\.?)?\s*,?\s*{YEAR}\b")
+VOL_RE = re.compile(r"\bv(?:ol(?:ume)?)?\.?\s*0*(\d{1,3})\s*[,-]?\s*(?:no|n|nr|issue|numero|number|#)\.?\s*0*(\d{1,3})(?!\d)")
+MONTH_RE = re.compile(rf"\b({MONTH_WORD})\.?\s*,?\s*{YEAR}\b")
+# 'Mars-Avril 2026', 'December 2025/January 2026', 'Jan-Feb-Mar 2026', 'Janvier à Mars 2026'
+MONTH_SPAN_RE = re.compile(rf"\b({MONTH_WORD})\.?(?:\s*,?\s*{YEAR})?"
+                           rf"((?:\s*(?:-|/|&|\bet\b|\band\b|\ba\b|\bau\b|\bto\b|\s)\s*(?:{MONTH_WORD})\b\.?)+)\s*,?\s*{YEAR}\b")
+YEAR_MONTH_RE = re.compile(rf"\b{YEAR}\s*,?\s*({MONTH_WORD})\b")  # '2026 March'
 NTH = r"(?:er|st|nd|rd|th)?"
 # '17 Décembre 2026', '17 au 23 Décembre 2026', '23 24 Décembre 2026'; the first of two numbers may be the issue's
 DAY_MONTH_RE = re.compile(rf"(?<!\d)(\d{{1,2}}){NTH}(?:(\s*(?:au|a|to|et|and|-|/|&)\s*|\s+)(\d{{1,2}}){NTH})?"
@@ -58,15 +65,21 @@ DAY_MONTH_RE = re.compile(rf"(?<!\d)(\d{{1,2}}){NTH}(?:(\s*(?:au|a|to|et|and|-|/
 # '28 Novembre au 4 Décembre 2026': the day the issue came out
 DAY_SPAN_RE = re.compile(rf"(?<!\d)(\d{{1,2}}){NTH}\s*({MONTH_WORD})\.?\s*(?:au|a|to|et|and|-|&)\s*\d{{1,2}}{NTH}"
                          rf"\s*({MONTH_WORD})\.?\s*,?\s*{YEAR}\b")
+# 'March 28 - April 3, 2026'
+MONTH_DAY_SPAN_RE = re.compile(rf"\b({MONTH_WORD})\.?\s+(\d{{1,2}}){NTH}\s*(?:au|a|to|et|and|-|/|&)\s*({MONTH_WORD})\.?\s+\d{{1,2}}{NTH}"
+                               rf"\s*,?\s*{YEAR}\b")
 MONTH_DAY_RE = re.compile(rf"\b({MONTH_WORD})\.?\s+(\d{{1,2}}){NTH}(?:\s*(?:-|to|and|&)\s*\d{{1,2}}{NTH})?\s*,?\s+{YEAR}\b")
 # '12 (313) 2026': the month, the issue number in parentheses, the year
 MONTH_NUMBER_RE = re.compile(rf"(?<!\d)(?<!\d[-/])(0?[1-9]|1[0-2])(?:\s*[-/]\s*\d{{1,2}})?\s*\(\s*0*(\d{{1,4}})\s*\)\s*,?\s*{YEAR}\b")
 SEASON_RE = re.compile(rf"\b({SEASON_WORD})\s*,?\s*{YEAR}\b")
 YM_RE = re.compile(rf"(?<!\d){YEAR}[-.](0[1-9]|1[0-2])(?:[-.](0[1-9]|[12]\d|3[01]))?(?!\d)")
+YMD_RE = re.compile(rf"(?<!\d){YEAR}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?!\d)")  # '20260314'
+# '2026 03'; from October on, only when no other word follows ('2025 10 idées' is no date)
+Y_M_RE = re.compile(rf"(?<!\d){YEAR}\s+(0[1-9]|1[0-2](?!\s*(?!(?:{'|'.join(sorted(NOISE))})\b)[a-z\d]))(?!\d)")
 DMY_RE = re.compile(rf"(?<!\d)(0?[1-9]|[12]\d|3[01])[-./](0[1-9]|1[0-2])[-./]{YEAR}(?!\d)")
 MY_RE = re.compile(rf"(?<!\d)(0[1-9]|1[0-2])[-./]{YEAR}(?!\d)")
 YEAR_PACK_RE = re.compile(rf"\b(?:collection|annee|year|integrale|complete|full\s+year)\s+{YEAR}\b"
-                          rf"|\b{YEAR}\s+(?:complete|complet|completes|integrale|full\s+year|collection)\b")
+                          rf"|\b{YEAR}[\s(]+(?:complete|complet|completes|integrale|full\s+year|collection)\b")
 # what turns the number after it into an issue number, never a day ('N°12 Décembre 2026', 'HS 3 Mars 2026')
 MARKED_RE = re.compile(rf"(?:{MARK}|\bhs|\bhors\s*-?\s*series?|\bspecials?|\bspeciale|\bvol(?:ume)?\.?)\s*0*$")
 BARE_RE = re.compile(r"^[\s\W]*0*(\d{1,4})(?!\d)")
@@ -138,10 +151,10 @@ def issue_of(text: str) -> Issue:
         if day and (key := day_key(year, month, day)):
             out.days.append(key)
 
-    for rx in (YM_RE, DMY_RE, MY_RE):  # numeric dates first: they use the dots and dashes the rest treats as spaces
+    for rx in (YMD_RE, YM_RE, DMY_RE, MY_RE):  # numeric dates first: they use the dots and dashes the rest treats as spaces
         for m in rx.finditer(s):
             g = m.groups()
-            dated(*(g if rx is YM_RE else reversed(g)))
+            dated(*(g if rx in (YMD_RE, YM_RE) else reversed(g)))
         s = rx.sub(" ", s)
     s = re.sub(r"[._]+", " ", s)
     for m in MONTH_NUMBER_RE.finditer(s):
@@ -149,15 +162,27 @@ def issue_of(text: str) -> Issue:
         out.numbers.add(int(m.group(2)))
     s = MONTH_NUMBER_RE.sub(" ", s)
     s = _cover_days(s, dated)
-    for m in MONTH_RE.finditer(s):
-        out.months.append(int(m.group(2)) * 100 + MONTHS[m.group(1)])
-    s = MONTH_RE.sub(" ", s)
+    for m in MONTH_SPAN_RE.finditer(s):
+        first, last = MONTHS[m.group(1)], MONTHS[re.findall(rf"\b(?:{MONTH_WORD})\b", m.group(3))[-1]]
+        year = int(m.group(2) or int(m.group(4)) - (first > last))  # 'Décembre-Janvier 2026' came out in 2025
+        dated(year, first)
+        if (first, last, year) == (1, 12, int(m.group(4))):
+            out.years.add(year)
+    s = MONTH_SPAN_RE.sub(" ", s)
+    for rx in (MONTH_RE, YEAR_MONTH_RE):
+        for m in rx.finditer(s):
+            month, year = m.groups() if rx is MONTH_RE else reversed(m.groups())
+            dated(year, MONTHS[month])
+        s = rx.sub(" ", s)
     for m in SEASON_RE.finditer(s):
         out.months.append(int(m.group(2)) * 100 + SEASONS[m.group(1)])
     s = SEASON_RE.sub(" ", s)
     for m in YEAR_PACK_RE.finditer(s):
         out.years.add(int(m.group(1) or m.group(2)))
     s = YEAR_PACK_RE.sub(" ", s)
+    for m in Y_M_RE.finditer(s):
+        dated(*m.groups())
+    s = Y_M_RE.sub(" ", s)
     hs = HS_RE.search(s)
     if hs:
         out.hs = True
@@ -167,11 +192,16 @@ def issue_of(text: str) -> Issue:
     for m in VOL_RE.finditer(s):
         out.numbers.add(int(m.group(1)) * 100 + int(m.group(2)))
     s = VOL_RE.sub(" ", s)
-    for m in RANGE_RE.finditer(s):
-        a, b = int(m.group(1)), int(m.group(2))
-        if a < b <= a + 400:
+
+    def pack(m):
+        a, b = int(m.group(1)), int(m.group(3))
+        # 'N°130 - 2026' and 'N°1990 - 2026' are one issue and its year; 'N°1990-2010' is a pack
+        year = 2000 <= b <= date.today().year + 1 and re.fullmatch(r"\s+-\s+", m.group(2))
+        if a < b <= a + 400 and not year:
             out.numbers.update(range(a, b + 1))
-    s = RANGE_RE.sub(" ", s)
+            return " "
+        return m.group(0)
+    s = RANGE_RE.sub(pack, s)
     out.days = sorted(set(out.days))
     if not out.numbers or not out.hs:
         for m in NUM_RE.finditer(s):
@@ -201,13 +231,21 @@ def _cover_days(s: str, dated) -> str:
         dated(year, MONTHS[month], day)
         return f"{left} "
 
+    def month_first_span(m):
+        year = int(m.group(4)) - (MONTHS[m.group(1)] > MONTHS[m.group(3)])
+        if not day_key(year, MONTHS[m.group(1)], m.group(2)):
+            return m.group(0)
+        dated(year, MONTHS[m.group(1)], m.group(2))
+        return " "
+
     def month_first(m):
         if not day_key(m.group(3), MONTHS[m.group(1)], m.group(2)):
             return m.group(0)
         dated(m.group(3), MONTHS[m.group(1)], m.group(2))
         return " "
 
-    return MONTH_DAY_RE.sub(month_first, DAY_MONTH_RE.sub(day_first, DAY_SPAN_RE.sub(span, s)))
+    s = MONTH_DAY_SPAN_RE.sub(month_first_span, DAY_SPAN_RE.sub(span, s))
+    return MONTH_DAY_RE.sub(month_first, DAY_MONTH_RE.sub(day_first, s))
 
 
 def bare_number(rest: str) -> int | None:
@@ -238,17 +276,40 @@ def _find(toks, alias):
     return None
 
 
-AFTER_TITLE = {"n", "no", "nr", "num", "numero", "numeros", "issue", "issues", "hs", "hors", "serie", "series",
-               "special", "specials", "speciale", "vol", "volume", "collection", "annee", "year", "integrale",
-               "complete", "full", "edition", "the", "and", "et"}
+EXTRA_MARKS = {"hs", "hors", "special", "specials", "speciale"}  # a theme may follow: 'Hors-Série Cuisine N°4'
+AFTER_TITLE = {"n", "no", "nr", "num", "numero", "numeros", "number", "issue", "issues", "serie", "series",
+               "vol", "volume", "collection", "annee", "year", "integrale", "complete", "full", "edition", "the", "and",
+               "et"} | EXTRA_MARKS | COUNTRIES
+# what leads to a date, and only there: 'Samedi 14 mars', never 'Byte Notes Dimanche N°12'
+DATE_LEAD = {"du", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche", "lun", "mer", "jeu", "ven", "sam",
+            "dim", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "mon", "tue", "tues",
+            "wed", "thu", "thur", "thurs", "fri", "sat", "sun"}
 
 
 def _other_title_word(tok: str) -> bool:
-    """True for a word right after the title that starts another title ('Byte Notes Pro'): a plain word that is
+    """True for a word after the title that makes it another title ('Byte Notes Pro', 'Byte Notes 3D'): one that is
     none of the issue, date, language, format or noise words a release puts there."""
-    return (tok.isalpha() and len(tok) > 1 and tok not in AFTER_TITLE and tok not in MONTHS and tok not in SEASONS
-            and tok not in NOISE and tok not in ARTICLES and tok not in EXTRA_NOISE and tok not in FORMATS
-            and not any(tok in words for words in LANG_WORDS.values()))
+    if not tok.isalpha():
+        return bool(re.fullmatch(rf"\d+(?!(?:er|ere|st|nd|rd|th|e|eme|{MONTH_WORD}))[a-z][a-z0-9]*", tok))
+    return (len(tok) > 1 and tok not in AFTER_TITLE and tok not in MONTHS and tok not in SEASONS
+            and tok not in NOISE and tok not in ARTICLES and tok not in EXTRA_NOISE
+            and tok not in FORMATS and not any(tok in words for words in LANG_WORDS.values()))
+
+
+def _longer_title(toks) -> bool:
+    """True when the words after the title make it another, unknown one: 'Byte Notes et Jardin N°12'. Read up to the
+    first number, month or hors-série mark: past it, a word is the theme of the issue."""
+    for i, tok in enumerate(toks):
+        after = toks[i + 1] if i + 1 < len(toks) else ""
+        if tok in DATE_LEAD and (after[:1].isdigit() or after in MONTHS or after in DATE_LEAD):
+            continue
+        if tok == "double" and i and toks[i - 1] in ("numero", "issue"):
+            continue
+        if _other_title_word(tok):
+            return True
+        if any(c.isdigit() for c in tok) or tok in MONTHS or tok in SEASONS or tok in EXTRA_MARKS:
+            return False
+    return False
 
 
 def match_title(title: str, aliases, siblings=()):
@@ -266,7 +327,7 @@ def match_title(title: str, aliases, siblings=()):
             other = list(other)
             if len(other) > len(alias) and other != list(alias) and _find(toks, other) is not None:
                 return False, "other_title", ""
-        if end < len(toks) and _other_title_word(toks[end]):  # an unknown longer title: never ours
+        if _longer_title(toks[end:]):  # never ours
             return False, "other_title", ""
         # the text after the last title word: find it again in the folded text to keep its punctuation
         pattern = r"[^a-z0-9]+".join(map(re.escape, alias))
