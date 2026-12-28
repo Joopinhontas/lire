@@ -344,7 +344,7 @@ async def ensure_library(sh, refused=None):
 
     A library is created from scratch as soon as its folder is mounted; the other languages of manga and comics copy
     the default-language one (kinds.TEMPLATE). None is made for manga or comics when a library of another name already
-    shows the folder: it is the reader's own, its name belongs in Settings. A kind without a Kavita or Komga library
+    shows the default-language folder: it is the reader's own, its name belongs in Settings. A kind without a Kavita or Komga library
     (audiobooks) has none here."""
     k = kinds.get(sh["kind"])
     if k.library == kinds.NO_LIBRARY:
@@ -360,8 +360,9 @@ async def ensure_library(sh, refused=None):
             log.warning("%s library %s: %s", rd.name, rd.lib_name(sh), exc)
             continue
         copy = k.library == kinds.TEMPLATE and sh["lang"] != DEFAULT_LANG
-        if not lib and k.library == kinds.TEMPLATE and not copy and (theirs := ", ".join(readers.named_otherwise(rd, sh))):
-            log.warning("%s has no library %s: %s shows the folder %s", rd.name, rd.lib_name(sh), theirs, rd.root(sh))
+        if not lib and k.library == kinds.TEMPLATE and (theirs := readers.named_otherwise(rd, sh)):
+            log.warning("%s has no library %s: %s shows the folder %s", rd.name, rd.lib_name(theirs[0]),
+                        ", ".join(theirs[1]), rd.root(theirs[0]))
             lib = None
         elif not lib and (copy or mounted(sh["kind"])):
             try:
@@ -1390,8 +1391,8 @@ async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG, override=False, pr
         if library is None and refused:
             raise HTTPException(409, tr("library_refused", reader=rd.label, library=rd.lib_name(target), reason=refused[0]))
         if library is None and (theirs := readers.named_otherwise(rd, target)):
-            raise HTTPException(409, tr("library_other_name", reader=rd.label, library=rd.lib_name(target),
-                                        found=", ".join(theirs), folder=rd.root(target)))
+            raise HTTPException(409, tr("library_other_name", reader=rd.label, library=rd.lib_name(theirs[0]),
+                                        found=", ".join(theirs[1]), folder=rd.root(theirs[0])))
         if library is None:
             raise HTTPException(409, tr("no_library", reader=rd.label, library=rd.lib_name(target), folder=rd.root(target)))
     folder = folder_for(entry, lang)

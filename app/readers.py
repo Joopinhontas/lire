@@ -58,11 +58,16 @@ def misplaced(rd, sh) -> bool:
     return bool(roots) and not holds(roots, rd.root(sh))
 
 
-def named_otherwise(rd, sh) -> list:
-    """Names of the libraries that already show the folder of a shelf whose own library does not exist."""
+def named_otherwise(rd, sh):
+    """(shelf, names) of the libraries that already show the folder of a shelf whose own library does not exist, None
+    when there are none. The shelf is the default-language one for manga and comics: the others copy its library."""
+    import main
+    if kinds.get(sh["kind"]).library == kinds.TEMPLATE:
+        sh = main.shelf(sh["kind"])
     if rd.lib_name(sh) in rd.roots:
-        return []
-    return [name for name, roots in rd.roots.items() if any(covers(r, rd.root(sh)) for r in roots if r)]
+        return None
+    names = [name for name, roots in rd.roots.items() if any(covers(r, rd.root(sh)) for r in roots if r)]
+    return (sh, names) if names else None
 
 
 def library_problem(rd, sh, libraries):

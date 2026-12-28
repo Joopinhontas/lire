@@ -215,9 +215,10 @@ def test_a_library_of_another_name_on_the_same_folder_is_never_doubled(km, monke
     monkeypatch.setitem(main.KINDS["manga"], "local", tmp_path / "manga")
     (tmp_path / "manga").mkdir()
     entry = {"kind": "manga", "by_key": {}}
-    with pytest.raises(main.HTTPException) as caught:
-        run(main.grab_entry(entry, [], 1))
-    assert caught.value.status_code == 409 and "My manga" in caught.value.detail
+    for lang in ("fr", "en"):  # the other languages would copy the library that is missing
+        with pytest.raises(main.HTTPException) as caught:
+            run(main.grab_entry(entry, [], 1, lang))
+        assert caught.value.status_code == 409 and "My manga" in caught.value.detail
     assert [lib["name"] for lib in fake.libraries] == ["My manga", "Comics & BD"]
     assert codes(main, monkeypatch)["library_unnamed"] == {
         "service": "komga", "library": "Mangas", "path": "/manga", "found": "My manga (/manga)"}
@@ -248,6 +249,9 @@ def test_a_library_on_another_path_is_said_and_still_scanned(km, monkeypatch):
     assert fake.scans == ["LIBM", "LIBM"]
     main._shelved.clear()
     assert run(main.shelved_folders("manga")) is None  # "cannot tell", never "not there yet"
+    import tidy
+    with pytest.raises(httpx.HTTPError):  # nor is there "no progress to keep": the folder is not tidied
+        run(tidy.snapshot(main.shelf("manga"), "Iron Fox"))
     fake.libraries[0]["root"] = "/"  # a library on a folder above holds it
     assert not codes(main, monkeypatch)
 
