@@ -109,6 +109,42 @@ def test_release_language(title, alias, indexer, cats, langs, volumes, monkeypat
                    [alias_tokens(alias)], lang=other).reject == "wrong_language"
 
 
+@pytest.mark.parametrize("mark", [
+    "[Swedish]", "SWEDiSH", "(Polish Edition)", "DUTCH [CBZ]", "[CBZ] [Portuguese]", "- Danish", "\u2013 Danish", "SWEDiSH-GRP",
+    "[Brazilian Portuguese]", "[Simplified Chinese]", "[Traditional Chinese]", "[Chinese Simplified]", "[Dutch Flemish]",
+    "[Norwegian Bokm\u00e5l]", "(Russian Language)", "[Dutch, Flemish]",
+    "[Portuguese-BR]", "(Swedish, 2019)", "[Language: Swedish]", "- A Novel SWEDiSH [CBZ]"])
+def test_a_language_without_a_shelf_is_no_default(mark):
+    r = analyse({"title": f"Berserk T01 {mark}", "seeders": 3, "categories": [7030]}, [alias_tokens("Berserk")], lang=None)
+    assert r.reject is None and r.langs == set()
+    for lang in ("fr", "en"):
+        assert analyse(r.raw, [alias_tokens("Berserk")], lang=lang).reject == "wrong_language"
+
+
+@pytest.mark.parametrize("title,series", [
+    ("The Danish Girl T01 [CBZ]", "The Danish Girl"),
+    ("Thai Spice T01 - Thai Spice [CBZ]", "Thai Spice"),  # the title twice
+    ("Polish T01 - Polish [CBZ]", "Polish"),
+    ("Night Shift T01 - A Greek Myth Retold [CBZ]", "Night Shift"),
+    ("Night Shift T01 (Swedish Crime 2) [CBZ]", "Night Shift"),
+    ("Night Shift T01, translated from the Danish [CBZ]", "Night Shift"),
+    ("Night Shift T01 - Dutch Chinese Cooking [CBZ]", "Night Shift"),
+    ("Night Shift T01 - Greek-Fire", "Night Shift"),
+    ("Night Shift T01 [CBZ]-Magyar", "Night Shift"),  # a release group
+    ("Night Shift T01 (Russian Novel) [CBZ]", "Night Shift"),
+    ("Night Shift T01 [Maeve Calloway, Brian Czech] [CBZ]", "Night Shift"),
+])
+def test_a_language_word_that_is_no_mark(title, series):
+    aliases = [alias_tokens(series), alias_tokens("\u6771\u4eac")]  # a title in Japanese has no token
+    r = analyse({"title": title, "seeders": 3, "categories": [7030]}, aliases, lang=None)
+    assert r.reject is None and r.langs == {"fr"}
+
+
+def test_a_mark_of_a_shelf_wins_over_another_language():
+    r = analyse({"title": "Berserk T01 [Swedish] [ENG]", "seeders": 3, "categories": [7030]}, [alias_tokens("Berserk")], lang="en")
+    assert r.reject is None and r.langs == {"en"}
+
+
 def test_english_chapters_are_not_volumes():
     r = analyse({"title": "Berserk c001-c380 (Digital) [EN]", "seeders": 3, "categories": [7030]},
                 [alias_tokens("Berserk")], lang="en")
