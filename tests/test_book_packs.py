@@ -7,6 +7,7 @@ from pathlib import PurePosixPath
 
 import pytest
 import test_books
+from conftest import fresh_app
 from test_books import uid
 
 bk = test_books.bk  # the books fixture: made-up catalogue, books folder, grabs recorded
@@ -16,6 +17,15 @@ AUTHOR = "Maeve Calloway"
 HOME = f"{AUTHOR}/The Lantern Road"
 FIRST = f"{HOME}/01 - The Lantern Road"
 PACK = "The Lantern Road (Complete) - Maeve Calloway"
+
+
+@pytest.fixture(scope="module")
+def packs(tmp_path_factory):
+    """book_packs of one app, for the cases that only read names: a fresh app for each would stay in memory."""
+    with pytest.MonkeyPatch.context() as patch:
+        fresh_app(patch, tmp_path_factory.mktemp("state"))
+        import book_packs
+        return book_packs
 
 
 def run(coro):
@@ -237,9 +247,8 @@ def test_a_disk_that_cannot_link_gets_a_copy_and_never_overwrites(app_module, tm
     ("A Crown of Reeds 1-3.epub", False), ("A Crown of Reeds Omnibus.epub", False),
     ("A Crown of Reeds [GERMAN].epub", False), ("A Crown of Reeds (Swedish).epub", False),
     ("Pack FRENCH/A Crown of Reeds.epub", False)])
-def test_a_file_left_in_another_folder_must_say_the_book_and_nothing_else(app_module, name, ok):
-    import book_packs
-    assert book_packs.sure(name, works()["OL72W"], SERIES["name"], "en") is ok
+def test_a_file_left_in_another_folder_must_say_the_book_and_nothing_else(packs, name, ok):
+    assert packs.sure(name, works()["OL72W"], SERIES["name"], "en") is ok
 
 
 @pytest.mark.parametrize(("author", "name", "ok"), [
@@ -249,14 +258,13 @@ def test_a_file_left_in_another_folder_must_say_the_book_and_nothing_else(app_mo
     ("V. E. Calloway", "A Crown of Reeds - V.E. Calloway", True),
     ("V. E. Calloway", "A Crown of Reeds V - V.E. Calloway", False),  # the first V is a number
     ("Maeve J. Calloway", "A Crown of Reeds J", False)])
-def test_the_initials_of_an_author_are_part_of_the_name(app_module, author, name, ok):
-    import book_packs
+def test_the_initials_of_an_author_are_part_of_the_name(packs, author, name, ok):
     import parse_book as pb
     work = pb.Work(titles=[("A Crown of Reeds", None)], authors=[author], position="2")
-    assert book_packs.sure(f"{name}.epub", work, SERIES["name"], "en") is ok
+    assert packs.sure(f"{name}.epub", work, SERIES["name"], "en") is ok
     first = pb.Work(titles=[("The Lantern Road", None)], authors=[author], position="1")  # what share asks too
     name = name.replace("A Crown of Reeds", "The Lantern Road")
-    assert (book_packs.named(name, {"OL71W": first}, SERIES["name"]) == "OL71W") is ok
+    assert (packs.named(name, {"OL71W": first}, SERIES["name"]) == "OL71W") is ok
 
 
 @pytest.mark.parametrize(("series", "title", "name", "ok"), [
@@ -266,53 +274,61 @@ def test_the_initials_of_an_author_are_part_of_the_name(app_module, author, name
     ("The Lantern Road", "The Lantern Road: A Novel", "The Lantern Road - Maeve Calloway", True),
     ("The Lantern Road", "The Lantern Road", "The Lantern Road - Maeve Calloway", True),
     ("The Lantern Road", "Lost Letters: The Return", "Lost Letters - Maeve Calloway", True)])
-def test_the_name_of_the_series_is_not_a_book_with_a_longer_title(app_module, series, title, name, ok):
-    import book_packs
+def test_the_name_of_the_series_is_not_a_book_with_a_longer_title(packs, series, title, name, ok):
     import parse_book as pb
     work = pb.Work(titles=[(title, None)], authors=[AUTHOR])
-    assert (book_packs.named(name, {"OL79W": work}, series) == "OL79W") is ok
-    assert bool(book_packs.given([f"{name}.epub", "Notes.epub"], {"OL79W": work}, None, series, "en")) is ok
+    assert (packs.named(name, {"OL79W": work}, series) == "OL79W") is ok
+    assert bool(packs.given([f"{name}.epub", "Notes.epub"], {"OL79W": work}, None, series, "en")) is ok
+
+
+def given(packs, *files, among=None, series=SERIES["name"]):
+    return packs.given(files, among or works(), "OL71W", series, "en")
 
 
 @pytest.mark.parametrize("folder", ["Samples", "sample", "Excerpts", "Extract", "Extraits", "Previews", "Summary",
-                                    "Study Guides", "Samples/A Crown of Reeds"])
-def test_a_folder_of_samples_holds_no_whole_book(app_module, folder):
-    import book_packs
-    import parse_book as pb
-
-    def given(*files, among=None):
-        return book_packs.given(files, among or works(), "OL71W", SERIES["name"], "en")
+                                    "Study Guides", "Reading Guide", "Samples and Extracts", "Samples (EPUB)",
+                                    "The Lantern Road Samples", "Samples/A Crown of Reeds"])
+def test_a_folder_of_samples_holds_no_whole_book(packs, folder):
     names = ("The Lantern Road", f"{folder}/A Crown of Reeds", "A Crown of Reeds")
     first, sample, whole = (f"{PACK}/{n}.epub" for n in names)
-    assert given(first, sample) == {}
-    assert given(first, sample, whole) == {"OL72W": [whole]}
-    guide = {"OL78W": pb.Work(titles=[("The Reed Guide", None)], authors=[AUTHOR])}  # a word of the title says nothing
-    assert set(given(first, f"{PACK}/The Reed Guide/The Reed Guide.epub", among=guide)) == {"OL78W"}
+    assert given(packs, first, sample) == {}
+    assert given(packs, first, sample, whole) == {"OL72W": [whole]}
+    assert given(packs, "01 - The Lantern Road.epub", f"{folder}/A Crown of Reeds.epub") == {}
 
 
-def test_the_folder_of_the_release_may_name_a_guide(app_module):
-    import book_packs
+@pytest.mark.parametrize("folder", [
+    "The Lantern Road (Complete + Reading Guide)", "The Lantern Road (Complete + Bonus Preview)",
+    "The Lantern Road Complete and Reading Guide", "The Lantern Road (Complete) (Reading Guide)",
+    "The Lantern Road & Study Guide", "The Lantern Road and Summary", "The Salt Gate (with bonus excerpt)"])
+def test_a_folder_that_also_names_a_sample_or_a_guide_holds_the_books(packs, folder):
+    files = [f"{folder}/{n}.epub" for n in ("The Lantern Road", "A Crown of Reeds", "The Salt Gate")]
+    both = {"OL72W": [files[1]], "OL73W": [files[2]]}
+    assert given(packs, *files) == both
+    assert given(packs, "01 - The Lantern Road.epub", *files[1:]) == both  # the first book tidied, or an older file
+    assert given(packs, *(f"{PACK}/{f}" for f in files)) == {k: [f"{PACK}/{f}" for f in v] for k, v in both.items()}
 
-    def given(release):
-        files = [f"{release}/{n}.epub" for n in ("The Lantern Road", "A Crown of Reeds")]
-        return set(book_packs.given(files, works(), "OL71W", SERIES["name"], "en"))
-    assert given("The Lantern Road (Complete + Reading Guide)") == {"OL72W"}
-    assert given("The Lantern Road Samples") == set()
+
+def test_a_series_with_guide_or_preview_in_its_title(packs):
+    import parse_book as pb
+    for series in ("The Reed Guide", "The Last Preview"):
+        among = {f"OL7{n}W": pb.Work(titles=[(t, None)], authors=[AUTHOR], position=str(n))
+                 for n, t in enumerate((series, "Harbour of Glass"), 1)}
+        for folder, there in ((series, True), (f"{series} (Complete)", True), (f"{series} Samples", False),
+                              (f"{series}/Extracts", False)):
+            files = [f"{folder}/{series}.epub", f"{folder}/Harbour of Glass.epub"]
+            assert (given(packs, *files, among=among, series=series) == {"OL72W": [files[1]]}) is there, folder
 
 
-def test_another_edition_in_the_pack_does_not_hide_the_plain_file(app_module):
-    import book_packs
-
-    def given(*names):
-        files = [f"{PACK}/{n}.epub" for n in names]
-        found = book_packs.given(files, works(), "OL71W", SERIES["name"], "en")
+def test_another_edition_in_the_pack_does_not_hide_the_plain_file(packs):
+    def left(*names):
+        found = given(packs, *(f"{PACK}/{n}.epub" for n in names))
         return [PurePosixPath(r).stem for r in found.get("OL72W", [])]
     plain, shop = "A Crown of Reeds - Maeve Calloway", "A Crown of Reeds - Corner Shop Exclusive Edition - Maeve Calloway"
-    assert given(plain, shop, "Notes") == [plain]
-    assert given(shop, "Notes") == [shop]  # the only one: given as before
-    assert given(plain, "A Crown of Reeds (illustrated)", "Notes") == []  # two sure files: neither
-    assert given(shop, "A Crown of Reeds - Other Shop Edition", "Notes") == []  # none is sure
-    assert given(plain) == []
+    assert left(plain, shop, "Notes") == [plain]
+    assert left(shop, "Notes") == [shop]  # the only one: given as before
+    assert left(plain, "A Crown of Reeds (illustrated)", "Notes") == []  # two sure files: neither
+    assert left(shop, "A Crown of Reeds - Other Shop Edition", "Notes") == []  # none is sure
+    assert left(plain) == []
 
 
 @pytest.mark.parametrize("rename", [True, False])

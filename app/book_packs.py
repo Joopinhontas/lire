@@ -37,8 +37,8 @@ from parse import tokens
 log = logging.getLogger("lire")
 KIND = "book"
 WITH_TAG = "lire-with-"  # + Open Library work: another book this download brings
-SAMPLE_DIRS = pb.SAMPLE_WORDS | {"samples", "excerpts", "extract", "extracts", "previews"}  # folders without whole books
-GUIDE_DIRS = {"summary", "summaries", "guide", "guides"}
+PART_WORDS = pb.SAMPLE_WORDS | {"samples", "excerpts", "extract", "extracts", "previews", "teasers", "apercus",
+                                "summary", "summaries", "guide", "guides"}  # a folder of these holds no whole book
 
 
 def books_of(files) -> dict[str, list]:
@@ -86,12 +86,12 @@ def given(files, works, own, series="", lang="") -> dict[str, list]:
     groups = books_of(files)
     if len(groups) < 2:
         return {}
-    tops = {PurePosixPath(f).parts[0] for f in files}
-    release = tops.pop() if len(tops) == 1 else None
+    known = {w for text in [series, *(t for work in works.values() for t, _ in work.titles)] for w in pb.norm(tokens(text))}
     claims: dict[str, list] = {}
     for rels in groups.values():
         ref = named(PurePosixPath(rels[0]).stem, works, series)
-        if ref and ref != own and (whole := [r for r in rels if not in_part(r, works[ref], series, release)]):
+        whole = [r for r in rels if not any(holds_parts(d, known) for d in PurePosixPath(r).parts[:-1])]
+        if ref and ref != own and whole:
             claims.setdefault(ref, []).append(whole)
     out = {}
     for ref, found in claims.items():
@@ -102,12 +102,16 @@ def given(files, works, own, series="", lang="") -> dict[str, list]:
     return out
 
 
-def in_part(rel, work, series, release) -> bool:
-    """A file in a folder of samples or guides. The folder of the whole release may name a guide it holds as well."""
-    known = {w for text in [series, *(t for t, _ in work.titles)] for w in pb.norm(tokens(text))}
-    dirs = PurePosixPath(rel).parts[:-1]
-    return any((set(pb.norm(tokens(d))) - known) & (SAMPLE_DIRS if n == 0 and d == release else SAMPLE_DIRS | GUIDE_DIRS)
-               for n, d in enumerate(dirs))
+def holds_parts(name, known) -> bool:
+    """A folder of samples or guides says nothing else but a title ('Samples', 'The Lantern Road Study Guides'). 'The Salt
+    Gate (with bonus excerpt)' and 'Complete + Reading Guide' hold the books too. `known`: the words of the titles."""
+    words = set(pb.norm(tokens(name)))
+    rest = words - PART_WORDS - {"study", "reading"}
+    if "+" in name or "&" in name or words & {"and", "et"}:  # something else comes with it, unless it is all samples
+        rest -= {"and", "et"}
+    else:
+        rest -= known | pb.STOP | (pb.NOISE - {"complete", "complet"})
+    return bool(words & PART_WORDS - known) and not rest
 
 
 async def series_of(card, lang) -> tuple[dict, str]:
