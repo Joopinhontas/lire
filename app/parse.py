@@ -647,13 +647,30 @@ def usenet_hash(raw) -> str:
     return hashlib.sha1(f"usenet:{raw.get('guid') or raw.get('downloadUrl') or raw.get('title')}".encode()).hexdigest()
 
 
+KNOWN_HASHES: dict[str, str] = {}  # {release_id: info hash read in its .torrent}, filled by main.learn_hash
+
+
+def release_id(raw) -> str:
+    """What tells one release of an indexer from the others, search after search. Hashed: a guid may hold a passkey."""
+    guid = raw.get("guid") or f"{raw.get('title')}|{raw.get('size')}"
+    return hashlib.sha1(f"{raw.get('indexerId')}|{guid}".encode()).hexdigest()
+
+
+def release_hash(raw) -> str | None:
+    """The hash a release is followed by. Many private indexers give none: the one Lire read when it last fetched the
+    release then stands for it. A v2 hash is cut to 40 characters, as the clients do."""
+    if raw.get("protocol") == "usenet":
+        return usenet_hash(raw)
+    return KNOWN_HASHES.get(release_id(raw)) or (raw.get("infoHash") or "").lower()[:40] or None
+
+
 def analyse(raw, aliases, categories=MANGA_CATEGORIES, lang=DEFAULT_LANG, loose=frozenset(), authors=frozenset(),
             complete=None):
     """`complete`: volume count of a finished series, so a bare "intégrale" release means all of them."""
     usenet = raw.get("protocol") == "usenet"
     r = Release(
         title=raw["title"], seeders=int(raw.get("seeders") or 0), size=int(raw.get("size") or 0),
-        info_hash=usenet_hash(raw) if usenet else (raw.get("infoHash") or "").lower() or None,
+        info_hash=release_hash(raw),
         indexer_id=raw.get("indexerId"), protocol="usenet" if usenet else "torrent",
         categories={c["id"] if isinstance(c, dict) else c for c in raw.get("categories", [])}, raw=raw,
     )

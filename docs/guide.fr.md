@@ -95,7 +95,7 @@ Connexions et secrets vivent dans `lire.env` ; [`lire.env.example`](../lire.env.
 
 ## Clients de téléchargement
 
-qBittorrent reste le client par défaut, et Lire peut en piloter autant que voulu côte à côte : **Réglages > Téléchargement > Clients de téléchargement** les ajoute, les teste, les active, les ordonne et les retire. Chacun a son adresse, ses identifiants, une catégorie et un dossier par rayon (tels que ce client les voit ; vides, ce sont ceux de la page et de Gestion des médias) et une priorité : une sortie part au premier client actif de son protocole. Mots de passe et clés d'API sont en écriture seule.
+qBittorrent reste le client par défaut, et Lire peut en piloter autant que voulu côte à côte : **Réglages > Téléchargement > Clients de téléchargement** les ajoute, les teste, les active, les ordonne et les retire. Chacun a son adresse, ses identifiants, une catégorie et un dossier par rayon (tels que ce client les voit ; vides, ce sont ceux de la page et de Gestion des médias) et une priorité : une sortie part au premier client actif de son protocole qui répond. Un client qui ne répond plus ne retient que ses propres téléchargements : ils restent dans la liste tels que Lire les a vus en dernier, signalés comme tels, et les autres clients continuent. Mots de passe et clés d'API sont en écriture seule.
 
 | Client | Protocole | Ce qu'il ne sait pas faire |
 | --- | --- | --- |
@@ -106,7 +106,7 @@ qBittorrent reste le client par défaut, et Lire peut en piloter autant que voul
 | SABnzbd | usenet | Pas de revérification ; Lire renomme sur le disque, rien n'est partagé |
 | NZBGet | usenet | Pas de revérification, ne supprime jamais les fichiers |
 
-La page affiche ces limites pour chaque client, et Activité ne propose que les actions que le client d'un téléchargement sait faire. Les résultats usenet apparaissent dans les recherches dès qu'un client usenet est actif ; le nombre de sources et son minimum ne les concernent pas. Dans le client usenet, range chaque catégorie dans un sous-dossier de son rayon (par exemple `/data/manga/.usenet`) : à la fin d'un téléchargement, Lire le déplace dans le dossier de la série, sans jamais rien écraser. Une base 2.4 continue de marcher : ses réglages `QBIT_*` deviennent le premier client, et un client qBittorrent dont l'adresse, l'identifiant ou le mot de passe reste vide continue de les suivre. SABnzbd vérifie les noms d'hôte : ajoute celui par lequel Lire le joint à son `host_whitelist`.
+La page affiche ces limites pour chaque client, et Activité ne propose que les actions que le client d'un téléchargement sait faire. Les résultats usenet apparaissent dans les recherches dès qu'un client usenet est actif ; le nombre de sources et son minimum ne les concernent pas. Dans le client usenet, range chaque catégorie dans un sous-dossier de son rayon (par exemple `/data/manga/.usenet`) : à la fin d'un téléchargement, Lire le déplace dans le dossier de la série, sans jamais rien écraser ; s'il ne peut pas (dossier que Lire ne voit pas, droits), Activité dit pourquoi. Une base 2.4 continue de marcher : ses réglages `QBIT_*` deviennent le premier client, et un client qBittorrent dont l'adresse, l'identifiant ou le mot de passe reste vide continue de les suivre. SABnzbd vérifie les noms d'hôte : ajoute celui par lequel Lire le joint à son `host_whitelist`.
 
 ## Livres et livres audio
 

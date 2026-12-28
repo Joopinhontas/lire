@@ -38,6 +38,8 @@ def test_hashes_of_torrents_and_magnets():
     info = TORRENT[TORRENT.index(b"4:info") + 6:-1]
     assert dc.torrent_hash(TORRENT) == hashlib.sha1(info).hexdigest()
     assert dc.torrent_hash(b"<?xml") is None and dc.torrent_hash(b"d3:foo") is None
+    for broken in (b"d1:al-3:ee", b"d-3:ae", b"d1:a" + b"l" * 100_000):  # must end, and hold no hash
+        assert dc.torrent_hash(broken) is None
     assert dc.magnet_hash(f"magnet:?xt=urn:btih:{H.upper()}&dn=x") == H
     assert dc.magnet_hash("magnet:?xt=urn:btih:" + base64.b32encode(bytes.fromhex(H)).decode()) == H
 
@@ -395,14 +397,14 @@ def test_a_usenet_job_that_cannot_move_never_holds_back_the_next(store, tmp_path
     for n in ("A", "B"):
         run(d.add("nzb", b"<nzb/>", f"/data/manga/Series {n}", "lire", category="manga", info_hash=n * 40,
                   release=f"Rel {n}"))
-    real = dc.shutil.move
+    real = dc.os.rename
 
-    def move(src, dst):
-        if "Rel A" in src:
+    def rename(src, dst):
+        if "Rel A" in str(src):
             raise PermissionError("read-only")
         return real(src, dst)
 
-    monkeypatch.setattr(dc.shutil, "move", move)
+    monkeypatch.setattr(dc.os, "rename", rename)
 
     def to_local(path):
         return lire / path.removeprefix("/data/manga/") if path.startswith("/data/manga/") else None

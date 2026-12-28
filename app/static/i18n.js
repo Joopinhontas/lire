@@ -199,6 +199,8 @@ const DICT = {
     "dl.status.moving": "Rangement",
     "dl.status.error": "Erreur",
     "dl.status.missing": "Fichiers manquants",
+    "dl.status.offline": "Client injoignable",
+    "dl.offline": "{names} ne répond pas : ce qu'il contient est montré tel que Lire l'a vu en dernier. Les autres clients continuent.",
     "dl.status.done": "Terminé",
     "dl.status.importing": "Ajout à la bibliothèque",
 
@@ -734,6 +736,8 @@ const DICT = {
     "dl.status.moving": "Filing",
     "dl.status.error": "Error",
     "dl.status.missing": "Missing files",
+    "dl.status.offline": "Client not answering",
+    "dl.offline": "{names} is not answering: what it holds is shown as Lire last saw it. The other clients go on.",
     "dl.status.done": "Done",
     "dl.status.importing": "Adding to the library",
 

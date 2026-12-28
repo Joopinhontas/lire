@@ -18,7 +18,7 @@ const STATE = {
   downloading: [ICON.get, "live"], importing: [ICON.books, "live"], moving: [ICON.books, "live"],
   checking: [ICON.recheck, "idle"], searching: [ICON.search, "idle"], waiting: [ICON.pause, "idle"],
   queued: [ICON.top, "idle"], paused: [ICON.pause, "idle"], set_aside: [ICON.block, "bad"],
-  error: [ICON.alert, "bad"], missing: [ICON.alert, "bad"], done: [ICON.check, "done"],
+  error: [ICON.alert, "bad"], missing: [ICON.alert, "bad"], offline: [ICON.alert, "idle"], done: [ICON.check, "done"],
 };
 
 export async function render(token, parts) {
@@ -49,7 +49,7 @@ function card(i, stuck) {
     plate: volsText(i),
     tone: stuck ? "bad" : tone, tag: ` ${kinds.isSingle(i.kind) ? volsTag(i) : ""}${langTag(i)}`, more: moreBtn(i),
     sub: stuck ? badge(ICON.alert, h.t("ops.q.stuck", { t: fmtDuration(stuck) }), "bad") : i.state === "downloading" && moving ? `<span class="visually-hidden">${h.esc(h.t("ops.q.state.downloading"))}</span><span>${h.esc(moving)}</span>` : `${stateBadge(i.state)}<span>${h.esc(moving)}</span>`,
-    extra: (stuck || tone === "bad") && canReplace(i) ? `<button class="btn btn-secondary btn-small" type="button" data-replace="${h.esc(i.hash)}">${ICON.swap}<span>${h.esc(h.t("ops.q.another"))}</span></button>` : "",
+    extra: i.problem ? `<p class="hint">${h.esc(h.t(`ops.q.problem.${i.problem.code}`, i.problem))}</p>` : (stuck || tone === "bad") && canReplace(i) ? `<button class="btn btn-secondary btn-small" type="button" data-replace="${h.esc(i.hash)}">${ICON.swap}<span>${h.esc(h.t("ops.q.another"))}</span></button>` : "",
   };
 }
 
@@ -58,7 +58,7 @@ const doneRow = (i) => `<div class="row" data-tone="done"><span class="row-lead"
     <div class="row-meta">${stateBadge(i.state)}<span class="tnum">${h.esc(h.fmtSize(i.size))}</span></div></div>
   <div class="row-actions">${moreBtn(i)}</div></div>`;
 
-const canReplace = (i) => i.lire && i.progress < 1 && i.state !== "set_aside";
+const canReplace = (i) => i.lire && i.progress < 1 && !["set_aside", "offline"].includes(i.state);
 
 /** What this download is, said at the top of its menu: release, sources, place in the queue, client, reader. */
 const facts = (i) => [i.name, [h.fmtSize(i.size), i.progress < 1 && i.seeds_total ? h.t("ops.q.seeds", { n: i.seeds, total: i.seeds_total }) : "",
@@ -77,7 +77,7 @@ function actions(i, act) {
     order && null,
     order && item("top", ICON.top, "ops.q.top"), order && item("up", ICON.up, "ops.q.up"),
     order && item("down", ICON.down, "ops.q.down"), order && item("bottom", ICON.bottom, "ops.q.bottom"),
-    null, item("remove", ICON.trash, "ops.q.remove", { danger: true }),
+    ...(i.state === "offline" ? [] : [null, item("remove", ICON.trash, "ops.q.remove", { danger: true })]),
   ].filter((x) => x !== false && x !== undefined && x !== "");
 }
 
@@ -129,7 +129,7 @@ async function renderNow(token) {
     }
     if (token !== h.token()) return null;
     if (Date.now() - sideAt > 60000) side();
-    at("err").innerHTML = "";
+    at("err").innerHTML = data.offline?.length ? `<div class="banner banner-warn" role="status">${ICON.alert}<p>${h.esc(h.t("dl.offline", { names: data.offline.join(", ") }))}</p></div>` : "";
     items = data.items;
     const stuck = new Map(stalled.items.filter((x) => x.stuck_for > 600).map((x) => [x.hash, x.stuck_for])); // just started is not stuck
     const live = items.filter((i) => !isDone(i)), done = items.filter(isDone);

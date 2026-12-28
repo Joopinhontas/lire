@@ -36,7 +36,7 @@ import unicodedata
 from dataclasses import dataclass, field
 
 from parse import BOOK_CATEGORIES, CATEGORY_LANGS, DEFAULT_LANG, INDEXER_LANGS, LANG_TAGS, LANG_WORDS, Release, \
-    fold, marked_langs, other_language, parse_volumes, tokens, usenet_hash
+    fold, marked_langs, other_language, parse_volumes, release_hash, tokens
 
 EBOOK_FORMATS = {"epub": "epub", "kepub": "epub", "azw3": "azw3", "azw": "azw3", "kf8": "azw3", "mobi": "mobi",
                  "pdf": "pdf"}
@@ -608,7 +608,7 @@ def analyse(raw, work: Work, categories=BOOK_CATEGORIES, lang=None, medium=EBOOK
     usenet = raw.get("protocol") == "usenet"
     r = BookRelease(
         title=raw["title"], seeders=int(raw.get("seeders") or 0), size=int(raw.get("size") or 0),
-        info_hash=usenet_hash(raw) if usenet else (raw.get("infoHash") or "").lower() or None,
+        info_hash=release_hash(raw),
         indexer_id=raw.get("indexerId"), protocol="usenet" if usenet else "torrent",
         categories={c["id"] if isinstance(c, dict) else c for c in raw.get("categories", [])}, raw=raw,
         volumes={1}, medium=medium)
