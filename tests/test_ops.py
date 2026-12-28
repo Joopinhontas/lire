@@ -153,6 +153,37 @@ def test_runtime_options_live_in_settings_with_env_defaults(ops, monkeypatch):
     assert features.needs_approval(member)
 
 
+def test_the_size_of_a_download_is_a_setting(ops, monkeypatch):
+    main, _, conf, _ = ops
+    entry, sent = berserk(main), []
+    entry["by_key"] = {f"k{n}": next(iter(entry["by_key"].values())) for n in range(401)}
+    main.cache["c:berserk"] = entry
+
+    async def fake_grab(e, keys, user_id, lang="fr"):
+        sent.append(len(keys))
+        return {"added": keys, "skipped": [], "moved": 0, "errors": [], "folder": "Berserk"}
+
+    monkeypatch.setattr(main, "grab_entry", fake_grab)
+    client = admin(main)
+
+    def ask(n, lang="en", path="/api/series/30002/grab"):
+        return client.post(path, json={"keys": list(entry["by_key"])[:n]}, headers={**CSRF, "X-Lire-Lang": lang})
+
+    assert ask(60).status_code == 200 and sent == [60]
+    for path in ("/api/series/30002/grab", "/api/comics/berserk/grab"):
+        refused = ask(61, path=path)
+        assert refused.status_code == 422 and "61" in refused.json()["detail"] and "60" in refused.json()["detail"]
+    assert ask(61, "fr").json()["detail"].startswith("61 fichiers demandés, limite de 60") and sent == [60]
+    monkeypatch.setenv("GRAB_MAX", "200")
+    assert ask(200).status_code == 200 and ask(201).status_code == 422 and sent == [60, 200]
+    for bad in ("0", "-5", "401", "many", "1.5"):
+        monkeypatch.setenv("GRAB_MAX", bad)
+        assert conf.get("download.grab_max") == 60
+    put = lambda value: client.put("/api/admin/settings", json={"values": {"download.grab_max": value}}, headers=CSRF)  # noqa: E731
+    assert [put(v).status_code for v in (0, 401, "many")] == [400, 400, 400]
+    assert put(400).status_code == 200 and ask(400).status_code == 200 and ask(401).status_code == 422
+
+
 def test_service_test_buttons(ops, monkeypatch):
     main, _, conf, _ = ops
     calls = []

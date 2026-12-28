@@ -26,6 +26,16 @@ MESSAGES = {
     "two_letters": {"fr": "Tape au moins deux lettres.", "en": "Type at least two letters."},
     "reload_series": {"fr": "Recharge la fiche de la série puis réessaie.", "en": "Reload the series page and try again."},
     "reload_page": {"fr": "Recharge la page puis réessaie.", "en": "Reload the page and try again."},
+    "too_many_files": {"fr": "{asked} fichiers demandés, limite de {limit} par téléchargement : gardes-en {limit} "
+                             "au plus, puis recommence avec les autres.",
+                       "en": "{asked} files asked for, limit of {limit} per download: keep {limit} at most, then start "
+                             "again with the others."},
+    "files_left": {"fr": "limite de {limit} par téléchargement, il reste {left} des {asked} fichiers : recommence pour le reste",
+                   "en": "limit of {limit} per download, {left} of {asked} files left: start again for the rest"},
+    "files_left_request": {"fr": "limite de {limit} par demande, il reste {left} des {asked} fichiers : coche seulement ceux "
+                                 "qui ne sont pas encore demandés, puis redemande",
+                           "en": "limit of {limit} per request, {left} of {asked} files not asked for: tick only those not "
+                                 "requested yet, then ask again"},
     "live_no_source": {"fr": "Aucune source active à télécharger pour l'instant.", "en": "No active source to download for now."},
     "live_failed": {"fr": "Le téléchargement n'a pas pu partir. Réessaie depuis la fiche.",
                     "en": "The download could not start. Try again from the series page."},

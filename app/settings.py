@@ -96,6 +96,7 @@ FIELDS = {
     "download.magazine_category": ("download", None, "str", "magazines", None),
     "download.top_priority": ("download", None, "bool", True, None),
     "download.extra_tags": ("download", None, "str", "", None),
+    "download.grab_max": ("download", "GRAB_MAX", "int", 60, None),
     "download.stall_hours": ("download", "STALL_HOURS", "float", 6.0, None),
     "download.blocklist_days": ("download", "BLACKLIST_DAYS", "float", 14.0, None),
     "lists.anilist_sync_hours": ("lists", "FOLLOW_INTERVAL_HOURS", "float", 12.0, None),
@@ -111,7 +112,8 @@ FIELDS = {
     "ui.date_format": ("ui", None, "choice", "short", ("short", "long", "iso")),
     "ui.first_day": ("ui", None, "choice", "monday", ("monday", "sunday")),
 }
-LIMITS = {"download.stall_hours": (0.5, 720), "download.blocklist_days": (0, 365),
+LIMITS = {"download.grab_max": (1, 400),  # as many as live.Want takes from the same page
+          "download.stall_hours": (0.5, 720), "download.blocklist_days": (0, 365),
           "general.backup_every_hours": (0, 720), "general.backup_keep": (1, 100),
           "indexers.search_hours": (1, 720), "indexers.search_max": (1, 50), "indexers.rss_minutes": (5, 1440),
           "lists.anilist_sync_hours": (1, 720)}

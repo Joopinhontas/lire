@@ -178,6 +178,7 @@ async def fulfil(job, who, body, user, lang):
     m = core()
     await job.task
     result, title = {"added": [], "skipped": [], "moved": 0, "errors": [], "folder": ""}, ""
+    left = 0
     try:
         entry = job.entry
         title = entry["fr"][0] if entry["fr"] and lang == "fr" else entry["card"]["title"]
@@ -186,10 +187,13 @@ async def fulfil(job, who, body, user, lang):
         page = await m.series_view(entry, body.variant, lang, user)
         free = [r["key"] for r in page["plan"]["picks"] if r["state"] == "available" and r["key"] not in body.skip]
         free += [r["key"] for r in page["others"] if r["state"] == "available" and r["key"] in body.extra]
-        keys = list(dict.fromkeys(free))[:60]
+        keys = list(dict.fromkeys(free))
         if not keys:
             raise HTTPException(409, tr("live_no_source"))
+        asked, limit = len(keys), m.conf.get("download.grab_max")
+        keys = keys[:limit]
         result = features.hold(entry, keys, user, lang) or await m.grab_entry(entry, keys, user["id"], lang)
+        left = asked - limit
     except HTTPException as exc:
         result["errors"].append({"title": title, "error": str(exc.detail)})
     except Exception as exc:  # noqa: BLE001
@@ -201,6 +205,9 @@ async def fulfil(job, who, body, user, lang):
         if kinds.get(job.entry["kind"]).source == kinds.QUERY:
             page += "?" + str(httpx.QueryParams({"q": job.entry["card"]["title"]}))
         events.tell("failed", title, "", page, users=[user["id"]])
+    if left > 0:  # after the notification above: what was sent did not fail
+        said = "files_left_request" if result.get("request") else "files_left"  # requested files stay ticked
+        result["errors"].append({"title": title, "error": tr(said, left=left, asked=asked, limit=limit)})
     job.results[who] = result
     job.wants.pop(who, None)
     job.bump()

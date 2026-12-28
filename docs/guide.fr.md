@@ -87,6 +87,7 @@ Connexions et secrets vivent dans `lire.env` ; [`lire.env.example`](../lire.env.
 | `RSS_SYNC_MINUTES` | `30` | Minutes entre deux lectures des dernières sorties des indexeurs |
 | `GOOGLE_BOOKS_API_KEY` | vide | Dates de sortie du calendrier |
 | `FOLLOW_INTERVAL_HOURS` | `12` | Heures entre deux lectures des listes AniList reliées par les lecteurs |
+| `GRAB_MAX` | `60` | Nombre de fichiers qu'un téléchargement peut demander, au plus (1 à 400). La requête dure aussi longtemps que la limite de débit de l'indexeur l'impose (100 fichiers, un toutes les 4 s : environ 7 minutes) : si tu augmentes `GRAB_MAX`, augmente aussi le délai de lecture de ton reverse proxy (nginx : `proxy_read_timeout`, 60 s par défaut) |
 | `STALL_HOURS` / `BLACKLIST_DAYS` | `6` / `14` | Quand un téléchargement est jugé bloqué, et combien de temps sa sortie reste en liste noire |
 | `LOG_LEVEL` | `INFO` | Niveau du journal affiché dans Système |
 
