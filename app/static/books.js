@@ -526,6 +526,7 @@ async function renderAuthor(token, ref, params) {
 
 function followButton(data) {
   const on = Boolean(data.follow);
+  if (on && data.follow.can_edit === false) return `<span class="status" data-tone="done">${c.ICON.check}${esc(c.t("bk.followedByOther"))}</span>`;
   return `<button class="btn btn-follow" type="button" data-follow aria-pressed="${on}">${on ? c.ICON.check : c.ICON.bell}<span>${esc(c.t(on ? "bk.following" : "bk.follow"))}</span></button>`;
 }
 
@@ -561,7 +562,7 @@ function drawAuthor(token, ref, data) {
     </div>`, { nav: "series" });
   c.applyStagger(c.main());
   c.wireSynopsis(c.main());
-  c.main().querySelector("[data-follow]").addEventListener("click", async () => {
+  c.main().querySelector("[data-follow]")?.addEventListener("click", async () => {
     const next = await followSheet(ref, data);
     if (next !== undefined && token === c.token()) drawAuthor(token, ref, { ...data, follow: next });
   });
@@ -622,7 +623,7 @@ function followSheet(ref, data) {
           result = null;
           c.toast(c.t("bk.unfollowed", { name }));
         } else {
-          const res = await c.api(`/api/books/author/${encodeURIComponent(ref)}/follow`, { method: "POST", body: { lang, ebook, audiobook } });
+          const res = await c.api(`/api/books/author/${encodeURIComponent(ref)}/follow`, { method: "POST", body: { lang, ebook, audiobook, edit: Boolean(f) && lang === data.lang } });
           result = lang === data.lang ? res.follow : data.follow;
           c.toast(c.t("bk.followed", { name }));
         }

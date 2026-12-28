@@ -611,7 +611,7 @@ async def grab(s, entry, picks, user=None):
     owner = user or (m.get_user_by_id(s["user_id"]) if s["user_id"] else None)
     keys = {id(r): k for k, r in entry["by_key"].items()}
     wanted_keys = [keys[id(r)] for r, _ in picks if id(r) in keys]
-    if owner and features.needs_approval(owner) and not features.approved_before(s):
+    if owner and features.needs_approval(owner) and not (owner["id"] == s["user_id"] and features.approved_before(s)):
         held = features.hold(entry, wanted_keys, owner, s["lang"])
         return set(), held.get("request")
     res = await m.grab_entry(entry, wanted_keys, owner["id"] if owner else None, s["lang"])

@@ -1645,6 +1645,7 @@ export default {
   "bk.author.empty": "No se conoce ningún libro de este autor.",
   "bk.follow": "Seguir al autor",
   "bk.following": "Autor seguido",
+  "bk.followedByOther": "Otra persona ya lo sigue",
   "bk.followTitle": "Seguir a {name}",
   "bk.followCopy": "Se descargarán los libros nuevos a partir de hoy. Tus libros actuales no se tocan.",
   "bk.followCopyMember": "Se solicitarán para ti los libros nuevos a partir de hoy. Tus libros actuales no se tocan.",
