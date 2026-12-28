@@ -89,6 +89,13 @@ class Config:
 
 # ---------- Small helpers ----------
 
+def _length(digits: bytes) -> int:
+    """Length of a bencoded string. int() alone takes a negative one, which would walk backwards for ever."""
+    if not digits.isdigit():
+        raise ValueError(digits)
+    return int(digits)
+
+
 def _skip(data: bytes, i: int) -> int:
     """End of the bencoded value starting at i."""
     c = data[i:i + 1]
@@ -100,7 +107,7 @@ def _skip(data: bytes, i: int) -> int:
             i = _skip(data, i)
         return i + 1
     colon = data.index(b":", i)
-    return colon + 1 + int(data[i:colon])
+    return colon + 1 + _length(data[i:colon])
 
 
 def torrent_hash(data: bytes) -> str | None:
@@ -111,13 +118,13 @@ def torrent_hash(data: bytes) -> str | None:
         i = 1
         while data[i:i + 1] != b"e":
             colon = data.index(b":", i)
-            n = int(data[i:colon])
+            n = _length(data[i:colon])
             key, i = data[colon + 1:colon + 1 + n], colon + 1 + n
             end = _skip(data, i)
             if key == b"info":
                 return hashlib.sha1(data[i:end]).hexdigest()
             i = end
-    except (ValueError, IndexError):
+    except (ValueError, IndexError, RecursionError):
         return None
     return None
 
