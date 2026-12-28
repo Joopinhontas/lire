@@ -110,7 +110,7 @@ La page affiche ces limites pour chaque client, et Activité ne propose que les 
 
 Les livres marchent comme les séries, avec un livre par page. **Chercher > Livres** trouve les œuvres et les auteurs (Open Library d'abord, Google Books quand Open Library n'a rien), avec les éditions qui existent dans ta langue. La page d'un livre montre une tuile par format : **Livre numérique**, et **Livre audio** dès qu'Audiobookshelf est configuré. Chaque tuile dit où en est le livre, en mots et avec une icône : dans ta bibliothèque, recherché, pas encore sorti, pas d'édition dans ta langue.
 
-- **Demander un livre** : Lire le cherche chaque jour et le récupère dès qu'une sortie apparaît, comme un tome manquant.
+- **Demander un livre** : Lire le cherche chaque jour et le récupère dès qu'une sortie apparaît, comme un tome manquant. Une sortie qui est peut-être un autre livre (deux titres dans son nom, un auteur que le catalogue n'écrit que dans un autre alphabet) n'est jamais prise toute seule : la page du livre la montre avec l'étiquette « À vérifier ».
 - **Suivre un auteur** : les livres publiés à partir d'aujourd'hui sont récupérés tout seuls. Livres numériques seulement par défaut ; coche Livre audio dans la même fenêtre pour avoir les deux. Les livres que tu as déjà ne sont pas touchés.
 - **Livres gratuits** : les livres du domaine public de Project Gutenberg (trouvés via Gutendex) et les livres audio de LibriVox sont téléchargés directement chez eux, sans indexeur.
 - **Un dossier par œuvre** : `<Auteur>/<Titre>/`, pour le livre numérique comme pour le livre audio, pour qu'Audiobookshelf les montre comme un seul élément. « Renommer et ranger les tomes à l'import » s'applique aussi aux livres.

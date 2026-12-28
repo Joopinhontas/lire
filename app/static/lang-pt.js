@@ -1611,6 +1611,7 @@ export default {
   "bk.others": "Outras fontes",
   "bk.othersHint": "O Lire escolhe a melhor sozinho. Aqui você pode pegar uma específica.",
   "bk.collection": "Coletânea",
+  "bk.doubt": "A verificar",
   "bk.getThis": "Pegar esta",
   "bk.askThis": "Pedir esta",
   "bk.rejected": "Descartadas: {list}",
