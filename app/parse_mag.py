@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from parse import ARTICLES, AUDIO, DEFAULT_LANG, FORMATS, LANG_WORDS, MAGAZINE_CATEGORIES, NOISE, Release, fold, release_langs, \
-    tokens, usenet_hash
+    spelled, tokens, usenet_hash
 
 NUMBER, DATE, DAY = "number", "date", "day"
 DAY_KEY = 10_000_000  # keys from here on are days (YYYYMMDD); from MONTH_KEY on, months (YYYYMM)
@@ -259,7 +259,8 @@ def match_title(title: str, aliases, siblings=()):
     for alias in aliases:
         if not alias:
             continue
-        end = _find(toks, list(alias))
+        alias = spelled(list(alias), toks)  # "&" or "and"
+        end = _find(toks, alias)
         if end is None:
             continue
         for other in siblings:

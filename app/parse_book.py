@@ -26,7 +26,7 @@ import re
 from dataclasses import dataclass
 
 from parse import BOOK_CATEGORIES, CATEGORY_LANGS, DEFAULT_LANG, INDEXER_LANGS, LANG_TAGS, LANG_WORDS, Release, \
-    fold, other_language, parse_volumes, tokens, usenet_hash
+    fold, marked_langs, other_language, parse_volumes, spelled, tokens, usenet_hash
 
 EBOOK_FORMATS = {"epub": "epub", "kepub": "epub", "azw3": "azw3", "azw": "azw3", "kf8": "azw3", "mobi": "mobi",
                  "pdf": "pdf"}
@@ -216,6 +216,7 @@ def match_title(text, work: Work, author_toks=None):
     author_toks = author_tokens(work.authors) if author_toks is None else author_toks
     toks = norm(tokens(text))
     for alias, lang in title_aliases(work):
+        alias = spelled(alias, toks)  # "&" or "and"
         for i in _find(toks, alias):
             before, after = toks[:i], toks[i + len(alias):]
             word, skipped = _neighbour(reversed(before))
@@ -252,7 +253,7 @@ def is_side_book(title, own_titles=()) -> bool:
 
 def langs_of(title, toks, alias_lang, indexer_id, categories, titles, authors) -> set:
     explicit = {lang for lang, words in LANG_WORDS.items() if set(toks) & words}
-    explicit |= {lang for lang, rx in LANG_TAGS.items() if rx.search(title)}
+    explicit |= {lang for lang, rx in LANG_TAGS.items() if rx.search(title)} | marked_langs(title, titles, authors)
     if explicit:
         return explicit
     if other_language(title, titles, authors):

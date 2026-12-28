@@ -148,6 +148,7 @@ export default {
   "reject.spin_off": "spin-off",
   "reject.unreadable_format": "formato ilegible",
   "reject.chapters_only": "capítulos, no tomos",
+  "reject.single_issue": "número suelto o capítulo, no un tomo",
   "reject.no_volumes": "sin números de tomo",
   "grab.moved": "{torrents} en «{folder}»",
   "grab.unknown": "Un lanzamiento",

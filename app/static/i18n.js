@@ -169,6 +169,7 @@ const DICT = {
     "reject.spin_off": "hors série",
     "reject.unreadable_format": "format non lisible",
     "reject.chapters_only": "chapitres, pas des tomes",
+    "reject.single_issue": "numéro ou chapitre, pas un tome",
     "reject.no_volumes": "numéros de tomes introuvables",
 
     "grab.moved": "{torrents} dans « {folder} »",
@@ -693,6 +694,7 @@ const DICT = {
     "reject.spin_off": "spin-off",
     "reject.unreadable_format": "unreadable format",
     "reject.chapters_only": "chapters, not volumes",
+    "reject.single_issue": "single issue or chapter, not a volume",
     "reject.no_volumes": "no volume numbers",
 
     "grab.moved": "{torrents} under \"{folder}\"",

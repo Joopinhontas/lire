@@ -4,13 +4,14 @@ import logging
 import os
 import re
 import time
+import unicodedata
 
 import httpx
 from pathlib import Path
 from urllib.parse import urlencode
 
 from dlclients import USENET, ClientDown, Config, Downloads, ItemStore, NoClient, QBittorrent, Unsupported  # noqa: F401
-from parse import alias_tokens, fold, parse_volumes, tokens
+from parse import alias_tokens, parse_volumes, tokens
 
 log = logging.getLogger("lire")
 PROWLARR_URL = os.environ["PROWLARR_URL"].rstrip("/")
@@ -827,7 +828,9 @@ def folder_name(card, fr):
 
 
 def slug(text):
-    return re.sub(r"[^a-z0-9]+", "-", fold(text)).strip("-")[:60]
+    """The id of a comic or a magazine found by its words. It is stored: never change it, not even when parse.fold does."""
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "-", text).strip("-")[:60]
 
 
 TRANSLATE_PROMPT = {
