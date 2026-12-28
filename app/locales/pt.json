@@ -95,6 +95,8 @@
   "needs_override": "Alguns lançamentos escolhidos foram descartados: confirme para forçá-los.",
   "no_such_task": "Tarefa desconhecida.",
   "task_running": "Esta tarefa já está em execução.",
+  "shelf_lost": "Os arquivos conhecidos desta estante não estão mais visíveis (disco não montado?): nada é buscado. Veja Sistema, Saúde.",
+  "shelf_not_lost": "Esta estante não consta mais como perdida: recarregue a página.",
   "no_such_backup": "Backup não encontrado.",
   "bad_backup": "Este arquivo não é um backup legível do Lire: nada foi restaurado.",
   "readers_connections_off": "As notificações pessoais foram desativadas pelo administrador.",
@@ -144,6 +146,8 @@
   "loop_stalled": "A tarefa “{task}” não termina uma rodada há tempo demais.",
   "disk_low": "Pouco espaço livre em {path} ({free} GB).",
   "library_missing": "Pasta de biblioteca não encontrada: {path}",
+  "shelf_lost": "A pasta {path} não existe, não pode ser lida ou está vazia: o que o Lire conhece nela continua contando como seu, nada é buscado para esta estante.",
+  "reader_empty": "O {reader} não lista mais o conteúdo de {path}: o que o Lire conhece nele continua contando como seu, nada é buscado para esta estante.",
   "backup_old": "Nenhum backup do banco de dados há mais de {hours} h.",
   "downloads": "O cliente de download"
  }

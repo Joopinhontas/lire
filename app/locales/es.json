@@ -95,6 +95,8 @@
   "needs_override": "Algunos lanzamientos elegidos están descartados: confirma para forzarlos.",
   "no_such_task": "Tarea desconocida.",
   "task_running": "Esta tarea ya está en curso.",
+  "shelf_lost": "Los archivos conocidos de esta estantería ya no se ven (¿disco sin montar?): no se busca nada. Mira Sistema, Salud.",
+  "shelf_not_lost": "Esta estantería ya no figura como perdida: recarga la página.",
   "no_such_backup": "Copia de seguridad no encontrada.",
   "bad_backup": "Este archivo no es una copia de Lire legible: no se ha restaurado nada.",
   "readers_connections_off": "El administrador ha desactivado las notificaciones personales.",
@@ -144,6 +146,8 @@
   "loop_stalled": "La tarea «{task}» lleva demasiado tiempo sin terminar una pasada.",
   "disk_low": "Poco espacio libre en {path} ({free} GB).",
   "library_missing": "Carpeta de biblioteca no encontrada: {path}",
+  "shelf_lost": "La carpeta {path} no existe, no se puede leer o está vacía: lo que Lire conoce en ella sigue contando como tuyo y no se busca nada para esta estantería.",
+  "reader_empty": "{reader} ya no muestra el contenido de {path}: lo que Lire conoce en él sigue contando como tuyo y no se busca nada para esta estantería.",
   "backup_old": "No hay copia de la base de datos desde hace más de {hours} h.",
   "downloads": "El cliente de descarga"
  }

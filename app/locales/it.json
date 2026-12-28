@@ -95,6 +95,8 @@
   "needs_override": "Alcune release scelte sono scartate: conferma per forzarle.",
   "no_such_task": "Attività sconosciuta.",
   "task_running": "Questa attività è già in corso.",
+  "shelf_lost": "I file conosciuti di questo scaffale non sono più visibili (disco non montato?): non si cerca nulla. Vedi Sistema, Salute.",
+  "shelf_not_lost": "Questo scaffale non risulta più perso: ricarica la pagina.",
   "no_such_backup": "Backup non trovato.",
   "bad_backup": "Questo file non è un backup di Lire leggibile: non è stato ripristinato niente.",
   "readers_connections_off": "Le notifiche personali sono state disattivate dall'admin.",
@@ -144,6 +146,8 @@
   "loop_stalled": "L'attività «{task}» non completa un passaggio da troppo tempo.",
   "disk_low": "Poco spazio libero su {path} ({free} GB).",
   "library_missing": "Cartella della libreria non trovata: {path}",
+  "shelf_lost": "La cartella {path} manca, non è leggibile o è vuota: ciò che Lire vi conosce conta ancora come posseduto, per questo scaffale non si cerca nulla.",
+  "reader_empty": "{reader} non elenca più il contenuto di {path}: ciò che Lire vi conosce conta ancora come posseduto, per questo scaffale non si cerca nulla.",
   "backup_old": "Nessun backup del database da più di {hours} h.",
   "downloads": "Il client di download"
  }

@@ -27,6 +27,7 @@ function healthItem(i) {
     <span class="row-lead" aria-hidden="true">${icon}</span>
     <div class="row-main"><div class="row-title">${badge(icon, h.t(`ops.level.${i.level}`), "bad")}<span>${h.esc(h.t(`ops.health.${i.code}`, p))}</span></div>
       <div class="row-meta">${h.esc(h.t(`ops.health.${i.code}.fix`, p))}</div></div>
+    ${i.params.accept ? `<div class="row-actions"><button class="btn btn-secondary btn-small" type="button" data-empty="${h.esc(`${i.params.kind}/${i.params.lang}`)}" data-path="${h.esc(i.params.path)}" data-files="${h.esc(i.params.files)}">${h.esc(h.t("ops.health.empty"))}</button></div>` : ""}
     ${fix ? `<div class="row-actions"><a class="btn btn-secondary btn-small" href="${fix}">${h.esc(h.t("ops.health.go"))}</a></div>` : ""}</div>`;
 }
 
@@ -62,6 +63,10 @@ async function status(token, box, fresh = false) {
   box.querySelector("[data-fresh]").addEventListener("click", async (event) => {
     await busy(event.currentTarget, () => status(token, box, true));
   });
+  box.querySelectorAll("[data-empty]").forEach((btn) => btn.addEventListener("click", async () => {
+    if (!await h.confirmDialog({ title: h.t("ops.health.emptyTitle"), body: h.t("ops.health.emptyBody", btn.dataset), confirm: h.t("ops.health.emptyYes"), danger: true })) return;
+    if (await busy(btn, () => h.api(`/api/admin/system/shelves/${btn.dataset.empty}/empty`, { method: "POST" }))) await status(token, box);
+  }));
 }
 
 async function tasks(token, box) {
