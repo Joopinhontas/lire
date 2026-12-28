@@ -124,7 +124,7 @@ Mount the books folder in Lire at `/library/books` (and `/library/books-lang` fo
 
 **Search > Magazines** takes a magazine's name. Lire finds its record (Wikidata and your indexers in parallel), tells you in one line what it found ("21 issues, from #118 to #140, about every two months, in French") and how often it comes out, and you press **Follow**. New issues arrive on their own; **Get the back issues** fetches the old ones, with their count and size shown first.
 
-- **Numbered or dated**: each issue is filed as `Title #130 (2026-03).pdf`, `Title #202603.pdf` for a magazine numbered by date, or `Title #261217 (2026-12-17).pdf` for a weekly, names that Kavita and Komga sort correctly.
+- **Numbered or dated**: each issue is filed as `Title #130 (2026-03).pdf`, `Title #202603.pdf` for a magazine numbered by date, or `Title #261217 (2026-12-17).pdf` for a weekly, names that Kavita and Komga sort correctly. A double issue goes by its first month: December-January 2026 is `#202512`.
 - **Trends**: before you type anything, the tab shows the magazines being shared now, by shelf. Covers are those of the latest issue on sale, from the public lists of journaux.fr and newsstand.co.uk.
 - **Hors-série** (specials) are their own series, with their own page and their own button, so they never mix with the regular run.
 - **Calendar**: the next issue appears on its expected date with a clock, a dotted outline and the word "expected", then "late" once the date has passed.
@@ -248,7 +248,7 @@ The generic webhook receives a JSON `POST` (with `Authorization: Bearer <token>`
 - a book or a finished series you already have is left alone: there is nothing to download;
 - a title that only looks like yours is never ticked for you.
 
-A list holds up to 3000 titles. AniList accounts have their own page, [without a file](#anilist). A member's choices become requests, 20 at a time.
+When a table has both the length of a series and the volumes you own, the volumes you own count. A list holds up to 3000 titles; the page says how many lines were left out beyond that. AniList accounts have their own page, [without a file](#anilist). A member's choices become requests, 20 at a time.
 
 ## Manual import
 

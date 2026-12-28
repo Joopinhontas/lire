@@ -463,3 +463,128 @@ def test_issue_numbers_read_the_same_everywhere(mags):
     # the manual import suggestion reads a magazine name with the magazine parser, not the manga one
     g = manual_import.guess(sh, "Byte.Notes.N137.Mai.2025.FRENCH.pdf", monitor.series_rows(), {})
     assert g["volume"] == 137 and g["target"] == {"series_id": s["id"]}
+
+
+# ---------- Double issues, siblings, empty files ----------
+
+def followed(monitor, main, numbering="date", **card):
+    """A followed 'Byte Notes' that takes its new issues; returns a function giving its row as it is now."""
+    from test_monitor import add_series
+    s = add_series(monitor, ref="Q1", title="Byte Notes", kind="magazine", lang="fr")
+    card = {"id": "Q1", "title": "Byte Notes", "aliases": [], "lang": "fr", "numbering": numbering, **card}
+    with main.db() as con:
+        con.execute("UPDATE series_monitor SET card = ?, names = '[\"Byte Notes\"]', monitor_new = 1, folder = 'Byte Notes' "
+                    "WHERE id = ?", (json.dumps(card), s["id"]))
+    return lambda: monitor.one_series(s["id"])
+
+
+def rss(monitor, row, title):
+    import profiles
+    s = row()
+    missing = {v["number"] for v in monitor.volume_rows(s["id"]) if v["monitored"] and not v["has_file"]}
+    hits = monitor.rss_matches(s, [raw(title)], missing, 0, profiles.profile(None, "magazine"), [])
+    return [sorted(new) for _, new in hits]
+
+
+def test_a_double_issue_across_a_year_does_not_stop_the_next_ones(mags):
+    main, monitor, *_ = mags
+    row = followed(monitor, main)
+    assert rss(monitor, row, "Byte Notes - Décembre-Janvier 2026 FRENCH PDF") == [[202512]]
+    assert rss(monitor, row, "Byte Notes - Février 2026 FRENCH PDF") == [[202602]]
+    assert rss(monitor, row, "Byte Notes - Mars 2026 FRENCH PDF") == [[202603]]
+
+
+def test_a_double_issue_filed_a_year_late_stays_owned_and_stops_nothing(mags):
+    """202612 was the key of 'Décembre-Janvier 2026': the file has that name, the grab history says what it is."""
+    main, monitor, magazines, *_ = mags
+    import events
+    import tidy
+    row = followed(monitor, main)
+    folder = main.shelf("magazine", "fr")["local"] / "Byte Notes"
+    folder.mkdir()
+    (folder / "Byte Notes #202612 (2026-12).pdf").write_bytes(b"%PDF")
+    title = "Byte Notes - Décembre-Janvier 2026 FRENCH PDF"
+    events.emit("grabbed", series="Byte Notes", volumes="202612", release=title, kind="magazine", ref="Q1", lang="fr")
+    sid = row()["id"]
+    with main.db() as con:
+        con.execute("INSERT INTO series_volumes (series_id, number, monitored, release_date, has_file, file, grabbed_at) "
+                    "VALUES (?, 202612, 1, '2026-12-01', 1, ?, 1767000000)",
+                    (sid, str(folder / "Byte Notes #202612 (2026-12).pdf")))
+    assert rss(monitor, row, "Byte Notes - Février 2026 FRENCH PDF") == [[202602]]  # even before the next refresh
+    run(monitor.refresh_series(row()))
+    vols = {v["number"]: v for v in monitor.volume_rows(sid)}
+    assert vols[202512]["has_file"] and vols[202512]["grabbed_at"] and 202612 not in vols
+    assert rss(monitor, row, title) == []  # owned: not downloaded again
+    plan = tidy.folder_plan(main.shelf("magazine", "fr"), "Byte Notes", {}, set())
+    assert [m["to"] for m in plan["moves"]] == ["Byte Notes #202512 (2025-12).pdf"]
+    run(tidy.apply_plan(main.shelf("magazine", "fr"), plan, {}))
+    (folder / "Byte Notes #202612 (2026-12).pdf").write_bytes(b"%PDF")  # the real one, a year later
+    events.emit("grabbed", series="Byte Notes", volumes="202612", release="Byte Notes - Décembre 2026 FRENCH PDF",
+                kind="magazine", ref="Q1", lang="fr")
+    run(monitor.refresh_series(row()))
+    assert {v["number"] for v in monitor.volume_rows(sid) if v["has_file"]} == {202512, 202612}
+    assert tidy.folder_plan(main.shelf("magazine", "fr"), "Byte Notes", {}, set())["moves"] == []
+
+
+def test_an_owned_issue_without_history_keeps_its_key(mags):
+    main, monitor, *_ = mags
+    row = followed(monitor, main)
+    folder = main.shelf("magazine", "fr")["local"] / "Byte Notes"
+    folder.mkdir()
+    for name in ("Byte Notes #202612 (2026-12).pdf", "Byte Notes - Juillet-Août 2025.pdf", "Byte Notes - Jan-Dec 2024.pdf"):
+        (folder / name).write_bytes(b"%PDF")
+    run(monitor.refresh_series(row()))
+    assert {v["number"] for v in monitor.volume_rows(row()["id"]) if v["has_file"]} == {202401, 202507, 202612}
+    assert rss(monitor, row, "Byte Notes - Mars 2026 FRENCH PDF") == [[202603]]
+
+
+def test_an_issue_learned_a_year_late_is_forgotten_by_the_next_search(mags, monkeypatch):
+    main, monitor, magazines, *_ = mags
+
+    async def indexers(terms):
+        return [raw(f"Byte Notes - {m} FRENCH PDF") for m in ("Décembre-Janvier 2026", "Novembre 2025", "Octobre 2025")]
+    monkeypatch.setattr(magazines, "indexer_search", indexers)
+    row = followed(monitor, main)
+    magazines.add_issues(row()["id"], {202611: None, 202612: "2026-12-01"}, False)
+    run(monitor.search_series(row()))
+    numbers = {v["number"] for v in monitor.volume_rows(row()["id"])}
+    assert {202510, 202511, 202512} <= numbers and not numbers & {202611, 202612}
+
+
+def test_rss_knows_the_other_magazines_a_search_met(mags, monkeypatch):
+    main, monitor, magazines, *_ = mags
+    import wikidata
+    row = followed(monitor, main, "number")
+    title = "Byte Notes Hors-Série Cuisine N°4 FRENCH PDF"
+    other = {"ref": "Q3", "title": "Byte Notes Hors-Série Cuisine", "aliases": []}
+
+    async def found(name, lang="fr", limit=10):
+        return [other]
+
+    async def down(name, lang="fr", limit=10):
+        return None
+    monkeypatch.setattr(wikidata, "search", found)
+    run(monitor.search_series(row()))
+    assert row()["card"]["siblings"] == ["Byte Notes Hors-Série Cuisine"]
+    monkeypatch.setattr(wikidata, "search", down)
+    run(monitor.search_series(row()))
+    assert row()["card"]["siblings"] == ["Byte Notes Hors-Série Cuisine"]  # kept while Wikidata is down
+    import profiles
+    hs, prof = {**row(), "ref": "Q1:hs"}, profiles.profile(None, "magazine")
+    assert magazines.rss_matches(hs, [raw(title)], {4}, 0, prof, []) == []
+    plain = {**hs, "card": {**hs["card"], "siblings": []}}
+    assert [new for _, new in magazines.rss_matches(plain, [raw(title)], {4}, 0, prof, [])] == [{4}]
+    assert rss(monitor, row, "Byte Notes et Jardin N°150 Mars 2026 FRENCH PDF") == []
+    assert rss(monitor, row, "Byte Notes N°150 - 2026 FRENCH PDF") == [[150]]
+
+
+def test_an_empty_file_is_not_an_issue_owned(mags):
+    main, monitor, *_ = mags
+    row = followed(monitor, main, "number")
+    folder = main.shelf("magazine", "fr")["local"] / "Byte Notes"
+    folder.mkdir()
+    (folder / "Byte Notes #130.pdf").write_bytes(b"")
+    (folder / "Byte Notes #131.pdf").write_bytes(b"%PDF")
+    run(monitor.refresh_series(row()))
+    assert {v["number"] for v in monitor.volume_rows(row()["id"]) if v["has_file"]} == {131}
+    assert (folder / "Byte Notes #130.pdf").exists()
