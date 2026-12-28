@@ -241,6 +241,60 @@ def test_a_file_left_in_another_folder_must_say_the_book_and_nothing_else(app_mo
     assert book_packs.sure(name, works()["OL72W"], SERIES["name"], "en") is ok
 
 
+@pytest.mark.parametrize(("author", "name", "ok"), [
+    ("Maeve J. Calloway", "A Crown of Reeds - Maeve J. Calloway", True),
+    ("Maeve J. Calloway", "Calloway, Maeve J. - A Crown of Reeds", True),
+    ("M.J.J. Calloway", "M. J. J. Calloway - A Crown of Reeds", True),
+    ("V. E. Calloway", "A Crown of Reeds - V.E. Calloway", True),
+    ("V. E. Calloway", "A Crown of Reeds V - V.E. Calloway", False),  # the first V is a number
+    ("Maeve J. Calloway", "A Crown of Reeds J", False)])
+def test_the_initials_of_an_author_are_part_of_the_name(app_module, author, name, ok):
+    import book_packs
+    import parse_book as pb
+    work = pb.Work(titles=[("A Crown of Reeds", None)], authors=[author], position="2")
+    assert book_packs.sure(f"{name}.epub", work, SERIES["name"], "en") is ok
+    first = pb.Work(titles=[("The Lantern Road", None)], authors=[author], position="1")  # what share asks too
+    name = name.replace("A Crown of Reeds", "The Lantern Road")
+    assert (book_packs.named(name, {"OL71W": first}, SERIES["name"]) == "OL71W") is ok
+
+
+@pytest.mark.parametrize(("series", "title", "name", "ok"), [
+    ("The Lantern Road", "The Lantern Road: Lost Letters", "The Lantern Road - Maeve Calloway", False),
+    ("The Lantern Road Saga", "The Lantern Road: Lost Letters", "The Lantern Road - Maeve Calloway", False),
+    ("The Lantern Road", "The Lantern Road: Lost Letters", "The Lantern Road - Lost Letters", True),
+    ("The Lantern Road", "The Lantern Road: A Novel", "The Lantern Road - Maeve Calloway", True),
+    ("The Lantern Road", "The Lantern Road", "The Lantern Road - Maeve Calloway", True),
+    ("The Lantern Road", "Lost Letters: The Return", "Lost Letters - Maeve Calloway", True)])
+def test_the_name_of_the_series_is_not_a_book_with_a_longer_title(app_module, series, title, name, ok):
+    import book_packs
+    import parse_book as pb
+    work = pb.Work(titles=[(title, None)], authors=[AUTHOR])
+    assert (book_packs.named(name, {"OL79W": work}, series) == "OL79W") is ok
+    assert bool(book_packs.left_in([f"{name}.epub", "Notes.epub"], {"OL79W": work}, "OL79W", series, "en")) is ok
+
+
+@pytest.mark.parametrize("folder", ["Samples", "sample", "Excerpts", "Extract", "Extraits", "Previews", "Summary",
+                                    "Study Guides", "Samples/A Crown of Reeds"])
+def test_a_folder_of_samples_holds_no_whole_book(app_module, folder):
+    import book_packs
+    import parse_book as pb
+    assert not book_packs.sure(f"{PACK}/{folder}/A Crown of Reeds.epub", works()["OL72W"], SERIES["name"], "en")
+    guide = pb.Work(titles=[("The Reed Guide", None)], authors=[AUTHOR])  # a word of the title says nothing
+    assert book_packs.sure("The Reed Guide/The Reed Guide.epub", guide, SERIES["name"], "en")
+
+
+def test_another_edition_in_the_pack_does_not_hide_the_plain_file(app_module):
+    import book_packs
+
+    def left(*names):
+        return book_packs.left_in([f"{PACK}/{n}.epub" for n in names], works(), "OL72W", SERIES["name"], "en")
+    plain, shop = "A Crown of Reeds - Maeve Calloway", "A Crown of Reeds - Corner Shop Exclusive Edition - Maeve Calloway"
+    assert left(plain, shop, "The Salt Gate") == [f"{PACK}/{plain}.epub"]
+    assert left(shop, "The Salt Gate") == []
+    assert left(plain, "A Crown of Reeds (illustrated)", "The Salt Gate") == []  # two sure files: neither
+    assert left(plain) == []
+
+
 def state(books, ref="OL72W"):
     import monitor
     return monitor.volume_rows(books.row_of(ref, "en")["id"])[0]

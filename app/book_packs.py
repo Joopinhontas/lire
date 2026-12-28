@@ -36,6 +36,8 @@ from parse import tokens
 log = logging.getLogger("lire")
 KIND = "book"
 WITH_TAG = "lire-with-"  # + Open Library work: another book this download brings
+PARTIAL_DIRS = pb.SAMPLE_WORDS | {"samples", "excerpts", "extract", "extracts", "previews", "summary", "summaries",
+                                  "guide", "guides"}  # a folder of these holds no whole book
 
 
 def books_of(files) -> dict[str, list]:
@@ -53,7 +55,7 @@ def named(text, works, series="") -> str | None:
     hits = {}
     for ref, work in works.items():
         alias, _, _ = pb.match_title(text, work)
-        if alias and not pb.is_side_book(text, [t for t, _ in work.titles]) \
+        if alias and not pb.is_side_book(text, [t for t, _ in work.titles]) and not cut_to_series(alias, work, name) \
                 and (alias != name or only_series_name(text, alias, work)):
             hits[ref] = alias
     # 'Reeds' inside 'A Crown of Reeds': the longer title says which book it is
@@ -61,10 +63,18 @@ def named(text, works, series="") -> str | None:
     return next(iter(hits)) if len(hits) == 1 else None
 
 
+def cut_to_series(alias, work, name) -> bool:
+    """'The Lantern Road' says the series, not the book 'The Lantern Road: Lost Letters'. A subtitle such as 'A Novel'
+    tells no book apart."""
+    full = [pb.title_aliases(pb.Work(titles=[t], authors=[]))[:1] for t in work.titles]
+    return set(alias) <= set(name or ()) and all(set(a) - set(alias) - pb.NOISE - pb.STOP for f in full for a, _ in f)
+
+
 def only_series_name(text, alias, work) -> bool:
     """A file that says the name of the series is the book of that name only when it says nothing else: 'The Lantern
     Road 2 - A Crown of Reeds' is another book, and so is 'The Lantern Road 3'."""
-    rest = set(pb.norm(tokens(text))) - set(alias) - pb.author_tokens(work.authors) - pb.NOISE - pb.STOP
+    authors = {t for a in work.authors for t in pb.norm(tokens(a))}  # initials included
+    rest = set(pb.norm(tokens(text))) - set(alias) - authors - pb.NOISE - pb.STOP
     numbers = {int(w) for w in rest if w.isdigit() and len(w) < 4}
     return not {w for w in rest if not w.isdigit()} and numbers <= {pb._number(work.position)}
 
@@ -98,10 +108,21 @@ def sure(rel, work, series, lang) -> bool:
     """A file is this book and nothing more: no word its name does not explain, no other number, no other language."""
     stem = PurePosixPath(rel).stem
     alias, _, _ = pb.match_title(stem, work)
-    if not alias or not only_series_name(stem, [*alias, *pb.norm(tokens(series))], work):
+    known = {*(alias or ()), *pb.norm(tokens(series))}
+    if not alias or not only_series_name(stem, known, work):
+        return False
+    if any((set(pb.norm(tokens(d))) - known) & PARTIAL_DIRS for d in PurePosixPath(rel).parts[:-1]):
         return False
     titles, authors = [alias, tuple(tokens(series))], pb.author_tokens(work.authors)
     return all(lang in pb.langs_of(part, tokens(part), lang, None, (), titles, authors) for part in PurePosixPath(rel).parts)
+
+
+def left_in(files, works, ref, series, lang) -> list:
+    """The files of one book among those of a pack, its formats together; none when two sure files claim it."""
+    groups = books_of(files)
+    claims = [sures for rels in groups.values() if named(PurePosixPath(rels[0]).stem, works, series) == ref
+              and (sures := [r for r in rels if sure(r, works[ref], series, lang)])]
+    return claims[0] if len(groups) > 1 and len(claims) == 1 else []
 
 
 async def elsewhere(s, card) -> Path | None:
@@ -115,12 +136,12 @@ async def elsewhere(s, card) -> Path | None:
     ref, lang, root = s["ref"], s["lang"], books.core().shelf(KIND, s["lang"])["local"]
     try:
         works, series = await series_of(card, lang)
-        for other, row in books.rows_by_ref([r for r in works if r != ref], lang).items() if ref in works else ():
+        for row in books.rows_by_ref([r for r in works if r != ref], lang).values() if ref in works else ():
             if not row["folder"] or row["folder"] == s["folder"]:
                 continue
             work = root / row["folder"]
             files = [p.relative_to(work).as_posix() for p in books.book_files(work)]
-            rels = [r for r in given(files, works, other, series).get(ref, []) if sure(r, works[ref], series, lang)]
+            rels = left_in(files, works, ref, series, lang)
             best = pb.best_format([PurePosixPath(r).name for r in rels], book_tidy.formats_for(KIND, lang, s["folder"]))
             if best:
                 _, busy = await tidy.torrent_files(work)
