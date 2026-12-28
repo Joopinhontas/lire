@@ -63,6 +63,7 @@ _search_lock = asyncio.Lock()
 HOOKS: dict[str, dict] = {}
 IMPORTERS: list = []
 SEEN = "monitor.shelves_seen"  # shelves of manga and comics Lire itself has seen files on
+LISTED = 1000  # series asked to the reader at most: a full page says nothing of what is not on it
 EMPTIED = "monitor.shelves_emptied"  # shelves of manga and comics whose series the reader suddenly stopped listing
 _lost: set = set()  # shelves already told as lost
 
@@ -295,7 +296,7 @@ async def accept_empty(kind, lang):
     if name in emptied:
         sh, rd = core().shelf(home, lang), index_reader()
         if lib := await rd.library(rd.lib_name(sh)):
-            left = {str(x["id"]) for x in await rd.recent_series(limit=1000, library_id=lib)}
+            left = {str(x["id"]) for x in await rd.recent_series(limit=LISTED, library_id=lib)}
     if not from_reader or name in emptied:
         gone = [(r["id"],) for r in series_rows("WHERE lang = ?", (lang,))
                 if kinds.get(r["kind"]).home == home and str(r["kavita_id"]) not in left]
@@ -313,13 +314,14 @@ def note_listing(sh, listed: int):
     with db() as con:
         known = con.execute("SELECT COUNT(DISTINCT s.id) FROM series_monitor s JOIN series_volumes v ON v.series_id = "
                             "s.id WHERE v.has_file = 1 AND s.kind = ? AND s.lang = ?", (sh["kind"], sh["lang"])).fetchone()[0]
-    if (listed * 10 < known) != (name in emptied):
-        conf.put_raw(EMPTIED, [x for x in emptied if x != name] + ([name] if listed * 10 < known else []))
+    lost = listed < LISTED and listed * 10 < known
+    if lost != (name in emptied):
+        conf.put_raw(EMPTIED, [x for x in emptied if x != name] + ([name] if lost else []))
 
 
 async def check_listing(sh, rd):
     if lib := await rd.library(rd.lib_name(sh)):
-        note_listing(sh, len(await rd.recent_series(limit=1000, library_id=lib)))
+        note_listing(sh, len(await rd.recent_series(limit=LISTED, library_id=lib)))
 
 
 async def still_owned(s, sh, rd, volumes, files) -> dict | None:
@@ -525,10 +527,10 @@ async def import_shelf(sh, rd, linked, resolve_max) -> tuple[int, int]:
     if not lib:
         return 0, 0
     root = rd.root(sh).rstrip("/") + "/"
-    listed = await rd.recent_series(limit=1000, library_id=lib)
+    listed = await rd.recent_series(limit=LISTED, library_id=lib)
     note_listing(sh, len(listed))
     # shortcut: a library past 1000 series is never pruned, page the listing then
-    if len(listed) < 1000 and not await shelf_lost(sh["kind"], sh["lang"]):
+    if len(listed) < LISTED and not await shelf_lost(sh["kind"], sh["lang"]):
         forget_lost_series(sh, {k["id"] for k in listed}, linked)
     for k in listed:
         if k["id"] in linked:
