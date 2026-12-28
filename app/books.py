@@ -302,7 +302,7 @@ async def load_book(ref, query="", refresh=False, title="", kind=KIND):
              "names": list(dict.fromkeys(t for t, _ in work.titles if t)), "queries": {query} if query else set(),
              "releases": releases, "by_key": {m.release_key(r.raw): r for r in releases},
              "folder": folders[m.DEFAULT_LANG], "folders": folders, "kind": kind, "tag": kinds.tag(kind, ref),
-             "anilist_id": None, "partial": failed > 0}
+             "anilist_id": None, "partial": failed > 0, "cut": getattr(raws, "cut", False)}
     m.cache[key] = entry
     return entry
 
@@ -507,6 +507,7 @@ async def book_view(entry, lang, user, audio=None):
         "can_get": not features.needs_approval(user), "request": asked,
         "releases": others[:40], "rejected": rejected.most_common(6),
         "found": len([r for r in in_shelf if r.reject != "wrong_category"]), "partial": entry.get("partial", False),
+        "cut": entry.get("cut", False),
         "folder": folder, "mounted": m.mounted(KIND),
         "authors": [{"ref": r, "name": n} for r, n in zip(card.get("author_refs") or [], card.get("authors") or [])],
         "series": card.get("series"),
@@ -673,7 +674,7 @@ async def approve(r, approver):
                     (time.time(), approver["id"], r["id"]))
     try:
         result = await monitor.search_series(s, numbers={1}, entry=entry)
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, core().ServiceDown) as exc:
         log.warning("approved book %s: search failed (%r), left to the wanted search", r["title"], exc)
         result = {"grabbed": []}
     titles = [r["title"]] if result.get("grabbed") else []
