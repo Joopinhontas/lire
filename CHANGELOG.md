@@ -2,6 +2,58 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [3.4.0] - 2026-12-28
+
+A release about trust. @nicodarge kept finding real bugs, so the whole of Lire was tested on purpose: thousands of made-up release names, damaged files, full disks, readers and download clients that stop answering. What came out is fixed here, each with its test. The covers of trends and the clients that give no hash come from @nicodarge (#29, #30, #31).
+
+### Added
+- **A way back to Lire while you read.** The button was hidden as long as a book was open. It now shows for a few seconds when the book opens, then each time you tap the middle of the page, above the bars of Komga or Kavita. Nothing to change in your proxy.
+- "To check" on releases Lire is not sure about: shown, never taken by itself.
+- Settings > Test and System > Health say what is really wrong: a sign-in page instead of the service, a key without the rights, a library with another name or path, a shelf that looks empty because its disk is not mounted, a proxy missing from `TRUSTED_PROXIES`.
+
+### Changed
+- "Search now" and approvals run in the background: you can leave the page, nothing is sent twice, and the result comes back to you.
+- The library shows every series, page after page, and opens again where you left it.
+- Error messages give the reason in words ("too many requests", "the connection was cut") instead of a code.
+- More result pages are read from the indexers, and Lire says when a list was cut.
+
+### Fixed
+- **What you own.**
+  - A disk that is not mounted, or a reader that answers nothing, no longer makes Lire believe the shelf is empty and download it all again.
+  - Books filed by another program (`Title (2025)`, Calibre folders, `Last, First`, series folders, single files, linked folders) count as owned.
+  - One folder that cannot be read no longer stops the others.
+- **Deleting and tidying never touch the wrong file.**
+  - Deleting a series no longer removes another one that shares its folder, nor follows a link out of the library.
+  - Replacing volumes in the manual import can shift or swap them without hiding a good file, and puts everything back if it fails.
+  - Tidy leaves artbooks, guides, spin-offs and system files alone, never gives two books the same name and keeps audiobooks whole.
+  - A disk that fills up is retried, and half a file never stays behind.
+- **Manga and comics.**
+  - Better volume numbers. Light novels, samples and single issues are no longer taken for volumes, special editions (Master, VIZBIG, Colossal) are kept apart, and marks of another language are read.
+  - Titles with "&", "œ", "ß" or curly quotes are found.
+  - A new volume is no longer missed when you already own the ones before.
+- **Books.**
+  - The first book of a series no longer receives another book, or a pack.
+  - Titles that contain "French", "Sample" or "Complete" are found again, and so are authors written in another alphabet.
+  - Unabridged French audiobooks are no longer mistaken for box sets.
+- **Magazines.**
+  - Another title that starts with the same words is no longer taken.
+  - A December-January issue no longer stops the following months, and more ways to write a date are read.
+  - An empty file is not an issue you own.
+- **Lists.**
+  - Ranges such as `T01-T12`, a "volumes owned" column, files saved by Excel and other alphabets are read. One odd line no longer blocks the whole list.
+  - Thousands of issues can be edited at once, where Lire answered "Error 422".
+  - The follow of an author is changed only by whoever made it, a trusted member or an administrator.
+- **Download clients.**
+  - Downloads whose indexer gives no hash, and hybrid torrents, are followed to the end (#30, by @nicodarge).
+  - One client that stops no longer blocks the others.
+  - Fixes for SABnzbd (finished and failed jobs, titles with a slash), rTorrent (new series, seeding files), Deluge ("Move completed to") and NZBGet (titles dropped without a word).
+  - A finished download whose files are not where the client says is no longer announced as arrived: the queue says so.
+- **Kavita, Komga and Audiobookshelf.**
+  - Volumes such as 12.5 no longer count as others, and "Continue" opens the first volume you have not finished.
+  - Removing a member also removes their Kavita account, or says where one remains.
+  - Accounts and covers work with Kavita 0.8.9, new libraries with Kavita 0.9.2, and a novel can be opened from the start in Komga.
+- Building the covers of the trends page stays within the 256 MB of the container (#31, by @nicodarge).
+
 ## [3.3.0] - 2026-12-28
 
 ### Changed
