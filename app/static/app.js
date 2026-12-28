@@ -1435,6 +1435,7 @@ const STATUS = {
   paused: { icon: ICON.pause, tone: "idle" },
   error: { icon: ICON.alert, tone: "bad" },
   missing: { icon: ICON.fileX, tone: "bad" },
+  offline: { icon: ICON.alert, tone: "idle" },
   done: { icon: ICON.check, tone: "done" },
 };
 
@@ -1444,6 +1445,7 @@ function groupState(g) {
   const states = new Set(g.items.map((i) => i.state));
   if (states.has("error")) return "error";
   if (states.has("missing")) return "missing";
+  if (states.has("offline")) return "offline";
   if (states.size && [...states].every((s) => s === "paused" || s === "done")) return "paused";
   if (states.has("checking")) return "checking";
   if (states.has("queued")) return "queued";
@@ -1571,7 +1573,7 @@ async function renderDownloads(token) {
       return 30000;
     }
     if (token !== renderToken) return null;
-    errBox.innerHTML = "";
+    errBox.innerHTML = data.offline?.length ? `<div class="banner banner-warn" role="status">${ICON.alert}<p>${esc(t("dl.offline", { names: data.offline.join(", ") }))}</p></div>` : "";
     const active = data.groups.filter(isActive);
     const done = data.groups.filter((g) => !isActive(g)).slice(0, 40);
     const speed = active.reduce((s, g) => s + (g.speed || 0), 0);

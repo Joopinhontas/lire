@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from parse import ARTICLES, AUDIO, DEFAULT_LANG, FORMATS, LANG_WORDS, MAGAZINE_CATEGORIES, NOISE, Release, fold, release_langs, \
-    tokens, usenet_hash
+    tokens, release_hash
 
 NUMBER, DATE, DAY = "number", "date", "day"
 DAY_KEY = 10_000_000  # keys from here on are days (YYYYMMDD); from MONTH_KEY on, months (YYYYMM)
@@ -306,7 +306,7 @@ def analyse(raw, aliases, siblings=(), categories=MAGAZINE_CATEGORIES, hs=False,
     `issue` attribute keeps what the name said (numbers, months, years)."""
     usenet = raw.get("protocol") == "usenet"
     r = Release(title=raw["title"], seeders=int(raw.get("seeders") or 0), size=int(raw.get("size") or 0),
-                info_hash=usenet_hash(raw) if usenet else (raw.get("infoHash") or "").lower() or None,
+                info_hash=release_hash(raw),
                 indexer_id=raw.get("indexerId"), protocol="usenet" if usenet else "torrent",
                 categories={c["id"] if isinstance(c, dict) else c for c in raw.get("categories", [])}, raw=raw)
     r.issue = Issue()

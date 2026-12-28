@@ -56,7 +56,7 @@ import wrapped
 import settings as conf
 import system
 from i18n import tr
-from parse import DEFAULT_LANG, LANGS, alias_tokens, analyse, fmt_volumes, tokens
+from parse import DEFAULT_LANG, KNOWN_HASHES, LANGS, alias_tokens, analyse, fmt_volumes, release_id, tokens
 from plan import build_plan, default_variant, variants_summary
 
 log = logging.getLogger("lire")
@@ -360,7 +360,9 @@ def series_folder(t):
 
 async def watchdog_pass():
     await svc.qbit.settle(tidy.to_local)  # finished usenet jobs into their series folder (no seeding to keep)
-    torrents = [t for t in await svc.qbit.torrents() if t.get("category") in CATEGORY_KIND]
+    torrents = [t for t in await svc.qbit.torrents()
+                if t.get("category") in CATEGORY_KIND and t.get("state") != dlclients.OFFLINE]
+    adopt_grabs(torrents)
     await skip_twin_documents(torrents)
     await watchdog(torrents)
 
@@ -422,6 +424,7 @@ def loop_problems() -> dict:
 async def lifespan(_app):
     bootstrap_admin()
     conf.apply()  # settings saved from the Settings page win over the environment
+    recall_hashes()
     for name, (step, every, stale, delay) in LOOP_PLAN.items():
         LOOPS[name] = {"beat": time.time(), "stale": stale + delay, "wake": asyncio.Event()}
         LOOPS[name]["task"] = asyncio.create_task(run_forever(name, step, every, delay))
@@ -1204,9 +1207,20 @@ def check_grab_size(keys):
 
 
 def learn_hash(r, link) -> str | None:
-    """The info hash of a release, read from its .torrent or magnet when the indexer gave none. An NZB has none."""
-    r.info_hash = r.info_hash or dlclients.payload_hash(*link)
+    """The info hash of a release, read from its .torrent or magnet: what the indexer says may be missing, or the
+    other hash of a hybrid torrent. Remembered, so the next search shows the release for what it is. An NZB has none."""
+    found = dlclients.payload_hash(*link)
+    if found and found != r.info_hash:
+        r.info_hash = KNOWN_HASHES[release_id(r.raw)] = found
+        with db() as con:
+            con.execute("INSERT OR REPLACE INTO release_hashes VALUES (?,?,?)", (release_id(r.raw), found, time.time()))
     return r.info_hash
+
+
+def recall_hashes():
+    KNOWN_HASHES.clear()
+    with db() as con:
+        KNOWN_HASHES.update(con.execute("SELECT release_id, info_hash FROM release_hashes").fetchall())
 
 
 async def add_release(entry, r, user_id, lang=DEFAULT_LANG, override=False, fetched=None):
@@ -1343,10 +1357,15 @@ async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG, override=False, pr
         try:
             if isinstance(links[id(r)], Exception):
                 raise links[id(r)]
+            announced = r.info_hash
             if learn_hash(r, links[id(r)]) in have:  # already there, seen only now that its hash is read
                 skipped.append(r.title)
                 continue
+            if not override and r.info_hash != announced and r.info_hash in failed_hashes():  # known only now too
+                errors.append({"key": key, "title": r.title, "error": tr("release_blocklisted")})
+                continue
             await add_release(entry, r, user_id, lang, override=override, fetched=links[id(r)])
+            have.add(r.info_hash)  # the same torrent from another indexer is not sent again
             added.append(r.title)
         except Exception as exc:
             log.warning("grab %s: %s", r.title, exc)
@@ -1430,6 +1449,42 @@ async def entry_for_tag(tag):
     return await load_entry(kind, ref, title, refresh=True)
 
 
+def hashless(releases, h):
+    """The release of a download grabbed before Lire read the hashes itself: the only one without a hash that has the
+    title of the grab."""
+    with db() as con:
+        row = con.execute("SELECT release FROM grabs WHERE info_hash = ? ORDER BY id DESC LIMIT 1", (h,)).fetchone()
+    found = [r for r in releases if row and r.info_hash is None and r.title == row[0]]
+    return found[0] if len(found) == 1 else None
+
+
+def adopt_grabs(torrents):
+    """Grabs recorded without a hash (their indexer gave none, and Lire did not read it itself) find their download
+    again: the one torrent Lire sent for that series under that very name. In doubt, nothing is written."""
+    def plain(name):
+        return re.sub(r"[\W_]+", "", re.sub(r"\.(?:cb[z7r]|pdf|epub|zip|rar)$", "", (name or "").casefold()))
+    with db() as con:
+        grabs: dict[tuple, list] = {}
+        for gid, release, folder in con.execute("SELECT id, release, folder FROM grabs WHERE info_hash IS NULL"):
+            grabs.setdefault((folder, plain(release)), []).append((gid, release))
+        if not grabs:
+            return
+        followed = {row[0] for row in con.execute("SELECT info_hash FROM grabs WHERE info_hash IS NOT NULL")}
+        orphans: dict[tuple, set] = {}
+        for t in torrents:
+            if series_tag(torrent_tags(t)) and t["hash"].lower() not in followed:
+                orphans.setdefault((series_folder(t), plain(t.get("name"))), set()).add(t["hash"].lower())
+        for key, rows in grabs.items():
+            found = orphans.get(key, ())
+            if not key[1] or len(found) != 1:
+                continue
+            [h] = found
+            con.executemany("UPDATE grabs SET info_hash = ? WHERE id = ?", [(h, gid) for gid, _ in rows])
+            con.executemany("UPDATE history SET info_hash = ? WHERE event = 'grabbed' AND info_hash IS NULL AND release = ?",
+                            [(h, release) for release in {release for _, release in rows}])
+            log.info("grab %s matched to its download again", rows[0][1])
+
+
 async def replace_source(info_hash: str, torrents: list | None = None, user_id=None) -> dict:
     """Replace one download by the best live release(s) covering the same volumes.
 
@@ -1450,23 +1505,30 @@ async def replace_source(info_hash: str, torrents: list | None = None, user_id=N
     if tag is None:
         return {"replaced": False, "added": [], "reason": "not_lire"}
     entry = await entry_for_tag(tag)
-    stalled = next((r for r in entry["releases"] if r.info_hash == h), None)
+    stalled = next((r for r in entry["releases"] if r.info_hash == h), None) or hashless(entry["releases"], h)
     if stalled is None or not stalled.volumes:
         return {"replaced": False, "added": [], "reason": "unknown_release"}
-    releases = [r for r in in_lang(entry["releases"], lang) if not r.reject and r.info_hash != h]
-    coming = [r for r in releases if r.info_hash in by_hash and STALLED_TAG not in torrent_tags(by_hash[r.info_hash])]
-    missing = {v for v in stalled.volumes if v >= 1} - set().union(*[r.volumes for r in coming])
-    added = []
-    if missing:
-        dead = failed_hashes()
+    added, links, dead = [], {}, failed_hashes()
+    while True:  # planned again when a pick without a hash turns out to be a torrent already here or set aside
+        releases = [r for r in in_lang(entry["releases"], lang) if not r.reject and r.info_hash != h]
+        coming = [r for r in releases if r.info_hash in by_hash and STALLED_TAG not in torrent_tags(by_hash[r.info_hash])]
+        missing = {v for v in stalled.volumes if v >= 1} - set().union(*[r.volumes for r in coming])
+        if not missing:
+            break
         others = [r for r in releases if r.info_hash not in dead and r.info_hash not in by_hash]
         everything = set().union(*[r.volumes for r in others], missing)
         plan = build_plan(others, stalled.variant, owned=everything - missing)
         if not plan.picks:
             return {"replaced": False, "added": [], "reason": "no_alternative"}
-        for r, _ in plan.picks:
-            await add_release(entry, r, None, lang)
+        for r in [r for r, _ in plan.picks if r.info_hash is None]:
+            links[id(r)] = await svc.fetch_torrent(r.raw["downloadUrl"])
+            learn_hash(r, links[id(r)])
+        if any(r.info_hash and (r.info_hash in dead or r.info_hash in by_hash) for r, _ in plan.picks):
+            continue
+        for r in {r.info_hash or id(r): r for r, _ in plan.picks}.values():
+            await add_release(entry, r, None, lang, fetched=links.get(id(r)))
             added.append(r.title)
+        break
     await svc.qbit.stop([t["hash"]])
     await svc.qbit.add_tags([t["hash"]], STALLED_TAG)
     with db() as con:
@@ -1520,7 +1582,7 @@ STATE_CODES = {
     "downloading": "downloading", "forcedDL": "downloading", "metaDL": "searching", "stalledDL": "waiting",
     "queuedDL": "queued", "checkingDL": "checking", "checkingUP": "checking", "pausedDL": "paused",
     "stoppedDL": "paused", "moving": "moving", "error": "error", "missingFiles": "missing",
-    dlclients.USENET_FAILED: "error",
+    dlclients.USENET_FAILED: "error", dlclients.OFFLINE: "offline",
 }
 _shelved: dict[tuple, tuple[float, set]] = {}
 
@@ -1571,6 +1633,7 @@ async def downloads():
         if progress < 1 and 0 < t.get("eta", 0) < 8640000:
             g["eta"] = max(g["eta"], t["eta"])
         state = "done" if progress >= 1 and t.get("state") != "moving" else STATE_CODES.get(t.get("state"), "waiting")
+        state = "error" if t.get("problem") else state
         g["items"].append({"name": t["name"], "progress": round(progress, 4), "state": state,
                            "speed": t.get("dlspeed", 0), "size": t.get("size", 0), "seeds": t.get("num_seeds", 0)})
     shelved = {key: await shelved_folders(*key) for key in {(g["kind"], g["lang"]) for g in groups.values()}}
@@ -1591,7 +1654,7 @@ async def downloads():
         del g["done"], g["mine"], g["recent"]
         out.append(g)
     out.sort(key=lambda g: (g["status"] == "done", g["progress"] >= 1, -g["added"]))
-    return {"groups": out}
+    return {"groups": out, "offline": svc.qbit.offline()}
 
 
 

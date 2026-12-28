@@ -23,6 +23,7 @@ import profiles
 import readers
 import settings as conf
 import tidy
+from dlclients import OFFLINE
 from pack import ARCHIVES, pack_images
 from parse import fmt_volumes
 
@@ -260,7 +261,7 @@ async def scanner_pass():
     ready: dict[tuple[str, str, str], list] = {}
     for t in torrents:
         tags = m.torrent_tags(t)
-        if "lire" not in tags or SCANNED_TAG in tags:
+        if "lire" not in tags or SCANNED_TAG in tags or t.get("state") == OFFLINE:  # its client is stopped: later
             continue
         if t.get("state") == "moving":
             scan["rescan"] = True
