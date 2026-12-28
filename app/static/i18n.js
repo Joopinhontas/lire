@@ -4,13 +4,13 @@
 // server's messages and the code in app/i18n.py (LANGS).
 // Values are plain strings with {placeholders}, or {one, other} objects for counted nouns.
 
-import OPS from "./ops-i18n.js?v=34";
-import SERVARR from "./servarr-i18n.js?v=34";
-import MANUAL_IMPORT from "./manual-import-i18n.js?v=34";
-import BRING from "./import-i18n.js?v=34";
-import BOOKS from "./books-i18n.js?v=34";
-import MAGAZINES from "./magazines-i18n.js?v=34";
-import SHELF from "./shelf-i18n.js?v=34";
+import OPS from "./ops-i18n.js?v=35";
+import SERVARR from "./servarr-i18n.js?v=35";
+import MANUAL_IMPORT from "./manual-import-i18n.js?v=35";
+import BRING from "./import-i18n.js?v=35";
+import BOOKS from "./books-i18n.js?v=35";
+import MAGAZINES from "./magazines-i18n.js?v=35";
+import SHELF from "./shelf-i18n.js?v=35";
 
 const DICT = {
   fr: {
@@ -125,6 +125,9 @@ const DICT = {
     "series.rejected": "Écartées automatiquement : {list}.",
     "series.download": "Télécharger",
     "series.sending": "Envoi",
+    "series.sendingTitle": "On récupère les fichiers chez les indexeurs",
+    "series.sendingToast": "C'est noté. Lire envoie les fichiers tout seul, tu peux quitter la page.",
+    "series.sendingLost": "Lire a redémarré avant d'avoir tout envoyé : regarde l'étagère, puis télécharge ce qui manque.",
     "series.noneSelected": "Rien de sélectionné",
     "series.tickOne": "Coche au moins une source.",
     "series.deadNote": " {vols} : sorties trouvées mais plus aucun seeder.",
@@ -472,6 +475,7 @@ const DICT = {
     "notif.upgraded": "Meilleure version en bibliothèque : tomes {body}",
     "notif.failed": "Téléchargement bloqué, aucune autre source pour l'instant ({body})",
     "notif.failed0": "Téléchargement bloqué, aucune autre source pour l'instant",
+    "notif.not_sent": "Fichiers non envoyés : {body}",
     "notif.blocklisted": "Source bloquée mise de côté : tomes {body}",
     "notif.blocklisted0": "Source bloquée mise de côté",
     "notif.request_created": "{body} demande cette série, à approuver",
@@ -645,6 +649,9 @@ const DICT = {
     "series.rejected": "Left out automatically: {list}.",
     "series.download": "Download",
     "series.sending": "Sending",
+    "series.sendingTitle": "Fetching the files from the indexers",
+    "series.sendingToast": "Noted. Lire sends the files on its own, you can leave this page.",
+    "series.sendingLost": "Lire restarted before every file was sent: check the shelf, then download what is missing.",
     "series.noneSelected": "Nothing selected",
     "series.tickOne": "Tick at least one source.",
     "series.deadNote": " {vols}: releases found but no seeders left.",
@@ -992,6 +999,7 @@ const DICT = {
     "notif.upgraded": "Better version in the library: volumes {body}",
     "notif.failed": "Download stuck, no other source for now ({body})",
     "notif.failed0": "Download stuck, no other source for now",
+    "notif.not_sent": "Files not sent: {body}",
     "notif.blocklisted": "Stuck source set aside: volumes {body}",
     "notif.blocklisted0": "Stuck source set aside",
     "notif.request_created": "{body} asks for this series, to approve",
@@ -1071,7 +1079,7 @@ async function load(code) {
   if (DICT[code]) return true;
   if (!LANGUAGES[code]) return false;
   try {
-    DICT[code] = (await import(`./lang-${code}.js?v=34`)).default;
+    DICT[code] = (await import(`./lang-${code}.js?v=35`)).default;
     return true;
   } catch { return false; }
 }

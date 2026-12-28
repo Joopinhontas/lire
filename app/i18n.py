@@ -42,6 +42,8 @@ MESSAGES = {
                            "en": "limit of {limit} per request, {left} of {asked} files not asked for: tick only those not "
                                  "requested yet, then ask again"},
     "live_no_source": {"fr": "Aucune source active à télécharger pour l'instant.", "en": "No active source to download for now."},
+    "still_sending": {"fr": "Lire envoie encore la sélection précédente de cette série. Réessaie quand c'est fini.",
+                      "en": "Lire is still sending the previous selection of this series. Try again once it is done."},
     "live_failed": {"fr": "Le téléchargement n'a pas pu partir. Réessaie depuis la fiche.",
                     "en": "The download could not start. Try again from the series page."},
     "feed_refused": {"fr": "Lire ne suit pas cette adresse : {why}.", "en": "Lire will not follow this address: {why}."},

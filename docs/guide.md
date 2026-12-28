@@ -87,7 +87,7 @@ Connections and secrets live in `lire.env`; [`lire.env.example`](../lire.env.exa
 | `RSS_SYNC_MINUTES` | `30` | Minutes between two reads of the indexers' latest releases |
 | `GOOGLE_BOOKS_API_KEY` | empty | Release dates for the calendar |
 | `FOLLOW_INTERVAL_HOURS` | `12` | Hours between two reads of the AniList lists linked by readers |
-| `GRAB_MAX` | `60` | Most files one download may ask for (1 to 400). The request lasts as long as the indexer's rate limit needs (100 files, one every 4 s: about 7 minutes), so if you raise `GRAB_MAX`, raise the read timeout of your reverse proxy too (nginx: `proxy_read_timeout`, 60 s by default) |
+| `GRAB_MAX` | `60` | Most files one download may ask for (1 to 400). Reading their links takes as long as the indexer's rate limit needs (100 files, one every 4 s: about 7 minutes). **Download** of several files on a series page goes on in the background and can be left; approving a member's request still waits for it, so if you raise `GRAB_MAX`, raise the read timeout of your reverse proxy too (nginx: `proxy_read_timeout`, 60 s by default). A restart of Lire drops what it had not sent yet |
 | `STALL_HOURS` / `BLACKLIST_DAYS` | `6` / `14` | When a download counts as stalled, and how long its release stays blocklisted |
 | `LOG_LEVEL` | `INFO` | Level of the log shown in System |
 
