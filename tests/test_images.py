@@ -17,6 +17,20 @@ def test_cover_thumbnails_are_small_webp(app_module):  # noqa: F811
             assert image.width <= 400 and image.height <= 600 and max(image.size) >= 400
 
 
+def test_a_large_jpeg_is_decoded_small(app_module, monkeypatch):
+    decoded, convert = [], Image.Image.convert
+
+    def spy(image, *args, **kwargs):
+        decoded.append(image.size)
+        return convert(image, *args, **kwargs)
+
+    monkeypatch.setattr(Image.Image, "convert", spy)
+    thumbnail = app_module.make_thumbnail(encoded("JPEG", size=(2400, 3200)))
+    assert decoded[0] == (600, 800)
+    with Image.open(io.BytesIO(thumbnail)) as image:
+        assert image.size == (400, 533)
+
+
 def test_broken_cover_raises_oserror(app_module):  # noqa: F811
     try:
         app_module.make_thumbnail(b"not an image")

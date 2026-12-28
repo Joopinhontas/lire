@@ -2021,6 +2021,7 @@ async def delete_user(uid: int, request: Request):
 
 def make_thumbnail(content: bytes) -> bytes:
     with Image.open(io.BytesIO(content)) as image:
+        image.draft("RGB", (400, 600))  # a JPEG is decoded at a fraction of its size: originals reach 10 Mpx
         image = image.convert("RGB")
         image.thumbnail((400, 600), Image.Resampling.LANCZOS)
         out = io.BytesIO()
