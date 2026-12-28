@@ -223,3 +223,124 @@ def test_a_disk_that_cannot_link_gets_a_copy_and_never_overwrites(app_module, tm
     with pytest.raises(FileExistsError):
         book_packs.place(src, dst)
     assert dst.read_bytes() == b"one" and [p.name for p in dst.parent.iterdir()] == ["b.epub"]
+
+
+# ---------- A pack the import could not share out ----------
+
+@pytest.mark.parametrize(("name", "ok"), [
+    ("A Crown of Reeds.epub", True), ("02 - A Crown of Reeds - Maeve Calloway (2021) [retail].epub", True),
+    ("The Lantern Road 2 - A Crown of Reeds [ENG].epub", True), ("A Crown of Reeds (The Lantern Road #2).epub", True),
+    ("The Lantern Road 3 - A Crown of Reeds.epub", False),  # another number
+    ("A Crown of Reeds - Part 1.epub", False), ("A Crown of Reeds + 2 stories.epub", False),
+    ("A Crown of Reeds - The Return.epub", False),  # a longer title the catalogue does not know
+    ("A Crown of Reeds 1-3.epub", False), ("A Crown of Reeds Omnibus.epub", False),
+    ("A Crown of Reeds [GERMAN].epub", False), ("A Crown of Reeds (Swedish).epub", False),
+    ("Pack FRENCH/A Crown of Reeds.epub", False)])
+def test_a_file_left_in_another_folder_must_say_the_book_and_nothing_else(app_module, name, ok):
+    import book_packs
+    assert book_packs.sure(name, works()["OL72W"], SERIES["name"], "en") is ok
+
+
+def state(books, ref="OL72W"):
+    import monitor
+    return monitor.volume_rows(books.row_of(ref, "en")["id"])[0]
+
+
+def test_a_pack_copied_in_after_the_import_is_not_downloaded_again(pack, monkeypatch):
+    main, books, root, qb, land, settings = pack
+    import importer
+    import monitor
+    qb["progress"] = 1  # done for the client, the library is still empty
+    run(importer.scanner_pass())
+    run(books.refresh(books.row_of("OL72W", "en")))
+    assert not state(books)["has_file"]
+    land()
+    before = sorted(root.rglob("*"))
+    run(books.refresh(books.row_of("OL72W", "en")))
+    v = state(books)
+    assert v["has_file"] == 1 and v["fmt"] == "epub" and v["file"].endswith("/A Crown of Reeds/A Crown of Reeds.epub")
+    assert sorted(root.rglob("*")) == before  # nothing written
+    page = test_books.as_user(main, "admin").get("/api/books/OL72W?lang=en").json()["ebook"]
+    assert page["state"] == "owned" and page["file"] == "A Crown of Reeds.epub"
+
+    async def down(*a, **k):
+        return None
+    monkeypatch.setattr(books.ol, "series_works", down)
+    run(books.refresh(books.row_of("OL72W", "en")))
+    assert state(books)["has_file"] == 1  # a catalogue that is down does not make it wanted again
+    (root / FIRST / PACK / "A Crown of Reeds" / "A Crown of Reeds.epub").unlink()
+    run(books.refresh(books.row_of("OL72W", "en")))
+    assert not state(books)["has_file"] and monitor.volume_state(state(books), True, set(), "2026-06-15") == "missing"
+
+
+def test_a_search_looks_in_the_packs_first(pack):
+    main, books, root, qb, land, settings = pack
+    import monitor
+    land()
+    assert not state(books)["has_file"]
+    assert run(monitor.search_series(books.row_of("OL72W", "en")))["missing"] == []
+    assert state(books)["has_file"] == 1
+
+
+def test_a_search_does_not_take_a_part_of_a_download_for_the_book(pack):
+    main, books, root, qb, land, settings = pack
+    import monitor
+    part = root / HOME / "02 - A Crown of Reeds" / "stalled" / "A Crown of Reeds.epub"
+    part.parent.mkdir(parents=True)
+    part.write_bytes(b"PK")  # what a stalled download left in the book's own folder: a replacement is still searched
+    run(monitor.search_series(books.row_of("OL72W", "en")))
+    assert not state(books)["has_file"]
+
+
+def test_new_uploads_do_not_bring_a_book_a_pack_already_brought(pack, monkeypatch):
+    main, books, root, qb, land, settings = pack
+    import monitor
+    upload = {"title": f"{AUTHOR} - A Crown of Reeds [EPUB]", "infoHash": "e1" * 20, "seeders": 9, "size": 2**21,
+              "categories": [{"id": 7020}], "downloadUrl": "http://x/e", "indexerId": 1}
+    grabbed = []
+
+    async def latest(*a, **k):
+        return [upload]
+
+    async def grab(s, entry, picks, user=None):
+        grabbed.append(s["ref"])
+        return {r.title for r, _ in picks}, None
+    monkeypatch.setattr(main.svc, "prowlarr_search", latest)
+    monkeypatch.setattr(monitor, "grab", grab)
+    land()
+    qb["tags"] = "lire"  # the download is over for good
+    run(monitor.rss_pass())
+    assert grabbed == [] and state(books)["has_file"] == 1
+
+
+@pytest.mark.parametrize("why", ["downloading", "client down", "format", "alone", "twice"])
+def test_in_doubt_the_book_stays_wanted(pack, monkeypatch, why):
+    main, books, root, qb, land, settings = pack
+    land()
+    here = root / FIRST / PACK
+    if why == "downloading":
+        qb["progress"] = 0.5
+    elif why == "client down":
+        async def down(**params):
+            raise main.httpx.ConnectError("down")
+        monkeypatch.setattr(main.svc.qbit, "torrents", down)
+    elif why == "format":  # mobi is not in the book's profile
+        (here / "A Crown of Reeds" / "A Crown of Reeds.epub").unlink()
+    elif why == "alone":  # one book in the folder: no pack
+        for other in ("The Lantern Road", "The Salt Gate", "Bonus"):
+            next((here / other).glob("*.epub")).unlink()
+    else:
+        (here / "Bonus" / "Letters.epub").rename(here / "Bonus" / "A Crown of Reeds (illustrated).epub")
+    run(books.refresh(books.row_of("OL72W", "en")))
+    assert not state(books)["has_file"]
+
+
+def test_its_own_file_comes_first(pack):
+    main, books, root, qb, land, settings = pack
+    land()
+    run(books.refresh(books.row_of("OL72W", "en")))
+    mine = root / HOME / "02 - A Crown of Reeds" / "mine.epub"
+    mine.parent.mkdir(parents=True)
+    mine.write_bytes(b"PK mine")
+    run(books.refresh(books.row_of("OL72W", "en")))
+    assert state(books)["file"] == str(mine)

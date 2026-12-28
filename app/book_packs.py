@@ -13,7 +13,11 @@ A release is taken for one work, and its files land in that work's folder. Its n
   That file gets the '.extra' suffix, like a format that is not kept, else the readers would list the book twice.
 
 Only a sure match moves: one book of the series named, by one file. A book that already has its file keeps it. Whatever
-is left stays where it is, for the manual import. Nothing is deleted."""
+is left stays where it is, for the manual import. Nothing is deleted.
+
+The import may find nothing to share: the library is filled by another program afterwards, or Lire cannot write to it.
+A wanted book then counts as owned while its file sits in the folder of another book of its series (elsewhere), so it
+is not downloaded again. Nothing is moved."""
 import logging
 import os
 import shutil
@@ -88,6 +92,44 @@ async def series_of(card, lang) -> tuple[dict, str]:
                                authors=[a["name"] for a in w["authors"]], position=(w.get("series") or {}).get("position"))
              for w in found if not pb.is_side_book(w["title"])}
     return works, series["name"]
+
+
+def sure(rel, work, series, lang) -> bool:
+    """A file is this book and nothing more: no word its name does not explain, no other number, no other language."""
+    stem = PurePosixPath(rel).stem
+    alias, _, _ = pb.match_title(stem, work)
+    if not alias or not only_series_name(stem, [*alias, *pb.norm(tokens(series))], work):
+        return False
+    titles, authors = [alias, tuple(tokens(series))], pb.author_tokens(work.authors)
+    return all(lang in pb.langs_of(part, tokens(part), lang, None, (), titles, authors) for part in PurePosixPath(rel).parts)
+
+
+async def elsewhere(s, card) -> Path | None:
+    """The file of a book in the folder of another book of its series, where a pack left it; None when in doubt."""
+    import books
+    if s["kind"] != KIND or not (card or {}).get("series"):
+        return None
+    kept = (books.volume_of(s) or {}).get("file")
+    if kept and Path(kept).is_file():  # found before: a catalogue that is down must not make it wanted again
+        return Path(kept)
+    ref, lang, root = s["ref"], s["lang"], books.core().shelf(KIND, s["lang"])["local"]
+    try:
+        works, series = await series_of(card, lang)
+        for other, row in books.rows_by_ref([r for r in works if r != ref], lang).items() if ref in works else ():
+            if not row["folder"] or row["folder"] == s["folder"]:
+                continue
+            work = root / row["folder"]
+            files = [p.relative_to(work).as_posix() for p in books.book_files(work)]
+            rels = [r for r in given(files, works, other, series).get(ref, []) if sure(r, works[ref], series, lang)]
+            best = pb.best_format([PurePosixPath(r).name for r in rels], book_tidy.formats_for(KIND, lang, s["folder"]))
+            if best:
+                _, busy = await tidy.torrent_files(work)
+                found = next(work / r for r in rels if PurePosixPath(r).name == best)
+                if found not in busy:
+                    return found
+    except (httpx.HTTPError, RuntimeError, OSError) as exc:
+        log.info("pack: %s not looked for in its series (%r)", s["title"], exc)
+    return None
 
 
 async def coming(tag, lang, files) -> list[str]:
