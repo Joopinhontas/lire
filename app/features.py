@@ -120,8 +120,9 @@ async def stats(request: Request, kind: str = ""):
         return {"available": False, "reason": f"no_{rd.name}"}
     try:
         data = await overview(user)
-    except httpx.HTTPError:
-        return {"available": False, "reason": f"{rd.name}_down"}
+    except httpx.HTTPError as exc:
+        unlinked = await core().forget_refused_key(user, rd, exc)
+        return {"available": False, "reason": f"no_{rd.name}" if unlinked else f"{rd.name}_down"}
     if kind in kinds.enabled():
         data = {"series": [it for it in data["series"] if it[1]["kind"] == kind],
                 "touched": [it for it in data["touched"] if it[1]["kind"] == kind]}

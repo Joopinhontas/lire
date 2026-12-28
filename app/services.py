@@ -7,7 +7,7 @@ import re
 import time
 
 import httpx
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlencode
 
 from dlclients import USENET, ClientDown, Config, Downloads, ItemStore, NoClient, QBittorrent, Unsupported  # noqa: F401
@@ -27,9 +27,12 @@ KAVITA_COMICS_ROOT = os.environ.get("KAVITA_COMICS_ROOT", "/comics")
 KAVITA_MANGA_ROOT = os.environ.get("KAVITA_MANGA_ROOT", "/manga")
 KAVITA_LIBRARY = os.environ.get("KAVITA_LIBRARY", "Mangas")
 KAVITA_COMICS_LIBRARY = os.environ.get("KAVITA_COMICS_LIBRARY", "Comics & BD")
-# kinds.BOOK / kinds.COMIC -> (Kavita LibraryType, FileTypeGroup list): Book = 2, Comic = 1; Archive = 1, Epub = 2,
-# Pdf = 3 (Images = 4 is left out: Lire packs loose images)
-KAVITA_LIBRARY_TYPES = {"book": (2, [2, 3], 2), "comic": (1, [1, 2, 3], 4)}
+# kinds.BOOK / kinds.COMIC, else the kind itself -> (Kavita LibraryType, FileTypeGroup list, metadata provider, read the
+# metadata of the files): Manga = 0, Comic = 1, Book = 2; Archive = 1, Epub = 2, Pdf = 3 (Images = 4 is left out: Lire
+# packs loose images). The title inside a magazine's PDF is whatever its layout program wrote: read, it makes one series
+# per issue ("TW_0141_layout.indd"), so magazines go by their file names.
+KAVITA_LIBRARY_TYPES = {"book": (2, [2, 3], 2, True), "comic": (1, [1, 2, 3], 4, False),
+                        "manga": (0, [1, 2, 3], 3, True), "comics": (1, [1, 2, 3], 4, True)}
 PROWLARR_CATEGORIES = os.environ.get("PROWLARR_CATEGORIES", "7000")
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "").rstrip("/")
@@ -492,6 +495,17 @@ def resume_point(volumes):
             "pages": chapter.get("pages") or 0, "chapter": chapter["id"], "of": volume}
 
 
+class KeyRefused(httpx.HTTPStatusError):
+    """A reader does not take the key it was sent (`key`) any more: revoked, replaced, or its account is gone."""
+
+    def __init__(self, response, key):
+        super().__init__(f"key refused by {response.request.url.host}", request=response.request, response=response)
+        self.key = key
+
+
+LIBRARY_TTL = 60  # seconds the readers' library ids are kept: one deleted and made again gets another id
+
+
 def refusal(exc) -> str:
     """What a reader answered when it refused a request, in one short line: ASP.NET validation errors or plain text
     from Kavita, violations or a message from Komga, else the status code."""
@@ -521,6 +535,8 @@ class Kavita:
         self.client = httpx.AsyncClient(base_url=f"{KAVITA_URL}/api", timeout=30, headers=UA)
         self.tokens: dict[str, tuple[str, float]] = {}
         self.libraries: dict[str, int] = {}
+        self.roots: dict[str, list] = {}  # library name -> its folders as Kavita sees them
+        self.listed = 0.0
         self.legacy = False  # True once a Kavita too old for the x-api-key header has been detected
 
     @property
@@ -543,6 +559,8 @@ class Kavita:
         if hit and time.time() - hit[1] < 3000:
             return hit[0]
         r = await self.client.post("/Plugin/authenticate", params={"apiKey": key, "pluginName": "lire"})
+        if r.status_code in (400, 401):
+            raise KeyRefused(r, key)
         r.raise_for_status()
         token = r.json()["token"]
         self.tokens[key] = (token, time.time())
@@ -567,14 +585,17 @@ class Kavita:
             r.raise_for_status()
             return r
 
+    @staticmethod
+    def folders(libs):
+        """{library name: its folders} from Kavita's list of libraries."""
+        return {lib["name"]: [f.replace("\\", "/").rstrip("/") for f in lib.get("folders") or []] for lib in libs}
+
     async def library(self, name=KAVITA_LIBRARY):
-        if name not in self.libraries:
+        if name not in self.libraries or time.time() - self.listed > LIBRARY_TTL:
             libs = (await self.request("GET", "/Library/libraries")).json()
-            match = [lib["id"] for lib in libs if lib["name"] == name]
-            if not match:
-                return 0
-            self.libraries[name] = match[0]
-        return self.libraries[name]
+            self.libraries = {lib["name"]: lib["id"] for lib in reversed(libs)}
+            self.roots, self.listed = self.folders(libs), time.time()
+        return self.libraries.get(name, 0)
 
     async def manga_library(self):
         return await self.library(KAVITA_LIBRARY)
@@ -619,26 +640,44 @@ class Kavita:
     async def create_library(self, name, template, folder):
         """Clone an existing library's settings onto a new folder, open it to every reader, return its id."""
         libs = (await self.request("GET", "/Library/libraries")).json()
-        base = next(lib for lib in libs if lib["name"] == template)
+        base = next((lib for lib in libs if lib["name"] == template), None)
+        if base is None:
+            raise httpx.HTTPError(f"no Kavita library named {template}")
         body = {k: v for k, v in base.items() if k not in ("lastScanned", "coverImage")}
         body.update(id=0, name=name, folders=[folder],
                     fileGroupTypes=base.get("libraryFileTypes") or [1, 2, 3, 4])
+        await self.must_see(folder)
         await self.request("POST", "/Library/create", json=body)
         return await self._opened(name)
 
     async def new_library(self, name, folder, kind_library):
-        """A library made from scratch for books (Kavita type Book: EPUB and PDF) or magazines (type Comic: archives,
-        PDF and EPUB), open to every reader; returns its id. Nothing is copied from the manga library: its type and
-        file groups would read a book folder wrongly."""
-        kind_type, groups, provider = KAVITA_LIBRARY_TYPES[kind_library]
+        """A library made from scratch for books (Kavita type Book: EPUB and PDF), comics (type Comic: archives, PDF
+        and EPUB), manga or magazines, open to every reader; returns its id. Nothing is copied from the manga
+        library: its type and file groups would read a book folder wrongly."""
+        kind_type, groups, provider, metadata = KAVITA_LIBRARY_TYPES[kind_library]
         body = {"id": 0, "name": name, "type": kind_type, "folders": [folder], "folderWatching": True,
                 "includeInDashboard": True, "includeInRecommended": True, "includeInSearch": True,
                 "manageCollections": True, "manageReadingLists": True, "allowScrobbling": False,
-                "allowMetadataMatching": False, "enableMetadata": True, "removePrefixForSortName": False,
+                "allowMetadataMatching": False, "enableMetadata": metadata, "removePrefixForSortName": False,
                 "inheritWebLinksFromFirstChapter": False, "fileGroupTypes": groups, "excludePatterns": [],
                 "metadataProvider": provider}  # required since Kavita 0.9.2, ignored before
+        await self.must_see(folder)
         await self.request("POST", "/Library/create", json=body)
         return await self._opened(name)
+
+    async def must_see(self, folder):
+        """Kavita makes a library on a folder it cannot see without a word, and it stays empty. Raises when its own
+        folder list, from the parent, lacks this one; a Kavita that cannot say (another system's path, a refusal) is
+        taken at its word."""
+        if not folder.startswith("/"):
+            return
+        try:
+            r = await self.request("GET", "/Library/list", params={"path": str(PurePosixPath(folder).parent)})
+            seen = [entry["fullPath"].rstrip("/") for entry in r.json()]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return
+        if folder.rstrip("/") not in seen:
+            raise httpx.HTTPError(f"Kavita does not see the folder {folder}")
 
     async def _opened(self, name):
         """The id of a library just created, once every reader account can open it."""
@@ -655,6 +694,13 @@ class Kavita:
         return lib
 
     async def scan_folder(self, folder):
+        """Kavita ignores a folder that is in none of its libraries: when the shelf's library stands on another path
+        than Settings say, the whole library is scanned instead."""
+        import readers
+        sh = readers.shelf_of(self, folder)
+        if sh and await self.library(self.lib_name(sh)) and readers.misplaced(self, sh):
+            await self.scan_library(self.lib_name(sh))
+            return
         r = await self.client.post("/Library/scan-folder", json={"apiKey": KAVITA_KEY, "folderPath": folder})
         r.raise_for_status()
 
@@ -689,11 +735,14 @@ class Kavita:
             "volumeId": int(volume_id), "chapterId": int(chapter_id), "pageNum": page, "seriesId": int(series_id),
             "libraryId": int(library_id)})  # ids arrive as text from URLs since Komga ids are not numbers
 
-    async def on_deck(self, api_key, limit=12):
-        """Series this reader is in the middle of, most recently read first (Kavita's On Deck)."""
-        r = await self.request("POST", "/Series/on-deck", api_key, params={"PageNumber": 1, "PageSize": limit,
-                                                                         "libraryId": 0}, json={})
-        return r.json()
+    async def on_deck(self, api_key, libraries, limit=12):
+        """Series of these libraries this reader is in the middle of, most recently read first (Kavita's On Deck).
+        Asked library by library: the first ones of all could be from libraries Lire does not manage only."""
+        found = await asyncio.gather(*(
+            self.request("POST", "/Series/on-deck", api_key, json={},
+                         params={"PageNumber": 1, "PageSize": limit, "libraryId": lib}) for lib in libraries))
+        deck = [s for r in found for s in r.json()]
+        return sorted(deck, key=lambda s: s.get("latestReadDate") or "", reverse=True)[:limit]
 
     async def metadata(self, series_id, api_key=None):
         return (await self.request("GET", "/Series/metadata", api_key, params={"seriesId": series_id})).json()
@@ -723,8 +772,18 @@ class Kavita:
     async def set_password(self, username, password):
         await self.request("POST", "/Account/reset-password", json={"userName": username, "password": password})
 
-    async def delete_user(self, username):
-        await self.request("DELETE", "/Users/delete-user", params={"username": username})
+    async def delete_user(self, username) -> bool:
+        """Remove the account Lire made for this person, known by its placeholder address. False when one of that name
+        is still there: it existed before, or its address was changed since."""
+        users = (await self.request("GET", "/Users")).json()
+        found = next((u for u in users if (u.get("username") or "").lower() == username.lower()), None)
+        if found is None:
+            return True
+        if (found.get("email") or "").lower() != kavita_email(username) or "Admin" in (found.get("roles") or []):
+            return False
+        await self.request("DELETE", "/Users/delete-user",  # the name before Kavita 0.9.2, the id since
+                           params={"username": found["username"], "userId": found["id"]})
+        return True
 
     async def cover(self, series_id):
         params = {"seriesId": series_id, **({"apiKey": KAVITA_KEY} if self.legacy else {})}
@@ -751,15 +810,27 @@ class Kavita:
 
     async def key_owner(self, key):
         r = await self.client.post("/Plugin/authenticate", params={"apiKey": key, "pluginName": "lire"})
+        if r.status_code in (400, 401):
+            raise KeyRefused(r, key)
         r.raise_for_status()
         return (r.json().get("username") or "").lower()
 
-    async def probe(self):
-        r = await self.client.post("/Plugin/authenticate", params={"apiKey": KAVITA_KEY, "pluginName": "lire"}, timeout=8)
+    async def probe(self, url="", key=""):
+        """State of Kavita with Lire's own key (or an address and key being tested): `admin`, may it scan and make
+        libraries and accounts; `libraries`, the folders of each."""
+        base = f"{url}/api" if url else ""
+        r = await self.client.post(f"{base}/Plugin/authenticate", timeout=8,
+                                   params={"apiKey": key or KAVITA_KEY, "pluginName": "lire"})
         if r.status_code in (400, 401):
             return {"state": "key_refused"}
         r.raise_for_status()
-        return {"state": "ok"}
+        auth = {"Authorization": f"Bearer {r.json().get('token')}"}
+        users = await self.client.get(f"{base}/Users", headers=auth, timeout=8)  # for administrators only
+        if users.status_code in (401, 403):
+            return {"state": "ok", "admin": False}
+        libs = await self.client.get(f"{base}/Library/libraries", headers=auth, timeout=8)
+        libs.raise_for_status()
+        return {"state": "ok", "admin": True, "libraries": self.folders(libs.json())}
 
     async def web_base(self):
         return await kavita_web_base()

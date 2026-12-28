@@ -131,8 +131,9 @@ async def wrapped(request: Request, year: int = 0):
                    if any(stamp_in(c.get("lastReadingProgressUtc") or "", year)
                           for v in st["volumes"] for c in v.get("chapters") or [])]
         genres = await genres_of([s for s, _ in touched], user["reader_key"], rd)
-    except httpx.HTTPError:
-        return {"available": False, "reason": f"{rd.name}_down", "years": span}
+    except httpx.HTTPError as exc:
+        unlinked = await features.core().forget_refused_key(user, rd, exc)
+        return {"available": False, "reason": f"no_{rd.name}" if unlinked else f"{rd.name}_down", "years": span}
     result = wrap(year, [(s, vols, g) for (s, vols), g in zip(touched, genres)])
     _cache[(user["id"], year, rd.name)] = (time.time(), result)
     return {"available": True, "years": span, **result}

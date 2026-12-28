@@ -22,7 +22,7 @@ export async function render(token, parts) {
 function healthItem(i) {
   const p = { ...i.params, service: i.params.service ? h.t(`ops.svc.${i.params.service}`) : "", task: i.params.task ? h.t(`ops.task.${i.params.task}`) : "", free: i.params.free ? h.fmtSize(i.params.free) : "" };
   const [icon] = i.level === "error" ? [ICON.x] : [ICON.alert];
-  const fix = FIX_LINK[i.code] || (["service_down", "key_refused"].includes(i.code) ? `#/reglages/${SERVICE_PAGE[i.params.service] || "gestion-medias"}` : "");
+  const fix = FIX_LINK[i.code] || (["service_down", "key_refused", "not_admin", "library_unnamed", "library_root"].includes(i.code) ? `#/reglages/${SERVICE_PAGE[i.params.service] || "gestion-medias"}` : "");
   return `<div class="row ops-health" data-tone="bad">
     <span class="row-lead" aria-hidden="true">${icon}</span>
     <div class="row-main"><div class="row-title">${badge(icon, h.t(`ops.level.${i.level}`), "bad")}<span>${h.esc(h.t(`ops.health.${i.code}`, p))}</span></div>

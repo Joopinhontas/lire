@@ -43,6 +43,7 @@ SEARCH_GAP = 20  # seconds between two series of one search run
 REFRESH_EVERY = 6 * 3600
 IMPORT_EVERY = 6 * 3600
 REFRESH_MAX = 3
+EVERY_SERIES = 100_000  # asked of the reader when the whole library is meant
 IMPORT_RESOLVE_MAX = 10
 ARRIVING = 2 * 3600  # a finished download counts as on its way this long: Kavita is indexing it
 PACK_RATIO = 0.5  # an automatic grab takes a pack only when at least half of it is wanted
@@ -377,9 +378,8 @@ async def import_library(resolve_max=IMPORT_RESOLVE_MAX):
         if not lib:
             continue
         root = rd.root(sh).rstrip("/") + "/"
-        listed = await rd.recent_series(limit=1000, library_id=lib)
-        if len(listed) < 1000:  # shortcut: a library past 1000 series is never pruned, page the listing then
-            forget_lost_series(sh, {k["id"] for k in listed}, linked)
+        listed = await rd.recent_series(limit=EVERY_SERIES, library_id=lib)
+        forget_lost_series(sh, {k["id"] for k in listed}, linked)
         for k in listed:
             if k["id"] in linked:
                 continue

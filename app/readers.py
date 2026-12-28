@@ -34,6 +34,73 @@ def folder_of(rd, sh, series) -> str:
     return path.removeprefix(rd.root(sh).rstrip("/") + "/").strip("/")
 
 
+def covers(root, path) -> bool:
+    root, path = root.rstrip("/"), path.rstrip("/")
+    return path == root or path.startswith(root + "/")
+
+
+def holds(roots, folder) -> bool:
+    """True when a library with these folders shows (some of) this one."""
+    return any(covers(r, folder) or covers(folder, r) for r in roots if r)
+
+
+def shelf_of(rd, folder):
+    """The language shelf a folder, as this reader sees it, stands on; None when it is on none."""
+    import main
+    found = [sh for sh in main.shelves() if covers(rd.root(sh), folder)]
+    return max(found, key=lambda sh: len(rd.root(sh)), default=None)
+
+
+def misplaced(rd, sh) -> bool:
+    """True when the library of this shelf, as last listed, stands on another folder than Settings say: Lire then
+    cannot tell its files from their paths."""
+    roots = [r for r in rd.roots.get(rd.lib_name(sh)) or [] if r]
+    return bool(roots) and not holds(roots, rd.root(sh))
+
+
+def named_otherwise(rd, sh) -> list:
+    """Names of the libraries that already show the folder of a shelf whose own library does not exist."""
+    if rd.lib_name(sh) in rd.roots:
+        return []
+    return [name for name, roots in rd.roots.items() if any(covers(r, rd.root(sh)) for r in roots if r)]
+
+
+def library_problem(rd, sh, libraries):
+    """(health code, params) when this reader shows nothing of what stands on a shelf, None when all is well.
+    `libraries`: {name: folders} as the reader lists them."""
+    name, root = rd.lib_name(sh), rd.root(sh)
+    if name in libraries:
+        roots = [r for r in libraries[name] if r]
+        if roots and not holds(roots, root):
+            return "library_root", {"library": name, "path": root, "found": ", ".join(roots)}
+        return None
+    if kinds.get(sh["kind"]).library != kinds.TEMPLATE:  # Lire makes it on first use
+        return None
+    near = {n: r for n, r in libraries.items() if holds(r, root)}
+    if not near and not has_files(sh["local"]):  # nothing to show yet: made with the first download
+        return None
+    listed = ", ".join(f"{n} ({', '.join(r)})" for n, r in (near or libraries).items()) or "-"
+    return "library_unnamed", {"library": name, "path": root, "found": listed}
+
+
+def has_files(folder) -> bool:
+    try:
+        return any(not p.name.startswith((".", "@")) for p in folder.iterdir())
+    except OSError:
+        return False
+
+
+def library_problems(rd, libraries) -> list:
+    """library_problem of each kind, the default language first: the others follow from the same settings."""
+    import main
+    out = {}
+    for sh in sorted(main.shelves(), key=lambda sh: sh["lang"] != main.DEFAULT_LANG):
+        found = library_problem(rd, sh, libraries)
+        if found and sh["kind"] not in out and (sh["lang"] == main.DEFAULT_LANG or found[0] == "library_root"):
+            out[sh["kind"]] = found
+    return list(out.values())
+
+
 def configured():
     return [r for r in (svc.kavita, komga_module.komga) if r.configured]
 

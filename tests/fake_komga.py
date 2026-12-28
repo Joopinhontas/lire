@@ -60,6 +60,16 @@ class FakeKomga:
         self.progress[(user_id, book_id)] = {"page": page or self.books[book_id]["media"]["pagesCount"],
                                              "completed": completed, "readDate": date}
 
+    def on_deck(self, uid, libraries):
+        """The next book of each series with a book read and none in progress; one deleted from disk stays listed."""
+        out = []
+        for sid, s in self.series.items():
+            books = [b for b in self.books.values() if b["seriesId"] == sid]
+            state = [self.progress.get((uid, b["id"])) for b in books]
+            if (not libraries or s["libraryId"] in libraries) and any(state) and all(p is None or p["completed"] for p in state):
+                out += [b for b, p in zip(books, state) if p is None][:1]
+        return out
+
     # ---------- HTTP ----------
 
     def who(self, request):
@@ -141,10 +151,13 @@ class FakeKomga:
                     self.progress.pop((uid, bid), None)
             return httpx.Response(204)
         if path == "/v1/books/ondeck" and m == "GET":
-            return httpx.Response(200, json={"content": []})
+            return httpx.Response(200, json={"content": self.on_deck(uid, request.url.params.get_list("library_id"))})
         if (hit := re.fullmatch(r"/v1/books/(\w+)", path)) and m == "GET":
             book = self.books.get(hit.group(1))
             return httpx.Response(200, json=self.book_dto(book, uid)) if book else httpx.Response(404)
+        if (hit := re.fullmatch(r"/v1/books/(\w+)/read-progress", path)) and m == "DELETE":
+            self.progress.pop((uid, hit.group(1)), None)
+            return httpx.Response(204)
         if (hit := re.fullmatch(r"/v1/books/(\w+)/read-progress", path)) and m == "PATCH":
             book = self.books[hit.group(1)]
             if body.get("completed"):

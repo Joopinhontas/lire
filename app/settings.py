@@ -350,32 +350,36 @@ async def test_service(service: str, url: str, user: str, secret: str) -> dict:
                 v = await c.get("/app/version")
                 v.raise_for_status()
                 return {"ok": True, "detail": "version", "version": v.text.strip()[:40]}
-        if service == "kavita":
-            r = await http.post(f"{url}/api/Plugin/authenticate", params={"apiKey": secret, "pluginName": "lire"},
-                                timeout=10)
-            if r.status_code in (400, 401):
-                return {"ok": False, "detail": "key_refused"}
-            r.raise_for_status()
-            return {"ok": True, "detail": "connected"}
-        if service == "komga":  # an API key, or else the account and password
-            headers = {"X-Requested-With": "XMLHttpRequest", **({"X-API-Key": secret} if secret else {})}
-            auth = None if secret else (user, get("media.komga_password"))
-            r = await http.get(f"{url}/api/v2/users/me", timeout=10, headers=headers, auth=auth)
-            if r.status_code in (401, 403):
-                return {"ok": False, "detail": "key_refused"}
-            r.raise_for_status()
-            return {"ok": True, "detail": "connected"}
-        if service == "audiobookshelf":
-            import abs as audiobookshelf
-            found = await audiobookshelf.client.probe(url, secret)
-            if found["state"] == "ok":
-                return {"ok": True, "detail": "version", "version": found.get("version")}
-            if found["state"] == "key_refused":
-                return {"ok": False, "detail": "key_refused"}
-            return {"ok": False, "detail": "unreachable", "error": found.get("error", "")}
+        if service in ("kavita", "komga", "audiobookshelf"):
+            return reader_result(service, await probe_reader(service, url, user, secret))
     except (httpx.HTTPError, ValueError) as exc:
         return {"ok": False, "detail": "unreachable", "error": exc.__class__.__name__}
     raise HTTPException(404)
+
+
+async def probe_reader(service, url, user, secret) -> dict:
+    if service == "audiobookshelf":
+        import abs as audiobookshelf
+        return await audiobookshelf.client.probe(url, secret)
+    import readers
+    if service == "komga":  # an API key, or else the account and password
+        return await readers.get(service).probe(url, user=user, password=get("media.komga_password"), key=secret)
+    return await readers.get(service).probe(url, key=secret)
+
+
+def reader_result(service, found) -> dict:
+    """The answer of the Test button for a reader: reached, with the rights Lire needs, on libraries it knows. What is
+    wrong with them carries the code and params of System > Health."""
+    import system
+    if found["state"] == "key_refused":
+        return {"ok": False, "detail": "key_refused"}
+    if found["state"] != "ok":
+        return {"ok": False, "detail": "unreachable", "error": found.get("error", "")}
+    if found.get("admin") is False:
+        return {"ok": False, "detail": "not_admin", "params": {"service": service}}
+    for code, params in system.library_problems(service, found.get("libraries")):
+        return {"ok": False, "detail": code, "params": {"service": service, **params}}
+    return {"ok": True, "detail": "version" if found.get("version") else "connected", "version": found.get("version")}
 
 
 PROBE_KEYS = {"prowlarr": ("indexers.prowlarr_url", None, "indexers.prowlarr_key"),

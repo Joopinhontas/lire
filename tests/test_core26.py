@@ -147,6 +147,8 @@ def test_a_refused_library_says_why_instead_of_blaming_the_folder(app_module, mo
     (tmp_path / "books").mkdir()
 
     async def request(method, path, api_key=None, **kw):
+        if path == "/Library/list":
+            return httpx.Response(200, json=[{"name": "books", "fullPath": "/books"}])
         if path == "/Library/create":
             r = httpx.Response(400, json={"title": "One or more validation errors occurred.",
                                           "errors": {"MetadataProvider": ["The field MetadataProvider is invalid."]}},
@@ -174,15 +176,16 @@ def test_refusal_reads_what_each_reader_answers(app_module, answer, text):
     assert app_module.svc.refusal(httpx.HTTPStatusError("x", request=r.request, response=r)) == text
 
 
-def test_manga_libraries_still_copy_the_admin_ones(app_module, monkeypatch, tmp_path):
+def test_the_manga_libraries_of_other_languages_copy_the_default_one(app_module, monkeypatch, tmp_path):
     main = app_module
     calls = fake_kavita(main, monkeypatch, [{"id": 1, "name": "Mangas", "type": 0, "libraryFileTypes": [1, 4]}])
     for kind in ("manga", "comics"):
         monkeypatch.setitem(main.KINDS[kind], "local", tmp_path / kind)
         (tmp_path / kind).mkdir()
-    assert not run(main.ensure_library(main.shelf("comics")))  # the admin makes the default-language one
+    run(main.ensure_library(main.shelf("comics")))  # none yet: made from scratch, as a comic library
+    assert created(calls)[0]["type"] == 1 and created(calls)[0]["folders"] == ["/comics"]
     run(main.ensure_library(main.shelf("manga", "en")))
-    body = created(calls)[0]
+    body = created(calls)[1]
     assert body["name"] == "Mangas EN" and body["type"] == 0 and body["fileGroupTypes"] == [1, 4]
 
 

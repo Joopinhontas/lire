@@ -119,6 +119,18 @@ async def probe(name: str) -> dict:
     return {"state": "down"}
 
 
+def library_problems(service: str, libraries) -> list:
+    """[(code, params)]: the libraries of a reader or of Audiobookshelf ({name: folders} from its probe) in which Lire
+    cannot find its files."""
+    if libraries is None:
+        return []
+    if service == "audiobookshelf":
+        import abs as audiobookshelf
+        return audiobookshelf.library_problems(libraries)
+    import readers
+    return readers.library_problems(readers.get(service), libraries)
+
+
 async def probe_clients(clients) -> dict:
     """Every enabled download client: ok when all answer; otherwise down, naming those that do not."""
     if not clients:
@@ -183,11 +195,17 @@ async def health(fresh: bool = False):
             out.append({"level": "error", "code": "service_down", "params": {"service": name, "err": s.get("error", "")}})
         elif s["state"] == "key_refused":
             out.append({"level": "error", "code": "key_refused", "params": {"service": name}})
+        if s.get("admin") is False:
+            out.append({"level": "error", "code": "not_admin", "params": {"service": name}})
+        for code, params in library_problems(name, s.get("libraries")):
+            out.append({"level": "error", "code": code, "params": {"service": name, **params}})
         if name == "audiobookshelf" and s["state"] == "ok" and m.OIDC_ISSUER and s.get("match") != "email":
             out.append({"level": "warning", "code": "abs_match", "params": {"service": name}})
         for issue in s.get("issues", []):
             out.append({"level": "warning" if issue["type"] != "error" else "error", "code": "prowlarr_issue",
                         "params": {"message": issue["message"]}})
+    for name, people in m.unlinked_members().items():
+        out.append({"level": "warning", "code": "member_unlinked", "params": {"service": name, "names": ", ".join(people)}})
     for name, problem in m.loop_problems().items():
         out.append({"level": "error", "code": f"loop_{problem}", "params": {"task": name}})
     for d in disks():

@@ -230,6 +230,9 @@ def test_a_text_epub_opens_where_komga_left_it(komga_only):
     c, _ = member(main, komga_key=key)
     r = c.post("/api/library/E1/open", json={"volumeId": "E10", "page": 1}, headers=CSRF)
     assert r.status_code == 200 and r.json()["url"].startswith(f"{BASE}/book/E10/read-epub")
+    assert (fake.keys[key], "E10") not in fake.progress  # "from the start": Komga forgets where it was
+    fake.set_progress(fake.keys[key], "E10", page=4)
+    c.post("/api/library/E1/open", json={"volumeId": "E10", "page": 5}, headers=CSRF)
     assert fake.progress[(fake.keys[key], "E10")]["page"] == 4  # Komga takes no page number here: its own stays
     fake.books["E10"]["media"]["epubDivinaCompatible"] = True  # made of images: it has pages, like a comic
     run(komga.komga.save_progress(key, "E1", "LIBM", "E10", "E10", 1))
@@ -332,6 +335,7 @@ def test_accounts_get_a_twin_in_both_readers(both, monkeypatch):
 
     async def kavita_delete(username):
         made.remove(username)
+        return True
 
     monkeypatch.setattr(main.svc.kavita, "create_user", kavita_user)
     monkeypatch.setattr(main.svc.kavita, "delete_user", kavita_delete)
@@ -577,8 +581,8 @@ def test_an_existing_account_found_on_sign_in_is_not_lires_to_remove(sso):
     fake.users["U7"] = {"id": "U7", "email": "lucas@example.org", "password": "theirs", "roles": ["PAGE_STREAMING"]}
     sign_in(c)
     assert main.get_user_by_id(2)["komga_twin"] is None
-    assert admin(main).delete("/api/admin/users/2", headers=CSRF).json() == {"ok": True}
-    assert "U7" in fake.users
+    out = admin(main).delete("/api/admin/users/2", headers=CSRF).json()
+    assert "U7" in fake.users and out["ok"] and "Komga" in out["note"]  # and the admin is told
 
 
 def test_a_missing_template_library_is_a_plain_reader_error(komga_only):
