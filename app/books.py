@@ -210,7 +210,7 @@ async def card_for(ref, lang="fr") -> dict | None:
     series = summary.get("series")
     title = work.get("title") or summary.get("title") or ref
     cover = cover_path(work.get("cover") or summary.get("cover"))
-    return {"id": ref, "title": title, "english": editions.get("en"), "romaji": None, "synonyms": [],
+    card = {"id": ref, "title": title, "english": editions.get("en"), "romaji": None, "synonyms": [],
             "editions": editions, "isbn": {lg: v.get("isbn13") or [] for lg, v in langs.items() if lg in LANGS},
             "authors": [a["name"] for a in authors], "author_refs": [a["ref"] for a in authors],
             "series": series, "position": (series or {}).get("position"),
@@ -218,6 +218,18 @@ async def card_for(ref, lang="fr") -> dict | None:
             "description": work.get("description") or "", "subjects": work.get("subjects") or [],
             "languages": summary.get("languages") or [], "published": {}, "format": "BOOK", "status": "FINISHED",
             "volumes": 1, "chapters": None, "color": None, "country": None}
+    card["other_names"] = await other_names(authors)
+    card["others"] = await other_titles(card, lang)  # kept with the row: the latest uploads are read without a request
+    return card
+
+
+async def other_names(authors) -> list:
+    """The names in Latin letters of the authors a catalogue writes in another alphabet: releases use those."""
+    out = []
+    for a in authors:
+        if a.get("ref") and not pb.author_tokens([a["name"]]):
+            out += [n for n in ((await ol.author(a["ref"])) or {}).get("alternate_names") or [] if pb.author_tokens([n])]
+    return out
 
 
 async def published_date(card, lang) -> str | None:
@@ -242,16 +254,17 @@ def full_date(value) -> str | None:
     return value if value and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value) else None
 
 
-def work_of(card, others=()) -> pb.Work:
+def work_of(card) -> pb.Work:
     titles = [(card.get("title") or "", None)] + [(t, lg) for lg, t in (card.get("editions") or {}).items()]
-    own = {" ".join(tokens(t)) for t, _ in titles}
-    return pb.Work(titles=titles, authors=card.get("authors") or [], position=card.get("position"),
-                   others=tuple(o for o in others if o and " ".join(tokens(o)) not in own))
+    work = pb.Work(titles=titles, authors=[*(card.get("authors") or []), *(card.get("other_names") or [])],
+                   position=card.get("position"), series=(card.get("series") or {}).get("name") or "")
+    work.others = tuple(o for o in card.get("others") or () if o and not pb.same_work(o, work))
+    return work
 
 
 def search_terms(card) -> list:
     """Indexer searches for a work: each distinct title, with the author's surname when the title is short."""
-    surname = next(iter(pb.surnames(card.get("authors") or [])), "")
+    surname = next(iter(pb.surnames([*(card.get("authors") or []), *(card.get("other_names") or [])])), "")
     out = []
     for text in [card.get("title"), *(card.get("editions") or {}).values()]:
         if not text:
@@ -275,13 +288,15 @@ def folder_for(card, lang) -> str:
     return base
 
 
-async def other_titles(card) -> list:
-    """Titles of the author's other works: a release naming one of them is not this book."""
-    refs = card.get("author_refs") or []
-    if not refs:
-        return []
-    works = await ol.author_works(refs[0], 100) or []
-    return [w["title"] for w in works if w["ref"] != card["id"]]
+async def other_titles(card, lang="fr") -> list:
+    """Titles of the author's other works and of the other books of the series: a release naming one of them is not
+    this book. The series is asked for too: only a part of a long bibliography is read."""
+    refs, series = card.get("author_refs") or [], card.get("series") or {}
+    works = (await ol.author_works(refs[0], 100) or []) if refs else []
+    for lg in dict.fromkeys((lang, core().DEFAULT_LANG)) if series.get("key") else ():
+        works = works + (await ol.series_works(series["key"], lg) or [])
+    return list(dict.fromkeys(t for w in works if w["ref"] != card["id"]
+                              for t in (w["title"], w.get("edition_title")) if t))
 
 
 async def load_book(ref, query="", refresh=False, title="", kind=KIND):
@@ -299,7 +314,9 @@ async def load_book(ref, query="", refresh=False, title="", kind=KIND):
     card = card or await card_for(ref)
     if not card:
         raise HTTPException(404, tr("book_unknown"))
-    work = work_of(card, await other_titles(card))
+    if "others" not in card:  # a book only Google Books announces
+        card["others"] = await other_titles(card)
+    work = work_of(card)
     raws, failed = await m.svc.prowlarr_many(search_terms(card), k.search)
     releases = [pb.analyse(r, work, categories=k.categories, lang=None, medium=medium_of(kind)) for r in raws]
     folders = {lang: folder_for(card, lang) for lang in LANGS}
@@ -423,7 +440,7 @@ def acceptable(entry, lang, prof):
     """Releases an automatic grab may take on this shelf, best first."""
     rps = profiles.release_profiles(True)
     dead = core().failed_hashes()
-    ok = [r for r in core().in_lang(entry["releases"], lang) if not r.reject and not r.collection
+    ok = [r for r in core().in_lang(entry["releases"], lang) if not r.reject and not r.by_hand
           and r.info_hash not in dead and profiles.rejection(r, prof, rps) is None]
     return sorted(ok, key=lambda r: -profiles.weight(r, prof, rps))
 
@@ -431,7 +448,7 @@ def acceptable(entry, lang, prof):
 def release_view(m, key, r, by_hash):
     t = by_hash.get(r.info_hash or "")
     return {"key": key, "title": r.title, "seeders": r.seeders, "size": r.size, "format": r.fmt,
-            "formats": sorted(r.formats), "official": r.official, "collection": r.collection,
+            "formats": sorted(r.formats), "official": r.official, "collection": r.collection, "doubt": r.doubt,
             "state": ("done" if t.get("progress", 0) >= 1 else "downloading") if t else "available",
             "progress": round(t.get("progress", 0), 3) if t else None}
 
@@ -458,7 +475,7 @@ async def format_view(entry, lang, user, by_hash, released=None):
     released = (v or {}).get("release_date") or released
     in_shelf = m.in_lang(entry["releases"], lang)
     others = [release_view(m, keys[id(r)], r, by_hash) for r in in_shelf if not r.reject]
-    others.sort(key=lambda x: (x["collection"], x["state"] != "available", -x["seeders"]))
+    others.sort(key=lambda x: (x["collection"], x["doubt"], x["state"] != "available", -x["seeders"]))
     tile = {"state": state_of(s, have, downloading, asked, released, bool(ok)), "date": released,
             "file": found.name if found else Path((v or {}).get("file") or "").name or None,
             "best": release_view(m, keys[id(ok[0])], ok[0], by_hash) if ok else None,
@@ -510,7 +527,8 @@ async def book_view(entry, lang, user, audio=None):
     title = title_in(card, lang)
     import features
     return {
-        "card": card, "ref": ref, "lang": lang, "title": title, "original": card["title"] if title != card["title"] else None,
+        "card": {k: v for k, v in card.items() if k not in ("others", "other_names")},
+        "ref": ref, "lang": lang, "title": title, "original": card["title"] if title != card["title"] else None,
         "languages": [x for x in languages if x["edition"] or x["releases"] or x["code"] == lang],
         "no_edition": not (card.get("editions") or {}).get(lang) and not [r for r in in_shelf if not r.reject],
         "ebook": ebook, "audiobook": audiobook,
@@ -1196,14 +1214,14 @@ def holds_book(folder: Path) -> bool:
 def own_words(name, author, title) -> frozenset:
     """What a folder's name says beyond the folder above and the author: nothing for a release of the same book, a disc
     ('CD1'), a part or a format, so those never pass for books of a series."""
-    words = set(pb.norm(tokens(name)))
+    words = set(pb.words_of(name))
     if book_tidy.DISC_DIR.match(name) or PART_DIR.match(name) or words & (set(pb.EBOOK_FORMATS) | set(pb.AUDIO_FORMATS)):
         return frozenset()
     return frozenset(w for w in words - set(tokens(author)) - set(tokens(title)) - pb.NOISE - pb.STOP if not w.isdigit())
 
 
 async def find_work(title, author, lang, isbn="") -> dict | None:
-    """The Open Library work of a book: its ISBN's, else the first one whose title and author's surname agree."""
+    """The Open Library work of a book: its ISBN's, else the one whose title and author's name agree (pick_work)."""
     if isbn:
         found = await ol.search_works(f"isbn:{isbn}", lang, 1)
         if found:
@@ -1211,13 +1229,13 @@ async def find_work(title, author, lang, isbn="") -> dict | None:
     found = await ol.search_works(f"{title} {author}".strip(), lang, 5)
     if found is None:
         raise httpx.ConnectError("Open Library")
-    for w in found:
-        work = pb.Work(titles=[(w["title"], None), *([(w["edition_title"], lang)] if w.get("edition_title") else [])],
-                       authors=[a["name"] for a in w["authors"]])
-        alias, _, _ = pb.match_title(title, work)
-        names = {t for a in w["authors"] for t in tokens(a["name"])}
-        if alias and (not author or set(tokens(author)) & names):
-            return w
+    works = [(w, pb.Work(titles=[(w["title"], None), *([(w["edition_title"], lang)] if w.get("edition_title") else [])],
+                         authors=[a["name"] for a in w["authors"]], position=(w.get("series") or {}).get("position"),
+                         series=(w.get("series") or {}).get("name") or "")) for w in found]
+    works = [(w, work) for w, work in works
+             if not author or set(tokens(author)) & {t for a in w["authors"] for t in tokens(a["name"])}]
+    if best := pb.pick_work(title, [work for _, work in works]):
+        return next(w for w, work in works if work is best)
     return None
 
 

@@ -698,3 +698,91 @@ def test_manual_import_files_a_loose_book_into_its_work_folder(bk, monkeypatch):
     report = admin.post("/api/admin/manual-import", json={"items": [item]}, headers=CSRF).json()
     assert report["moved"] == 1
     assert (root / "Claire Vautrin" / "La Maison des Brumes" / "La Maison des Brumes.azw3").is_file()
+
+
+# ---------- What the automatic search and the latest uploads take ----------
+
+def rel(title, n, seeders=9):
+    return {"title": title, "infoHash": f"{n:040x}", "seeders": seeders, "size": 3 * 2**20, "categories": [{"id": 7020}],
+            "downloadUrl": f"http://x/{n}", "indexerId": 1, "protocol": "torrent"}
+
+
+def series_shelf(cat):
+    def ser(n):
+        return {"key": "OL7L", "name": "The Lantern Road", "position": n}
+    cat.authors.update(OL5A="Maeve Calloway", OL7A="\u0424\u0451\u0434\u043e\u0440 \u041b\u0435\u0441\u043a\u043e\u0432", OL8A="Oliver Bowden")
+    cat.works.update({
+        "OL51W": {"title": "The Lantern Road", "author": "OL5A", "year": 2019, "editions": {"en": "The Lantern Road"}, "series": ser("1")},
+        "OL52W": {"title": "A Crown of Reeds", "author": "OL5A", "year": 2020, "editions": {"en": "A Crown of Reeds"}, "series": ser("2")},
+        "OL53W": {"title": "The Salt Gate", "author": "OL5A", "year": 2021, "editions": {"en": "The Salt Gate"}, "series": ser("3")},
+        "OL71W": {"title": "The Fool", "author": "OL7A", "year": 1999, "editions": {"en": "The Fool"}},
+        "OL81W": {"title": "Shadow Creed: Renaissance", "author": "OL8A", "year": 2009, "editions": {"en": "Shadow Creed: Renaissance"}},
+        "OL82W": {"title": "Shadow Creed: Brotherhood", "author": "OL8A", "year": 2010, "editions": {"en": "Shadow Creed: Brotherhood"}}})
+
+
+def wanted(bk, ref, releases):
+    """(titles the daily search grabs, titles the latest uploads give) for one wanted book."""
+    main, books, cat, root, grabbed = bk
+    import monitor
+    import profiles
+    series_shelf(cat)
+    cat.releases = releases
+    grabbed.clear()
+    main.cache.clear()
+    s = monitor.one_series(books.ensure_row(run(books.load_book(ref)), "en", monitored=True, user_id=1)["id"])
+    rss = monitor.rss_matches(s, releases, {1}, 1, profiles.profile(s["profile_id"], s["kind"]), [])
+    run(monitor.search_series(s))
+    return [t for g in grabbed for t in g["titles"]], [r.title for r, _ in rss]
+
+
+def test_the_first_book_of_a_series_never_gets_another_one(bk):
+    right = "Maeve Calloway - The Lantern Road (epub)"
+    wrong = ["Maeve Calloway - The Lantern Road 02 - A Crown of Reeds (retail) (epub)", "The Lantern Road 3 - Maeve Calloway epub",
+             "A Crown of Reeds (The Lantern Road) by Maeve Calloway [EPUB]", "Maeve Calloway - The Lantern Road 1-3 [EPUB]",
+             "Maeve Calloway - The Lantern Road - The Salt Gate (epub)"]
+    for title in wrong:
+        assert wanted(bk, "OL51W", [rel(title, 1)]) == ([], []), title
+    many = [rel(t, i, seeders=40) for i, t in enumerate(wrong, 2)]
+    assert wanted(bk, "OL51W", [rel(right, 1, seeders=2), *many]) == ([right], [right])
+    second = "The.Lantern.Road.-.A.Crown.of.Reeds.-.Maeve.Calloway.epub"
+    assert wanted(bk, "OL52W", [rel(second, 1)]) == ([second], [second])
+
+
+def test_the_latest_uploads_know_the_other_titles_of_the_author(bk):
+    right, wrong = "Oliver Bowden - Shadow Creed: Renaissance [EPUB]", "Oliver Bowden - Shadow Creed: Brotherhood [EPUB]"
+    assert wanted(bk, "OL81W", [rel(wrong, 1, 40), rel(right, 2)]) == ([right], [right])
+    main, books, *_ = bk
+    page = as_user(main, "admin").get("/api/books/OL81W?lang=en").json()
+    assert "others" not in page["card"]
+
+
+def test_an_author_the_catalogue_writes_in_another_alphabet(bk, monkeypatch):
+    main, books, cat, root, grabbed = bk
+    titles = [rel("Elena Bright - The Fool (epub)", 1, 40), rel("Fyodor Leskov - The Fool (epub)", 2)]
+    assert wanted(bk, "OL71W", titles) == ([], [])  # nothing says whose book it is
+    page = as_user(main, "admin").get("/api/books/OL71W?lang=en").json()
+    assert [(r["title"], r["doubt"]) for r in page["releases"]] == [(t["title"], True) for t in titles]  # offered, marked
+    assert page["ebook"]["best"] is None
+
+    async def author(ref):
+        return {"ref": ref, "name": cat.authors[ref], "alternate_names": ["Fyodor Leskov", "Leskov, F."]}
+    monkeypatch.setattr(books.ol, "author", author)
+    assert wanted(bk, "OL71W", titles) == ([titles[1]["title"]], [titles[1]["title"]])
+    assert books.search_terms(run(books.card_for("OL71W"))) == ["The Fool leskov"]
+
+
+def test_a_title_of_a_list_names_the_right_book(bk):
+    main, books, cat, root, grabbed = bk
+    series_shelf(cat)
+
+    def found(title, author=""):
+        return (run(books.find_work(title, author, "en")) or {}).get("ref")
+    for title, ref in (("Shadow Creed: Brotherhood", "OL82W"), ("Shadow Creed: Renaissance", "OL81W"), ("Shadow Creed", None),
+                       ("The Lantern Road", "OL51W"), ("A Crown of Reeds (The Lantern Road, #2)", "OL52W"),
+                       ("The Lantern Road 3", None), ("The Lantern Road (The Lantern Road, #1)", "OL51W"),
+                       ("The Lantern Road: A Novel", "OL51W")):
+        assert found(title) == ref, title
+    assert found("The Salt Gate", "Maeve Calloway") == "OL53W" and found("The Salt Gate", "Oliver Bowden") is None
+    cat.works.pop("OL82W")
+    assert found("Shadow Creed", "Oliver Bowden") == "OL81W"  # one book only starts so
+    assert found("Shadow Creed: Brotherhood", "Oliver Bowden") is None

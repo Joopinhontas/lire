@@ -1624,6 +1624,7 @@ export default {
   "bk.others": "Andere Releases",
   "bk.othersHint": "Lire wählt selbst das beste. Hier kannst du ein bestimmtes nehmen.",
   "bk.collection": "Sammelband",
+  "bk.doubt": "Zu prüfen",
   "bk.getThis": "Dieses nehmen",
   "bk.askThis": "Dieses anfragen",
   "bk.rejected": "Aussortiert: {list}",

@@ -1624,6 +1624,7 @@ export default {
   "bk.others": "Altre fonti",
   "bk.othersHint": "Lire sceglie da solo la migliore. Qui puoi prenderne una precisa.",
   "bk.collection": "Raccolta",
+  "bk.doubt": "Da verificare",
   "bk.getThis": "Prendi questa",
   "bk.askThis": "Richiedi questa",
   "bk.rejected": "Scartate: {list}",

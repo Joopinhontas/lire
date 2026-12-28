@@ -728,7 +728,7 @@ def acceptable(s, releases, prof, rps, variant):
     m = core()
     dead = m.failed_hashes()
     return [r for r in m.in_lang(releases, s["lang"]) if not r.reject and r.variant == variant
-            and not getattr(r, "collection", False)  # a box set is never taken on its own (books)
+            and not getattr(r, "by_hand", False)  # a box set, or maybe another book, is never taken on its own (books)
             and r.info_hash not in dead and profiles.rejection(r, prof, rps) is None]
 
 

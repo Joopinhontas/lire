@@ -110,7 +110,7 @@ The page lists the same limits per client, and Activity only offers the actions 
 
 Books work like series, with one book per page. **Search > Books** finds works and authors (Open Library first, Google Books when Open Library has nothing), with the editions that exist in your language. A book page shows one tile per format: **Ebook**, and **Audiobook** once Audiobookshelf is set up. Each tile says where the book stands in words and with an icon: in your library, wanted, not out yet, no edition in your language.
 
-- **Want a book**: Lire searches for it every day and grabs it as soon as a release shows up, like a missing volume.
+- **Want a book**: Lire searches for it every day and grabs it as soon as a release shows up, like a missing volume. A release that may be another book (two titles in its name, an author the catalogue only writes in another alphabet) is never taken on its own: the book page lists it with the tag "To check".
 - **Follow an author**: books published from today on are fetched automatically. Ebooks only by default; tick Audiobook in the same sheet to get both. Books you already have are left alone. An author is followed once per language for the whole server: whoever followed them first, a trusted account or an admin can change or stop it, the others see that it is followed.
 - **Free books**: public domain ebooks from Project Gutenberg (found through Gutendex) and audiobooks from LibriVox are downloaded straight from them, no indexer needed.
 - **One folder per work**: `<Author>/<Title>/`, for the ebook and the audiobook alike, so Audiobookshelf shows both as one item. "Rename and tidy volumes on import" applies to books too.

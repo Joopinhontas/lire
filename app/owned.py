@@ -108,15 +108,15 @@ def wanted(s, card) -> Wanted:
         names.add(flat(text))
         if foreign(text):
             continue
-        titles.append(bare(tokens(text)))
+        titles.append(bare(pb.words_of(text)))
         for part in (text.split(":")[0], re.split(r"\s+[-(]\s*", text)[0]):  # 'Glass: A Novel' is 'Glass'
             left = set(tokens(text)) - set(tokens(part)) - pb.STOP
             if left and left <= NOTES:
-                titles.append(bare(tokens(part)))
+                titles.append(bare(pb.words_of(part)))
     series = (card.get("series") or {}).get("name") or ""
     titles = [t for t in dict.fromkeys(titles) if t]
     return Wanted(titles=titles, names=names - {""}, authors=[a for a in card.get("authors") or [] if a],
-                  series=bare(tokens(series)), position=pb._number(card.get("position")), year=str(card.get("year") or ""),
+                  series=bare(pb.words_of(series)), position=pb._number(card.get("position")), year=str(card.get("year") or ""),
                   lang=s["lang"], work=pb.Work(titles=[(t, None) for t in texts], authors=card.get("authors") or [],
                                                position=card.get("position")),
                   series_name=series, folder=tuple(flat_part(p) for p in (s["folder"] or "").split("/") if p),
@@ -185,7 +185,7 @@ def numbered(words) -> tuple[list, set, set]:
 def note(text, w: Wanted, stray) -> bool | None:
     """What brackets say: None for something the title does not explain, True when they name the author. `stray`: a lone
     number is Calibre's, not the book's."""
-    words = pb.norm(tokens(text))
+    words = pb.words_of(text)
     if foreign(text):
         return None
     if by_author(text, w.authors):
@@ -222,7 +222,7 @@ def says(text, w: Wanted, stray=False) -> bool | None:
 
 def plain(text, w: Wanted) -> bool | None:
     """says(), for a name read as one run of words."""
-    words = pb.norm(tokens(text))
+    words = pb.words_of(text)
     for title in w.titles:
         for i in pb._find(words, title):
             before, after = words[:i], words[i + len(title):]
@@ -266,7 +266,7 @@ def signed(text, words, neighbour, w: Wanted, *, before) -> bool:
 def fits(stem, w: Wanted) -> bool:
     """A name inside a folder that says the title may be cut, be a release's or say nothing ('Maison.Brumes', 'book'), as
     long as it says no other book."""
-    words = pb.norm(tokens(stem))
+    words = pb.words_of(stem)
     if foreign(stem):
         return flat(stem) in w.names
     extra = set(words) - w.words
@@ -307,7 +307,7 @@ def says_another(path, w: Wanted, kind=KIND) -> bool:
     for name in (*names, stem):
         if any(n in flat(name) for n in w.names) and foreign(name):
             return False
-        words = pb.norm(tokens(name))
+        words = pb.words_of(name)
         for title in w.titles:
             for i in reversed(list(pb._find(words, title))):
                 j = i + len(title)
@@ -371,7 +371,7 @@ class Shelf:
         names = [*unit.dirs, *([PurePosixPath(unit.file).stem] if unit.single else [])]
         for name in names:
             if name not in said:
-                said[name] = set(pb.norm(tokens(name)))
+                said[name] = set(pb.words_of(name))
         for word in set().union(*(said[name] for name in names)):
             self.by_word.setdefault(word, []).append(n)
         for name in names:
@@ -450,7 +450,7 @@ class Shelf:
 
 def by_warning(name, w: Wanted) -> bool:
     """A folder of samples, of guides or of another language, said outside the title and the series."""
-    words = set(pb.norm(tokens(name))) - w.words - set(w.series) - pb.author_tokens(w.authors)
+    words = set(pb.words_of(name)) - w.words - set(w.series) - pb.author_tokens(w.authors)
     return bool(words & (book_packs.PART_WORDS | pb.STUDY_WORDS)) or not language_ok(words, w.lang)
 
 
@@ -501,7 +501,7 @@ class Rows:
                 # Another book's folder: a pack, unless it is a series' folder with one folder per book in it
                 if n != 2 or hit.folder is None or hit.folder.count("/") != n:
                     return False
-        words = set().union(*(pb.norm(tokens(d)) for d in PurePosixPath(hit.unit.file).with_suffix("").parts))
+        words = set().union(*(pb.words_of(d) for d in PurePosixPath(hit.unit.file).with_suffix("").parts))
         return not any(o["kind"] == s["kind"] and o["ref"] != s["ref"] and title <= words and shelf.claim(hit.unit, w)
                        for word in ("", *words) for title, o, w in self.by_word.get(word, ()))
 
