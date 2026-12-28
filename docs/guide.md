@@ -53,6 +53,8 @@ flowchart LR
 6. **Import** (`app/importer.py`): pack, rename, set the replaced file aside, ask Kavita and/or Komga to scan, write the history, notify.
 7. **Monitor** (`app/monitor.py`): refresh each series (files, metadata, release dates), search what is wanted on a schedule, read the indexers' latest releases in between.
 
+**When a service does not answer.** Lire says which one and why (not answering, too many requests, access refused, a sign-in page instead of the service). While Kavita or Komga does not say what it holds, a series page shows the volumes last known, chooses nothing for you and downloads nothing: a silent reader never counts as an empty library. An indexer that answers "too many requests" to a download link is asked again a little later, up to three times, in background downloads. When an indexer gives only its first results, the page says that the list may be cut short: Lire reads the next pages of the indexers that have pages (up to 500 results per search).
+
 ## Requirements
 
 | Piece | Role |
@@ -87,7 +89,7 @@ Connections and secrets live in `lire.env`; [`lire.env.example`](../lire.env.exa
 | `RSS_SYNC_MINUTES` | `30` | Minutes between two reads of the indexers' latest releases |
 | `GOOGLE_BOOKS_API_KEY` | empty | Release dates for the calendar |
 | `FOLLOW_INTERVAL_HOURS` | `12` | Hours between two reads of the AniList lists linked by readers |
-| `GRAB_MAX` | `60` | Most files one download may ask for (1 to 400). Reading their links takes as long as the indexer's rate limit needs (100 files, one every 4 s: about 7 minutes). **Download** of several files on a series page goes on in the background and can be left; approving a member's request still waits for it, so if you raise `GRAB_MAX`, raise the read timeout of your reverse proxy too (nginx: `proxy_read_timeout`, 60 s by default). A restart of Lire drops what it had not sent yet |
+| `GRAB_MAX` | `60` | Most files one download may ask for (1 to 400). Reading their links takes as long as the indexer's rate limit needs (100 files, one every 4 s: about 7 minutes). **Download** of several files on a series page, approving a member's request and **Search missing** go on in the background and the page can be left: the result, with the reason of each file that could not be sent, comes on the page or in the notifications. A restart of Lire drops what it had not sent yet; a request being approved then goes back to pending |
 | `STALL_HOURS` / `BLACKLIST_DAYS` | `6` / `14` | When a download counts as stalled, and how long its release stays blocklisted |
 | `LOG_LEVEL` | `INFO` | Level of the log shown in System |
 
@@ -279,7 +281,8 @@ Books and magazines follow the same rule: `BOOKS_SAVE_ROOT` and `MAGAZINES_SAVE_
 ## Security
 
 - Sessions: HMAC signed `__Host-` cookie, `HttpOnly`, `SameSite=Lax`, revoked on password reset.
-- Passwords hashed with scrypt; login throttled per IP and per username, with constant time checks.
+- Passwords hashed with scrypt; login throttled per IP and per username, with constant time checks. Eight tries in ten minutes from one address lock that address out for a while.
+- Behind a reverse proxy, that address comes from its `X-Real-IP` header, which Lire only reads from the proxies in `TRUSTED_PROXIES` (default: this machine and the Docker networks, `127.0.0.0/8,172.16.0.0/12`). **When your proxy runs on another machine, add its address** (for example `TRUSTED_PROXIES=127.0.0.0/8,172.16.0.0/12,10.0.0.5/32`) and restart Lire. Otherwise all your readers share the proxy's address, and one person's wrong passwords lock everybody out: **System > Health** warns about it and gives the address. Never put a whole network of readers there: anyone in it could then write the address they like.
 - CSRF header on every write, admin only routes, per user rate limits on searches.
 - Secrets saved from Settings are write-only, and API keys of other services stay out of logs and URLs.
 - Strict CSP, COOP, CORP, `Permissions-Policy`, `no-referrer`.

@@ -53,6 +53,8 @@ flowchart LR
 6. **Importer** (`app/importer.py`) : emballer, renommer, mettre de côté le fichier remplacé, demander le scan à Kavita et/ou Komga, écrire l'historique, notifier.
 7. **Suivre** (`app/monitor.py`) : rafraîchir chaque série (fichiers, métadonnées, dates de sortie), chercher ce qui manque à intervalle régulier, lire entre-temps les dernières sorties des indexeurs.
 
+**Quand un service ne répond pas.** Lire dit lequel et pourquoi (pas de réponse, trop de demandes, accès refusé, une page de connexion à la place du service). Tant que Kavita ou Komga ne dit pas ce qu'il contient, une fiche montre les derniers tomes connus, ne choisit rien pour toi et ne télécharge rien : une liseuse muette ne compte jamais comme une bibliothèque vide. Un indexeur qui répond « trop de demandes » pour un lien de téléchargement est redemandé un peu plus tard, jusqu'à trois fois, dans les téléchargements en arrière-plan. Quand un indexeur ne donne que ses premiers résultats, la page dit que la liste est peut-être coupée : Lire lit les pages suivantes des indexeurs qui en ont (jusqu'à 500 résultats par recherche).
+
 ## Prérequis
 
 | Brique | Rôle |
@@ -87,7 +89,7 @@ Connexions et secrets vivent dans `lire.env` ; [`lire.env.example`](../lire.env.
 | `RSS_SYNC_MINUTES` | `30` | Minutes entre deux lectures des dernières sorties des indexeurs |
 | `GOOGLE_BOOKS_API_KEY` | vide | Dates de sortie du calendrier |
 | `FOLLOW_INTERVAL_HOURS` | `12` | Heures entre deux lectures des listes AniList reliées par les lecteurs |
-| `GRAB_MAX` | `60` | Nombre de fichiers qu'un téléchargement peut demander, au plus (1 à 400). Lire leurs liens prend le temps que la limite de débit de l'indexeur impose (100 fichiers, un toutes les 4 s : environ 7 minutes). **Télécharger** plusieurs fichiers depuis une fiche se poursuit en arrière-plan et la page peut être quittée ; approuver la demande d'un membre attend encore la fin, donc si tu augmentes `GRAB_MAX`, augmente aussi le délai de lecture de ton reverse proxy (nginx : `proxy_read_timeout`, 60 s par défaut). Un redémarrage de Lire abandonne ce qui n'était pas encore envoyé |
+| `GRAB_MAX` | `60` | Nombre de fichiers qu'un téléchargement peut demander, au plus (1 à 400). Lire leurs liens prend le temps que la limite de débit de l'indexeur impose (100 fichiers, un toutes les 4 s : environ 7 minutes). **Télécharger** plusieurs fichiers depuis une fiche, approuver la demande d'un membre et **Chercher les manquants** se poursuivent en arrière-plan et la page peut être quittée : le résultat, avec la raison de chaque fichier qui n'est pas parti, arrive sur la page ou dans les notifications. Un redémarrage de Lire abandonne ce qui n'était pas encore envoyé ; une demande en cours d'approbation repasse alors en attente |
 | `STALL_HOURS` / `BLACKLIST_DAYS` | `6` / `14` | Quand un téléchargement est jugé bloqué, et combien de temps sa sortie reste en liste noire |
 | `LOG_LEVEL` | `INFO` | Niveau du journal affiché dans Système |
 
@@ -279,7 +281,8 @@ Les livres et les magazines suivent la même règle : `BOOKS_SAVE_ROOT` et `MAGA
 ## Sécurité
 
 - Sessions : cookie `__Host-` signé HMAC, `HttpOnly`, `SameSite=Lax`, révoqué à chaque changement de mot de passe.
-- Mots de passe hachés en scrypt ; connexion limitée par IP et par identifiant, comparaisons à temps constant.
+- Mots de passe hachés en scrypt ; connexion limitée par IP et par identifiant, comparaisons à temps constant. Huit essais en dix minutes depuis une adresse la bloquent un moment.
+- Derrière un reverse proxy, cette adresse vient de son en-tête `X-Real-IP`, que Lire ne lit que s'il vient d'un proxy listé dans `TRUSTED_PROXIES` (par défaut : cette machine et les réseaux Docker, `127.0.0.0/8,172.16.0.0/12`). **Si ton proxy tourne sur une autre machine, ajoute son adresse** (par exemple `TRUSTED_PROXIES=127.0.0.0/8,172.16.0.0/12,10.0.0.5/32`) et redémarre Lire. Sinon tous tes lecteurs partagent l'adresse du proxy, et les mots de passe faux d'une seule personne bloquent tout le monde : **Système > Santé** le signale et donne l'adresse. N'y mets jamais tout un réseau de lecteurs : n'importe qui y écrirait l'adresse qu'il veut.
 - En-tête anti-CSRF sur toute écriture, routes réservées à l'admin, limites de débit par compte sur les recherches.
 - Les secrets saisis dans les Réglages sont en écriture seule, et les clés d'API des autres services restent hors des journaux et des URL.
 - CSP stricte, COOP, CORP, `Permissions-Policy`, `no-referrer`.

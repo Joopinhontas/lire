@@ -166,6 +166,7 @@ TEXT = {
            "disk_low": "Peu d'espace libre sur {path} ({free} Go).",
            "library_missing": "Dossier de bibliothèque introuvable : {path}",
            "backup_old": "Aucune sauvegarde de la base depuis plus de {hours} h.",
+           "proxy_untrusted": "Reverse proxy non déclaré : {address}. Tous les lecteurs partagent son adresse.",
            "downloads": "Le client de téléchargement"},
     "en": {"grabbed": "Download started", "imported": "Added to the library", "upgraded": "Volume upgraded",
            "renamed": "Files renamed", "failed": "Download stuck", "blocklisted": "Source set aside",
@@ -182,6 +183,7 @@ TEXT = {
            "disk_low": "Little free space on {path} ({free} GB).",
            "library_missing": "Library folder not found: {path}",
            "backup_old": "No database backup for more than {hours} h.",
+           "proxy_untrusted": "Reverse proxy not declared: {address}. All readers share its address.",
            "downloads": "The download client"},
 }
 TEXT |= {code: {**TEXT["en"], **words["notifications"]} for code, words in i18n.OTHERS.items()}
@@ -538,7 +540,7 @@ _gone: dict = {}  # notified problems seen fixed, by passes in a row
 
 def health_key(item) -> str:
     p = item.get("params") or {}
-    return f"{item['code']}:{p.get('service') or p.get('task') or p.get('path') or p.get('message') or ''}"
+    return f"{item['code']}:{p.get('service') or p.get('task') or p.get('path') or p.get('address') or p.get('message') or ''}"
 
 
 async def health_pass():

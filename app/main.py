@@ -110,8 +110,9 @@ attempts: dict[str, list[float]] = {}
 user_failures: dict[str, list[float]] = {}
 api_hits: dict[str, list[float]] = {}
 COVER_DIR = STATE_DIR / "covers"
-RATE_LIMITS = {"/api/series/": (30, 60), "/api/search": (90, 60), "/api/releases": (30, 60),
-               "/api/servarr/series/": (40, 60)}
+RATE_LIMITS = [(re.compile(path), limit, 60) for path, limit in (  # what asks the indexers and catalogues
+    (r"/api/series/", 30), (r"/api/search", 90), (r"/api/releases", 30),
+    (r"/api/servarr/series/\d+/(search|refresh)$", 40))]
 
 
 def db():
@@ -211,6 +212,22 @@ def from_trusted_proxy(request: Request) -> bool:
     except ValueError:
         return False
     return any(peer in net for net in TRUSTED_PROXIES)
+
+
+untrusted_proxies: dict[str, float] = {}  # address -> when it last sent forwarding headers that are ignored
+
+
+def note_proxy(request: Request):
+    """Remember a private address that forwards requests without being in TRUSTED_PROXIES: every reader then shares its
+    address, and eight wrong passwords lock them all out (System > Health says so)."""
+    peer = request.client.host if request.client else ""
+    if ("x-real-ip" in request.headers or "x-forwarded-for" in request.headers) and not from_trusted_proxy(request):
+        try:
+            private = not ipaddress.ip_address(peer).is_global  # anyone on the Internet can send these headers
+        except ValueError:
+            return
+        if private and (peer in untrusted_proxies or len(untrusted_proxies) < 20):
+            untrusted_proxies[peer] = time.time()
 
 
 def client_ip(request: Request) -> str:
@@ -458,6 +475,8 @@ SECURITY_HEADERS = {
 async def guard(request: Request, call_next):
     path = request.url.path
     request.state.user = None
+    if path.startswith("/api/"):
+        note_proxy(request)
     i18n.lang.set(i18n.pick(request.headers.get("x-lire-lang") or request.headers.get("accept-language")))
     if (path.startswith("/api/") and path not in ("/api/login", "/api/session", "/api/calendar.ics")
             and not path.startswith("/api/auth/oidc/")):  # the iCal feed carries its own token
@@ -472,9 +491,9 @@ async def guard(request: Request, call_next):
             return JSONResponse({"detail": "csrf"}, status_code=403)
         if path.startswith("/api/admin/") and user["role"] != "admin":
             return JSONResponse({"detail": tr("admin_only")}, status_code=403)
-        for prefix, (limit, window) in RATE_LIMITS.items():
-            if path.startswith(prefix):
-                key = f"{user['id']}:{prefix}"
+        for searches, limit, window in RATE_LIMITS:
+            if searches.match(path):
+                key = f"{user['id']}:{searches.pattern}"
                 if throttled(api_hits, key, limit, window):
                     return JSONResponse({"detail": tr("slow_down")}, status_code=429)
                 api_hits[key].append(time.time())
