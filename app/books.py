@@ -483,7 +483,7 @@ async def audio_tile(entry, lang, user, by_hash, released):
     heard = await audible_of(entry["card"], lang)
     tile.update(files=len(files), formats=sorted({p.suffix.lstrip(".").upper() for p in files}), listen=listen, narrator=(heard or {}).get("narrator") or None,
                 minutes=(heard or {}).get("minutes") or None,
-                releases=others[:20], found=len([r for r in in_shelf if r.reject != "wrong_category"]))
+                releases=others, found=len([r for r in in_shelf if r.reject != "wrong_category"]))
     return tile
 
 
@@ -515,7 +515,7 @@ async def book_view(entry, lang, user, audio=None):
         "no_edition": not (card.get("editions") or {}).get(lang) and not [r for r in in_shelf if not r.reject],
         "ebook": ebook, "audiobook": audiobook,
         "can_get": not features.needs_approval(user), "request": asked,
-        "releases": others[:40], "rejected": rejected.most_common(6),
+        "releases": others, "rejected": rejected.most_common(6),
         "found": len([r for r in in_shelf if r.reject != "wrong_category"]), "partial": entry.get("partial", False),
         "folder": folder, "mounted": m.mounted(KIND),
         "authors": [{"ref": r, "name": n} for r, n in zip(card.get("author_refs") or [], card.get("authors") or [])],
@@ -869,13 +869,10 @@ async def author_page(ref: str, request: Request, lang: str = ""):
     items += [{"ref": w["ref"], "title": w["title"], "original": w["title"], "year": w["year"],
                "cover": cover_path(w["cover"]), "series": None, "in_lang": False,
                "state": list_state(rows.get(w["ref"]), busy)} for w in sorted(rest, key=lambda w: -(w["year"] or 0))]
-    with db() as con:
-        row = con.execute("SELECT id, ebook, audiobook, since, user_id FROM author_follows WHERE ref = ? AND lang = ?",
-                          (ref, lang)).fetchone()
     person = person or {"ref": ref, "name": "", "bio": "", "photo": None}
     import features
-    return {"author": {**person, "photo": cover_path(person.get("photo"))}, "lang": lang, "works": items[:120],
-            "follow": {"id": row[0], "ebook": bool(row[1]), "audiobook": bool(row[2]), "since": row[3]} if row else None,
+    return {"author": {**person, "photo": cover_path(person.get("photo"))}, "lang": lang, "works": items,
+            "follow": follow_view(follow_of(ref, lang), request.state.user),
             "audiobooks": audio_ready(), "can_get": not features.needs_approval(request.state.user)}
 
 
@@ -883,14 +880,33 @@ class AuthorFollow(BaseModel):
     lang: str = Field(default="", max_length=8)
     ebook: bool = True
     audiobook: bool = False
+    edit: bool = False  # the page showed the follow it changes: without it, someone else's is left as it is
+
+
+def may_edit(follow, user) -> bool:
+    """Changing or ending a follow: whoever made it, or someone trusted with the followed series (monitor.can_edit)."""
+    return follow["user_id"] == user["id"] or monitor.can_edit(user)
+
+
+def follow_of(ref, lang) -> dict | None:
+    return next(iter(follow_rows("WHERE ref = ? AND lang = ?", (ref, lang))), None)
+
+
+def follow_view(f, user):
+    return {"id": f["id"], "ebook": bool(f["ebook"]), "audiobook": bool(f["audiobook"]), "since": f["since"],
+            "can_edit": may_edit(f, user)} if f else None
 
 
 @router.post("/api/books/author/{ref}/follow")
 async def follow_author(ref: str, body: AuthorFollow, request: Request):
     """Follow an author: their books from today on are fetched (members: requested). What is out today is the
-    baseline and is never fetched by the follow."""
-    m = core()
+    baseline and is never fetched by the follow. An author is followed once per language, like a series: following one
+    somebody else follows already changes nothing for them."""
+    m, user = core(), request.state.user
     lang = m.pick_lang(body.lang)
+    now = follow_of(ref, lang)
+    if now and now["user_id"] != user["id"] and not (body.edit and may_edit(now, user)):
+        return {"follow": follow_view(now, user)}
     if not ol.valid_author(ref):
         raise HTTPException(404, tr("author_unknown"))
     person, newest = await asyncio.gather(ol.author(ref), ol.author_newest(ref, lang, 100))
@@ -903,15 +919,19 @@ async def follow_author(ref: str, body: AuthorFollow, request: Request):
                     "last_check, last_result) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(ref, lang) DO UPDATE SET "
                     "ebook = excluded.ebook, audiobook = excluded.audiobook",
                     (ref, (person or {}).get("name"), cover_path((person or {}).get("photo")), lang, int(body.ebook),
-                     int(audiobook), today(), request.state.user["id"], time.time(), time.time(),
+                     int(audiobook), today(), user["id"], time.time(), time.time(),
                      json.dumps({"known": known, "at": time.time(), "new": []})))
     return {"follow": {"ebook": body.ebook, "audiobook": audiobook, "since": today()}}
 
 
 @router.delete("/api/books/author/{ref}/follow")
 async def unfollow_author(ref: str, request: Request, lang: str = ""):
-    with db() as con:
-        con.execute("DELETE FROM author_follows WHERE ref = ? AND lang = ?", (ref, core().pick_lang(lang)))
+    now = follow_of(ref, core().pick_lang(lang))
+    if now and not may_edit(now, request.state.user):
+        raise HTTPException(403, tr("author_followed_by_other"))
+    if now:
+        with db() as con:
+            con.execute("DELETE FROM author_follows WHERE id = ?", (now["id"],))
     return {"follow": None}
 
 
@@ -966,7 +986,7 @@ async def series_strip(ref: str, lang: str = ""):
     series = entry["card"].get("series")
     if not series:
         return {"series": None, "books": []}
-    found = await ol.series_works(series["key"], lang) or []
+    found = await ol.series_works(series["key"], lang, 100) or []
 
     def position(w):
         p = (w.get("series") or {}).get("position")
@@ -994,12 +1014,20 @@ async def series_get(ref: str, body: BookAction, request: Request):
     strip = await series_strip(ref, lang)
     import features
     user, done = request.state.user, []
-    for other in strip.get("missing", [])[:20]:
-        try:
-            entry = await load_book(other, "", False)
-        except (HTTPException, httpx.HTTPError) as exc:
-            log.info("series get %s: %r", other, exc)
+    gate = asyncio.Semaphore(4)
+
+    async def card_of(other):
+        async with gate:
+            try:
+                return await card_for(other, lang)  # its card alone: the indexers are asked by the search that follows
+            except httpx.HTTPError as exc:
+                log.info("series get %s: %r", other, exc)
+
+    missing = strip.get("missing", [])
+    for other, card in zip(missing, await asyncio.gather(*(card_of(r) for r in missing))):
+        if not card:
             continue
+        entry = {"card": card, "names": list(dict.fromkeys([card["title"], *card["editions"].values()])), "folders": {}}
         if features.needs_approval(user):
             request_book(entry, user, lang)
         else:

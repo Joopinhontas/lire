@@ -40,6 +40,22 @@ def test_series_view_for_a_series_already_in_kavita(app_module, monkeypatch):  #
     assert view["follow"] is None
 
 
+def test_a_long_list_of_other_releases_says_how_many_there_are(app_module, monkeypatch):  # noqa: F811
+    main = app_module
+
+    async def nothing_owned(e, lang="fr"):
+        return set(), set(), {}, {}
+
+    monkeypatch.setattr(main, "ownership", nothing_owned)
+    entry = entry_from(main, [f"Berserk - Tome 01 [CBZ] [Team{n:03d}]" for n in range(90)])
+    for n, r in enumerate(entry["releases"]):
+        r.info_hash = f"{n:040x}"
+    entry["by_key"] = {main.release_key({"infoHash": r.info_hash}): r for r in entry["releases"]}
+    entry["card"].update(description="")
+    view = asyncio.run(main.series_view(entry, "", "fr"))
+    assert len(view["others"]) == 60 and view["others_total"] == 89  # one was picked
+
+
 def client_for(main, username):
     with main.db() as con:
         uid, version = con.execute("SELECT id, session_version FROM users WHERE username = ?", (username,)).fetchone()

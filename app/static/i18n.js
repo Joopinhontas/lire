@@ -33,7 +33,10 @@ const DICT = {
 
     "err.offline": "Le serveur ne répond pas. Vérifie ta connexion.",
     "err.offlineWait": "Le serveur ne répond pas. La page se rechargera toute seule dès qu'il revient.",
-    "err.status": "Erreur {status}",
+    "err.status": "Le serveur a refusé cette demande (erreur {status}).",
+    "err.refused": "Le serveur n'a pas accepté ce qui a été saisi. Vérifie et réessaie.",
+    "err.tooMany": "Trop d'éléments à la fois : {n} au maximum. Procède en plusieurs fois.",
+    "err.tooLong": "Ce texte est trop long : {n} caractères au maximum.",
     "err.title": "Ça n'a pas marché",
     "err.retry": "Réessayer",
     "common.loading": "Chargement",
@@ -558,7 +561,10 @@ const DICT = {
 
     "err.offline": "The server is not answering. Check your connection.",
     "err.offlineWait": "The server is not answering. The page will reload by itself as soon as it is back.",
-    "err.status": "Error {status}",
+    "err.status": "The server refused this request (error {status}).",
+    "err.refused": "The server did not accept what was entered. Check it and try again.",
+    "err.tooMany": "Too many items at once: {n} at most. Do it in several goes.",
+    "err.tooLong": "This text is too long: {n} characters at most.",
     "err.title": "That did not work",
     "err.retry": "Try again",
     "common.loading": "Loading",
@@ -1162,3 +1168,14 @@ export const KEYS = { fr: Object.keys(DICT.fr), en: Object.keys(DICT.en) };
 if (!(await load(lang))) lang = "en"; // a language in its own file, before the first page is drawn
 plurals = new Intl.PluralRules(lang);
 document.documentElement.lang = lang;
+
+/** Why the server refused, as a sentence; "" when it gave none. FastAPI answers a list when a field is out of bounds,
+ * and the bare words of HTTP ("Not Found") for an address it does not know: neither is meant for people. */
+export function refusal(data) {
+  const detail = data?.detail;
+  if (typeof detail === "string") return /^(Bad Request|Forbidden|Not Found|Method Not Allowed|Internal Server Error)$/.test(detail) ? "" : detail;
+  if (!Array.isArray(detail)) return "";
+  const long = detail.find((d) => d?.type === "too_long" || d?.type === "string_too_long");
+  if (long?.ctx?.max_length) return t(long.type === "too_long" ? "err.tooMany" : "err.tooLong", { n: num(long.ctx.max_length) });
+  return t("err.refused");
+}

@@ -32,6 +32,14 @@ for (const [code, want] of Object.entries(cases)) {
   if (want.vol) expect(`${code} calendar volume`, servarr.issueOf({ kind: "manga", number: 70 }), want.vol);
   expect(`${code} calendar magazine issue`, servarr.issueOf({ kind: "magazine", number: 141, label: "#141" }), "#141");
   expect(`${code} calendar book`, servarr.issueOf({ kind: "book", number: 1 }), "");
+  // What FastAPI answers for a field out of bounds is a list, never shown as "Error 422".
+  const many = i18n.refusal({ detail: [{ type: "too_long", loc: ["body", "numbers"], msg: "List should have at most 20000 items", ctx: { max_length: 20000 } }] });
+  if (!/20.?000/.test(many) || many.includes("{")) problems.push(`${code} too many: ${many}`);
+  if (!/ 300 /.test(i18n.refusal({ detail: [{ type: "string_too_long", ctx: { max_length: 300 } }] }))) problems.push(`${code} too long`);
+  expect(`${code} refused`, i18n.refusal({ detail: [{ type: "missing" }] }), i18n.t("err.refused"));
+  expect(`${code} the server's own sentence`, i18n.refusal({ detail: "Demande introuvable." }), "Demande introuvable.");
+  expect(`${code} bare HTTP words`, i18n.refusal({ detail: "Not Found" }) + i18n.refusal(null), "");
+  if (i18n.t("err.status", { status: 404 }).split(" ").length < 5) problems.push(`${code} err.status is not a sentence`);
   // The sign comes from percent(): a string that writes its own would print it twice, or with the French space.
   for (const key of i18n.KEYS.fr) {
     const value = i18n.t(key, { pct: "{pct}" });

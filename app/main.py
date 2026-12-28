@@ -1181,7 +1181,7 @@ async def series_view(entry, variant, lang="", user=None):
                    "missing": len(plan.missing), "dead": len(plan.dead), "horizon": horizon},
         "plan": {"picks": [release_view(keys[id(r)], r, vols, by_hash) for r, vols in plan.picks],
                  "size": plan.size, "label": fmt_volumes(plan.covered)},
-        "others": others[:60],
+        "others": others[:60], "others_total": sum(1 for v in others if v["volumes"]),  # the interactive search has them all
         "rejected": rejected.most_common(6),
         "found": len([r for r in releases if r.reject != "wrong_category"]),
         "partial": entry.get("partial", False),  # some searches failed: the list may be incomplete
@@ -1587,17 +1587,22 @@ async def downloads():
 
 
 
-async def reading_states(series_list, lib, api_key, rd=None):
-    rd, gate = rd or svc.kavita, asyncio.Semaphore(6)
+def under_way(s) -> bool:
+    return progress_view(s, None, "")["status"] == "reading"
 
-    async def one(s):
+
+async def reading_states(series_list, api_key, rd):
+    """Where this person stands in each (series, library id); None for one the reader does not answer about."""
+    gate = asyncio.Semaphore(6)
+
+    async def one(s, lib):
         async with gate:
             try:
                 return await rd.reading_state(s, lib, api_key)
             except (httpx.HTTPError, KeyError):
                 return None
 
-    return await asyncio.gather(*(one(s) for s in series_list))
+    return await asyncio.gather(*(one(s, lib) for s, lib in series_list))
 
 
 def progress_view(s, state, web):
@@ -1611,10 +1616,15 @@ def progress_view(s, state, web):
     return out
 
 
+EVERY_SERIES = 100_000  # asked of a reader when the whole library is meant
+POSITIONS = 60  # series whose exact position is read at once: each costs the reader a call or more
+
+
 @app.get("/api/library")
 async def library(request: Request, kind: str = kinds.DEFAULT):
     """Every series of one kind, all languages together, as the reader this person reads in lists them; each card
-    knows its library and language."""
+    knows its library and language. The listing says what is unread, under way or finished; the volume and page come
+    with the first ones only (one more question to the reader per series), GET /api/library/positions has the others."""
     user, key = request.state.user, request.state.user["reader_key"]
     rd = readers.for_user(user)
     kind = kinds.pick(kind)
@@ -1626,20 +1636,46 @@ async def library(request: Request, kind: str = kinds.DEFAULT):
             lib = await rd.library(rd.lib_name(sh))
             if not lib:
                 continue
-            series_list = await rd.recent_series(limit=200, library_id=lib, api_key=key)
-            states = await reading_states(series_list, lib, key, rd) if key else [None] * len(series_list)
-            items += [(s, state, lib, lang) for s, state in zip(series_list, states)]
+            items += [(s, lib, lang) for s in await rd.recent_series(limit=EVERY_SERIES, library_id=lib, api_key=key)]
+        items.sort(key=lambda it: it[0].get("lastChapterAdded") or "", reverse=True)
+        first = [(s, lib) for s, lib, _ in items[:POSITIONS] if under_way(s)] if key else []
+        states = dict(zip([str(s["id"]) for s, _ in first], await reading_states(first, key, rd)))
     except httpx.HTTPError as exc:
         raise reader_down(rd, exc) from exc
-    items.sort(key=lambda it: it[0].get("lastChapterAdded") or "", reverse=True)
     return {"can_delete": user["role"] == "admin", "same_app": web.startswith("/"), "kind": kind,
             "has_kavita": bool(key), "reader": {"name": rd.name, "label": rd.label},
             "series": [{"id": s["id"], "name": s["name"], "pages": s.get("pages", 0), "lib": lib,
                         "lang": None if lang == DEFAULT_LANG else lang,
                         "read": s.get("pagesRead", 0) if key else 0, "added": s.get("lastChapterAdded"),
                         "cover": readers.cover_url(s), "url": f"{web}{rd.series_path(lib, s['id'])}",
-                        "progress": progress_view(s if key else {**s, "pagesRead": 0}, state, web)}
-                       for s, state, lib, lang in items]}
+                        "progress": progress_view(s if key else {**s, "pagesRead": 0}, states.get(str(s["id"])), web)}
+                       for s, lib, lang in items]}
+
+
+@app.get("/api/library/positions")
+async def library_positions(request: Request, ids: str = ""):
+    """{series id: progress} of the series on screen (`ids`, comma separated, POSITIONS at most): the volume and page
+    this person is at. A series the reader does not give is left out."""
+    user, rd = request.state.user, readers.for_user(request.state.user)
+    key, gate = user["reader_key"], asyncio.Semaphore(6)
+    if not key:
+        return {"positions": {}}
+
+    async def one(series_id):
+        async with gate:
+            try:
+                return await rd.series(series_id, key)
+            except httpx.HTTPStatusError:  # gone, or not in this person's libraries
+                return None
+
+    try:
+        web = await rd.web_base()
+        asked = [i for i in dict.fromkeys(ids.split(",")) if rd.valid_id(i)][:POSITIONS]
+        found = [s for s in await asyncio.gather(*(one(i) for i in asked)) if s]
+    except httpx.HTTPError as exc:
+        raise reader_down(rd, exc) from exc
+    states = await reading_states([(s, s.get("libraryId")) for s in found], key, rd)
+    return {"positions": {str(s["id"]): progress_view(s, state, web) for s, state in zip(found, states)}}
 
 
 @app.get("/api/continue")
@@ -1809,7 +1845,7 @@ async def library_details(series_id: str, request: Request, kind: str = kinds.DE
         if not key:
             series = {**series, "pagesRead": 0}
         lib = series.get("libraryId") or await rd.library(rd.lib_name(shelf(kind)))
-        state = (await reading_states([series], lib, key, rd))[0] if key else None
+        state = (await reading_states([(series, lib)], key, rd))[0] if key else None
         web = await rd.web_base()
     except httpx.HTTPError as exc:
         raise reader_down(rd, exc) from exc

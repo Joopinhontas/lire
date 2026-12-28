@@ -23,6 +23,7 @@ STUCK_STATES = {"stalledDL", "metaDL", "error", "missingFiles"}
 STUCK_AFTER = 600
 HASH_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 _overview: dict[tuple, tuple[float, dict]] = {}
+_overview_turn: dict[tuple, asyncio.Lock] = {}
 
 
 def core():
@@ -72,27 +73,41 @@ def series_state(s, volumes):
 
 async def overview(user):
     """Every series this person touched, across all of Lire's libraries, with volume detail, in the reader they
-    read in. Cached briefly."""
-    m, key, rd = core(), user["reader_key"], reader_of(user)
-    hit = _overview.get((user["id"], rd.name))
-    if hit and time.time() - hit[0] < OVERVIEW_TTL:
+    read in. Cached briefly; one page asks for it twice at once, the reader is asked once."""
+    who = (user["id"], reader_of(user).name)
+    async with _overview_turn.setdefault(who, asyncio.Lock()):
+        hit = _overview.get(who)
+        if not hit or time.time() - hit[0] >= OVERVIEW_TTL:
+            hit = _overview[who] = (time.time(), await read_overview(user, hit[1] if hit else None))
         return hit[1]
+
+
+def read_mark(s):
+    return s.get("pages"), s.get("pagesRead"), s.get("lastChapterAdded"), s.get("latestReadDate")
+
+
+async def read_overview(user, before):
+    """The overview, from the reader. The volumes of a series cost it a question each: only the series read or added to
+    since `before` (the last overview) are asked again."""
+    m, key, rd = core(), user["reader_key"], reader_of(user)
+    known = {str(s["id"]): (read_mark(s), st) for s, _, _, st in before["touched"]} if before else {}
     series = []
     for sh in m.shelves():
         lib = await rd.library(rd.lib_name(sh))
         if lib:
-            series += [(s, sh, lib) for s in await rd.recent_series(limit=1000, library_id=lib, api_key=key)]
+            series += [(s, sh, lib) for s in await rd.recent_series(limit=m.EVERY_SERIES, library_id=lib, api_key=key)]
     gate = asyncio.Semaphore(6)
 
-    async def volumes(s):
+    async def state(s):
+        mark, st = known.get(str(s["id"]), (None, None))
+        if mark == read_mark(s):
+            return st
         async with gate:
-            return await rd.volumes(s["id"], key)
+            return series_state(s, await rd.volumes(s["id"], key))
 
     touched = [it for it in series if it[0].get("pagesRead")]
-    detail = await asyncio.gather(*(volumes(s) for s, _, _ in touched))
-    data = {"series": series, "touched": [(s, sh, lib, series_state(s, vols)) for (s, sh, lib), vols in zip(touched, detail)]}
-    _overview[(user["id"], rd.name)] = (time.time(), data)
-    return data
+    states = await asyncio.gather(*(state(s) for s, _, _ in touched))
+    return {"series": series, "touched": [(s, sh, lib, st) for (s, sh, lib), st in zip(touched, states)]}
 
 
 def reader_of(user):
@@ -262,7 +277,7 @@ async def my_requests(request: Request, kind: str = "", ref: str = "", lang: str
             where.append(f"r.{col} = ?")
             params.append(value[:80])
     clause = f"WHERE {' AND '.join(where)} " if where else ""
-    rows = request_rows(clause + "ORDER BY r.created_at DESC LIMIT 50", tuple(params))
+    rows = request_rows(clause + "ORDER BY r.created_at DESC", tuple(params))
     return {"approval_required": needs_approval(user), "requests": [request_view(r) for r in rows]}
 
 

@@ -274,6 +274,55 @@ def test_author_follow_baseline_new_books_side_books_and_late_translations(bk, m
         assert con.execute("SELECT COUNT(*) FROM history WHERE event = 'book_announced'").fetchone()[0] == 2
 
 
+def test_an_author_followed_by_someone_else_stays_as_they_set_it(bk):
+    main, books, *_ = bk
+    with main.db() as con:
+        con.execute("INSERT INTO users (username, pw_hash, role, created_at, trusted) VALUES ('noa', 'x', 'member', 0, 1)")
+    admin, ami, noa = (as_user(main, name) for name in ("admin", "ami", "noa"))
+    url = "/api/books/author/OL1A/follow"
+    assert admin.post(url, json={"lang": "fr"}, headers=CSRF).status_code == 200
+
+    def settings():
+        return [(f["user_id"], f["ebook"], f["audiobook"], f["since"]) for f in books.follow_rows()]
+
+    before = settings()
+    res = ami.post(url, json={"lang": "fr", "ebook": False, "audiobook": True, "edit": True}, headers=CSRF)
+    assert res.status_code == 200 and res.json()["follow"]["can_edit"] is False and settings() == before
+    assert ami.get("/api/books/author/OL1A?lang=fr").json()["follow"]["can_edit"] is False
+    refused = ami.delete(f"{url}?lang=fr", headers=CSRF)
+    assert refused.status_code == 403 and "admin" in refused.json()["detail"] and settings() == before
+    assert ami.post(url, json={"lang": "en"}, headers=CSRF).status_code == 200  # another language is another follow
+    assert ami.delete(f"{url}?lang=en", headers=CSRF).status_code == 200 and settings() == before  # their own: theirs to end
+    # Someone trusted may change it, as with a series, but not without having seen it.
+    noa.post(url, json={"lang": "fr", "ebook": False, "audiobook": True}, headers=CSRF)
+    assert settings() == before
+    noa.post(url, json={"lang": "fr", "ebook": False, "edit": True}, headers=CSRF)
+    assert [s[:3] for s in settings()] == [(before[0][0], 0, 0)]
+    assert noa.delete(f"{url}?lang=fr", headers=CSRF).status_code == 200 and not settings()
+
+
+def test_the_missing_books_of_a_long_series_are_all_asked_for(bk, monkeypatch):
+    main, books, cat, _, _ = bk
+    for n in range(1, 31):
+        cat.works[f"OL{700 + n}W"] = {"title": f"The Ember Coast {n}", "author": "OL9A", "year": 2000 + n % 20,
+                                      "editions": {"fr": f"La Côte des Braises {n}"},
+                                      "series": {"key": "OL7S", "name": "The Ember Coast", "position": str(n)}}
+    asked = []
+
+    async def indexers(terms, categories=None):
+        asked.append(terms)
+        return [], 0
+
+    monkeypatch.setattr(main.svc, "prowlarr_many", indexers)
+    ami = as_user(main, "ami")
+    strip = ami.get("/api/books/OL701W/series?lang=fr").json()
+    missing = len(strip["missing"])
+    asked.clear()
+    res = ami.post("/api/books/OL701W/series/get", json={"lang": "fr"}, headers=CSRF)
+    assert missing >= 29 and len(res.json()["wanted"]) == missing
+    assert not asked  # the indexers are asked once the books are approved, not once per book before that
+
+
 def test_a_member_following_an_author_gets_requests_not_downloads(bk):
     main, books, cat, root, grabbed = bk
     member = as_user(main, "ami")

@@ -71,6 +71,7 @@
   "no_such_user": "Konto nicht gefunden.",
   "keep_admin": "Das Admin-Konto kann nicht gelöscht werden.",
   "follow_needs_trust": "Automatische Abos gibt es nur für vertrauenswürdige Konten: Frag einen Admin.",
+  "author_followed_by_other": "Jemand anderes hat diesen Autor abonniert: Nur diese Person oder ein Admin kann das beenden.",
   "request_not_found": "Anfrage nicht gefunden.",
   "request_decided": "Diese Anfrage wurde schon bearbeitet.",
   "request_failed": "Keines der angefragten Releases konnte gestartet werden: Lade die Serienseite neu und versuch es noch einmal.",

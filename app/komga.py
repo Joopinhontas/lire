@@ -110,7 +110,8 @@ def volumes_of(books, series_name):
 def series_of(series, books):
     """A Komga series and its books as the series dict Lire reads from Kavita (pages, progress, cover version)."""
     pages = sum((b.get("media") or {}).get("pagesCount") or 0 for b in books)
-    read = sum(c["pagesRead"] for c in map(chapter_of, books))
+    chapters = [chapter_of(b) for b in books]
+    read = sum(c["pagesRead"] for c in chapters)
     statuses = {(b.get("media") or {}).get("status") for b in books}
     # A series has no cover only once every book was analysed and none could be read: pending books get one soon.
     cover = "" if books and statuses <= {"ERROR", "UNSUPPORTED"} else series.get("lastModified") or "komga"
@@ -118,7 +119,8 @@ def series_of(series, books):
     meta = series.get("metadata") or {}
     return {"id": series["id"], "name": series.get("name") or meta.get("title") or "", "libraryId": series.get("libraryId"),
             "folderPath": series.get("url") or "", "pages": pages, "pagesRead": read, "coverImage": cover,
-            "lastChapterAdded": added, "localizedName": meta.get("title") or "",
+            "lastChapterAdded": added, "latestReadDate": max((c["lastReadingProgressUtc"] for c in chapters), default=""),
+            "localizedName": meta.get("title") or "",
             "originalName": series.get("name") or "", "reader": "komga",
             "alternates": [t.get("title") for t in meta.get("alternateTitles") or [] if t.get("title")]}
 

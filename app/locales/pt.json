@@ -71,6 +71,7 @@
   "no_such_user": "Conta não encontrada.",
   "keep_admin": "A conta de administrador não pode ser apagada.",
   "follow_needs_trust": "O acompanhamento automático é só para contas de confiança: peça a um administrador.",
+  "author_followed_by_other": "Outra pessoa acompanha este autor: só ela, ou um administrador, pode parar.",
   "request_not_found": "Pedido não encontrado.",
   "request_decided": "Este pedido já foi tratado.",
   "request_failed": "Nenhum dos lançamentos pedidos pôde ser iniciado: recarregue a página da série e tente de novo.",

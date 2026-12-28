@@ -71,6 +71,7 @@
   "no_such_user": "Cuenta no encontrada.",
   "keep_admin": "No se puede eliminar la cuenta de administrador.",
   "follow_needs_trust": "El seguimiento automático es solo para cuentas de confianza: pídeselo a un administrador.",
+  "author_followed_by_other": "Otra persona sigue a este autor: solo ella, o un administrador, puede dejar de seguirlo.",
   "request_not_found": "Solicitud no encontrada.",
   "request_decided": "Esta solicitud ya se ha gestionado.",
   "request_failed": "No se ha podido iniciar ninguno de los lanzamientos solicitados: recarga la ficha de la serie e inténtalo de nuevo.",

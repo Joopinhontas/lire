@@ -71,6 +71,7 @@
   "no_such_user": "Account non trovato.",
   "keep_admin": "L'account admin non può essere eliminato.",
   "follow_needs_trust": "Seguire in automatico è riservato agli account fidati: chiedi a un admin.",
+  "author_followed_by_other": "Qualcun altro segue questo autore: solo quella persona, o un admin, può smettere.",
   "request_not_found": "Richiesta non trovata.",
   "request_decided": "Questa richiesta è già stata gestita.",
   "request_failed": "Non è stato possibile avviare nessuna delle release richieste: ricarica la pagina della serie e riprova.",

@@ -206,6 +206,17 @@ def test_komga_alone_drives_the_library(komga_only):
     assert session["reader"]["name"] == "komga" and session["reader"]["available"] == [{"name": "komga", "label": "Komga"}]
 
 
+def test_positions_of_the_series_on_screen(komga_only):
+    main, fake = komga_only
+    c, uid = member(main, komga_key=None)
+    run(main.link_readers(uid, "ami", "pw"))
+    with main.db() as con:
+        key = con.execute("SELECT komga_key FROM users WHERE id = ?", (uid,)).fetchone()[0]
+    fake.set_progress(fake.keys[key], "B2", page=20)
+    got = c.get("/api/library/positions?ids=S1,NOPE").json()["positions"]
+    assert set(got) == {"S1"} and got["S1"]["volume"] == 2 and got["S1"]["read_url"] == f"{BASE}/book/B2/read"
+
+
 def test_open_at_a_page_and_mark_unread(komga_only):
     main, fake = komga_only
     import komga
