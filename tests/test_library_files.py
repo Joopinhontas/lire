@@ -422,3 +422,14 @@ def test_files_lifted_out_of_their_release_folder_are_still_there(lib):
     main.svc.qbit.torrents = torrents
     run(importer.scanner_pass())
     assert told(main) == ["imported"]
+
+
+def test_a_link_leading_out_does_not_close_the_manual_import(lib, tmp_path):
+    main, _, _, root, _, put, _ = lib
+    put(f"{S}/Other Thing 5 extra.cbz", f"{S}/{S} - Artbook 2.cbz")
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out/Hana Saga - Artbook 3.cbz").write_text("outside")
+    (root / "Away").symlink_to(tmp_path / "out")
+    r = ask(main, lambda c: c.get("/api/admin/manual-import"))
+    paths = [i["path"] for i in r.json()["items"]]
+    assert r.status_code == 200 and f"{S}/{S} - Artbook 2.cbz" in paths and not [p for p in paths if p.startswith("Away")]

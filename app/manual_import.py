@@ -106,6 +106,14 @@ def inside(sh, rel: str) -> Path:
     return path
 
 
+def reachable(sh, rel) -> bool:
+    """False for a file behind a link that leads out of the shelf: Lire never moves it, and it hides no other."""
+    try:
+        return bool(inside(sh, rel))
+    except HTTPException:
+        return False
+
+
 def clean_folder(name: str, depth: int = 1) -> str:
     """A series folder name typed by the admin: one level (up to three for a book: '<Author>/<Title>'), no hidden
     or special name."""
@@ -564,6 +572,7 @@ async def listing(root: str = "", path: str = ""):
             found = [(sh, rel, "browse") for rel in books]
         else:
             dirs, found = [], pending(held)
+        found = [f for f in found if reachable(f[0], f[1])]
         series, known, works = monitor.series_rows(), rules(), {}
         for sh in {root_id(sh): sh for sh, _, _ in found}.values():
             works[root_id(sh)] = book_folders(sh) if is_books(sh["kind"]) else None

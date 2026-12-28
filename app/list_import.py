@@ -69,8 +69,8 @@ WISH = {"to read", "want to read", "plan to read", "planning", "a lire", "wishli
 DROPPED = {"dropped", "abandonne", "did not finish", "dnf", "abandoned"}
 SERIAL = re.compile(r"(?i)^(.+?)[\s,:;\-(]*\b(?:t|tomes?|vols?\.?|volumes?|v)\s*\.?\s*(\d{1,3})\b")
 # what may follow the number of SERIAL: '-T12', ' à 12', ', T03', ' v2'
-MORE = re.compile(r"(?i)\s*(->|[-\u2013>~,&+/]|\b(?:to|au|a|\u00e0|et|and)\b)?\s*"
-                  r"(\b(?:t|tomes?|vols?\.?|volumes?|v)\s*\.?\s*)?(\d{1,3})\b")
+MORE = re.compile(r"(?i)\s*+(->|[-\u2013>~,&+/]|\b(?:to|au|a|\u00e0|et|and)\b)?\s*+"  # '*+': a cell full of blanks is read once
+                  r"(\b(?:t|tomes?|vols?\.?|volumes?|v)\s*+\.?\s*+)?(\d{1,3})\b")
 SHELF_NOTE = re.compile(r"\s*\([^()]*#\s*[\d.]+[^()]*\)\s*$")  # Goodreads: 'Dune (Dune, #1)'
 
 

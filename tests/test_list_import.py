@@ -295,3 +295,13 @@ def test_the_answer_says_how_many_lines_were_left_out(world, monkeypatch):
     li._jobs.clear()
     assert c.get("/api/list-import").json()["left"] == 2
     assert bring(c, b"Aa\n").json()["left"] == 0
+
+
+def test_a_title_full_of_blanks_is_read_at_once():
+    import time
+    import list_import
+    start = time.perf_counter()
+    list_import.MORE.match(" " * 5000 + "x")
+    assert time.perf_counter() - start < 0.5
+    assert [m.group(3) for m in map(list_import.MORE.match, (" - T12", " à 12", ", T03", " v2", "-12", "  &  4"))] == \
+        ["12", "12", "03", "2", "12", "4"]
