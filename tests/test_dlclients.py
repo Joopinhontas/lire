@@ -397,14 +397,14 @@ def test_a_usenet_job_that_cannot_move_never_holds_back_the_next(store, tmp_path
     for n in ("A", "B"):
         run(d.add("nzb", b"<nzb/>", f"/data/manga/Series {n}", "lire", category="manga", info_hash=n * 40,
                   release=f"Rel {n}"))
-    real = dc.shutil.move
+    real = dc.os.rename
 
-    def move(src, dst):
-        if "Rel A" in src:
+    def rename(src, dst):
+        if "Rel A" in str(src):
             raise PermissionError("read-only")
         return real(src, dst)
 
-    monkeypatch.setattr(dc.shutil, "move", move)
+    monkeypatch.setattr(dc.os, "rename", rename)
 
     def to_local(path):
         return lire / path.removeprefix("/data/manga/") if path.startswith("/data/manga/") else None
