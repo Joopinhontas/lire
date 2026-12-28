@@ -60,6 +60,7 @@ export async function render(token) {
     const th = (id, label) => `<th scope="col" aria-sort="${sort === id ? (id === "title" ? "ascending" : "descending") : "none"}"><button type="button" data-sort="${id}">${h.esc(label)}</button></th>`;
     box.innerHTML = `
       ${data.partial ? `<div class="banner banner-warn" role="status">${ICON.alert}<p>${h.esc(h.t("err.partialSources"))}</p></div>` : ""}
+      ${data.cut && !data.partial ? `<div class="banner banner-warn" role="status">${ICON.alert}<p>${h.esc(h.t("err.cutSources"))}</p></div>` : ""}
       ${data.approval ? `<div class="banner" role="note">${ICON.shield}<p>${h.esc(h.t("ops.r.approvalHint"))}</p></div>` : ""}
       <div class="ops-bar ops-bar-wrap">
         ${data.volumes.length ? `<div class="seg ops-vols" role="group" aria-label="${h.esc(h.t("ops.r.volumeFilter"))}">${vol(0, h.t("ops.r.allVolumes"))}${data.volumes.map((n) => vol(n, kinds.volumeLabel(q.kind, n, q.ref) ?? `T${n}`)).join("")}</div>` : ""}
