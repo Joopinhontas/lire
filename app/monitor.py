@@ -19,13 +19,14 @@ import json
 import logging
 import re
 import time
+from functools import partial
 from pathlib import Path
 from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from i18n import tr
-from parse import EXTRAS, alias_tokens, analyse, match_series, tokens
+from parse import EXTRAS, VARIANTS, alias_tokens, analyse, match_series, tokens
 from plan import build_plan, plausible_cap
 from pydantic import BaseModel, Field
 
@@ -565,12 +566,24 @@ def acceptable(s, releases, prof, rps, variant):
             and r.info_hash not in dead and profiles.rejection(r, prof, rps) is None]
 
 
-def choose(s, ok, prof, rps, variant, wanted, everything, forced=False):
+def edition_of(s, releases):
+    """The edition a series is locked on, None when it is not. A word of its own title is no edition ("Perfect
+    Garden"): a lock on one, from the time Lire read it so, means the regular edition."""
+    locked = s["variant"]
+    if locked and all(r.reject or r.variant != locked for r in releases) and any(
+            VARIANTS.get(t) == locked for name in [s["title"], *s["names"]] for t in tokens(name or "")):
+        return "Standard"
+    return locked
+
+
+def choose(s, ok, prof, rps, variant, wanted, everything, forced=False, known=None):
     """(picks, review): releases covering wanted volumes, best first by the profile. Packs that are mostly
-    unwanted are left for a human unless the search was asked for by hand."""
+    unwanted are left for a human unless the search was asked for by hand. `known`: volumes sure to exist
+    (plan.plausible_cap), `everything` and `wanted` when None."""
     if not wanted or not ok:
         return [], []
-    plan = build_plan(ok, variant, owned=(everything | wanted) - wanted, weight=lambda r: profiles.weight(r, prof, rps))
+    plan = build_plan(ok, variant, owned=(everything | wanted) - wanted, weight=lambda r: profiles.weight(r, prof, rps),
+                      known=everything | wanted if known is None else known)
     picks, review = [], []
     for r, vols in plan.picks:
         new = vols & wanted
@@ -635,12 +648,13 @@ async def search_series(s, numbers=None, user=None, entry=None):
     await in_a_pack(s)
     entry = entry or await entry_for(s)
     prof, rps = profiles.profile(s["profile_id"], s["kind"]), profiles.release_profiles(True)
-    variant = s["variant"] or m.default_variant(m.in_lang(entry["releases"], s["lang"]))
+    variant = edition_of(s, entry["releases"]) or m.default_variant(m.in_lang(entry["releases"], s["lang"]))
     ok = acceptable(s, entry["releases"], prof, rps, variant)
     card = entry["card"]
     found = [v for r in ok for v in r.volumes if v >= 1]
-    cap = plausible_cap(card.get("volumes"), card.get("status"), found)
-    top = max((v["number"] for v in volume_rows(s["id"])), default=0)
+    numbered = {v["number"] for v in volume_rows(s["id"])}
+    cap = plausible_cap(card.get("volumes"), card.get("status"), found, numbered)
+    top = max(numbered, default=0)
     seen = learned(ok, top, cap)
     add_volumes(s["id"], set(range(1, max(seen, default=0) + 1)), s["monitor_new"])
     vols = volume_rows(s["id"])
@@ -747,23 +761,33 @@ async def search_pass(limit=0, gap=None):
 
 # ---------- RSS sync ----------
 
+def reader_of(s):
+    """What reads a release for a manga or a comic, with all a search knows of it (main.series_base): the short forms
+    of its title, which need more care, its authors, its volume count once it is finished."""
+    card, names = s["card"] or {}, [n for n in s["names"] if n]
+    aliases = [alias_tokens(n) for n in names]
+    short = {tuple(a) for a in aliases if any(len(b) > len(a) and b[:len(a)] == a for b in aliases)}
+    return partial(analyse, aliases=aliases, categories=kinds.get(s["kind"]).categories, lang=None,
+                   loose=short & core().svc.loose_aliases(card, [], names),
+                   authors={t for name in card.get("authors") or [] for t in tokens(name) if len(t) > 2},
+                   complete=card.get("volumes") if card.get("status") == "FINISHED" else None)
+
+
 def rss_matches(s, raws, missing, top, prof, rps):
     """(release, wanted volumes) among the latest uploads for this series: missing volumes, and volumes after the
     last known one when the series monitors new volumes. The smallest set of releases, like a search."""
     if hook := HOOKS.get(s["kind"], {}).get("rss"):
         return hook(s, raws, missing, top, prof, rps)
-    cats = kinds.get(s["kind"]).categories
     if kinds.get(s["kind"]).source == kinds.OPENLIBRARY:  # books are read against their titles and authors
         import books
         releases = books.rss_releases(s, raws)
     else:
-        aliases = [alias_tokens(n) for n in s["names"] if n]
-        releases = [analyse(raw, aliases, categories=cats, lang=None) for raw in raws]
-    variant = s["variant"] or "Standard"
+        releases = list(map(reader_of(s), raws))
+    variant = edition_of(s, releases) or "Standard"
     ok = acceptable(s, releases, prof, rps, variant)
     wanted = {v for r in ok for v in r.volumes if v in missing or (s["monitor_new"] and v > top)}
     everything = set(range(1, top + 1)) | {v for r in ok for v in r.volumes if v >= 1}
-    return choose(s, ok, prof, rps, variant, wanted, everything)[0]
+    return choose(s, ok, prof, rps, variant, wanted, everything, known=set(range(1, top + 1)))[0]
 
 
 async def rss_pass():

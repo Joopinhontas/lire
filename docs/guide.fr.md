@@ -47,7 +47,7 @@ flowchart LR
 
 1. **Résoudre** la série et rassembler tous ses alias (français, anglais, romaji, synonymes).
 2. **Chercher** dans Prowlarr avec les meilleurs alias en parallèle et fusionner les résultats.
-3. **Analyser** chaque sortie (`app/parse.py`) : série, édition, format, langue, tomes.
+3. **Analyser** chaque sortie (`app/parse.py`) : série, édition, format, langue, tomes. Une recherche automatique écarte ce qui n'est pas le tome voulu : une édition qui a sa propre numérotation (Perfect, Master, VIZBIG...), un light novel, un extrait, une langue non demandée, ou un numéro de comics isolé (« Titre 002 (2019) », « Titre #2 »). La recherche interactive les montre quand même, avec la raison.
 4. **Planifier** (`app/plan.py`) : couverture gloutonne pondérée des tomes manquants, puis élagage des choix redondants ; les numéros de tomes invraisemblables sont plafonnés d'après le nombre connu.
 5. **Lancer** : les téléchargements partent dans qBittorrent avec un dossier par série et des tags, et le chien de garde remplace ceux qui bloquent.
 6. **Importer** (`app/importer.py`) : emballer, renommer, mettre de côté le fichier remplacé, demander le scan à Kavita et/ou Komga, écrire l'historique, notifier.

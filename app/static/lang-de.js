@@ -148,6 +148,7 @@ export default {
   "reject.spin_off": "Spin-off",
   "reject.unreadable_format": "nicht lesbares Format",
   "reject.chapters_only": "Kapitel statt Bände",
+  "reject.single_issue": "einzelnes Heft oder Kapitel, kein Band",
   "reject.no_volumes": "keine Bandnummern",
   "grab.moved": "{torrents} in „{folder}“",
   "grab.unknown": "Ein Release",

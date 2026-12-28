@@ -47,7 +47,7 @@ flowchart LR
 
 1. **Resolve** the series and gather every alias (French, English, romaji, synonyms).
 2. **Search** Prowlarr with the best few aliases in parallel and merge the results.
-3. **Parse** each release (`app/parse.py`): series match, edition, format, language, volumes.
+3. **Parse** each release (`app/parse.py`): series match, edition, format, language, volumes. An automatic search leaves out what is not the volume you want: an edition with its own numbering (Perfect, Master, VIZBIG...), a light novel, a sample, a language you did not ask for, or a single comic issue ("Title 002 (2019)", "Title #2"). The interactive search still lists them, with the reason.
 4. **Plan** (`app/plan.py`): weighted greedy cover of the missing volumes, then prune redundant picks; implausible volume numbers are capped against the known count.
 5. **Grab**: downloads go to qBittorrent with a per-series save path and tags, and the watchdog swaps stalled ones.
 6. **Import** (`app/importer.py`): pack, rename, set the replaced file aside, ask Kavita and/or Komga to scan, write the history, notify.
