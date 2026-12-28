@@ -247,7 +247,18 @@ export async function downloadsShown(token) {
   if (token !== c.token() || !mine.requests.length) return;
   box.innerHTML = `<section class="section" aria-labelledby="h-feat-mine">
     <div class="section-head"><h2 id="h-feat-mine">${c.esc(c.t("feat.req.mine"))}</h2><span class="count section-hint">${c.esc(c.t(mine.approval_required ? "feat.req.mineHint" : "feat.req.trustedHint"))}</span></div>
-    <div class="list">${mine.requests.slice(0, 12).map((r) => reqRow(r)).join("")}</div></section>`;
+    <div class="list"></div><div class="list-next"><p class="hint tnum" id="feat-mine-reach"></p><button class="btn btn-secondary" type="button" aria-describedby="feat-mine-reach">${c.esc(c.t("notif.more"))}</button></div></section>`;
+  const list = box.querySelector(".list"), next = box.querySelector(".list-next"), total = mine.requests.length;
+  const more = (n) => {
+    const from = list.children.length;
+    list.insertAdjacentHTML("beforeend", mine.requests.slice(from, from + n).map((r) => reqRow(r)).join(""));
+    const shown = list.children.length;
+    next.hidden = shown >= total;
+    next.querySelector("p").textContent = c.t("feat.filter.count", { shown: c.num(shown), total: c.num(total) });
+    return list.children[from];
+  };
+  more(12);
+  next.querySelector("button").addEventListener("click", () => more(50)?.querySelector("a")?.focus());
 }
 
 /** One request as a list row: status icon, title, volumes and age, the state in words. */

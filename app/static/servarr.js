@@ -385,21 +385,10 @@ function drawDetail(token, id, data) {
 
 /* ---------- Wanted ---------- */
 
-function groupBySeries(items) {
-  const out = new Map();
-  for (const it of items) {
-    const g = out.get(it.series_id) || { ...it, numbers: [], formats: new Set() };
-    g.numbers.push(it.number);
-    if (it.format) g.formats.add(it.format.toUpperCase());
-    out.set(it.series_id, g);
-  }
-  return [...out.values()];
-}
-
-/** One series of the Wanted lists: which volumes are missing, when they were last looked for. */
+/** One series of the Wanted lists (?by=series): which volumes are missing, when they were last looked for. */
 function wantedRow(g, kind) {
   const line = kind === "cutoff"
-    ? c.t("srv.wanted.cutoffLine", { vols: c.humanVolumes(g.numbers, true, g.kind, g.ref), formats: [...g.formats].join(", "), cutoff: g.cutoff.toUpperCase() }) + (g.upgrades ? "" : ` · ${c.t("srv.wanted.upgradesOff")}`)
+    ? c.t("srv.wanted.cutoffLine", { vols: c.humanVolumes(g.numbers, true, g.kind, g.ref), formats: [...new Set(g.formats.map((f) => f.toUpperCase()))].join(", "), cutoff: g.cutoff.toUpperCase() }) + (g.upgrades ? "" : ` · ${c.t("srv.wanted.upgradesOff")}`)
     : kinds.isSingle(g.kind) ? c.t(kinds.singleLabel(g.kind)) : c.humanVolumes(g.numbers, true, g.kind, g.ref);
   const when = g.searched_at ? c.t("srv.lastSearch", { ago: c.relTime(g.searched_at) }) : c.t("srv.neverSearched");
   return `<div class="row" data-tone="${kind === "cutoff" ? "idle" : "bad"}">
@@ -413,8 +402,7 @@ function wantedRow(g, kind) {
 }
 
 /** Activity > Now: the first series with missing volumes, and the way to the others. */
-export function missingBrief(items, max = 5) {
-  const groups = groupBySeries(items);
+export function missingBrief(groups, max = 5) {
   if (!groups.length) return "";
   return `<section class="section" aria-labelledby="h-miss"><div class="section-head"><h2 id="h-miss">${esc(c.t("srv.wanted.brief"))}</h2>
       ${isAdmin() ? `<button class="btn btn-secondary btn-small" type="button" data-search-all>${c.ICON.search} ${esc(c.t("srv.wanted.searchAll"))}</button>` : ""}</div>
@@ -451,11 +439,11 @@ async function renderWanted(token, kind) {
   c.setView(page(activityTitle(), `<p class="page-sub">${esc(c.t("srv.wanted.auto"))}</p>`, activityTabs("wanted")), { nav: "wanted" });
   let missing, cutoff;
   try {
-    [missing, cutoff] = await Promise.all([c.api("/api/servarr/wanted?kind=missing"), c.api("/api/servarr/wanted?kind=cutoff")]);
+    [missing, cutoff] = await Promise.all([c.api("/api/servarr/wanted?by=series&kind=missing"), c.api("/api/servarr/wanted?by=series&kind=cutoff")]);
   } catch (err) { return fail(token, err, () => renderWanted(token, kind)); }
   if (token !== c.token()) return;
   const data = kind === "cutoff" ? cutoff : missing;
-  const groups = groupBySeries(data.items);
+  const groups = data.items;
   const box = document.getElementById("srv-body");
   const empty = kind === "cutoff"
     ? c.stateHtml({ icon: c.ICON.check, title: c.t("srv.wanted.cutoffEmpty"), body: c.t("srv.wanted.cutoffHint") })

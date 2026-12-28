@@ -987,14 +987,20 @@ async def refresh_now(sid: int, request: Request):
     return await series_detail(sid, request)
 
 
+WANTED_MAX = 1000
+
+
 @router.get("/api/servarr/wanted")
-async def wanted(kind: str = "missing"):
+async def wanted(kind: str = "missing", by: str = "volume"):
+    """What monitored series miss (or have below the cutoff): one item per volume, the first WANTED_MAX of `total`;
+    with by=series one item per series, all of them, with its `numbers`."""
     downloading = await downloading_map()
     today = rc.today()
-    rows = []
+    rows, total = [], 0
     for s in series_rows("ORDER BY title COLLATE NOCASE"):
         prof = profiles.profile(s["profile_id"], s["kind"])
         busy = downloading.get((series_key(s), s["lang"]), set())
+        hits = []
         for v in volume_rows(s["id"]):
             state = volume_state(v, s["monitored"], busy, today)
             if kind == "cutoff":
@@ -1002,12 +1008,20 @@ async def wanted(kind: str = "missing"):
             else:
                 hit = state == "missing"
             if hit:
-                rows.append({"series_id": s["id"], "title": s["title"] or s["ref"], "kind": s["kind"], "ref": s["ref"],
-                             "lang": s["lang"],
-                             "cover": cover_of(s), "number": v["number"], "date": v["release_date"], "format": v["fmt"],
-                             "cutoff": prof["cutoff"], "profile": prof["name"], "upgrades": prof["upgrades"],
-                             "searchable": searchable(s), "searched_at": s["searched_at"] or None})
-    return {"kind": "cutoff" if kind == "cutoff" else "missing", "items": rows[:1000], "total": len(rows)}
+                hits.append(v)
+        if not hits:
+            continue
+        total += len(hits)
+        common = {"series_id": s["id"], "title": s["title"] or s["ref"], "kind": s["kind"], "ref": s["ref"],
+                  "lang": s["lang"], "cover": cover_of(s), "cutoff": prof["cutoff"], "profile": prof["name"],
+                  "upgrades": prof["upgrades"], "searchable": searchable(s), "searched_at": s["searched_at"] or None}
+        if by == "series":
+            rows.append({**common, "numbers": [v["number"] for v in hits],
+                         "formats": sorted({v["fmt"] for v in hits if v["fmt"]})})
+        else:
+            rows += [{**common, "number": v["number"], "date": v["release_date"], "format": v["fmt"]}
+                     for v in hits[:max(0, WANTED_MAX - len(rows))]]
+    return {"kind": "cutoff" if kind == "cutoff" else "missing", "items": rows, "total": total}
 
 
 async def search_everything():

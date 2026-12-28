@@ -1180,7 +1180,7 @@ async def series_view(entry, variant, lang="", user=None):
                    "missing": len(plan.missing), "dead": len(plan.dead), "horizon": horizon},
         "plan": {"picks": [release_view(keys[id(r)], r, vols, by_hash) for r, vols in plan.picks],
                  "size": plan.size, "label": fmt_volumes(plan.covered)},
-        "others": others[:60],
+        "others": others[:60], "others_total": sum(1 for v in others if v["volumes"]),  # the interactive search has them all
         "rejected": rejected.most_common(6),
         "found": len([r for r in releases if r.reject != "wrong_category"]),
         "partial": entry.get("partial", False),  # some searches failed: the list may be incomplete

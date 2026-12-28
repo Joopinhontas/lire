@@ -1132,7 +1132,7 @@ function seriesParts(data, chosen) {
       </details>` : "",
     others: others.length ? `
       <details class="more">
-        <summary><span>${esc(t("series.others"))} <span class="hint">(${others.length})</span></span>${ICON.chevron}</summary>
+        <summary><span>${esc(t("series.others"))} <span class="hint">(${esc(data.others_total > others.length ? t("feat.filter.count", { shown: num(others.length), total: num(data.others_total) }) : others.length)})</span></span>${ICON.chevron}</summary>
         <p class="note">${esc(t("series.othersHint"))}${rejected ? ` ${esc(t("series.rejected", { list: rejected }))}` : ""}</p>
         <div class="releases">${others.map((r) => row(r, false)).join("")}</div>
       </details>` : "",

@@ -106,7 +106,7 @@ async function renderNow(token) {
   /** Requests and missing volumes change slowly: once a minute, and after an answer. */
   async function side() {
     sideAt = Date.now();
-    const [req, miss] = await Promise.allSettled([h.api("/api/admin/requests"), h.api("/api/servarr/wanted?kind=missing")]);
+    const [req, miss] = await Promise.allSettled([h.api("/api/admin/requests"), h.api("/api/servarr/wanted?by=series&kind=missing")]);
     if (token !== h.token()) return;
     if (req.value) {
       asks = req.value;
