@@ -14,9 +14,11 @@ hashes and goes to the client holding them. Per client it translates:
 A client that cannot do something raises Unsupported, and the callers degrade safely: a file a client cannot rename
 inside a seeding torrent stays where it is (tidy skips it, seeding goes on), nothing is deleted or overwritten.
 Usenet has no seeding: a finished job is moved by Lire from the client's folder into its series folder (`settle`),
-and its files are renamed on disk like any file no torrent holds. Every item a client lists counts: when one does not
-answer while another does, what it last listed stays in the listing in the state OFFLINE, and when Lire knows nothing
-of it the whole listing fails (ClientDown): a missing answer is never read as "not downloading".
+and its files are renamed on disk like any file no torrent holds. A torrent of a shelf with a completed folder has a
+`source` too: its files are there, not in the library, and Lire only reads them (completed.py). Every item a client
+lists counts: when one does not answer while another does, what it last listed stays in the listing in the state
+OFFLINE, and when Lire knows nothing of it the whole listing fails (ClientDown): a missing answer is never read as
+"not downloading".
 
 A torrent is known by one hash everywhere in Lire: the v1 one when it has it (hybrids included), else the v2 one cut
 to 40 characters. Clients that list a hybrid under its v2 hash are translated (`present`)."""
@@ -55,6 +57,8 @@ def default_roots() -> dict:
     folder)."""
     return {k.name: f"/data/{kinds.get(k.home).dir}" for k in kinds.KINDS.values()}
 TIMEOUT = httpx.Timeout(30, connect=10)  # a machine that is off must not hold every page for half a minute
+APART_TAG = "lire-apart"  # grabbed for a completed folder: its files are never Lire's, whatever the settings become
+PLACED_TAG = "lire-placed"  # its files were put in the library from a completed folder (completed.py)
 INFINITE_ETA = 8640000  # qBittorrent's "unknown"
 DONE_UP = "stoppedUP"  # a usenet job that finished: nothing to seed
 USENET_FAILED = "failedDL"  # a usenet job the client gave up on (the watchdog replaces it at once)
@@ -139,6 +143,7 @@ class Config:
     priority: int = 1
     categories: dict = field(default_factory=lambda: {k.name: k.category for k in kinds.KINDS.values()})
     roots: dict = field(default_factory=default_roots)
+    completed: dict = field(default_factory=dict)  # {shelf: folder its finished files are in, as Lire sees it}
 
 
 # ---------- Small helpers ----------
@@ -1184,6 +1189,8 @@ class Downloads:
         self.seen: dict[int, list] = {}  # {client id: what it listed last}, for the time it does not answer
         self.lost: dict[int, tuple[float, ClientDown]] = {}  # {client id: (when, why)} it did not answer
         self.problems: dict[tuple, dict] = {}  # {(client id, job): why a finished job is not in its series folder}
+        self.apart: set[tuple] = set()  # (client id, torrent) whose files are in a completed folder, only ever read
+        self.awaiting: set[tuple] = set()  # (client id, torrent) finished, its files not in the completed folder yet
         self.loader = None  # called once before first use when nothing configured the clients yet
         self.configured = False
 
@@ -1238,12 +1245,16 @@ class Downloads:
         shelf = self.shelf_of((meta or {}).get("category")) or shelf
         if meta and meta.get("category"):
             category = meta["category"]
+        guessed = False
         if category is None and client.protocol == TORRENT and not client.native_tags:
             for k, root in c.roots.items():  # added by hand: its folder tells the shelf
-                if root and _within((item.get("save_path") or "").rstrip("/"), root.rstrip("/")):
-                    category = self.categories.get(k)
+                at, base = (item.get("save_path") or "").rstrip("/"), (root or "").rstrip("/")
+                if root and (_within(at, base) or (c.completed.get(k) and _within(at, f"{base}-lang"))):
+                    category, guessed = self.categories.get(k), True  # books and audiobooks may share that folder
         save = swap_root(item.get("save_path") or "", c.roots, self.roots, shelf)
         content = swap_root(item.get("content_path") or "", c.roots, self.roots, shelf)
+        tags = item.get("tags", "") if client.native_tags else (meta or {}).get("tags") or ""
+        source, source_root = self.kept_apart(client, item.get("save_path"), shelf, tags)
         state, h, problem = item.get("state"), (item.get("hash") or "").lower(), self.problems.get((c.id, item["remote"]))
         if client.protocol == TORRENT and meta and meta.get("info_hash"):
             h = meta["info_hash"]  # a hybrid torrent this client lists under its v2 hash
@@ -1257,10 +1268,54 @@ class Downloads:
                 elif state == DONE_UP:
                     state = "moving"  # finished, not in its series folder yet: settle() moves it
                     problem = self.problems.get((c.id, item["remote"]))
-        tags = item.get("tags", "") if client.native_tags else (meta or {}).get("tags") or ""
         return {**item, "hash": h, "category": category or item.get("category") or "", "tags": tags,
                 "save_path": save, "content_path": content, "state": state, "client": c.id, "client_name": c.name,
-                "protocol": client.protocol, "problem": problem}
+                "protocol": client.protocol, "problem": problem, "source": source, "saved": item.get("save_path") or "",
+                "source_root": source_root, "guessed": guessed, "stays": self.keeps(client, shelf, item.get("save_path")),
+                "apart": bool(source) or not {APART_TAG, PLACED_TAG}.isdisjoint(x.strip() for x in tags.split(",")),
+                "awaiting": bool(source) and (c.id, item["remote"]) in self.awaiting}
+
+    @staticmethod
+    def kept_apart(client, save_path, shelf, tags):
+        """(folder of its files as Lire sees it, completed folder it is in) for a torrent saved under a shelf with a
+        completed folder, else (None, None). Its folder tells, not its category: a cross-seed of another category
+        shares the files. One Lire imported without placing it was saved into the library itself, before the shelf
+        had a completed folder: it stays as it was."""
+        c, at = client.cfg, (save_path or "").rstrip("/")
+        have = {x.strip() for x in tags.split(",")}
+        if client.protocol != TORRENT or not c.completed or ("lire-scanned" in have and PLACED_TAG not in have):
+            return None, None
+        # The other languages are in the folder beside ('-lang'), as in the library; the deepest folder wins, as in
+        # swap_root, then the torrent's own shelf among those that share it.
+        under = [(len(base), k == shelf, k, suffix) for k, root in c.roots.items() if root.rstrip("/")
+                 for suffix in ("", "-lang") if _within(at, base := root.rstrip("/") + suffix)]
+        deepest = max((u[0] for u in under), default=0)
+        found = max((u for u in under if u[0] == deepest and c.completed.get(u[2])), default=None)
+        if not found:
+            return None, None
+        root = c.completed[found[2]] + found[3]
+        return root + at[deepest:], root
+
+    @staticmethod
+    def keeps(client, shelf, save_path) -> bool:
+        """The torrents of this shelf keep their files where the client has them: it has a completed folder for it, or
+        for one that shares its save folder. A torrent of no shelf does too, outside the folders of all of them."""
+        c, at = client.cfg, (save_path or "").rstrip("/")
+        if client.protocol != TORRENT or not c.completed:
+            return False
+        if shelf:
+            return any(c.completed.get(k) and root == c.roots.get(shelf) for k, root in c.roots.items())
+        return not any(_within(at, root.rstrip("/") + suffix) for root in c.roots.values() for suffix in ("", "-lang"))
+
+    def folder_of(self, client, save_path, shelf) -> str:
+        """One of Lire's save folders as this client names it. Books and audiobooks share Lire's: when the files of the
+        shelf stay with the client, its own folder for that shelf counts."""
+        return swap_root(save_path, self.roots, client.cfg.roots, shelf if self.keeps(client, shelf, "") else None)
+
+    def placed_at(self, t, save_path, shelf) -> tuple[str, str]:
+        """(folder, category) as the client of this item names them, for one of Lire's save folders."""
+        client = next(c for c in self.clients if c.cfg.id == t["client"])
+        return self.folder_of(client, save_path, shelf), client.cfg.categories.get(shelf) or ""
 
     def shelf_of(self, category):
         """The shelf one of Lire's categories names."""
@@ -1286,6 +1341,11 @@ class Downloads:
                 self.lost[cid] = (time.time() if time.time() - asked > 2 else 0, exc)
         meta = self.store.load(cid) if self.store and not client.native_tags else {}
         found = [self.present(client, it, meta.get(it["remote"])) for it in self.seen.get(cid, ())]
+        raw = [it.get("content_path") for it in self.seen.get(cid, ())]
+        kept = {path for path, it in zip(raw, found) if path and it["apart"]}
+        for path, it in zip(raw, found):  # a cross-seed of one kept apart shares its files, and has no tag of Lire
+            it["apart"] |= path in kept and "lire" not in [x.strip() for x in it["tags"].split(",")]
+            (self.apart.add if it["apart"] else self.apart.discard)((cid, it["remote"]))
         if exc:
             found = [{**it, "state": OFFLINE, "dlspeed": 0, "upspeed": 0, "eta": INFINITE_ETA} for it in found]
         return found, exc
@@ -1335,8 +1395,13 @@ class Downloads:
         client = self.pick(protocol)
         c = client.cfg
         shelf = self.shelf_of(category) or kinds.DEFAULT
-        layout = {"flatten": True} if flatten and isinstance(client, QBittorrent) else {}
-        remote = await client.add(kind, payload, swap_root(save_path, self.roots, c.roots), tags,
+        folder = self.folder_of(client, save_path, shelf)
+        apart = bool(self.kept_apart(client, folder, shelf, "")[0])
+        if apart:
+            tags = f"{tags},{APART_TAG}"
+        # An empty work folder in the library says nothing of the client's own: two releases must not share it there.
+        layout = {"flatten": True} if flatten and not apart and isinstance(client, QBittorrent) else {}
+        remote = await client.add(kind, payload, folder, tags,
                                   c.categories.get(shelf) or category, name=release, **layout)
         h = (h or remote or "").lower() or None
         if remote and self.store and not client.native_tags:
@@ -1368,16 +1433,25 @@ class Downloads:
                 await client.top_priority(ids)
 
     async def delete(self, hashes, files=True):
-        """Remove items; their files go too only when asked and the client can (see Client.can)."""
+        """Remove items; their files go too only when asked and the client can (see Client.can), never those of a
+        completed folder."""
         for client, ids in await self.groups(hashes):
-            await client.delete(ids, files=files and "delete_files" in client.can)
+            apart = [i for i in ids if (client.cfg.id, i) in self.apart]
+            if apart:
+                await client.delete(apart, files=False)
+            if own := [i for i in ids if i not in apart]:
+                await client.delete(own, files=files and "delete_files" in client.can)
             self.seen.pop(client.cfg.id, None)
             if self.store and not client.native_tags:
                 self.store.forget(client.cfg.id, ids)
+            for remote in ids:
+                self.awaiting.discard((client.cfg.id, remote))
+                if client.protocol == TORRENT:
+                    self.problems.pop((client.cfg.id, remote), None)
         for h in hashes:
             self.where.pop(h.lower(), None)
 
-    async def move(self, hashes, location):
+    async def move(self, hashes, location, shelf=None):
         for client, ids in await self.groups(hashes):
             if client.protocol == USENET and self.store:  # settle() puts it there once finished
                 meta = self.store.load(client.cfg.id)
@@ -1386,12 +1460,16 @@ class Downloads:
                 for i in ids:
                     self.store.save(client.cfg.id, i, save_path=location)
                 continue
-            await client.move(ids, swap_root(location, self.roots, client.cfg.roots))
+            if any((client.cfg.id, i) in self.apart for i in ids):
+                client.no("move")
+            await client.move(ids, self.folder_of(client, location, shelf))
 
     async def rename_file(self, info_hash, old, new):
         if new.startswith("/") or ".." in new.split("/"):
             raise ValueError(f"path outside the torrent: {new}")
         for client, ids in await self.groups([info_hash]):
+            if (client.cfg.id, ids[0]) in self.apart:
+                client.no("rename")
             await client.rename_file(ids[0], old, new)
 
     async def files(self, info_hash):
@@ -1404,12 +1482,15 @@ class Downloads:
             if "skip_files" in client.can:
                 await client.skip_files(ids[0], indexes)
 
-    async def add_tags(self, hashes, tags):
+    async def add_tags(self, hashes, tags, category=None):
+        """`category`: Lire's own, remembered for a client that has none, where the folder alone told it."""
         for client, ids in await self.groups(hashes):
             if client.native_tags:
                 await client.add_tags(ids, tags)
             elif self.store:
                 self.store.add_tags(client.cfg.id, ids, tags)
+                for i in ids if category else ():
+                    self.store.save(client.cfg.id, i, category=category)
 
     async def settle(self, to_local):
         """Finished usenet jobs move from where their client left them into their series folder (Lire's own move:
@@ -1530,7 +1611,7 @@ def relocate(src: Path, dst: Path, part: Path) -> bool:
 
 router = APIRouter()
 COLS = ("id", "name", "kind", "enabled", "priority", "url", "username", "secret",
-        *(f"{k}_{c}" for k in SHELVES for c in ("category", "root")))
+        *(f"{k}_{c}" for k in SHELVES for c in ("category", "root", "completed")))
 LEGACY = {"url": "download.qbit_url", "username": "download.qbit_user", "secret": "download.qbit_password"}
 
 
@@ -1562,7 +1643,9 @@ def resolve(row, roots, cats, legacy) -> Config:
                   username=row["username"] or inherit.get("username") or "",
                   secret=row["secret"] or inherit.get("secret") or "",
                   categories={k: row[f"{k}_category"] or cats[k] for k in SHELVES},
-                  roots={k: (row[f"{k}_root"] or roots[k]).rstrip("/") or "/" for k in SHELVES})
+                  roots={k: (row[f"{k}_root"] or roots[k]).rstrip("/") or "/" for k in SHELVES},
+                  completed={k: row[f"{k}_completed"] for k in SHELVES if row[f"{k}_completed"]}
+                  if KINDS[row["kind"]].protocol == TORRENT else {})
 
 
 def apply():
@@ -1585,6 +1668,7 @@ def view(row, roots, cats, legacy):
             "username": row["username"] or "", "secret_set": bool(cfg.secret),
             "categories": {k: row[f"{k}_category"] or "" for k in SHELVES},
             "roots": {k: row[f"{k}_root"] or "" for k in SHELVES},
+            "completed": {k: row[f"{k}_completed"] or "" for k in SHELVES},
             "inherited": {"url": "" if row["url"] else inherit.get("url") or "",
                           "username": "" if row["username"] else inherit.get("username") or "",
                           "categories": cats, "roots": roots}}
@@ -1615,6 +1699,34 @@ class ClientBody(BaseModel):
     book_root: str = Field(default="", max_length=300)
     audiobook_root: str = Field(default="", max_length=300)
     magazine_root: str = Field(default="", max_length=300)
+    manga_completed: str = Field(default="", max_length=300)  # torrents: where Lire finds the finished files
+    comics_completed: str = Field(default="", max_length=300)
+    book_completed: str = Field(default="", max_length=300)
+    audiobook_completed: str = Field(default="", max_length=300)
+    magazine_completed: str = Field(default="", max_length=300)
+
+
+def in_library(path: str) -> bool:
+    """A folder of the library, inside one or around one: its files would be imported over themselves. Another mount
+    of a shelf, or of a folder above it, is told by its inode."""
+    def ids(folder):  # of the folder, then of each one above it
+        for each in (Path(folder), *Path(folder).parents):
+            try:
+                st = os.stat(each)
+            except OSError:
+                yield None
+            else:
+                yield (st.st_dev, st.st_ino) if st.st_ino else None
+
+    real = os.path.realpath(path)
+    above = list(ids(real))
+    for shelf in {os.path.realpath(core().KINDS[kinds.get(k).home]["local"]) for k in SHELVES}:
+        for s in (shelf, shelf + "-lang"):
+            around = list(ids(s))
+            if _within(real, s) or _within(s, real) or (around[0] and around[0] in above) \
+                    or (above[0] and above[0] in around):
+                return True
+    return False
 
 
 def checked(body: ClientBody) -> dict:
@@ -1635,6 +1747,12 @@ def checked(body: ClientBody) -> dict:
         if root and not root.startswith("/"):
             bad(f"{k}_root")
         values[f"{k}_category"], values[f"{k}_root"] = cat or None, (root.rstrip("/") or "/") if root else None
+        given = getattr(body, f"{k}_completed").strip()
+        done = given.rstrip("/")
+        # A client that saves at '/' has no folder for the shelf: its paths could not be read from the completed one.
+        if given and (not done.startswith("/") or values[f"{k}_root"] == "/" or in_library(done)):
+            bad(f"{k}_completed")
+        values[f"{k}_completed"] = done or None
     if not values["name"]:
         bad("name")
     return values
@@ -1647,7 +1765,7 @@ def changed():
 
 @router.post("/api/admin/download-clients")
 async def create_client(body: ClientBody):
-    values = checked(body)
+    values = await asyncio.to_thread(checked, body)
     if not values["url"]:
         raise HTTPException(400, tr("bad_setting", field="url"))
     values["secret"] = body.secret or None
@@ -1661,7 +1779,7 @@ async def create_client(body: ClientBody):
 
 @router.put("/api/admin/download-clients/{cid}")
 async def update_client(cid: int, body: ClientBody):
-    values = checked(body)
+    values = await asyncio.to_thread(checked, body)
     if not values["url"] and not (values["kind"] == "qbittorrent" and defaults()[2].get("url")):
         raise HTTPException(400, tr("bad_setting", field="url"))  # nothing to fall back on
     if body.secret:
@@ -1701,8 +1819,10 @@ async def test_client(body: ClientProbe):
     """Connect with the values of the form; blank ones fall back on the saved client (or its defaults)."""
     roots, cats, legacy = defaults()
     saved = next((r for r in rows() if r["id"] == body.id), None) if body.id else None
-    values = checked(body)
-    row = {**dict.fromkeys(COLS), **(saved or {}), **{k: v for k, v in values.items() if v is not None}, "id": 0}
+    values = await asyncio.to_thread(checked, body)  # its folders may be on a slow mount
+    emptied = {k for k in body.model_fields_set if k.endswith("_completed")}  # no default to fall back on
+    row = {**dict.fromkeys(COLS), **(saved or {}),
+           **{k: v for k, v in values.items() if v is not None or k in emptied}, "id": 0}
     if body.secret:
         row["secret"] = body.secret
     cfg = resolve(row, roots, cats, legacy)
@@ -1710,7 +1830,12 @@ async def test_client(body: ClientProbe):
         return {"ok": False, "detail": "no_url"}
     client = KINDS[cfg.kind](cfg)
     try:
-        return {"ok": True, "detail": "version", "version": await client.version()}
+        version = await client.version()
+        if unseen := await asyncio.to_thread(
+                lambda: next((p for p in cfg.completed.values()
+                              if not (os.path.isdir(p) and os.access(p, os.R_OK | os.X_OK))), None)):
+            return {"ok": False, "detail": "completed_unseen", "error": unseen}
+        return {"ok": True, "detail": "version", "version": version}
     except ClientDown as exc:
         code = "host_refused" if "host refused" in str(exc).lower() else exc.code
         return {"ok": False, "detail": "unreachable" if code == "client_down" else code, "error": str(exc)[:80]}

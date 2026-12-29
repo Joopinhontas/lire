@@ -51,6 +51,8 @@
   "feed_too_many_redirects": "troppi reindirizzamenti",
   "feed_other": "risposta illeggibile",
   "unknown_release": "release sconosciuta",
+  "saved_elsewhere": "già in {client}, ma fuori dalla cartella «{folder}»: Lire non sposta i suoi file. Spostalo in quel client, poi scegli di nuovo questa release",
+  "other_category": "già in {client}, ma senza la categoria «{category}»: impostala in quel client, poi scegli di nuovo questa release",
   "indexer_refused": "l'indexer ha rifiutato il download",
   "link_failed": "l'indexer non ha fornito il file: {why}",
   "not_in_library": "Questa serie non è in questa libreria, eliminala dalla tua app di lettura (Kavita o Komga).",

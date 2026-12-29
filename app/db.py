@@ -137,6 +137,8 @@ COLUMNS = (("grabs", "user_id", "INTEGER"), ("grabs", "cover", "TEXT"), ("users"
 # Download clients have a category and a save folder per kind (dlclients.SHELVES); the first two come with the
 # table itself, the others are added here when the table is older than them.
 CLIENT_COLUMNS = tuple((f"{k}_{c}", "TEXT") for k in kinds.NAMES for c in ("category", "root"))
+# Where Lire finds the finished files of a client that does not save into the library (completed.py)
+CLIENT_COLUMNS += tuple((f"{k}_completed", "TEXT") for k in kinds.NAMES)
 
 
 def columns(con, table) -> set:

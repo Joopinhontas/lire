@@ -185,17 +185,20 @@ async def downloading_map(torrents=None):
     """{(series tag, lang): volumes on their way}, from live Lire torrents and the grab history. A download that
     just finished still counts until Kavita has had time to index it (ARRIVING), so it is never searched again."""
     import book_packs
+    from completed import lately, pending
+    from dlclients import PLACED_TAG
     m = core()
     if torrents is None:
         try:
             torrents = await m.svc.qbit.torrents()
         except (httpx.HTTPError, RuntimeError):
             return {}
-    live, also = {}, {}
+    live, also, late = {}, {}, lately(ARRIVING)
     for t in torrents:
         tags = m.torrent_tags(t)
         tag = m.series_tag(tags)
-        arriving = t.get("progress", 0) < 1 or time.time() - (t.get("completion_on") or 0) < ARRIVING
+        arriving = (t.get("progress", 0) < 1 or time.time() - (t.get("completion_on") or 0) < ARRIVING
+                    or pending(t, tags) or (PLACED_TAG in tags and t["hash"].lower() in late))
         if tag and arriving and m.STALLED_TAG not in tags and t.get("category") in m.CATEGORY_KIND:
             live[t["hash"].lower()] = (tag, m.torrent_lang(t))
             for ref in book_packs.brought(tags):  # a pack: the other books of the series it holds

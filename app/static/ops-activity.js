@@ -17,7 +17,7 @@ const volsTag = (x) => (kinds.isSingle(x.kind) ? `<span class="tag">${h.esc(h.t(
 const STATE = {
   downloading: [ICON.get, "live"], importing: [ICON.books, "live"], moving: [ICON.books, "live"],
   checking: [ICON.recheck, "idle"], searching: [ICON.search, "idle"], waiting: [ICON.pause, "idle"],
-  queued: [ICON.top, "idle"], paused: [ICON.pause, "idle"], set_aside: [ICON.block, "bad"],
+  awaiting: [ICON.pause, "idle"], queued: [ICON.top, "idle"], paused: [ICON.pause, "idle"], set_aside: [ICON.block, "bad"],
   error: [ICON.alert, "bad"], missing: [ICON.alert, "bad"], offline: [ICON.alert, "idle"], done: [ICON.check, "done"],
 };
 
@@ -87,7 +87,7 @@ async function removeDialog(i) {
     fields: `<div class="ops-checks">
       <label class="ops-check"><input type="checkbox" name="blocklist"><span><b>${h.esc(h.t("ops.q.removeBlock"))}</b><small>${h.esc(h.t("ops.q.removeBlockHint"))}</small></span></label>
       ${!i.can || i.can.includes("delete_files") ? `<label class="ops-check"><input type="checkbox" name="delete_files"><span><b>${h.esc(h.t("ops.q.removeFiles"))}</b><small>${h.esc(h.t("ops.q.removeFilesHint"))}</small></span></label>`
-        : `<p>${badge(ICON.info, h.t("ops.q.keepsFiles", { client: i.client || "" }), "idle")}</p>`}
+        : `<p>${badge(ICON.info, i.apart ? h.t("ops.q.keepsApart") : h.t("ops.q.keepsFiles", { client: i.client || "" }), "idle")}</p>`}
     </div>`,
   });
   return data && { blocklist: data.has("blocklist"), delete_files: data.has("delete_files") };

@@ -39,6 +39,7 @@ function dayText(value) {
 const STATE = () => ({
   owned: { icon: c.ICON.check, tone: "done" },
   downloading: { icon: c.ICON.down, tone: "live" },
+  awaiting: { icon: c.ICON.folder, tone: "idle" },
   requested: { icon: c.ICON.clock, tone: "idle" },
   unreleased: { icon: c.ICON.clock, tone: "idle" },
   wanted: { icon: c.ICON.search, tone: "live" },
@@ -50,7 +51,7 @@ function stateLine(state, dateValue) {
   const st = STATE()[state] || STATE().none;
   const words = state === "unreleased"
     ? (dateValue && dateValue.length >= 7 ? c.t("bk.state.unreleased", { date: dayText(dateValue) }) : c.t("bk.state.unreleasedSoon"))
-    : c.t(`bk.state.${state}`);
+    : c.t(state === "awaiting" ? "dl.status.awaiting" : `bk.state.${state}`);
   return `<p class="status bk-state" data-tone="${st.tone}" data-state="${esc(state)}">${st.icon}<span>${esc(words)}</span></p>`;
 }
 
@@ -362,7 +363,7 @@ function tileHtml(format, e, parts, main) {
   const icon = format === "audiobook" ? c.ICON.headphones : c.ICON.book;
   return `<div class="bk-tile" data-format="${format}" data-state="${esc(e.state)}">
       <div class="bk-tile-head"><span class="bk-tile-icon" aria-hidden="true">${icon}</span><h3>${esc(c.t(format === "audiobook" ? "bk.audiobook" : "bk.ebook"))}</h3></div>
-      ${stateLine(e.state, e.date)}
+      ${stateLine(e.state === "downloading" && e.awaiting ? "awaiting" : e.state, e.date)}
       ${parts.hint ? `<p class="hint bk-tile-hint">${esc(parts.hint)}</p>` : ""}
       ${parts.note ? `<p class="hint bk-tile-hint bk-rejected">${esc(parts.note)}</p>` : ""}
       ${primary || parts.quiet ? `<div class="bk-tile-actions">${primary}${parts.quiet}</div>` : ""}
@@ -377,14 +378,14 @@ function releaseRows(data, releases = data.releases, format = "ebook") {
   const ask = !data.can_get;
   return releases.map((r) => `
     <div class="row bk-release">
-      <span class="row-lead" aria-hidden="true">${r.state === "available" ? (format === "audiobook" ? c.ICON.headphones : c.ICON.book) : r.state === "done" ? c.ICON.check : c.ICON.down}</span>
+      <span class="row-lead" aria-hidden="true">${r.state === "available" ? (format === "audiobook" ? c.ICON.headphones : c.ICON.book) : r.state === "done" ? c.ICON.check : r.state === "awaiting" ? c.ICON.folder : c.ICON.down}</span>
       <div class="row-main">
         <div class="row-title bk-release-title">${esc(r.title)}</div>
         <div class="row-meta">${r.format ? `<span class="tag">${esc(r.format.toUpperCase())}</span>` : ""}${r.collection ? `<span class="tag state">${esc(c.t("bk.collection"))}</span>` : ""}${r.doubt ? `<span class="tag state">${esc(c.t("bk.doubt"))}</span>` : ""}${r.official ? `<span class="tag good">${esc(c.t("release.official"))}</span>` : ""}<span>${esc([r.size ? c.fmtSize(r.size) : null, c.tn(r.seeders, "n.source")].filter(Boolean).join(" · "))}</span></div>
       </div>
       <div class="row-actions">${r.state === "available"
         ? `<button class="btn btn-secondary btn-small" type="button" data-bk="key" data-format="${format}" data-key="${esc(r.key)}">${esc(c.t(ask ? "bk.askThis" : "bk.getThis"))}</button>`
-        : `<span class="status" data-tone="${r.state === "done" ? "done" : "live"}">${r.state === "done" ? c.ICON.check : c.ICON.down}${esc(c.t(r.state === "done" ? "bk.badge.owned" : "bk.badge.downloading"))}</span>`}</div>
+        : `<span class="status" data-tone="${r.state === "done" ? "done" : r.state === "awaiting" ? "idle" : "live"}">${r.state === "done" ? c.ICON.check : r.state === "awaiting" ? c.ICON.folder : c.ICON.down}${esc(c.t(r.state === "done" ? "bk.badge.owned" : r.state === "awaiting" ? "dl.status.awaiting" : "bk.badge.downloading"))}</span>`}</div>
     </div>`).join("");
 }
 

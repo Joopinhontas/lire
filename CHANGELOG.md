@@ -2,6 +2,14 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## Unreleased
+
+### Added
+- **Downloads kept apart from the library.** A torrent client can now have, for each shelf, a folder where Lire finds its finished files: a seedbox synchronised home, or downloads and library kept apart as Sonarr does. Lire waits until every file is there, adds them to the series folder with a hard link or a copy, and never touches the originals. Off by default. By @nicodarge (#34).
+
+### Changed
+- **A series is not deleted while files are being moved or copied.** Lire refuses until they are done, since the end of the move could bring its folder back. In the same way, tidying, manual imports and other deletions are refused while a series is being deleted, and automatic imports wait.
+
 ## [3.5.0] - 2026-12-29
 
 ### Added

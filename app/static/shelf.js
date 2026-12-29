@@ -389,9 +389,10 @@ const STATE = { owned: "own", paper: "paper", downloading: "dl", planned: "plan"
 const TEXT = { own: "sh.on", paper: "sh.gap.paper", dl: "sh.gap.downloading", plan: "sh.planned", miss: "sh.missing", dead: "sh.dead", wait: "sh.wait" };
 
 export class SeriesShelf {
-  /** Blank volumes while the server answers. root: the shelf's box; title: written on the spines; label(n, state, p): what a book is called. */
-  constructor(token, root, { cover, title, count, label }) {
-    Object.assign(this, { token, cover, title, count, label, box: null });
+  /** Blank volumes while the server answers. root: the shelf's box; title: written on the spines; label(n, state, p): what a book is called;
+   * awaits(n): whether it is downloaded and waits for its files. */
+  constructor(token, root, { cover, title, count, label, awaits }) {
+    Object.assign(this, { token, cover, title, count, label, awaits, box: null });
     this.covers = new Map(); // number -> the reader's volume, once the series is known to the library
     this.library = null;
     this.waiting = true;
@@ -493,7 +494,8 @@ export class SeriesShelf {
     const it = this.rayon.items[this.rayon.focus];
     if (!it?.n || this.waiting) { this.box.tome.innerHTML = ""; this.said = ""; return; }
     const v = this.volume();
-    const sub = v ? (isRead(v) ? c.t("sh.read") : isOpen(v) ? c.t("sh.page", { page: v.read, pages: v.pages }) : c.t("sh.on")) : `${c.t(TEXT[it.state])}${it.state === "dl" ? ` · ${c.percent(Math.floor(it.p * 100))}` : ""}`;
+    const awaited = it.state === "dl" && this.awaits?.(it.n);
+    const sub = awaited ? c.t("dl.status.awaiting") : v ? (isRead(v) ? c.t("sh.read") : isOpen(v) ? c.t("sh.page", { page: v.read, pages: v.pages }) : c.t("sh.on")) : `${c.t(TEXT[it.state])}${it.state === "dl" ? ` · ${c.percent(Math.floor(it.p * 100))}` : ""}`;
     const also = it.both ? ` · ${c.t("sh.alsoPaper")}` : "";
     const said = `${it.n}|${sub}${also}|${Boolean(v)}`;
     if (said === this.said) return;

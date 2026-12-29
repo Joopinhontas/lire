@@ -32,6 +32,7 @@ from pathlib import Path, PurePosixPath
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
+from dlclients import PLACED_TAG
 from i18n import tr
 from pack import ARCHIVES, IMAGES, files_under, hidden, volume_name, volume_of
 from parse import ARTICLES, EXTRAS, FORMATS, IN_ONE_RE, MARKER, NOISE, OFFICIAL, REMAINDER_FILLER, STOP_TOKENS, \
@@ -308,8 +309,9 @@ def to_local(path):
 
 
 class Held(dict):
-    """{local file path: (hash, path inside the torrent, local save path)}; `shared` are the files two downloads hold
-    (a cross-seed): renamed through one of them, the other would lose them."""
+    """{local file path: (hash, path inside the torrent, local save path)}; `shared` are the files that keep their name:
+    two downloads hold them (a cross-seed), and renamed through one of them the other would lose them, or they are where
+    a torrent of a completed folder would save them, though Lire placed none of its files there."""
 
     def __init__(self):
         super().__init__()
@@ -319,10 +321,13 @@ class Held(dict):
 async def torrent_files(only: Path | None = None):
     """The files the download clients hold (Held) and the paths still downloading."""
     m = core()
-    held, busy = Held(), set()
+    held, busy, apart = Held(), set(), []
     for t in await m.svc.qbit.torrents():
         save = to_local(t.get("save_path"))
         if save is None or (only is not None and only != save and only not in save.parents and save not in only.parents):
+            continue
+        if t.get("apart"):  # its files are in a completed folder: it holds none of the library's
+            apart.append((t["hash"], save, PLACED_TAG in m.torrent_tags(t)))
             continue
         done = t.get("progress", 0) >= 1 and not str(t.get("state", "")).startswith(("moving", "checking"))
         for f in await m.svc.qbit.files(t["hash"]):
@@ -332,6 +337,13 @@ async def torrent_files(only: Path | None = None):
             held[path] = (t["hash"], f["name"], save)
             if not done:
                 busy.add(path)
+    if held or not all(placed for *_, placed in apart):
+        ours, theirs = set(), set()
+        for info_hash, save, placed in apart:
+            (ours if placed else theirs).update({save / f["name"] for f in await m.svc.qbit.files(info_hash)})
+        # Placed: Lire's own copies, unless a torrent that has its files there holds them too. Not placed: a file there
+        # is the client's, which saves into the library after all (a completed folder set by mistake).
+        held.shared |= (held.keys() & ours) | (theirs - ours)
     return held, busy
 
 
@@ -395,10 +407,10 @@ def link_to_same(src: Path, dst: Path):
         raise OSError(errno.ELOOP, "link not followed from its new folder", str(src))
 
 
-def copy_whole(src: Path, dst: Path):
-    """`src` copied to another disk under a '.part' name, checked, then put in place if the name is still free. What
-    stops midway leaves nothing behind."""
-    part = dst.with_name(dst.name + ".part")
+def copy_whole(src: Path, dst: Path, part: Path | None = None):
+    """`src` copied to another disk under a '.part' name (or as `part`), checked, then put in place if the name is still
+    free. What stops midway leaves nothing behind."""
+    part = part or dst.with_name(dst.name + ".part")
     try:
         shutil.copy2(src, part)
         if part.stat().st_size != src.stat().st_size:
@@ -430,12 +442,19 @@ def rename_on_disk(src: Path, dst: Path):
 async def move(series_dir: Path, mv, held) -> str | None:
     """One move; None when done, else why it was skipped. Never overwrites, never leaves `series_dir` (the series
     folder for tidy, the common folder of both ends for a manual import). `held` follows the file."""
+    import completed
     m = core()
     src, dst = series_dir / mv["from"], series_dir / mv["to"]
     if not src.is_file():
         return "gone"
     if os.path.lexists(dst):
         return "exists"
+    if await asyncio.to_thread(lambda: completed.holds(src.parent) or completed.holds(dst.parent)):  # a link made by hand
+        m.log.info("tidy: %s keeps its name, it is in a completed folder", src)
+        return "refused"
+    if src in getattr(held, "shared", ()):
+        m.log.info("tidy: %s keeps its name, a download may hold it", src)
+        return "refused"
     hit = held.get(src)
     if hit is None:
         try:
@@ -447,9 +466,6 @@ async def move(series_dir: Path, mv, held) -> str | None:
             m.log.warning("tidy: %s not moved: %r", src, exc)
             return "error"
         return None
-    if src in getattr(held, "shared", ()):
-        m.log.info("tidy: %s keeps its name, two downloads hold it", src)
-        return "refused"
     if src.is_symlink() and src.parent != dst.parent and not os.path.isabs(os.readlink(src)):
         m.log.info("tidy: %s keeps its name, its client would break the link", src)
         return "refused"
@@ -473,6 +489,7 @@ async def move(series_dir: Path, mv, held) -> str | None:
 
 
 async def apply_plan(sh, plan, held) -> dict:
+    import completed
     series_dir = sh["local"] / plan["folder"]
     done, skipped = 0, []
     for mv in plan["moves"]:
@@ -482,6 +499,8 @@ async def apply_plan(sh, plan, held) -> dict:
         else:
             done += 1
     for d in plan["dirs"]:
+        if await asyncio.to_thread(completed.holds, series_dir / d):
+            continue
         try:
             (series_dir / d).rmdir()  # only an empty folder goes
         except OSError:

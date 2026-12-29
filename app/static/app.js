@@ -923,7 +923,8 @@ function releaseRow(r, { checked = false, disabled = false } = {}) {
   const fmt = r.format ? `<span class="tag">${esc(r.format.toUpperCase())}</span>` : "";
   const pct = r.progress != null ? ` ${percent(Math.floor(r.progress * 100))}` : "";
   const state = r.state === "downloading" ? `<span class="tag state">${ICON.down}${esc(t("release.downloading"))}${pct}</span>`
-    : r.state === "done" ? `<span class="tag state">${ICON.check}${esc(t("release.done"))}</span>` : "";
+    : r.state === "awaiting" ? `<span class="tag state">${STATUS.awaiting.icon}${esc(t("dl.status.awaiting"))}</span>`
+      : r.state === "done" ? `<span class="tag state">${ICON.check}${esc(t("release.done"))}</span>` : "";
   const vols = r.volumes.length ? humanVolumes(r.volumes, false) : "?";
   return `
     <label class="release"${disabled ? ' aria-disabled="true"' : ""}>
@@ -938,17 +939,23 @@ function releaseRow(r, { checked = false, disabled = false } = {}) {
     </label>`;
 }
 
+let awaited = new Set(); // the volumes of the series page downloaded, but whose files are not there yet
+
 /** Progress per volume from the releases being downloaded (0 to 1). */
 function volumeProgress(data) {
-  const out = new Map();
-  for (const r of [...data.plan.picks, ...data.others]) {
-    if (r.state !== "downloading") continue;
+  const out = new Map(), releases = [...data.plan.picks, ...data.others];
+  const of = (state) => releases.filter((r) => r.state === state).flatMap((r) => r.volumes);
+  awaited = new Set(of("awaiting"));
+  of("downloading").forEach((v) => awaited.delete(v));
+  for (const r of releases) {
+    if (r.state !== "downloading" && r.state !== "awaiting") continue;
     for (const v of r.volumes) out.set(v, r.progress ?? 0);
   }
   return out;
 }
 
 function spineLabel(n, state, p) {
+  if (state === "downloading" && awaited.has(n)) return t("series.spine", { n, state: t("dl.status.awaiting") });
   return state === "downloading" && p != null ? t("series.spineLive", { n, pct: percent(Math.floor(p * 100)) }) : t("series.spine", { n, state: t(`shelf.${state}`) });
 }
 
@@ -1002,7 +1009,7 @@ async function renderSeries(token, sp, params) {
       </form>
     </div>`, { nav: "series" });
   // The shelf is up at once, its volumes still blank: they take their place when the server answers.
-  const rack = new shelf.SeriesShelf(token, main.querySelector("#sr-ray"), { cover: card?.cover, title: card?.title, count: card?.volumes, label: spineLabel });
+  const rack = new shelf.SeriesShelf(token, main.querySelector("#sr-ray"), { cover: card?.cover, title: card?.title, count: card?.volumes, label: spineLabel, awaits: (n) => awaited.has(n) });
 
   const controller = new AbortController();
   inflight = controller;
@@ -1077,7 +1084,8 @@ const squash = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 /** Real progress on the shelf while tomes are on the way; the page updates from the server once they land. */
 function watchSeriesDownloads(token, page) {
   const { data } = page;
-  const releases = [...data.plan.picks, ...data.others].filter((r) => r.state === "downloading");
+  const coming = (d) => [...d.plan.picks, ...d.others].filter((r) => r.state === "downloading" || r.state === "awaiting");
+  let releases = coming(data), told = false;
   if (!data.counts.downloading && !releases.length) return;
   const box = main.querySelector("#live-progress");
   const tick = async () => {
@@ -1085,6 +1093,18 @@ function watchSeriesDownloads(token, page) {
     if (token !== renderToken) return null;
     setBadge(dl.groups.filter(isActive).length);
     const g = dl.groups.find((x) => x.folder === data.folder && x.lang === data.lang && x.kind === data.kind);
+    if (g?.status === "awaiting" || (g?.status === "importing" && releases.some((r) => r.state === "awaiting"))) {
+      if (!told && releases.some((r) => r.state === "downloading")) { // it finished with the page open: the shelf says so too
+        told = true;
+        const fresh = await page.fetch();
+        if (token !== renderToken) return null;
+        page.apply(fresh);
+        releases = coming(fresh);
+      }
+      box.hidden = false; // finished on the client, not in the library: nothing new to fetch yet
+      box.innerHTML = `<p>${statusHtml(groupState(g))}</p>`;
+      return g.status === "awaiting" ? 30000 : 5000;
+    }
     if (!g || g.progress >= 1) {
       box.hidden = false;
       box.innerHTML = `<p class="status" data-tone="live">${spinner}${esc(t("series.liveDone"))}</p>`;
@@ -1092,7 +1112,8 @@ function watchSeriesDownloads(token, page) {
       if (token !== renderToken) return null;
       box.hidden = true;
       page.apply(fresh);
-      return null;
+      releases = coming(fresh);
+      return g?.status === "importing" && releases.some((r) => r.state === "awaiting") ? 5000 : null; // files still to come
     }
     const byName = new Map(g.items.map((i) => [squash(i.name), i.progress]));
     const perVol = new Map();
@@ -1482,6 +1503,7 @@ const STATUS = {
   checking: { icon: ICON.refresh, tone: "idle" },
   searching: { icon: ICON.search, tone: "idle" },
   waiting: { icon: ICON.clock, tone: "idle" },
+  awaiting: { icon: ICON.folder, tone: "idle" },
   queued: { icon: ICON.queue, tone: "idle" },
   paused: { icon: ICON.pause, tone: "idle" },
   error: { icon: ICON.alert, tone: "bad" },

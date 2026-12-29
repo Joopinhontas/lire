@@ -51,6 +51,8 @@
   "feed_too_many_redirects": "zu viele Weiterleitungen",
   "feed_other": "unlesbare Antwort",
   "unknown_release": "unbekanntes Release",
+  "saved_elsewhere": "schon in {client}, aber außerhalb des Ordners „{folder}“: Lire verschiebt seine Dateien nicht. Verschiebe es in diesem Client und wähle dieses Release dann erneut",
+  "other_category": "schon in {client}, aber ohne die Kategorie „{category}“: Setze sie in diesem Client und wähle dieses Release dann erneut",
   "indexer_refused": "der Indexer hat den Download abgelehnt",
   "link_failed": "der Indexer hat die Datei nicht geliefert: {why}",
   "not_in_library": "Diese Serie liegt nicht in dieser Bibliothek, lösche sie in deinem Reader (Kavita oder Komga).",
