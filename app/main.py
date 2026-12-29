@@ -2488,14 +2488,10 @@ async def healthz():
     return {"ok": True}
 
 
-<<<<<<< HEAD
 for router in (art.router, features.router, notify.router, tidy.router, wrapped.router, anilist.router,
-               anilist_progress.router, *monitor.ROUTERS, activity.router, live.router, conf.router, dlclients.router, system.router, connect.router,
-=======
-for router in (art.router, features.router, notify.router, tidy.router, wrapped.router, anilist.router, related.router, *monitor.ROUTERS,
-               activity.router, live.router, conf.router, dlclients.router, system.router, connect.router,
->>>>>>> feat/related-series
-               manual_import.router, uploads.router, list_import.router, *books.ROUTERS, newsstand.router, magazines.router):  # before the SPA catch-all below
+               anilist_progress.router, related.router, *monitor.ROUTERS, activity.router, live.router, conf.router,
+               dlclients.router, system.router, connect.router, manual_import.router, uploads.router,
+               list_import.router, *books.ROUTERS, newsstand.router, magazines.router):  # before the SPA catch-all below
     app.include_router(router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
