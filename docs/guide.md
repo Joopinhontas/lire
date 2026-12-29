@@ -19,6 +19,7 @@ Everything to set up and run Lire, one topic per section. New here? Start with t
 - [Notifications (Discord, Telegram, ntfy, email...)](#notifications-discord-telegram-ntfy-email)
 - [Import my library](#import-my-library)
 - [Manual import](#manual-import)
+- [Volumes on paper](#volumes-on-paper)
 - [AniList](#anilist)
 - [API key](#api-key)
 - [On an iPad](#on-an-ipad)
@@ -267,6 +268,14 @@ When a table has both the length of a series and the volumes you own, the volume
 ## Manual import
 
 When Lire cannot read a file name (no volume number, chapters, a numbered artbook or guide, a spin-off, a release folder at the root of a shelf), the file stays where it is and shows up in **Activity > "..." > Manual import** (also linked from the tidy plan). Each file comes with Lire's guess: series, volume or special (issue or hors-série for a magazine), shelf, edition. Correct it (a series Lire knows, one found on AniList, or a new folder), check the name it will get and what is in the way, then import one file or a whole selection; for a selection the volume numbers are read from each name. A name already taken gives a `+2` duplicate; a volume already owned is only replaced when you tick it, and the old file is set aside with the `.replaced` suffix, never deleted. A selection is filed as a whole: volumes shifted by one or swapped only change names, and if a file cannot move the old one goes back in place. Files a torrent holds move through qBittorrent so they keep seeding (a move out of the torrent's folder is refused). Reading progress is kept, Kavita rescans, the history records the import, and the series chosen for a release name is remembered for the next one. **Browse a folder** lists every book of any folder of your shelves, and nothing outside them.
+
+## Volumes on paper
+
+You already have part of a series on your bookshelf? On the page of a manga or a comic, press **On paper** and tick the volumes you own (**From volume 1 to** ticks a whole run). The marks are yours alone: they change nothing for the other people of your server.
+
+By default Lire does not download those volumes for you: the plan of the series page leaves them out, and so do the automatic searches of a series you follow, better versions included. Tick **Download their digital version too** if you want the files as well. Unticking a volume makes it wanted again, a volume you pick by hand is always downloaded, and a pack that also holds the volumes you own still comes whole. A volume can be on paper and in the library at once.
+
+**Account menu > My paper collection** lists your series with the volumes you own and the numbers left to buy. That list relies on the volumes Lire knows: for a finished manga whose translation is behind, it may name volumes that are not out in your language yet.
 
 ## AniList
 

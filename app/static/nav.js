@@ -13,7 +13,7 @@ const NAV = [
   { id: "settings", href: "#/reglages", label: "nav.settings", icon: ICON.settings, admin: true },
 ];
 /** The entry each section of the app lives under (setView names the section). */
-const AREA = { home: "search", monitored: "library", import: "library", anilist: "library", calendar: "activity", wanted: "activity",
+const AREA = { home: "search", monitored: "library", import: "library", anilist: "library", paper: "library", calendar: "activity", wanted: "activity",
   downloads: "activity", approvals: "activity", system: "settings", accounts: "settings" };
 const counts = { dl: 0, req: 0 };
 const labels = {};

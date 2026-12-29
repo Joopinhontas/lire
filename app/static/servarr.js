@@ -29,6 +29,7 @@ const ICON = {
 const VSTATE = () => ({
   downloaded: { icon: c.ICON.check, tone: "done" },
   downloading: { icon: c.ICON.down, tone: "live" },
+  paper: { icon: c.ICON.book, tone: "idle" },
   unreleased: { icon: c.ICON.clock, tone: "idle" },
   unmonitored: { icon: ICON.bellOff, tone: "idle" },
   missing: { icon: c.ICON.alert, tone: "bad" },
@@ -316,6 +317,7 @@ function drawDetail(token, id, data) {
         </header>
         <dl class="srv-stats">
           <div class="stat"><dd class="tnum">${esc(ownedText(data, true))}</dd><dt>${esc(c.t("srv.stat.owned"))}</dt></div>
+          ${cnt.paper ? `<div class="stat"><dd class="tnum">${cnt.paper}</dd><dt>${esc(c.t("srv.stat.paper"))}</dt></div>` : ""}
           <div class="stat"><dd class="tnum">${cnt.missing}</dd><dt>${esc(c.t("srv.stat.missing"))}</dt></div>
           <div class="stat"><dd class="tnum">${cnt.unreleased}</dd><dt>${esc(c.t("srv.stat.unreleased"))}</dt></div>
           <div class="stat">${data.next ? `<dd>${esc(c.t("srv.next", { n: data.next.number, date: fmtDate(data.next.date, { day: "numeric", month: "short" }) }))}</dd>` : `<dd class="srv-dd-quiet">${esc(c.t("srv.nextNone"))}</dd>`}<dt>${esc(c.t("srv.stat.next"))}</dt></div>

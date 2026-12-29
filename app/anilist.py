@@ -14,6 +14,7 @@ from plan import build_plan, default_variant
 from pydantic import BaseModel, Field
 
 import monitor
+import paper
 import settings as conf
 
 router = APIRouter()
@@ -157,7 +158,8 @@ async def request_series(user, anilist_id, lang, upto=0):
         raise down
     owned, downloading, _, _ = own
     pool = [r for r in m.in_lang(entry["releases"], lang) if r.info_hash not in m.failed_hashes()]
-    plan = build_plan(pool, default_variant(pool), owned=owned | downloading | set(range(1, upto + 1)),
+    owned = owned | downloading | set(range(1, upto + 1)) | paper.skipped(user, "manga", anilist_id, lang)
+    plan = build_plan(pool, default_variant(pool), owned=owned,
                       known_volumes=entry["card"].get("volumes"), status=entry["card"].get("status"))
     keys = {id(r): k for k, r in entry["by_key"].items()}
     picks = [keys[id(r)] for r, _ in plan.picks]

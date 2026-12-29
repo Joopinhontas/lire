@@ -7,7 +7,7 @@
 //     slice   the series cover: the small picture of a spine without a strip, on a plain colour
 //     title, num   written on every drawn spine, always at the same place
 //     plate   number written on the front of a volume shown with the cover of its series
-//     state   own, wait (not known yet), dl (on the way, p from 0 to 1), plan, soon, miss, dead
+//     state   own, wait (not known yet), dl (on the way, p from 0 to 1), plan, soon, miss, dead, paper (owned as a real book)
 //   mode: "loop" (the book pulled out on the left, the others follow) or "clamp" (the whole shelf, edge to edge)
 // Pictures and custom properties go through the CSSOM: the page's CSP refuses inline style attributes.
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)");

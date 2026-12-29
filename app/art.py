@@ -311,11 +311,13 @@ def monitored_row(kind, lang, folder, ref=None):
     return dict(zip(("id", "ref", "query", "title", "monitored", "cover"), row)) if row else None
 
 
-async def shelf_around(rd, series, sh, info):
+async def shelf_around(rd, series, sh, info, user=None):
     """What surrounds the volumes a library page lists: `gaps` (volumes known in this language and not owned, with
     their state), the series page that can get them, and whether the series is followed. Volumes only exist on
-    evidence, as everywhere (monitor.py): the count of the original edition never draws an empty slot."""
+    evidence, as everywhere (monitor.py): the count of the original edition never draws an empty slot. The volumes
+    `user` has on paper are theirs alone; one the person who follows the series has on paper is only not looked for."""
     import monitor
+    import paper
     kind, lang = sh["kind"], sh["lang"]
     parts = readers.folder_of(rd, sh, series).split("/")
     folder = "/".join(parts[:kinds.get(kind).depth])
@@ -333,10 +335,16 @@ async def shelf_around(rd, series, sh, info):
             out["follow"] = {"id": row["id"]}
         coming = (await monitor.downloading_map()).get((kinds.tag(kind, row["ref"]), lang), set())
         today = time.strftime("%Y-%m-%d")
-        for v in monitor.volume_rows(row["id"]):
+        rows, mine = monitor.volume_rows(row["id"]), paper.marks(user, kind, row["ref"], lang)[0]
+        for v in rows:
             state = monitor.volume_state(v, True, coming, today)
+            if state not in ("downloaded", "downloading") and v["number"] in mine:
+                state = "paper"
+            elif state == "paper":
+                state = "unmonitored"
             if state != "downloaded":
                 out["gaps"].append({"n": v["number"], "state": state, "date": v["release_date"]})
+        out["gaps"] += [{"n": n, "state": "paper", "date": None} for n in sorted(mine - {v["number"] for v in rows})]
     return out
 
 

@@ -49,6 +49,7 @@ import newsstand
 import manual_import
 import monitor
 import notify
+import paper
 import readers
 import services as svc
 import tidy
@@ -1318,14 +1319,16 @@ async def series_view(entry, variant, lang="", user=None):
     releases, card = in_lang(entry["releases"], lang), entry["card"]
     chosen = variant or default_variant(releases)
     dead = failed_hashes()
-    plan = build_plan([] if unknown else [r for r in releases if r.info_hash not in dead], chosen, owned=owned | downloading,
-                      known_volumes=card.get("volumes"),
-                      status=card.get("status"))
+    on_paper, digital = paper.marks(user, entry["kind"], card["id"], lang)
+    skip = set() if digital else on_paper  # what this person has on paper is not chosen for them
+    plan = build_plan([] if unknown else [r for r in releases if r.info_hash not in dead], chosen,
+                      owned=owned | downloading | skip, known_volumes=card.get("volumes"), status=card.get("status"))
     keys = {id(r): k for k, r in entry["by_key"].items()}
     picked = {id(r) for r, _ in plan.picks}
-    horizon = max([plan.horizon, *owned, *downloading])
+    horizon = max([plan.horizon, *owned, *downloading, *on_paper])
     spines = [{"n": n, "state": "owned" if n in owned else "downloading" if n in downloading
-              else "planned" if n in plan.covered else "dead" if n in plan.dead else "missing"}
+              else "planned" if n in plan.covered - skip else "paper" if n in on_paper
+              else "dead" if n in plan.dead else "missing", **({"paper": True} if n in on_paper else {})}
              for n in range(1, horizon + 1)]
     others = [release_view(keys[id(r)], r, r.volumes, by_hash) for r in releases
               if not r.reject and r.variant == chosen and id(r) not in picked]
@@ -1347,7 +1350,9 @@ async def series_view(entry, variant, lang="", user=None):
                      for k, v in sorted(summary.items(), key=lambda kv: (kv[0] != "Standard", -len(kv[1]["seeded"])))],
         "shelf": spines,
         "counts": {"owned": len(owned), "downloading": len(downloading), "planned": len(plan.covered),
-                   "missing": len(plan.missing), "dead": len(plan.dead), "horizon": horizon},
+                   "missing": len(plan.missing - on_paper), "dead": len(plan.dead - on_paper), "horizon": horizon,
+                   "paper": len(on_paper), "have": len(owned | skip)},
+        "paper": {"numbers": sorted(on_paper), "digital": digital} if user and entry["kind"] in paper.KINDS else None,
         "plan": {"picks": [release_view(keys[id(r)], r, vols, by_hash) for r, vols in plan.picks],
                  "size": plan.size, "label": fmt_volumes(plan.covered)},
         "others": others[:60], "others_total": sum(1 for v in others if v["volumes"]),  # the interactive search has them all
@@ -2136,7 +2141,7 @@ async def library_details(series_id: str, request: Request, kind: str = kinds.DE
     return {**info, "id": series["id"], "name": series["name"], "pages": series.get("pages", 0),
             "cover": readers.cover_url(series), "url": f"{web}{rd.series_path(lib, series['id'])}",
             "reader": {"name": rd.name, "label": rd.label}, "progress": progress_view(series, state, web),
-            "listen": listen, **await art.shelf_around(rd, series, library_shelf(rd, series, kind), info)}
+            "listen": listen, **await art.shelf_around(rd, series, library_shelf(rd, series, kind), info, request.state.user)}
 
 
 def _within(path: str, base: str) -> bool:
@@ -2367,6 +2372,7 @@ async def delete_user(uid: int, request: Request):
         con.execute("DELETE FROM notifications WHERE user_id = ?", (uid,))
         con.execute("DELETE FROM connections WHERE user_id = ?", (uid,))
         con.execute("DELETE FROM author_follows WHERE user_id = ?", (uid,))  # nobody left to approve for
+        paper.forget(con, uid)
     note = tr("accounts_kept", name=user["username"], services=", ".join(kept)) if kept else None
     return {"ok": True, **({"note": note} if note else {})}
 
@@ -2485,7 +2491,7 @@ async def healthz():
     return {"ok": True}
 
 
-for router in (art.router, features.router, notify.router, tidy.router, wrapped.router, anilist.router, *monitor.ROUTERS,
+for router in (art.router, features.router, notify.router, tidy.router, wrapped.router, anilist.router, paper.router, *monitor.ROUTERS,
                activity.router, live.router, conf.router, dlclients.router, system.router, connect.router,
                manual_import.router, uploads.router, list_import.router, *books.ROUTERS, newsstand.router, magazines.router):  # before the SPA catch-all below
     app.include_router(router)
