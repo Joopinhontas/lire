@@ -450,7 +450,7 @@ async def send_everything(request: Request):
 
 
 def wake():
-    """The AniList loop looks now instead of at its next hour."""
+    """The AniList loop looks now instead of in ten minutes."""
     event = core().LOOPS.get("anilist", {}).get("wake")
     if event:
         event.set()

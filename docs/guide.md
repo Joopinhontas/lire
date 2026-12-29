@@ -53,6 +53,8 @@ flowchart LR
 6. **Import** (`app/importer.py`): pack, rename, set the replaced file aside, ask Kavita and/or Komga to scan, write the history, notify.
 7. **Monitor** (`app/monitor.py`): refresh each series (files, metadata, release dates), search what is wanted on a schedule, read the indexers' latest releases in between.
 
+**From one series to the next.** At the end of a manga series page, *In the same universe* shows its prequels, sequels, side stories and spin-offs, and *You might like* what its readers recommend on AniList. Each one says whether it is in the library, followed or requested. AniList's answer is kept for a week.
+
 **When a service does not answer.** Lire says which one and why (not answering, too many requests, access refused, a sign-in page instead of the service). While Kavita or Komga does not say what it holds, a series page shows the volumes last known, chooses nothing for you and downloads nothing: a silent reader never counts as an empty library. An indexer that answers "too many requests" to a download link is asked again a little later, up to three times, in background downloads. When an indexer gives only its first results, the page says that the list may be cut short: Lire reads the next pages of the indexers that have pages (up to 500 results per search).
 
 ## Requirements
@@ -93,7 +95,7 @@ Connections and secrets live in `lire.env`; [`lire.env.example`](../lire.env.exa
 | `WANTED_SEARCH_HOURS` / `WANTED_SEARCH_MAX` | `24` / `3` | Hours between two automatic searches of a series, and series searched per pass |
 | `RSS_SYNC_MINUTES` | `30` | Minutes between two reads of the indexers' latest releases |
 | `GOOGLE_BOOKS_API_KEY` | empty | Release dates for the calendar |
-| `FOLLOW_INTERVAL_HOURS` | `12` | Hours between two exchanges with the AniList accounts linked by readers: lists read, progress sent |
+| `FOLLOW_INTERVAL_HOURS` | `12` | Hours between two reads of the AniList lists linked by readers |
 | `ANILIST_CLIENT_ID` | Lire's own | AniList application through which readers [send their progress](#anilist); the id is public. To offer no sending at all, empty the field in **Settings > Libraries > Lists** |
 | `GRAB_MAX` | `60` | Most files one download may ask for (1 to 400). Reading their links takes as long as the indexer's rate limit needs (100 files, one every 4 s: about 7 minutes). **Download** of several files on a series page, approving a member's request and **Search missing** go on in the background and the page can be left: the result, with the reason of each file that could not be sent, comes on the page or in the notifications. A restart of Lire drops what it had not sent yet; a request being approved then goes back to pending |
 | `STALL_HOURS` / `BLACKLIST_DAYS` | `6` / `14` | When a download counts as stalled, and how long its release stays blocklisted |
@@ -281,7 +283,7 @@ Nothing to configure: a reader opens **My AniList** in the account menu and give
 - Only what is finished from then on is sent. A button sends what was already read, when AniList is behind.
 - Lire sends the highest finished volume, never a lower number than AniList has. Series paused, dropped or being reread on AniList keep that status, and completed ones are left alone. A series is marked as completed once its last volume is finished and AniList says it has ended.
 - Manga only: comics, novels and magazines are not sent. A series whose AniList entry Lire is not sure of is listed on the page and nothing is sent for it.
-- Sending happens every `FOLLOW_INTERVAL_HOURS`.
+- A finished volume goes out within about ten minutes.
 - The code gives access to the AniList account: Lire keeps it in its database, never shows it again, and erases it when the account is unlinked. AniList makes it last one year; Lire then says so in the notifications, and a new code picks up where the old one stopped.
 
 ## API key

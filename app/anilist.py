@@ -129,7 +129,8 @@ def states(user, ids, names_in_library, lists):
     for entries in lists.values():
         for e in entries:
             ref = str(e["id"])
-            in_lib = ref in grabbed or bool({fold_name(e["title"]), fold_name(e["romaji"])} & names_in_library)
+            names = {fold_name(n) for n in (e["title"], e["romaji"], *(e.get("synonyms") or ()))} - {""}
+            in_lib = ref in grabbed or bool(names & names_in_library)
             out[e["id"]] = ("followed" if ref in followed else "requested" if ref in requested
                             else "library" if in_lib else "missing")
     return out
