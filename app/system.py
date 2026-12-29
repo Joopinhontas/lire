@@ -390,6 +390,7 @@ async def restore_backup(name: str, request: Request):
 API_ROUTES = [
     ("GET", "/api/search", "Search manga series on AniList by title (q, two letters at least)."),
     ("GET", "/api/series/{anilist_id}", "One manga series: releases found, download plan, shelf of volumes."),
+    ("GET", "/api/series/{anilist_id}/related", "Series linked to a manga series, and series its readers recommend, with what Lire has of each."),
     ("GET", "/api/comics", "One comics series by name (q): releases found and download plan."),
     ("GET", "/api/library", "Series in the reader's libraries (Kavita or Komga) of one kind (kind=manga or comics)."),
     ("GET", "/api/library/positions", "Volume and page the reader is at in some series of the library (ids, 60 at most)."),

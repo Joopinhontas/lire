@@ -681,6 +681,34 @@ function setupBell() {
   pollUnread(true);
 }
 
+/* ---------- Links between series ---------- */
+
+const HAVE = { library: "check", followed: "bell", requested: "clock" }; // what Lire has of a series -> its icon
+
+/** Hook, at the end of a manga series page: its universe, then what its readers recommend. Asked when the reader comes near;
+ *  without an answer, or without anything to show, the page stays as it is. */
+export function related(page, anilistId) {
+  const box = document.createElement("div");
+  page.append(box);
+  const near = new IntersectionObserver(async (entries) => {
+    if (box.isConnected && !entries.some((e) => e.isIntersecting)) return;
+    near.disconnect();
+    if (!box.isConnected) return;
+    let found;
+    try { found = await c.api(`/api/series/${anilistId}/related`); } catch { return box.remove(); } // a bonus: nothing to say when it fails
+    const row = (key, cards) => (cards.length ? `<section class="section" aria-labelledby="h-rel-${key}">
+      <div class="section-head"><h2 id="h-rel-${key}">${c.esc(c.t(`feat.rel.${key}`))}</h2></div>
+      <div class="rail">${cards.map((e) => c.resultCard(e, e.title, {
+        link: e.relation && c.t(`feat.rel.${e.relation}`),
+        state: HAVE[e.state] ? `${c.ICON[HAVE[e.state]]}<span class="feat-al-state">${c.esc(c.t(`feat.al.state.${e.state}`))}</span>` : "",
+      })).join("")}</div></section>` : "");
+    c.remember([...found.universe, ...found.similar]);
+    box.innerHTML = row("universe", found.universe) + row("similar", found.similar);
+    if (!box.firstElementChild) box.remove();
+  }, { rootMargin: "600px 0px" });
+  near.observe(box);
+}
+
 /* ---------- AniList: the reader's public lists, follow what they read ---------- */
 
 const AL_LANGS = ["fr", "en", "ja", "es", "it", "de"];

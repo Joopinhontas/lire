@@ -50,6 +50,7 @@ import manual_import
 import monitor
 import notify
 import readers
+import related
 import services as svc
 import tidy
 import uploads
@@ -112,7 +113,7 @@ user_failures: dict[str, list[float]] = {}
 api_hits: dict[str, list[float]] = {}
 COVER_DIR = STATE_DIR / "covers"
 RATE_LIMITS = [(re.compile(path), limit, 60) for path, limit in (  # what asks the indexers and catalogues
-    (r"/api/series/", 30), (r"/api/search", 90), (r"/api/releases", 30),
+    (r"/api/series/(?!\d+/related$)", 30), (r"/api/series/\d+/related$", 60), (r"/api/search", 90), (r"/api/releases", 30),
     (r"/api/servarr/series/\d+/(search|refresh)$", 40))]
 
 
@@ -2485,7 +2486,7 @@ async def healthz():
     return {"ok": True}
 
 
-for router in (art.router, features.router, notify.router, tidy.router, wrapped.router, anilist.router, *monitor.ROUTERS,
+for router in (art.router, features.router, notify.router, tidy.router, wrapped.router, anilist.router, related.router, *monitor.ROUTERS,
                activity.router, live.router, conf.router, dlclients.router, system.router, connect.router,
                manual_import.router, uploads.router, list_import.router, *books.ROUTERS, newsstand.router, magazines.router):  # before the SPA catch-all below
     app.include_router(router)

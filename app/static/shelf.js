@@ -378,6 +378,7 @@ export async function render(token, id, params) {
   if (token !== c.token()) return;
   if (!card) light(glowOf(details.cover));
   describe();
+  if (details.anilist_id) c.related($("title").closest(".page"), details.anilist_id);
   if (!books.length || details.gaps.length || !card) { if (vols.length || details.gaps.length) draw(!books.length); }
   else tell();
 }

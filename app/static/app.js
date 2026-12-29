@@ -649,14 +649,16 @@ function coverHtml(src, title, sizes = "(max-width: 699px) 42vw, 180px") {
   return `<img src="${esc(small || src)}"${set} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">`;
 }
 
-function resultCard(card, query) {
-  const meta = [card.year, card.volumes ? tn(card.volumes, "n.volume") : null, statusLabel(card.status),
+/** A series as a cover. link: what it is to the series on the page, instead of its year and volumes. state: what Lire has of it, an icon and words. */
+function resultCard(card, query, { link = "", state = "" } = {}) {
+  const meta = link || [card.year, card.volumes ? tn(card.volumes, "n.volume") : null, statusLabel(card.status),
     card.format === "ONE_SHOT" ? t("home.oneShot") : null].filter(Boolean).join(" · ");
   return `
     <a class="cover-link" href="#/serie/${card.id}?q=${encodeURIComponent(query)}">
       <div class="cover">${coverHtml(card.cover, card.title)}</div>
       <div class="cover-title">${esc(card.title)}</div>
       <div class="cover-meta">${esc(meta)}</div>
+      ${state && `<div class="cover-meta">${state}</div>`}
     </a>`;
 }
 
@@ -1349,6 +1351,7 @@ function drawSeries(token, sp, query, first, rack) {
   updateBar();
   wireSynopsis(main);
   features.seriesDrawn(token, first); // hook: request status, "ask" button for members
+  if (kinds.isAniList(sp.kind)) features.related(main.querySelector(".series-page"), card.id);
   if (first.translating) followTranslation(token, main, () => page.fetch());
   followSearch(token, page);
 
@@ -2080,13 +2083,13 @@ translateDom();
 syncLangButton();
 shelf.init({ // hook: helpers handed to shelf.js
   api, esc, t, tn, toast, percent, errText, AuthError, me, ICON, setView, backLink, applyStagger, showError, synopsisHtml, wireSynopsis,
-  followTranslation, resetProgress, deleteSeries, goReader, inReader, listenTime, route, token: () => renderToken,
+  followTranslation, resetProgress, deleteSeries, goReader, inReader, listenTime, route, token: () => renderToken, related: features.related,
   fmtDay: (day) => ops.fmtDate(Date.parse(day) / 1000, { time: false }),
 });
 features.init({ // hook: helpers handed to features.js
   api, esc, t, tn, num, percent, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, fmtSize, relTime,
   refreshBadge, spinner, ICON, AuthError, me, token: () => renderToken, errText, stateHtml, statusHtml,
-  setCount: nav.setCount, goReader, inReader,
+  setCount: nav.setCount, goReader, inReader, resultCard, remember: (cards) => cards.forEach((card) => seen.set(String(card.id), card)),
 });
 servarr.init({ // hook: helpers handed to servarr.js
   api, esc, t, tn, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, relTime, spinner, ICON, AuthError,

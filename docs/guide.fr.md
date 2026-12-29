@@ -53,6 +53,8 @@ flowchart LR
 6. **Importer** (`app/importer.py`) : emballer, renommer, mettre de côté le fichier remplacé, demander le scan à Kavita et/ou Komga, écrire l'historique, notifier.
 7. **Suivre** (`app/monitor.py`) : rafraîchir chaque série (fichiers, métadonnées, dates de sortie), chercher ce qui manque à intervalle régulier, lire entre-temps les dernières sorties des indexeurs.
 
+**D'une série à l'autre.** En bas de la fiche d'un manga, *Dans le même univers* montre ses préquelles, ses suites, ses histoires parallèles et ses spin-offs, et *Tu pourrais aimer* ce que ses lecteurs recommandent sur AniList. Chaque série dit si elle est dans la bibliothèque, suivie ou demandée. La réponse d'AniList est gardée une semaine.
+
 **Quand un service ne répond pas.** Lire dit lequel et pourquoi (pas de réponse, trop de demandes, accès refusé, une page de connexion à la place du service). Tant que Kavita ou Komga ne dit pas ce qu'il contient, une fiche montre les derniers tomes connus, ne choisit rien pour toi et ne télécharge rien : une liseuse muette ne compte jamais comme une bibliothèque vide. Un indexeur qui répond « trop de demandes » pour un lien de téléchargement est redemandé un peu plus tard, jusqu'à trois fois, dans les téléchargements en arrière-plan. Quand un indexeur ne donne que ses premiers résultats, la page dit que la liste est peut-être coupée : Lire lit les pages suivantes des indexeurs qui en ont (jusqu'à 500 résultats par recherche).
 
 ## Prérequis

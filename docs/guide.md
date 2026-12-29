@@ -53,6 +53,8 @@ flowchart LR
 6. **Import** (`app/importer.py`): pack, rename, set the replaced file aside, ask Kavita and/or Komga to scan, write the history, notify.
 7. **Monitor** (`app/monitor.py`): refresh each series (files, metadata, release dates), search what is wanted on a schedule, read the indexers' latest releases in between.
 
+**From one series to the next.** At the end of a manga series page, *In the same universe* shows its prequels, sequels, side stories and spin-offs, and *You might like* what its readers recommend on AniList. Each one says whether it is in the library, followed or requested. AniList's answer is kept for a week.
+
 **When a service does not answer.** Lire says which one and why (not answering, too many requests, access refused, a sign-in page instead of the service). While Kavita or Komga does not say what it holds, a series page shows the volumes last known, chooses nothing for you and downloads nothing: a silent reader never counts as an empty library. An indexer that answers "too many requests" to a download link is asked again a little later, up to three times, in background downloads. When an indexer gives only its first results, the page says that the list may be cut short: Lire reads the next pages of the indexers that have pages (up to 500 results per search).
 
 ## Requirements
