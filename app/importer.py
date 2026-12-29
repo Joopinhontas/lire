@@ -26,11 +26,12 @@ import readers
 import settings as conf
 import tidy
 from dlclients import OFFLINE, USENET
-from pack import ARCHIVES, hidden, pack_images
+from pack import ARCHIVES, files_under, hidden, pack_images
 from parse import fmt_volumes, parse_volumes
 
 log = logging.getLogger("lire")
 SCANNED_TAG = "lire-scanned"
+BOOKS = {*ARCHIVES, *(f".{fmt}" for fmt in tidy.BOOK_FORMATS)}
 SOON = 8  # seconds between two passes while a download is on the way (else main.LOOP_PLAN decides)
 COVERS_EVERY = 450
 FULL_EVERY = 45
@@ -266,19 +267,36 @@ def page_of(kind, torrents):
     return None
 
 
+def filed(folder: Path, files) -> bool:
+    """One of the books of a torrent (`files`, as its client lists them) is in this series folder: a script copied it
+    there from another machine. Its size tells it, to the byte: a half made copy or the older edition of the same name
+    does not count, and a book tidy renamed still does. Only books: releases of one team share the same small files."""
+    sizes = {f.get("size") for f in files if Path(f["name"]).suffix.lower() in BOOKS} - {None, 0}
+    for rel in files_under(folder) if sizes else ():
+        if Path(rel).suffix.lower() in BOOKS and not hidden(rel):
+            try:
+                if (folder / rel).stat().st_size in sizes:
+                    return True
+            except OSError:  # gone since it was listed
+                continue
+    return False
+
+
 async def astray(t) -> bool:
-    """A finished torrent with none of its files where its client says they are (the client, or a script of it, moved
-    them elsewhere): announcing it would be wrong. A place Lire has no way to look at tells nothing."""
+    """A finished torrent with none of its files where its client says they are, nor filed in its series folder (the
+    client, or a script of it, moved them elsewhere): announcing it would be wrong. A place Lire has no way to look at
+    tells nothing."""
     qbit, content, save = core().svc.qbit, local_path(t, t.get("content_path")), local_path(t, t.get("save_path"))
     key = (t.get("client"), t.get("remote"))
     if t.get("protocol") == USENET or content is None or save is None or content.exists():  # settle() looks after usenet
         qbit.problems.pop(key, None)
         return False
     try:
-        files = [f["name"] for f in await qbit.files(t["hash"]) if f.get("priority", 1)]
+        files = [f for f in await qbit.files(t["hash"]) if f.get("priority", 1)]
     except httpx.HTTPError:  # nothing says they are gone
         return False
-    if not files or any((save / name).exists() for name in files):
+    series_dir = core().torrent_shelf(t)["local"] / core().series_folder(t)
+    if not files or any((save / f["name"]).exists() for f in files) or filed(series_dir, files):
         qbit.problems.pop(key, None)
         return False
     if key not in qbit.problems:

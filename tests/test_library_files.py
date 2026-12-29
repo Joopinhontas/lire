@@ -57,7 +57,8 @@ def lib(tmp_path, monkeypatch):
                 for h, t in qb["t"].items()]
 
     async def files(h):
-        return [{"index": i, "name": n} for i, n in enumerate(qb["t"][h]["files"])]
+        t = qb["t"][h]  # the sizes are the client's own: what happens to the files here does not change them
+        return [{"index": i, "name": n, "size": t.get("sizes", {}).get(n, 0)} for i, n in enumerate(t["files"])]
 
     async def rename_file(h, old, new):
         t = qb["t"][h]
@@ -89,6 +90,7 @@ def lib(tmp_path, monkeypatch):
     def land(*names, h="h1", folder=S):
         qb["t"][h] = {"folder": folder, "files": list(names), "tags": "lire,lire-4242,lire-lang-fr"}
         put(*[f"{folder}/{n}" for n in names])
+        qb["t"][h]["sizes"] = {n: (root / folder / n).stat().st_size for n in names}
     return main, importer, tidy, root, qb, put, land
 
 
@@ -409,6 +411,56 @@ def test_a_finished_download_whose_files_were_moved_away_is_not_told_arrived(lib
     away.rename(root / S / "R/Hana Saga T01.cbz")
     run(importer.scanner_pass())
     assert "lire-scanned" in qb["t"]["h1"]["tags"] and told(main) == ["imported"] and not main.svc.qbit.problems
+
+
+def filed(root, name, to):
+    """What the client's machine holds, filed by a script: the book in its series folder, no release folder here."""
+    (root / S / name).rename(root / S / to)
+    shutil.rmtree((root / S / name).parent)
+
+
+@pytest.mark.parametrize("name", [
+    "T01.cbz",  # copied under its own name
+    f"{S} T01.cbz",  # already renamed by a pass that a reader being down cut short, or by the script itself
+])
+def test_a_book_a_script_filed_into_its_series_folder_is_told_arrived(lib, name):
+    main, importer, _, root, qb, _, land = lib
+    land("R/T01.cbz", "R/team.nfo")
+    filed(root, "R/T01.cbz", name)
+    run(importer.scanner_pass())
+    assert "lire-scanned" in qb["t"]["h1"]["tags"] and told(main) == ["imported"] and not main.svc.qbit.problems
+
+
+def test_a_book_filed_later_is_told_once_it_is_whole(lib):
+    main, importer, _, root, qb, _, land = lib
+    land("R/T01.cbz")
+    whole = (root / S / "R/T01.cbz").read_text()
+    shutil.rmtree(root / S / "R")
+    copy = root / S / "T01.cbz"
+    for text in (None, whole[:-3]):  # not there yet, then half copied
+        if text:
+            copy.write_text(text)
+        run(importer.scanner_pass())
+        assert told(main) == [] and [p["code"] for p in main.svc.qbit.problems.values()] == ["unseen_folder"]
+    copy.write_text(whole)
+    run(importer.scanner_pass())
+    assert told(main) == ["imported"] and not main.svc.qbit.problems
+
+
+@pytest.mark.parametrize("name, text", [
+    ("T01.cbz", "the edition this download replaces"),  # same name, another file
+    ("team.nfo", None),  # every release of a team carries the same one
+    (".T01.cbz", None),  # a copy still under way
+])
+def test_what_is_not_the_book_does_not_make_it_arrived(lib, name, text):
+    main, importer, _, root, _, _, land = lib
+    land("R/T01.cbz", "R/team.nfo")
+    source = root / S / "R" / name.removeprefix(".")
+    text = text or source.read_text()
+    shutil.rmtree(root / S / "R")
+    (root / S / name).write_text(text)
+    run(importer.scanner_pass())
+    assert told(main) == [] and [p["code"] for p in main.svc.qbit.problems.values()] == ["unseen_folder"]
 
 
 def test_files_lifted_out_of_their_release_folder_are_still_there(lib):

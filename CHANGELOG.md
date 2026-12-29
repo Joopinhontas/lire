@@ -2,6 +2,11 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [3.4.1] - 2026-12-29
+
+### Fixed
+- A download that something else files into the library (a client on another machine, whose finished books a script copies into the folder of their series) is announced again. Since 3.4.0 it stayed in the queue as "a folder Lire cannot see". Lire now also looks for the book in the folder of its series, and tells you once the whole file is there. Reported by @nicodarge (#33).
+
 ## [3.4.0] - 2026-12-28
 
 A release about trust. @nicodarge kept finding real bugs, so the whole of Lire was tested on purpose: thousands of made-up release names, damaged files, full disks, readers and download clients that stop answering. What came out is fixed here, each with its test. The covers of trends and the clients that give no hash come from @nicodarge (#29, #30, #31).
