@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 import events
 import features
 import kinds
+import paper
 from i18n import tr
 
 log = logging.getLogger("lire")
@@ -138,6 +139,8 @@ async def view(job, entry, variant, lang, user):
     out["search"] = job.state((user["id"], out["lang"])) if job else {"running": False, "done": 0, "total": 0, "rev": 0,
                                                                      "error": "", "why": "", "wanted": False, "result": None,
                                                                      "sending": None}
+    if out["found"] and not (out["search"]["running"] or out["partial"] or out["reader_unknown"]):
+        paper.note_length(user, out)
     return out
 
 

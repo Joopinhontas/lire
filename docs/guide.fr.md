@@ -19,6 +19,7 @@ Tout pour installer et faire tourner Lire, un sujet par section. Tu découvres ?
 - [Notifications (Discord, Telegram, ntfy, e-mail...)](#notifications-discord-telegram-ntfy-e-mail)
 - [Importer ma bibliothèque](#importer-ma-bibliothèque)
 - [Import manuel](#import-manuel)
+- [Tomes en papier](#tomes-en-papier)
 - [AniList](#anilist)
 - [Clé d'API](#clé-dapi)
 - [Sur iPad](#sur-ipad)
@@ -270,6 +271,14 @@ Quand un tableau donne la longueur d'une série et les tomes que tu possèdes, c
 ## Import manuel
 
 Quand Lire ne sait pas lire un nom de fichier (pas de numéro de tome, des chapitres, un artbook ou un guide numéroté, une série dérivée, un dossier de sortie à la racine d'une étagère), le fichier reste où il est et apparaît dans **Activité > « ... » > Import manuel** (aussi en lien depuis le plan de rangement). Chaque fichier arrive avec la proposition de Lire : série, tome ou hors-série (numéro ou hors-série pour un magazine), étagère, édition. Corrige-la (une série que Lire connaît, une trouvée sur AniList, ou un nouveau dossier), vérifie le nom qu'il recevra et ce qui gêne, puis importe un fichier ou toute une sélection ; pour une sélection, les numéros de tome sont lus dans chaque nom. Un nom déjà pris donne un doublon `+2` ; un tome déjà présent n'est remplacé que si tu le coches, et l'ancien fichier est mis de côté avec le suffixe `.replaced`, jamais supprimé. Une sélection est rangée d'un bloc : des tomes décalés d'un numéro ou échangés changent seulement de nom, et si un fichier ne peut pas bouger, l'ancien reprend sa place. Les fichiers qu'un torrent partage bougent via qBittorrent et continuent d'être partagés (un déplacement hors du dossier du torrent est refusé). La progression de lecture est gardée, Kavita relit la série, l'historique note l'import, et la série choisie pour un nom de sortie est retenue pour la suivante. **Parcourir un dossier** liste tous les livres de n'importe quel dossier de tes étagères, et rien en dehors.
+
+## Tomes en papier
+
+Tu as déjà une partie d'une série dans ta bibliothèque, en vrai ? Sur la page d'un manga ou d'une BD, touche **En papier** et coche les tomes que tu possèdes (**Du tome 1 au** en coche toute une suite). Ces repères sont à toi seul : ils ne changent rien pour les autres personnes de ton serveur.
+
+Par défaut, Lire ne télécharge pas ces tomes pour toi : le plan de la page les laisse de côté, tout comme les recherches automatiques d'une série que tu suis, meilleures versions comprises. Coche **Télécharger aussi leur version numérique** si tu veux aussi les fichiers. Décocher un tome le remet dans les recherches, un tome choisi à la main est toujours téléchargé, et un pack qui contient aussi tes tomes arrive entier. Un tome peut être à la fois en papier et dans la bibliothèque.
+
+**Menu du compte > Ma collection papier** liste tes séries, avec les tomes que tu as et les numéros qu'il te reste à acheter. Cette liste s'appuie sur les tomes que Lire connaît : pour un manga terminé dont la traduction est en retard, elle peut citer des tomes pas encore sortis dans ta langue.
 
 ## AniList
 

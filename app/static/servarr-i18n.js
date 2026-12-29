@@ -163,6 +163,8 @@ export default {
     "srv.n.series": { one: "série", other: "séries" },
     "srv.n.missing": { one: "tome manquant", other: "tomes manquants" },
     "srv.n.loose": { one: "livre sans numéro", other: "livres sans numéro" },
+    "srv.state.paper": "En papier, pas cherché",
+    "srv.stat.paper": "en papier",
   },
   en: {
     "srv.title": "Series",
@@ -325,5 +327,7 @@ export default {
     "srv.n.series": { one: "series", other: "series" },
     "srv.n.missing": { one: "missing volume", other: "missing volumes" },
     "srv.n.loose": { one: "unnumbered book", other: "unnumbered books" },
+    "srv.state.paper": "On paper, not searched",
+    "srv.stat.paper": "on paper",
   },
 };

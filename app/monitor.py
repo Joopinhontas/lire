@@ -2,8 +2,8 @@
 
 Every series Lire knows becomes a row of `series_monitor` (monitored or not, edition lock, quality profile,
 language shelf) with one `series_volumes` row per volume (monitored flag, release date, owned file and format).
-A volume's state is derived, never stored: downloaded, downloading, unreleased (dated in the future), unmonitored
-or missing. Three supervised loops keep it current:
+A volume's state is derived, never stored: downloaded, downloading, paper (the person who follows the series has it
+on paper, paper.py), unreleased (dated in the future), unmonitored or missing. Three supervised loops keep it current:
   - refresh: imports the Kavita libraries, refreshes files, metadata and release dates;
   - search: Wanted > Missing (and Cutoff Unmet when the profile allows upgrades), a few series per run, every day
     until grabbed;
@@ -34,6 +34,7 @@ import commands
 import disk
 import events
 import kinds
+import paper
 import profiles
 import releases_calendar as rc
 import settings as conf
@@ -50,7 +51,7 @@ REFRESH_MAX = 3
 IMPORT_RESOLVE_MAX = 10
 ARRIVING = 2 * 3600  # a finished download counts as on its way this long: Kavita is indexing it
 PACK_RATIO = 0.5  # an automatic grab takes a pack only when at least half of it is wanted
-STATES = ("downloaded", "downloading", "unreleased", "unmonitored", "missing")
+STATES = ("downloaded", "downloading", "paper", "unreleased", "unmonitored", "missing")
 
 SERIES_COLS = ("id", "kind", "ref", "lang", "title", "cover", "query", "monitored", "monitor_new", "variant",
                "profile_id", "folder", "card", "names", "status", "total", "kavita_id", "user_id", "added_at",
@@ -105,10 +106,24 @@ def one_series(sid):
 
 
 def volume_rows(sid):
+    """The volumes of a series. `paper`: the person who follows it has this one on paper and wants no file of it."""
     with db() as con:
-        rows = con.execute(f"SELECT {', '.join(VOLUME_COLS)} FROM series_volumes WHERE series_id = ? ORDER BY number",
-                           (sid,)).fetchall()
-    return [dict(zip(VOLUME_COLS, r)) for r in rows]
+        rows = con.execute(f"""SELECT {', '.join('v.' + c for c in VOLUME_COLS)}, EXISTS (
+            SELECT 1 FROM series_monitor s JOIN paper_series o USING (user_id, kind, ref, lang)
+            JOIN paper_volumes p USING (user_id, kind, ref, lang)
+            WHERE s.id = v.series_id AND p.number = v.number AND NOT o.digital)
+            FROM series_volumes v WHERE v.series_id = ? ORDER BY v.number""", (sid,)).fetchall()
+    return [{**dict(zip(VOLUME_COLS, r)), "paper": bool(r[-1])} for r in rows]
+
+
+def on_paper(s) -> set:
+    """Every number not to look for because the person who follows the series has it on paper, listed or not yet."""
+    return paper.skipped({"id": s["user_id"]}, s["kind"], s["ref"], s["lang"]) if s["user_id"] else set()
+
+
+def below_cutoff(v, prof) -> bool:
+    """True for a file a better one would replace; nobody waits for a better file of a volume kept on paper."""
+    return bool(v["has_file"] and not v["paper"] and not profiles.meets_cutoff(v["fmt"], prof))
 
 
 def cover_of(s):
@@ -116,12 +131,14 @@ def cover_of(s):
 
 
 def volume_state(v, series_monitored, downloading, today):
-    """downloaded > downloading > unreleased > unmonitored > missing. A dated volume turns from unreleased to
+    """downloaded > downloading > paper > unreleased > unmonitored > missing. A dated volume turns from unreleased to
     missing on its release day."""
     if v["has_file"]:
         return "downloaded"
     if v["number"] in downloading:
         return "downloading"
+    if v.get("paper"):
+        return "paper"
     if str(v.get("source") or "").startswith("expected:") and v["source"][9:] > today:  # an expected issue (2.6.0)
         return "unreleased"
     if v["release_date"] and v["release_date"] > today:
@@ -201,13 +218,14 @@ def counts(s, vols, downloading, prof, today):
     c["cutoff"] = 0
     for v in vols:
         c[volume_state(v, s["monitored"], downloading, today)] += 1
-        c["cutoff"] += bool(v["has_file"] and not profiles.meets_cutoff(v["fmt"], prof))
+        c["cutoff"] += below_cutoff(v, prof)
     c["total"] = len(vols)
     return c
 
 
 def next_release(vols, today):
-    upcoming = [v for v in vols if v["release_date"] and v["release_date"] >= today and not v["has_file"]]
+    upcoming = [v for v in vols if v["release_date"] and v["release_date"] >= today and not v["has_file"]
+                and not v["paper"]]
     v = min(upcoming, key=lambda v: v["release_date"], default=None)
     return {"number": v["number"], "date": v["release_date"]} if v else None
 
@@ -231,7 +249,7 @@ def wanted_gaps(sid, downloading=frozenset(), today=None):
         state = volume_state(v, s["monitored"], downloading, today)
         if state in ("missing", "unreleased") and (state == "missing" or v["monitored"]):
             out[state].append(v["number"])
-        if state == "downloaded" and not profiles.meets_cutoff(v["fmt"], prof):
+        if below_cutoff(v, prof):
             out["cutoff"].append(v["number"])
     return out
 
@@ -856,8 +874,8 @@ async def search_series(s, numbers=None, user=None, entry=None):
     states = {v["number"]: volume_state(v, s["monitored"], downloading, today) for v in vols}
     if numbers is None:
         missing = {n for n, st in states.items() if st == "missing"}
-    else:  # asked for by hand: monitored or not, like a manual search in Sonarr
-        missing = {n for n, st in states.items() if st in ("missing", "unmonitored") and n in numbers}
+    else:  # asked for by hand: monitored or not, on paper or not, like a manual search in Sonarr
+        missing = {n for n, st in states.items() if st in ("missing", "unmonitored", "paper") and n in numbers}
     everything = seen | set(states)
     picks, review = choose(s, ok, prof, rps, variant, missing, everything, forced=numbers is not None)
     upgrade_picks = []
@@ -866,7 +884,8 @@ async def search_series(s, numbers=None, user=None, entry=None):
             pending = {r[0] for r in con.execute("SELECT number FROM upgrades WHERE series_id = ? AND status = 'grabbed'",
                                                  (s["id"],))}
         low = {v["number"]: v for v in vols if v["has_file"] and not profiles.meets_cutoff(v["fmt"], prof)
-               and v["number"] not in pending and v["monitored"] and (numbers is None or v["number"] in numbers)}
+               and v["number"] not in pending and v["monitored"]
+               and (not v["paper"] if numbers is None else v["number"] in numbers)}
         worst = max((profiles.format_rank(v["fmt"], prof) for v in low.values()), default=0)
         better = [r for r in ok if r.fmt is not None and profiles.format_rank(r.fmt, prof) < worst]
         for r, new in choose(s, better, prof, rps, variant, set(low), everything, forced=False)[0]:
@@ -1006,7 +1025,7 @@ def rss_matches(s, raws, missing, top, prof, rps):
         releases = list(map(reader_of(s), raws))
     variant = edition_of(s, releases) or "Standard"
     ok = acceptable(s, releases, prof, rps, variant)
-    wanted = {v for r in ok for v in r.volumes if v in missing or (s["monitor_new"] and v > top)}
+    wanted = {v for r in ok for v in r.volumes if v in missing or (s["monitor_new"] and v > top)} - on_paper(s)
     everything = set(range(1, top + 1)) | {v for r in ok for v in r.volumes if v >= 1}
     return choose(s, ok, prof, rps, variant, wanted, everything, known=set(range(1, top + 1)))[0]
 
@@ -1127,7 +1146,7 @@ async def series_detail(sid: int, request: Request):
             "volumes": [{"number": v["number"], "state": volume_state(v, s["monitored"], busy, today),
                          "monitored": bool(v["monitored"]), "date": v["release_date"], "format": v["fmt"],
                          "file": (v["file"] or "").rsplit("/", 1)[-1] or None,
-                         "cutoff_unmet": bool(v["has_file"] and not profiles.meets_cutoff(v["fmt"], prof)),
+                         "cutoff_unmet": below_cutoff(v, prof),
                          "upgrading": v["number"] in pending} for v in vols]}
 
 
@@ -1268,7 +1287,7 @@ async def wanted(kind: str = "missing", by: str = "volume"):
         for v in volume_rows(s["id"]):
             state = volume_state(v, s["monitored"], busy, today)
             if kind == "cutoff":
-                hit = state == "downloaded" and s["monitored"] and not profiles.meets_cutoff(v["fmt"], prof)
+                hit = s["monitored"] and below_cutoff(v, prof)
             else:
                 hit = state == "missing"
             if hit:

@@ -1,5 +1,6 @@
 import { LANGUAGES, date, lang, num, percent, refusal, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=36";
 import * as features from "./features.js?v=36"; // reader features (features.js)
+import * as paper from "./paper.js?v=36";
 import * as servarr from "./servarr.js?v=36"; // monitored series, wanted, calendar, profiles (servarr.js)
 import * as ops from "./ops.js?v=36"; // admin operations: activity, settings, system (ops.js)
 import * as nav from "./nav.js?v=36"; // the navigation, one list for every role and screen (nav.js)
@@ -406,6 +407,7 @@ async function route() {
     if (parts[0] === "bilan") return await features.renderWrapped(token, params); // hook: year in review
     if (parts[0] === "collection") return location.replace("#/manquants"); // 2.3 link: Wanted lists missing volumes
     if (parts[0] === "anilist") return await features.renderAniList(token); // hook
+    if (parts[0] === "papier") return await paper.render(token); // hook: volumes owned on paper
     if (servarr.ROUTES.includes(parts[0])) return await servarr.render(token, parts, params); // hook
     if (books.owns(parts[0])) return await books.render(token, parts, params); // hook: #/livre, #/auteur
     if (parts[0] === "magazine" && parts[1] && kinds.NAMES.includes("magazine")) return await magazines.renderMagazine(token, decodeURIComponent(parts[1]), params); // hook
@@ -953,16 +955,17 @@ function spineLabel(n, state, p) {
 function verdict(data) {
   const c = data.counts;
   const picks = data.plan.picks;
-  if (data.search?.running && !picks.length && !(c.horizon && c.owned >= c.horizon)) return [t("verdict.searching"), t("verdict.searchingSub")];
+  const complete = c.horizon && c.have >= c.horizon; // files, and the volumes kept on paper
+  if (data.search?.running && !picks.length && !complete) return [t("verdict.searching"), t("verdict.searchingSub")];
   if (data.search?.error && !data.found) return [t("err.search_down"), data.search.why || t("err.search_down.body")];
-  if (!data.found) return [t("verdict.nothing"), t("verdict.nothingSub")];
+  if (!data.found && !(complete && c.paper)) return [t("verdict.nothing"), t("verdict.nothingSub")];
   if (data.reader_unknown) return [t("verdict.unknown"), t("verdict.unknownSub")];
   if (picks.length) {
     const vols = picks.flatMap((p) => p.volumes).filter((n) => n >= 1);
     return [t("verdict.toGet", { vols: humanVolumes(vols) }),
       t("verdict.toGetSub", { torrents: tn(picks.length, "n.torrent"), size: fmtSize(data.plan.size), folder: data.folder })];
   }
-  if (c.horizon && c.owned >= c.horizon) return [t("verdict.complete"), t("verdict.completeSub")];
+  if (complete) return [t("verdict.complete"), t(c.owned >= c.horizon ? "verdict.completeSub" : "pap.completeSub")];
   if (c.downloading) return [t("verdict.coming"), t("verdict.comingSub")];
   return [t("verdict.dead"), t("verdict.deadSub")];
 }
@@ -1139,7 +1142,9 @@ function seriesParts(data, chosen) {
   const others = data.others.filter((r) => r.volumes.length);
   const rejected = data.rejected.map(([reason, n]) => `${t(`reject.${reason}`)} (${n})`).join(", ");
   const down = data.search?.error;
+  const onPaper = paper.summary(data);
   return {
+    paper: onPaper ? `<p class="hint tnum pap-sum">${esc(onPaper)}</p>` : "",
     banner: down && data.found ? warnBanner(`${data.search.why || t("err.search_down")} ${t("series.stale")}`) + partialBanner({ reader_unknown: data.reader_unknown }) : partialBanner(data),
     choices: languages || editions ? `<div class="choices">${languages}${editions}</div>` : "",
     verdict: `<div class="verdict-box"><p class="verdict">${esc(headline)}</p><p class="verdict-sub">${esc(sub + deadNote)}</p>${down && !data.found ? `<p><button class="btn btn-secondary" type="button" data-refresh>${ICON.refresh} ${esc(t("err.retry"))}</button></p>` : ""}</div>`,
@@ -1238,6 +1243,8 @@ function drawSeries(token, sp, query, first, rack) {
       drawShelf(data);
       drawState();
       updateBar();
+      const mine = main.querySelector("#sr-paper"), html = mine && paper.buttonHtml(data);
+      if (mine && mine.dataset.html !== html) mine.dataset.html = mine.innerHTML = html;
     },
   };
 
@@ -1255,9 +1262,11 @@ function drawSeries(token, sp, query, first, rack) {
         <div class="tome-acts">
           <button class="btn btn-primary" type="submit" id="ab-go" hidden></button>
           <button class="btn btn-secondary btn-follow" type="button" data-follow aria-pressed="${Boolean(first.follow)}">${first.follow ? ICON.check : ICON.bell} <span>${esc(t(first.follow ? "follow.on" : "follow.off"))}</span></button>
+          ${first.paper ? `<button class="btn btn-secondary" type="button" id="sr-paper" aria-haspopup="dialog">${paper.buttonHtml(first)}</button>` : ""}
           <button class="btn btn-icon round" type="button" id="sr-more" aria-haspopup="menu" aria-label="${esc(t("sh.more"))}">${shelf.ICON.more}</button>
         </div></div>
       <ul class="legend-books" id="sr-legend" aria-label="${esc(t("sh.legend"))}"></ul>
+      ${part("paper")}
       <p class="hint follow-hint" ${first.follow ? "" : "hidden"}>${followHintHtml(first.follow)}</p>
       <div class="search-state" id="search-state" hidden></div>
       ${part("verdict")}
@@ -1327,7 +1336,7 @@ function drawSeries(token, sp, query, first, rack) {
     const boxes = [...form.querySelectorAll('input[name="rel"]:checked:not(:disabled)')];
     const vols = boxes.flatMap((b) => b.dataset.vols.split(",").filter(Boolean).map(Number)).filter((n) => n >= 1);
     const size = boxes.reduce((sum, b) => sum + Number(b.dataset.size || 0), 0);
-    const complete = data.counts.horizon && data.counts.owned >= data.counts.horizon;
+    const complete = data.counts.horizon && data.counts.have >= data.counts.horizon;
     go.hidden = !boxes.length && !data.plan.picks.length && !(running && !complete && !data.reader_unknown);
     showBar();
     if (sending) return;
@@ -1383,6 +1392,13 @@ function drawSeries(token, sp, query, first, rack) {
       { label: t("series.refresh"), icon: ICON.refresh, run: () => reopen({ refresh: true }) },
     ].filter(Boolean));
   });
+  main.querySelector("#sr-paper")?.addEventListener("click", () => paper.openPanel(page.data, async (marks) => {
+    const { data } = page;
+    const fresh = await api(`/api/paper/${data.kind}/${encodeURIComponent(data.slug ?? card.id)}`, { method: "PUT", body: {
+      ...marks, lang: data.lang, variant: data.variant === "Standard" ? "" : data.variant, query } });
+    toast(t("pap.saved"));
+    page.apply(fresh);
+  }));
   const followBtn = main.querySelector("[data-follow]");
   followBtn.addEventListener("click", async () => {
     const { data } = page;
@@ -2090,6 +2106,10 @@ features.init({ // hook: helpers handed to features.js
   api, esc, t, tn, num, percent, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, fmtSize, relTime,
   refreshBadge, spinner, ICON, AuthError, me, token: () => renderToken, errText, stateHtml, statusHtml,
   setCount: nav.setCount, goReader, inReader, resultCard, remember: (cards) => cards.forEach((card) => seen.set(String(card.id), card)),
+});
+paper.init({ // hook: helpers handed to paper.js
+  api, esc, t, tn, toast, setView, loadingLine, ICON, AuthError, token: () => renderToken, errText, stateHtml, showError, coverHtml,
+  humanVolumes, route,
 });
 servarr.init({ // hook: helpers handed to servarr.js
   api, esc, t, tn, toast, confirmDialog, setView, loadingLine, applyStagger, humanVolumes, relTime, spinner, ICON, AuthError,

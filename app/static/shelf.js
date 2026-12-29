@@ -186,7 +186,7 @@ export function volumeName(v) {
 }
 
 const nameOf = (v, kind, title) => (kinds.isSingle(kind) ? title : kinds.volumeLabel(kind, v.number) ?? volumeName(v));
-const GAP = { missing: "miss", unmonitored: "miss", unreleased: "soon", downloading: "dl" };
+const GAP = { missing: "miss", unmonitored: "miss", unreleased: "soon", downloading: "dl", paper: "paper" };
 
 function gapText(g, followed) {
   if (g.state === "unreleased" && g.date) return c.t("sh.gap.unreleasedOn", { date: c.fmtDay(g.date) });
@@ -195,7 +195,7 @@ function gapText(g, followed) {
 
 /** The key under a shelf, with how many books of each: only the states on it. */
 function legend(states) {
-  const list = ["own", "read", "dl", "plan", "miss", "soon", "dead"].map((s) => [s, states.filter((x) => x === s).length]).filter(([, n]) => n);
+  const list = ["own", "read", "paper", "dl", "plan", "miss", "soon", "dead"].map((s) => [s, states.filter((x) => x === s).length]).filter(([, n]) => n);
   return states.length < 2 ? "" : list.map(([s, n]) => `<li><i data-state="${s}" aria-hidden="true"></i><span><b>${n}</b> ${c.esc(c.t(`sh.legend.${s}`))}</span></li>`).join("");
 }
 
@@ -385,8 +385,8 @@ export async function render(token, id, params) {
 
 /* ---------- The volumes of a series page ---------- */
 
-const STATE = { owned: "own", downloading: "dl", planned: "plan", missing: "miss", dead: "dead" };
-const TEXT = { own: "sh.on", dl: "sh.gap.downloading", plan: "sh.planned", miss: "sh.missing", dead: "sh.dead", wait: "sh.wait" };
+const STATE = { owned: "own", paper: "paper", downloading: "dl", planned: "plan", missing: "miss", dead: "dead" };
+const TEXT = { own: "sh.on", paper: "sh.gap.paper", dl: "sh.gap.downloading", plan: "sh.planned", miss: "sh.missing", dead: "sh.dead", wait: "sh.wait" };
 
 export class SeriesShelf {
   /** Blank volumes while the server answers. root: the shelf's box; title: written on the spines; label(n, state, p): what a book is called. */
@@ -418,7 +418,16 @@ export class SeriesShelf {
     const state = STATE[s.state] || "wait", v = this.covers.get(s.n);
     const small = this.cover?.replace("/cover/large/", "/cover/medium/");
     return { n: s.n, state, p, front: v?.cover || this.cover, strip: v && (v.strip || stripOf(v.cover)), slice: small, num: s.n, title: state === "wait" ? "" : this.title, plate: v || state === "wait" || n < 2 ? "" : s.n,
-      read: v && isRead(v), mark: v && isOpen(v), label: state === "wait" ? c.t("sh.wait") : this.label(s.n, s.state, p), was: s.state };
+      read: v && isRead(v), mark: v && isOpen(v), label: state === "wait" ? c.t("sh.wait") : this.name(s, p), was: s.state, both: this.both(s) };
+  }
+
+  /** Owned on paper as well as here, or on its way here: words say so, the book keeps the look of its file. */
+  both(s) {
+    return Boolean(s.paper) && s.state !== "paper";
+  }
+
+  name(s, p) {
+    return `${this.label(s.n, s.state, p)}${this.both(s) ? `, ${c.t("sh.alsoPaper")}` : ""}`;
   }
 
   /** New results: only what changed moves. Books are put back only when their number changes. */
@@ -439,20 +448,20 @@ export class SeriesShelf {
       this.waiting = false;
       this.rayon.replace(shelf.map((s, i) => this.item(s, i, shelf.length, p(s))), first);
     } else {
-      shelf.forEach((s, i) => { if (now[i].was !== s.state || s.state === "downloading") this.set(i, s.state, p(s)); });
+      shelf.forEach((s, i) => { if (now[i].was !== s.state || now[i].both !== this.both(s) || s.state === "downloading") this.set(i, s, p(s)); });
     }
     this.tell();
     this.legend();
   }
 
-  set(i, state, p) {
-    this.rayon.items[i].was = state;
-    this.rayon.setState(i, STATE[state], p, this.label(this.rayon.items[i].n, state, p));
+  set(i, s, p) {
+    Object.assign(this.rayon.items[i], { was: s.state, both: this.both(s) });
+    this.rayon.setState(i, STATE[s.state], p, this.name(s, p));
   }
 
   /** Live progress of the volumes on the way. */
   progress(of) {
-    this.rayon.items.forEach((it, i) => { if (it.was === "downloading") this.set(i, "downloading", of(it.n)); });
+    this.rayon.items.forEach((it, i) => { if (it.was === "downloading") this.set(i, this.shelf[i], of(it.n)); });
     this.tell();
   }
 
@@ -485,11 +494,12 @@ export class SeriesShelf {
     if (!it?.n || this.waiting) { this.box.tome.innerHTML = ""; this.said = ""; return; }
     const v = this.volume();
     const sub = v ? (isRead(v) ? c.t("sh.read") : isOpen(v) ? c.t("sh.page", { page: v.read, pages: v.pages }) : c.t("sh.on")) : `${c.t(TEXT[it.state])}${it.state === "dl" ? ` · ${c.percent(Math.floor(it.p * 100))}` : ""}`;
-    const said = `${it.n}|${sub}|${Boolean(v)}`;
+    const also = it.both ? ` · ${c.t("sh.alsoPaper")}` : "";
+    const said = `${it.n}|${sub}${also}|${Boolean(v)}`;
     if (said === this.said) return;
     const swap = !this.said?.startsWith(`${it.n}|`);
     this.said = said;
-    this.box.tome.innerHTML = `<div class="${swap ? "swap" : ""}"><h2>${c.esc(c.t("detail.volumeN", { n: it.n }))}</h2><p class="tnum">${c.esc(sub)}</p>
+    this.box.tome.innerHTML = `<div class="${swap ? "swap" : ""}"><h2>${c.esc(c.t("detail.volumeN", { n: it.n }))}</h2><p class="tnum">${c.esc(sub + also)}</p>
       ${v ? `<button class="btn btn-secondary btn-small" type="button" data-read>${c.ICON.book}<span>${c.esc(c.t(isOpen(v) ? "sh.resume" : isRead(v) ? "sh.again" : "sh.readVol"))}</span></button>` : ""}</div>`;
     this.box.tome.querySelector("[data-read]")?.addEventListener("click", () => this.open());
   }

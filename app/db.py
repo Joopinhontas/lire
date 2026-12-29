@@ -78,6 +78,13 @@ CREATE TABLE IF NOT EXISTS connections (
 CREATE TABLE IF NOT EXISTS import_rules (
     key TEXT PRIMARY KEY, kind TEXT NOT NULL, lang TEXT NOT NULL, series_id INTEGER, anilist_id INTEGER,
     folder TEXT NOT NULL, title TEXT, created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS paper_series (
+    user_id INTEGER NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL, lang TEXT NOT NULL, title TEXT, cover TEXT,
+    query TEXT, variant TEXT, known INTEGER NOT NULL DEFAULT 0, digital INTEGER NOT NULL DEFAULT 0, updated_at REAL,
+    PRIMARY KEY (user_id, kind, ref, lang));
+CREATE TABLE IF NOT EXISTS paper_volumes (
+    user_id INTEGER NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL, lang TEXT NOT NULL, number INTEGER NOT NULL,
+    PRIMARY KEY (user_id, kind, ref, lang, number));
 CREATE TABLE IF NOT EXISTS list_imports (user_id INTEGER PRIMARY KEY, data TEXT NOT NULL, updated_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS client_items (
     client_id INTEGER NOT NULL, remote_id TEXT NOT NULL, info_hash TEXT, category TEXT, tags TEXT, save_path TEXT,

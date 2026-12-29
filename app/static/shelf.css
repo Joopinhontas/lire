@@ -55,7 +55,7 @@
 @media (hover: hover) { .bk:not(.on):hover .bx { transform: translateX(-14px) translateY(-6px); } }
 
 /* States of a spine */
-.bk[data-read] .sp::before, .bk[data-state="dl"] .sp::before, .bk[data-state="plan"] .sp::before, .bk[data-state="soon"] .sp::before, .bk[data-state="dead"] .sp::before {
+.bk[data-read] .sp::before, .bk[data-state="dl"] .sp::before, .bk[data-state="plan"] .sp::before, .bk[data-state="soon"] .sp::before, .bk[data-state="dead"] .sp::before, .bk[data-state="paper"] .sp::before {
   content: ""; position: absolute; z-index: 2; left: 50%; top: 12px; width: 16px; height: 16px; translate: -50% 0; background: var(--paper);
   -webkit-mask: var(--ico, var(--ico-check)) center / contain no-repeat; mask: var(--ico, var(--ico-check)) center / contain no-repeat;
 }
@@ -71,6 +71,10 @@
 .bk[data-state="dead"] .sp { background: repeating-linear-gradient(135deg, oklch(0 0 0 / 0.3) 0 6px, oklch(1 0 0 / 0.12) 6px 8px); }
 .bk[data-state="miss"] .fr, .bk[data-state="soon"] .fr, .bk[data-state="dead"] .fr { filter: grayscale(0.9) brightness(0.62); }
 .bk.flat:not([data-state="own"]) .fr { visibility: hidden; }
+.bk[data-state="paper"] { --ico: var(--ico-book); } /* a real book: a full outline, a book, the lines of its pages */
+.bk[data-state="paper"] .art { opacity: 0; }
+.bk[data-state="paper"] .sp::after { background: repeating-linear-gradient(90deg, transparent 0 4px, oklch(1 0 0 / 0.09) 4px 5px); }
+.bk[data-state="paper"] .sp { background: oklch(0.24 0.012 70); outline: 2px solid oklch(0.93 0.02 85 / 0.72); outline-offset: -2px; }
 .bk[data-state="wait"] .sp { background: oklch(1 0 0 / 0.07); outline: 1px solid oklch(1 0 0 / 0.14); outline-offset: -1px; animation: shelf-wait 1.6s ease-in-out infinite; animation-delay: calc(var(--n, 0) * 60ms); }
 .bk[data-state="wait"] .sp em { opacity: 0.45; }
 @keyframes shelf-wait { 50% { background: oklch(1 0 0 / 0.16); } }
@@ -147,6 +151,8 @@
 .legend-books [data-state="plan"]::after { background: #fff; -webkit-mask: var(--ico-down) center / contain no-repeat; mask: var(--ico-down) center / contain no-repeat; }
 .legend-books [data-state="miss"] { background: none; border: 2px dashed oklch(1 0 0 / 0.5); }
 .legend-books [data-state="soon"] { background: none; border: 2px dotted oklch(1 0 0 / 0.6); }
+.legend-books [data-state="paper"] { width: 18px; background: none; border: 2px solid oklch(0.93 0.02 85 / 0.8); }
+.legend-books [data-state="paper"]::after { background: var(--paper); -webkit-mask: var(--ico-book) center / contain no-repeat; mask: var(--ico-book) center / contain no-repeat; }
 .legend-books [data-state="dead"] { background: repeating-linear-gradient(135deg, transparent 0 3px, oklch(1 0 0 / 0.3) 3px 5px); border: 1px dashed oklch(1 0 0 / 0.5); }
 
 /* ---------- Downloads: covers that fill from the bottom ---------- */
@@ -224,3 +230,36 @@
 }
 @media (prefers-reduced-motion: reduce) { .bk[data-state="wait"] .sp { animation: none; } }
 @media (prefers-reduced-transparency: reduce) { .room { display: none; } .menu.pop { background: var(--surface); } }
+
+/* ---------- Volumes owned on paper (paper.js) ---------- */
+.pap-sum { margin-top: var(--s-3); }
+.pap-sheet { width: min(620px, calc(100% - 32px)); max-height: calc(100dvh - 32px); }
+.pap-sheet h2:focus { outline: none; }
+.pap-range { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); }
+.pap-range label { font-weight: 620; }
+.pap-range .input { width: 92px; min-height: 48px; padding: 0 12px; text-align: center; }
+.pap-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: var(--s-2); max-height: min(38dvh, 340px); overflow-y: auto; overscroll-behavior: contain; padding: 4px; margin: -4px; }
+.pap-tiles[hidden] { display: none; }
+.pap-tile { position: relative; cursor: pointer; }
+.pap-tile input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.pap-tile span { display: grid; place-items: center; height: 56px; border-radius: 4px; border: 2px dashed oklch(1 0 0 / 0.36); color: var(--ink-2); font-weight: 700; font-variant-numeric: tabular-nums; }
+.pap-tile span::before { content: ""; width: 16px; height: 16px; }
+.pap-tile input:checked + span { background: var(--paper); border: 2px solid var(--paper); color: var(--paper-ink); }
+.pap-tile input:checked + span::before { background: currentColor; -webkit-mask: var(--ico-check) center / contain no-repeat; mask: var(--ico-check) center / contain no-repeat; }
+.pap-tile input:focus-visible + span { outline: 3px solid var(--signal); outline-offset: 2px; }
+.pap-option { display: flex; align-items: flex-start; gap: var(--s-3); padding: var(--s-3) var(--s-4); border-radius: var(--r-m); border: 1px solid var(--line); background: var(--surface); cursor: pointer; font-weight: 620; }
+.pap-option input { flex: none; width: 24px; height: 24px; margin: 0; accent-color: var(--signal-fill); }
+.pap-option small { display: block; margin-top: 2px; font-weight: 400; font-size: var(--fs-2); color: var(--ink-2); }
+.pap-rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: var(--s-3) var(--s-5); list-style: none; margin: 0; padding: 0; }
+.pap-row { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: var(--s-4); align-items: center; margin: 0 calc(-1 * var(--s-3)); padding: var(--s-3); border-radius: var(--r-m); color: inherit; text-decoration: none; }
+.pap-row:hover { background: var(--surface); }
+.pap-text { display: grid; gap: 4px; min-width: 0; }
+.pap-text strong { font-size: var(--fs-4); line-height: 1.25; overflow-wrap: anywhere; }
+.pap-text > span { color: var(--ink-2); }
+.pap-left { display: flex; align-items: center; gap: 6px; font-size: var(--fs-3); }
+.pap-left svg { flex: none; width: 18px; height: 18px; }
+@media (max-width: 699px) {
+  .pap-sheet { width: 100%; max-width: 100%; max-height: calc(100dvh - 24px); margin: auto 0 0; border-radius: var(--r-l) var(--r-l) 0 0; border-bottom: 0; }
+  .pap-sheet .sheet-body { padding: var(--s-5) var(--s-4) calc(var(--s-5) + env(safe-area-inset-bottom)); }
+  .pap-sheet .sheet-actions .btn { flex: 1; }
+}

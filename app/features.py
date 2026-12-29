@@ -16,6 +16,7 @@ import commands
 import events
 import kinds
 import live
+import paper
 import settings as conf
 
 router = APIRouter()
@@ -203,7 +204,8 @@ async def resume(request: Request):
         info = await m.series_details(s) if anilist else {}
         owned = st["owned"]
         horizon = max([info.get("volumes") or 0, *owned])
-        missing = sorted(set(range(1, horizon + 1)) - owned)
+        ref = info.get("anilist_id") if anilist else m.comics_slug(s["name"])
+        missing = sorted(set(range(1, horizon + 1)) - owned - paper.skipped(user, sh["kind"], ref, sh["lang"]))
         if not st["next"] and not missing and (info.get("status") == "FINISHED" or not anilist):
             continue  # everything read and nothing left to get
         params = {"q": info.get("title") or s["name"], "rlang": sh["lang"]}
