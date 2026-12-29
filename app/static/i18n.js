@@ -4,13 +4,13 @@
 // server's messages and the code in app/i18n.py (LANGS).
 // Values are plain strings with {placeholders}, or {one, other} objects for counted nouns.
 
-import OPS from "./ops-i18n.js?v=36";
-import SERVARR from "./servarr-i18n.js?v=36";
-import MANUAL_IMPORT from "./manual-import-i18n.js?v=36";
-import BRING from "./import-i18n.js?v=36";
-import BOOKS from "./books-i18n.js?v=36";
-import MAGAZINES from "./magazines-i18n.js?v=36";
-import SHELF from "./shelf-i18n.js?v=36";
+import OPS from "./ops-i18n.js?v=37";
+import SERVARR from "./servarr-i18n.js?v=37";
+import MANUAL_IMPORT from "./manual-import-i18n.js?v=37";
+import BRING from "./import-i18n.js?v=37";
+import BOOKS from "./books-i18n.js?v=37";
+import MAGAZINES from "./magazines-i18n.js?v=37";
+import SHELF from "./shelf-i18n.js?v=37";
 
 const DICT = {
   fr: {
@@ -127,6 +127,7 @@ const DICT = {
     "series.othersHint": "Coche une sortie pour l'ajouter : autre qualité, ou si une source ne démarre pas.",
     "series.rejected": "Écartées automatiquement : {list}.",
     "series.download": "Télécharger",
+    "series.downloadSome": "Télécharger {what}",
     "series.sending": "Envoi",
     "series.sendingTitle": "On récupère les fichiers chez les indexeurs",
     "series.sendingToast": "C'est noté. Lire envoie les fichiers tout seul, tu peux quitter la page.",
@@ -421,6 +422,7 @@ const DICT = {
     "feat.al.username": "Nom d'utilisateur AniList",
     "feat.al.publicHint": "Ta liste doit être publique : Lire la lit sans mot de passe et ne garde que ce nom. Les entrées marquées privées sur AniList n'apparaissent pas.",
     "feat.al.link": "Lier mon compte",
+    "feat.al.nameOnly": "Sans code : seulement voir ma liste publique",
     "feat.al.linkedAs": "Compte AniList : {name}",
     "feat.al.refresh": "Actualiser",
     "feat.al.unlink": "Délier",
@@ -692,6 +694,7 @@ const DICT = {
     "series.othersHint": "Tick a release to add it: another quality, or when a source will not start.",
     "series.rejected": "Left out automatically: {list}.",
     "series.download": "Download",
+    "series.downloadSome": "Download {what}",
     "series.sending": "Sending",
     "series.sendingTitle": "Fetching the files from the indexers",
     "series.sendingToast": "Noted. Lire sends the files on its own, you can leave this page.",
@@ -986,6 +989,7 @@ const DICT = {
     "feat.al.username": "AniList username",
     "feat.al.publicHint": "Your list must be public: Lire reads it without a password and keeps only this name. Entries marked private on AniList do not show.",
     "feat.al.link": "Link my account",
+    "feat.al.nameOnly": "Without a code: only see my public list",
     "feat.al.linkedAs": "AniList account: {name}",
     "feat.al.refresh": "Refresh",
     "feat.al.unlink": "Unlink",
@@ -1161,7 +1165,7 @@ async function load(code) {
   if (DICT[code]) return true;
   if (!LANGUAGES[code]) return false;
   try {
-    DICT[code] = (await import(`./lang-${code}.js?v=36`)).default;
+    DICT[code] = (await import(`./lang-${code}.js?v=37`)).default;
     return true;
   } catch { return false; }
 }

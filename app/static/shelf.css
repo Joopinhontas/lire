@@ -232,7 +232,6 @@
 @media (prefers-reduced-transparency: reduce) { .room { display: none; } .menu.pop { background: var(--surface); } }
 
 /* ---------- Volumes owned on paper (paper.js) ---------- */
-.pap-sum { margin-top: var(--s-3); }
 .pap-sheet { width: min(620px, calc(100% - 32px)); max-height: calc(100dvh - 32px); }
 .pap-sheet h2:focus { outline: none; }
 .pap-range { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); }

@@ -107,7 +107,7 @@ echo "COMICS_DIR=/srv/media/comics" >> .env
 docker compose up -d
 ```
 
-Ouvre `http://localhost:8160` et connecte-toi en `admin` avec `LIRE_PASSWORD`. Lire liste les séries déjà dans ta bibliothèque, sans les suivre : rien n'est téléchargé tant que tu ne le demandes pas. Tu viens d'un autre outil ? [Importer ma bibliothèque](docs/guide.fr.md#importer-ma-bibliothèque), dans le menu du compte, prend tes fichiers ou ta liste. L'image tourne sur amd64 et arm64 (Raspberry Pi, la plupart des NAS).
+Ouvre `http://localhost:8160` et connecte-toi en `admin` avec `LIRE_PASSWORD`. Lire liste les séries déjà dans ta bibliothèque, sans les suivre : rien n'est téléchargé tant que tu ne le demandes pas. Tu viens d'un autre outil ? [Importer ma bibliothèque](docs/guide.fr.md#importer-ma-bibliothèque), dans le menu « ... » de la bibliothèque, prend tes fichiers ou ta liste. L'image tourne sur amd64 et arm64 (Raspberry Pi, la plupart des NAS).
 
 ## Aller plus loin
 

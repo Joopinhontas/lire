@@ -242,7 +242,7 @@ A reader may also get their own news (request approved or refused, requested vol
 The generic webhook receives a JSON `POST` (with `Authorization: Bearer <token>` when a token is set):
 
 ```json
-{"app": "lire", "version": "3.4.1", "event": "grabbed", "title": "Download started",
+{"app": "lire", "version": "3.5.0", "event": "grabbed", "title": "Download started",
  "message": "Berserk, volumes 7-9\nBerserk T07-09 [CBZ]", "url": "https://lire.example.org/#/activite",
  "at": "2026-12-12T09:49:04Z", "series": "Berserk", "volumes": "7-9", "release": "Berserk T07-09 [CBZ]",
  "details": {"kind": "manga", "lang": "fr"}}
@@ -252,7 +252,7 @@ The generic webhook receives a JSON `POST` (with `Authorization: Bearer <token>`
 
 ## Import my library
 
-**Account menu > Import my library** is for people who already have books, or a list of them, somewhere else.
+**Library > "..." > Import my library** is for people who already have books, or a list of them, somewhere else.
 
 **Already in Kavita or Komga?** Nothing to do: Lire takes over the libraries it is connected to by itself.
 
@@ -274,20 +274,22 @@ When Lire cannot read a file name (no volume number, chapters, a numbered artboo
 
 ## Volumes on paper
 
-You already have part of a series on your bookshelf? On the page of a manga or a comic, press **On paper** and tick the volumes you own (**From volume 1 to** ticks a whole run). The marks are yours alone: they change nothing for the other people of your server.
+You already have part of a series on your bookshelf? On the page of a manga or a comic, open **"..." > Your volumes on paper** and tick the ones you own (**From volume 1 to** ticks a whole run). The marks are yours alone: they change nothing for the other people of your server.
 
 By default Lire does not download those volumes for you: the plan of the series page leaves them out, and so do the automatic searches of a series you follow, better versions included. Tick **Download their digital version too** if you want the files as well. Unticking a volume makes it wanted again, a volume you pick by hand is always downloaded, and a pack that also holds the volumes you own still comes whole. A volume can be on paper and in the library at once.
 
-**Account menu > My paper collection** lists your series with the volumes you own and the numbers left to buy. That list relies on the volumes Lire knows: for a finished manga whose translation is behind, it may name volumes that are not out in your language yet.
+**Library > "..." > My paper collection** lists your series with the volumes you own and the numbers left to buy. That list relies on the volumes Lire knows: for a finished manga whose translation is behind, it may name volumes that are not out in your language yet.
 
 ## AniList
 
-Nothing to configure: a reader opens **My AniList** in the account menu and gives a public AniList user name. Lire shows what they are reading or planning that is not in the library yet, and can request it automatically (for members, through the approval queue).
+Nothing to configure: a reader opens **My AniList** in the account menu and links their account with the code AniList gives. Lire shows what they are reading or planning that is not in the library yet, and can request it automatically (for members, through the approval queue).
 
-**Send my reading to AniList**, on the same page, works the other way round: each manga moves forward in the reader's AniList list when they finish a volume.
+It works the other way round too: each manga moves forward in the reader's AniList list when they finish a volume.
 
 1. **Get my code on AniList** opens AniList, which asks for the agreement and shows a code.
-2. Paste the code into Lire. It links the account too: no need to give the user name.
+2. Paste the code into Lire.
+
+**Without a code: only see my public list** takes a user name: Lire then reads a public list and sends nothing.
 
 - Only what is finished from then on is sent. A button sends what was already read, when AniList is behind.
 - Lire sends the highest finished volume, never a lower number than AniList has. Series paused, dropped or being reread on AniList keep that status, and completed ones are left alone. A series is marked as completed once its last volume is finished and AniList says it has ended.

@@ -2,6 +2,17 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [3.5.0] - 2026-12-29
+
+### Added
+- **AniList: Lire can now send your reading.** Get a code on AniList, paste it once on the My AniList page, and each manga moves forward in your list when you finish a volume. Never backwards, and only for series Lire is sure of.
+- **From one series to the next.** Manga pages now end with the series of the same universe (prequel, sequel, spin-off...) and what their readers recommend on AniList, each saying whether it is in the library, followed or requested.
+- **Volumes on paper.** Tick the volumes you own in the "..." menu of a manga or a comic. Lire skips them for you unless you ask for the digital version too, and My paper collection lists what is left to buy.
+
+### Changed
+- The download button of a series says how many volumes it brings.
+- Import my library moved from the account menu to the "..." menu of the library, next to the paper collection.
+
 ## [3.4.1] - 2026-12-29
 
 ### Fixed

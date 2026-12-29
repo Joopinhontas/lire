@@ -107,7 +107,7 @@ echo "COMICS_DIR=/srv/media/comics" >> .env
 docker compose up -d
 ```
 
-Open `http://localhost:8160` and sign in as `admin` with `LIRE_PASSWORD`. Lire lists the series already in your library, unmonitored: nothing is downloaded until you ask. Coming from another tool? [Import my library](docs/guide.md#import-my-library), in the account menu, takes your files or your list. The image runs on amd64 and arm64 (Raspberry Pi, most NAS).
+Open `http://localhost:8160` and sign in as `admin` with `LIRE_PASSWORD`. Lire lists the series already in your library, unmonitored: nothing is downloaded until you ask. Coming from another tool? [Import my library](docs/guide.md#import-my-library), in the "..." menu of the library, takes your files or your list. The image runs on amd64 and arm64 (Raspberry Pi, most NAS).
 
 ## Go further
 

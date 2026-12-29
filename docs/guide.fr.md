@@ -242,7 +242,7 @@ Un lecteur peut aussi recevoir ses propres nouvelles (demande acceptée ou refus
 Le webhook générique reçoit un JSON en `POST` (avec `Authorization: Bearer <jeton>` si un jeton est renseigné) :
 
 ```json
-{"app": "lire", "version": "3.4.1", "event": "grabbed", "title": "Téléchargement lancé",
+{"app": "lire", "version": "3.5.0", "event": "grabbed", "title": "Téléchargement lancé",
  "message": "Berserk, tomes 7-9\nBerserk T07-09 [CBZ]", "url": "https://lire.example.org/#/activite",
  "at": "2026-12-12T09:49:04Z", "series": "Berserk", "volumes": "7-9", "release": "Berserk T07-09 [CBZ]",
  "details": {"kind": "manga", "lang": "fr"}}
@@ -252,7 +252,7 @@ Le webhook générique reçoit un JSON en `POST` (avec `Authorization: Bearer <j
 
 ## Importer ma bibliothèque
 
-**Menu du compte > Importer ma bibliothèque** s'adresse à ceux qui ont déjà des livres, ou leur liste, ailleurs.
+**Bibliothèque > « ... » > Importer ma bibliothèque** s'adresse à ceux qui ont déjà des livres, ou leur liste, ailleurs.
 
 **Déjà dans Kavita ou Komga ?** Rien à faire : Lire reprend tout seul les bibliothèques auxquelles il est relié.
 
@@ -274,20 +274,22 @@ Quand Lire ne sait pas lire un nom de fichier (pas de numéro de tome, des chapi
 
 ## Tomes en papier
 
-Tu as déjà une partie d'une série dans ta bibliothèque, en vrai ? Sur la page d'un manga ou d'une BD, touche **En papier** et coche les tomes que tu possèdes (**Du tome 1 au** en coche toute une suite). Ces repères sont à toi seul : ils ne changent rien pour les autres personnes de ton serveur.
+Tu as déjà une partie d'une série dans ta bibliothèque, en vrai ? Sur la page d'un manga ou d'une BD, ouvre **« ... » > Tes tomes en papier** et coche ceux que tu possèdes (**Du tome 1 au** en coche toute une suite). Ces repères sont à toi seul : ils ne changent rien pour les autres personnes de ton serveur.
 
 Par défaut, Lire ne télécharge pas ces tomes pour toi : le plan de la page les laisse de côté, tout comme les recherches automatiques d'une série que tu suis, meilleures versions comprises. Coche **Télécharger aussi leur version numérique** si tu veux aussi les fichiers. Décocher un tome le remet dans les recherches, un tome choisi à la main est toujours téléchargé, et un pack qui contient aussi tes tomes arrive entier. Un tome peut être à la fois en papier et dans la bibliothèque.
 
-**Menu du compte > Ma collection papier** liste tes séries, avec les tomes que tu as et les numéros qu'il te reste à acheter. Cette liste s'appuie sur les tomes que Lire connaît : pour un manga terminé dont la traduction est en retard, elle peut citer des tomes pas encore sortis dans ta langue.
+**Bibliothèque > « ... » > Ma collection papier** liste tes séries, avec les tomes que tu as et les numéros qu'il te reste à acheter. Cette liste s'appuie sur les tomes que Lire connaît : pour un manga terminé dont la traduction est en retard, elle peut citer des tomes pas encore sortis dans ta langue.
 
 ## AniList
 
-Rien à configurer : un lecteur ouvre **Ma liste AniList** dans le menu du compte et donne un nom d'utilisateur AniList public. Lire montre ce qu'il lit ou prévoit de lire et qui n'est pas encore en bibliothèque, et peut le demander automatiquement (pour les membres, en passant par les approbations).
+Rien à configurer : un lecteur ouvre **Ma liste AniList** dans le menu du compte et lie son compte avec le code que donne AniList. Lire montre ce qu'il lit ou prévoit de lire et qui n'est pas encore en bibliothèque, et peut le demander automatiquement (pour les membres, en passant par les approbations).
 
-**Envoyer ma lecture à AniList**, sur la même page, marche dans l'autre sens : chaque manga avance dans la liste AniList du lecteur quand il termine un tome.
+Ça marche aussi dans l'autre sens : chaque manga avance dans la liste AniList du lecteur quand il termine un tome.
 
 1. **Obtenir mon code sur AniList** ouvre AniList, qui demande l'accord et montre un code.
-2. Colle ce code dans Lire. Il relie aussi le compte : pas besoin de donner le nom d'utilisateur.
+2. Colle ce code dans Lire.
+
+**Sans code : seulement voir ma liste publique** prend un nom d'utilisateur : Lire lit alors une liste publique et n'envoie rien.
 
 - Seul ce qui est terminé à partir de là est envoyé. Un bouton envoie ce qui était déjà lu, quand AniList est en retard.
 - Lire envoie le plus haut tome terminé, jamais un numéro plus bas que celui d'AniList. Les séries en pause, abandonnées ou en relecture sur AniList gardent ce statut, et les séries terminées ne sont pas touchées. Une série est marquée terminée quand son dernier tome est lu et qu'AniList la dit finie.

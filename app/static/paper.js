@@ -9,18 +9,10 @@ export function init(helpers) {
 
 const esc = (v) => c.esc(v);
 
-/** The button of a series page: how many volumes are marked, or only what it is for. */
-export function buttonHtml(data) {
-  const n = data.paper.numbers.length;
-  return `${c.ICON.book} <span>${esc(n ? c.tn(n, "pap.n.paper") : c.t("pap.button"))}</span>`;
-}
-
-/** "12 on paper, 8 digital, 3 still to get": only once something is marked. */
-export function summary(data) {
-  if (!data.paper?.numbers.length) return "";
-  const left = data.shelf.filter((s) => !s.paper && !["owned", "downloading"].includes(s.state)).length;
-  return [c.tn(data.counts.paper, "pap.n.paper"), c.tn(data.counts.owned, "pap.n.digital"),
-    data.counts.downloading ? c.tn(data.counts.downloading, "pap.n.coming") : "", left ? c.tn(left, "pap.n.left") : ""].filter(Boolean).join(", ");
+/** The entry in the "..." menu of a series page, with how many volumes are marked. Series without volumes have none. */
+export function menuItem(data, run) {
+  const n = data.paper?.numbers.length;
+  return data.paper ? { label: c.t("pap.title"), note: n ? c.tn(n, "n.volume") : "", icon: c.ICON.book, run } : null;
 }
 
 const tile = (n, on) => `<label class="pap-tile"><input type="checkbox" value="${n}"${on ? " checked" : ""} aria-label="${esc(c.t("detail.volumeN", { n }))}"><span aria-hidden="true">${n}</span></label>`;

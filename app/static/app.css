@@ -637,7 +637,7 @@ main { overflow-x: clip; }
 
 .more { margin-top: var(--s-5); }
 .more > summary {
-  min-height: 56px; display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: 0 var(--s-4);
+  min-height: 56px; display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: var(--s-2) var(--s-4);
   cursor: pointer; list-style: none; font-weight: 680; border-radius: var(--r-m); border: 1px solid var(--line); background: var(--bg-raised);
 }
 .more > summary:hover { background: var(--surface); }
@@ -790,7 +790,7 @@ body.has-actionbar { --toast-lift: 96px; }
 .cover-delete .spinner { width: 18px; height: 18px; }
 .btn-follow[aria-pressed="true"] { background: var(--signal-soft); border-color: var(--signal-line); }
 .btn-follow[aria-pressed="true"] svg { color: var(--signal); }
-.follow-hint { margin: -2px 0 2px; }
+.follow-hint { margin: var(--s-3) 0 2px; }
 .dl-summary svg { vertical-align: -3px; color: var(--signal); }
 .series-synopsis { display: grid; gap: var(--s-2); margin-top: var(--s-4); }
 .series .series-head + .series-synopsis { margin-top: var(--s-3); }

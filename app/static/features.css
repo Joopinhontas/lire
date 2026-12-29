@@ -276,6 +276,8 @@ a.menu-item { text-decoration: none; }
 }
 /* ---------- AniList ---------- */
 .feat-al-link { display: grid; gap: var(--s-4); max-width: 28rem; }
+.feat-al-name { max-width: 46rem; }
+.feat-al-name .feat-al-link { padding-top: var(--s-4); }
 .feat-al-account, .feat-al-settings { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); margin-bottom: var(--s-4); }
 .feat-al-account p { margin: 0; font-weight: 600; margin-right: auto; }
 .feat-al-settings p { margin: 0; flex-basis: 100%; }

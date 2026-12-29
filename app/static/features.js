@@ -2,10 +2,10 @@
 // install hint and offline banner. app.js hands over its helpers through init()
 // and calls the hooks below; nothing here touches app.js internals directly.
 
-import { activityTabs, activityTitle } from "./activity-tabs.js?v=36";
-import * as kinds from "./kinds.js?v=36";
-import { menu } from "./pop.js?v=36";
-import { href as shelfHref } from "./shelf.js?v=36";
+import { activityTabs, activityTitle } from "./activity-tabs.js?v=37";
+import * as kinds from "./kinds.js?v=37";
+import { menu } from "./pop.js?v=37";
+import { href as shelfHref } from "./shelf.js?v=37";
 
 let c = null; // helpers from app.js: api, esc, t, tn, toast, ...
 
@@ -534,7 +534,7 @@ export async function renderTidy(token) {
 
 /** Route #/bilan?y=YYYY. */
 export async function renderWrapped(token, params) {
-  const wrapped = await import("./wrapped.js?v=36");
+  const wrapped = await import("./wrapped.js?v=37");
   if (token === c.token()) await wrapped.render(token, params, c);
 }
 
@@ -737,7 +737,7 @@ function alSection(id, title, entries, approval, extra = "") {
 
 /** Sending what is read to AniList: get a code there and paste it, then a switch and what went last. How far AniList is
  * behind comes after the page (alBehind): it takes a few requests. */
-function alSend(p) {
+function alSend(p, linked = false) {
   if (!p) return "";
   const say = (key, params) => c.esc(c.t(key, params));
   const warn = p.expired || p.failed ? `<div class="banner">${c.ICON.alert}<p>${say(p.expired ? "feat.al.send.expired" : "feat.al.send.failed")}</p></div>` : "";
@@ -754,7 +754,7 @@ function alSend(p) {
       <button class="btn btn-small${p.on ? " btn-on" : ""}" type="button" data-al-send aria-pressed="${p.on}">${p.on ? ICON.check : ICON.clock}<span>${say("feat.al.send.toggle")}</span></button>
       <p class="section-hint">${say(p.on ? "feat.al.send.on" : "feat.al.send.off")}</p></div>`;
   return `<section class="section feat-al-send" aria-labelledby="h-feat-al-send">
-    <div class="section-head"><h2 id="h-feat-al-send">${say("feat.al.send.title")}</h2></div>
+    <div class="section-head"><h2 id="h-feat-al-send">${say(linked ? "feat.al.send.title" : "feat.al.link")}</h2></div>
     ${p.connected ? "" : `<p class="section-hint">${say("feat.al.send.hint")}</p>`}${warn}${p.connected ? run : connect}${last}
     <div id="feat-al-behind"></div></section>`;
 }
@@ -778,12 +778,14 @@ export async function renderAniList(token) {
     data = await c.api(`/api/anilist${refresh ? "?refresh=1" : ""}`);
     if (token !== c.token()) return;
     if (!data.linked) {
-      box.innerHTML = `<form class="feat-al-link" id="feat-al-form" novalidate>
+      const byName = `<form class="feat-al-link" id="feat-al-form" novalidate>
         <div class="field"><label for="feat-al-name">${c.esc(c.t("feat.al.username"))}</label>
           <input class="input" id="feat-al-name" name="username" autocomplete="off" autocapitalize="none" spellcheck="false" required minlength="2" maxlength="30"></div>
         <p class="section-hint">${c.esc(c.t("feat.al.publicHint"))}</p>
         <div><button class="btn btn-primary" type="submit">${c.esc(c.t("feat.al.link"))}</button></div>
-      </form>${alSend(data.progress)}`;
+      </form>`;
+      const code = alSend(data.progress); // "" when this server offers no sending: the name is then the only way in
+      box.innerHTML = code ? `${code}<details class="more feat-al-name"><summary><span>${c.esc(c.t("feat.al.nameOnly"))}</span>${c.ICON.chevron}</summary>${byName}</details>` : byName;
       return;
     }
     const approval = data.approval_required;
@@ -804,7 +806,7 @@ export async function renderAniList(token) {
           <select class="input" data-al-lang>${AL_LANGS.map((l) => `<option value="${l}"${l === data.lang ? " selected" : ""}>${c.esc(c.t(`lang.${l}`))}</option>`).join("")}</select></label>
         <p class="section-hint">${c.esc(c.t(data.sync ? (approval ? "feat.al.syncOnAsk" : "feat.al.syncOn") : "feat.al.syncOff"))}</p>
       </div>
-      ${last}${queued}${alSend(data.progress)}
+      ${last}${queued}${alSend(data.progress, true)}
       ${alSection("h-feat-al-current", c.t("feat.al.current"), current, approval, all)}
       ${alSection("h-feat-al-planning", c.t("feat.al.planning"), data.lists.planning || [], approval)}`;
     c.applyStagger(box);

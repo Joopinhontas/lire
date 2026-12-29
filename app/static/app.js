@@ -1,18 +1,18 @@
-import { LANGUAGES, date, lang, num, percent, refusal, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=36";
-import * as features from "./features.js?v=36"; // reader features (features.js)
-import * as paper from "./paper.js?v=36";
-import * as servarr from "./servarr.js?v=36"; // monitored series, wanted, calendar, profiles (servarr.js)
-import * as ops from "./ops.js?v=36"; // admin operations: activity, settings, system (ops.js)
-import * as nav from "./nav.js?v=36"; // the navigation, one list for every role and screen (nav.js)
-import { activityTabs, activityTitle } from "./activity-tabs.js?v=36";
-import { settingsPage } from "./settings-frame.js?v=36";
-import * as kinds from "./kinds.js?v=36"; // what differs between manga, comics, ... (kinds.js)
-import * as books from "./books.js?v=36"; // book and author pages, the Books search tab (books.js)
-import * as magazines from "./magazines.js?v=36"; // magazines: their search tab and page (magazines.js)
-import * as shelf from "./shelf.js?v=36"; // books in volume: Continue, a series of the library, a series page (shelf.js)
-import { sync as syncCards } from "./dl-card.js?v=36"; // downloads as covers that fill (dl-card.js)
-import { menu as popMenu } from "./pop.js?v=36";
-import { light } from "./rayon.js?v=36"; // the cover on show lights the page
+import { LANGUAGES, date, lang, num, percent, refusal, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=37";
+import * as features from "./features.js?v=37"; // reader features (features.js)
+import * as paper from "./paper.js?v=37";
+import * as servarr from "./servarr.js?v=37"; // monitored series, wanted, calendar, profiles (servarr.js)
+import * as ops from "./ops.js?v=37"; // admin operations: activity, settings, system (ops.js)
+import * as nav from "./nav.js?v=37"; // the navigation, one list for every role and screen (nav.js)
+import { activityTabs, activityTitle } from "./activity-tabs.js?v=37";
+import { settingsPage } from "./settings-frame.js?v=37";
+import * as kinds from "./kinds.js?v=37"; // what differs between manga, comics, ... (kinds.js)
+import * as books from "./books.js?v=37"; // book and author pages, the Books search tab (books.js)
+import * as magazines from "./magazines.js?v=37"; // magazines: their search tab and page (magazines.js)
+import * as shelf from "./shelf.js?v=37"; // books in volume: Continue, a series of the library, a series page (shelf.js)
+import { sync as syncCards } from "./dl-card.js?v=37"; // downloads as covers that fill (dl-card.js)
+import { menu as popMenu } from "./pop.js?v=37";
+import { light } from "./rayon.js?v=37"; // the cover on show lights the page
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");
@@ -1142,9 +1142,7 @@ function seriesParts(data, chosen) {
   const others = data.others.filter((r) => r.volumes.length);
   const rejected = data.rejected.map(([reason, n]) => `${t(`reject.${reason}`)} (${n})`).join(", ");
   const down = data.search?.error;
-  const onPaper = paper.summary(data);
   return {
-    paper: onPaper ? `<p class="hint tnum pap-sum">${esc(onPaper)}</p>` : "",
     banner: down && data.found ? warnBanner(`${data.search.why || t("err.search_down")} ${t("series.stale")}`) + partialBanner({ reader_unknown: data.reader_unknown }) : partialBanner(data),
     choices: languages || editions ? `<div class="choices">${languages}${editions}</div>` : "",
     verdict: `<div class="verdict-box"><p class="verdict">${esc(headline)}</p><p class="verdict-sub">${esc(sub + deadNote)}</p>${down && !data.found ? `<p><button class="btn btn-secondary" type="button" data-refresh>${ICON.refresh} ${esc(t("err.retry"))}</button></p>` : ""}</div>`,
@@ -1243,8 +1241,6 @@ function drawSeries(token, sp, query, first, rack) {
       drawShelf(data);
       drawState();
       updateBar();
-      const mine = main.querySelector("#sr-paper"), html = mine && paper.buttonHtml(data);
-      if (mine && mine.dataset.html !== html) mine.dataset.html = mine.innerHTML = html;
     },
   };
 
@@ -1262,11 +1258,9 @@ function drawSeries(token, sp, query, first, rack) {
         <div class="tome-acts">
           <button class="btn btn-primary" type="submit" id="ab-go" hidden></button>
           <button class="btn btn-secondary btn-follow" type="button" data-follow aria-pressed="${Boolean(first.follow)}">${first.follow ? ICON.check : ICON.bell} <span>${esc(t(first.follow ? "follow.on" : "follow.off"))}</span></button>
-          ${first.paper ? `<button class="btn btn-secondary" type="button" id="sr-paper" aria-haspopup="dialog">${paper.buttonHtml(first)}</button>` : ""}
           <button class="btn btn-icon round" type="button" id="sr-more" aria-haspopup="menu" aria-label="${esc(t("sh.more"))}">${shelf.ICON.more}</button>
         </div></div>
       <ul class="legend-books" id="sr-legend" aria-label="${esc(t("sh.legend"))}"></ul>
-      ${part("paper")}
       <p class="hint follow-hint" ${first.follow ? "" : "hidden"}>${followHintHtml(first.follow)}</p>
       <div class="search-state" id="search-state" hidden></div>
       ${part("verdict")}
@@ -1348,7 +1342,9 @@ function drawSeries(token, sp, query, first, rack) {
       abSub.textContent = t("series.wantedSub");
       return;
     }
-    label(ICON.down, go.dataset.featLabel || t(running && !data.reader_unknown ? "series.getAll" : "series.download"));
+    const some = new Set(vols).size; // said in full: next to one volume, "Download" alone reads as "this one"
+    label(ICON.down, go.dataset.featLabel || (running && !data.reader_unknown ? t("series.getAll")
+      : some ? t("series.downloadSome", { what: tn(some, "n.volume") }) : t("series.download")));
     abTitle.textContent = boxes.length ? humanVolumes(vols) || tn(boxes.length, "n.release") : t(running ? "series.asking" : "series.noneSelected");
     abSub.textContent = boxes.length ? `${tn(boxes.length, "n.torrent")} · ${fmtSize(size)}` : t(running ? "series.getAllHint" : "series.tickOne");
     go.disabled = again.disabled = !boxes.length && !running;
@@ -1382,23 +1378,24 @@ function drawSeries(token, sp, query, first, rack) {
     const btn = event.target.closest("[data-edition], [data-rlang], [data-refresh]");
     if (btn) reopen({ rlang: btn.dataset.rlang, edition: btn.dataset.edition, refresh: btn.hasAttribute("data-refresh") });
   });
+  const markPaper = () => paper.openPanel(page.data, async (marks) => {
+    const { data } = page;
+    const fresh = await api(`/api/paper/${data.kind}/${encodeURIComponent(data.slug ?? card.id)}`, { method: "PUT", body: {
+      ...marks, lang: data.lang, variant: data.variant === "Standard" ? "" : data.variant, query } });
+    toast(t("pap.saved"));
+    page.apply(fresh);
+  });
   main.querySelector("#sr-more").addEventListener("click", (event) => {
     const { data } = page, owned = data.kavita[0];
     popMenu(event.currentTarget, [
       owned ? { label: t("sh.onShelf"), icon: ICON.books, href: shelf.href(owned.id, data.kind) } : null,
       owned ? { label: t("detail.kavita"), icon: ICON.open, href: owned.url, external: !data.kavita_same_app } : null,
       data.follow ? { label: t("sh.follow"), icon: shelf.ICON.sliders, href: `#/series/${data.follow.id}` } : null,
+      paper.menuItem(data, markPaper),
       { label: t("ops.r.open"), icon: ICON.search, href: ops.manualHref(data, query) },
       { label: t("series.refresh"), icon: ICON.refresh, run: () => reopen({ refresh: true }) },
     ].filter(Boolean));
   });
-  main.querySelector("#sr-paper")?.addEventListener("click", () => paper.openPanel(page.data, async (marks) => {
-    const { data } = page;
-    const fresh = await api(`/api/paper/${data.kind}/${encodeURIComponent(data.slug ?? card.id)}`, { method: "PUT", body: {
-      ...marks, lang: data.lang, variant: data.variant === "Standard" ? "" : data.variant, query } });
-    toast(t("pap.saved"));
-    page.apply(fresh);
-  }));
   const followBtn = main.querySelector("[data-follow]");
   followBtn.addEventListener("click", async () => {
     const { data } = page;
@@ -1889,12 +1886,26 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
     }
   }
 
-  function draw() {
+  /** The "..." menu is there before the series, and without them: it also leads to what does not depend on the reader. */
+  function drawTools() {
+    if (tools.dataset.manage === String(manage)) return; // a menu open meanwhile keeps its button
+    tools.dataset.manage = manage;
     hint.hidden = !manage;
     hint.textContent = manage ? t(kinds.libKey(kind, "manageHint")) : "";
     tools.innerHTML = manage
       ? `<button class="btn btn-on" type="button" id="manage">${ICON.check} <span>${esc(t("lib.doneManaging"))}</span></button>`
       : `<button class="btn btn-icon round" type="button" id="lib-more" aria-haspopup="menu" aria-label="${esc(t("sh.lib.more"))}">${shelf.ICON.more}</button>`;
+    tools.querySelector("#manage")?.addEventListener("click", () => { manage = false; draw(); });
+    tools.querySelector("#lib-more")?.addEventListener("click", (event) => popMenu(event.currentTarget, [
+      me.role === "admin" ? { label: t("sh.lib.followed"), icon: ICON.bell, href: "#/series" } : null,
+      { label: t("pap.nav"), icon: ICON.book, href: "#/papier" },
+      { label: t("sh.lib.import"), icon: ICON.plus, href: "#/importer" },
+      data.can_delete && data.series.length ? { label: t("sh.lib.manage"), icon: ICON.trash, run: () => { manage = true; draw(); } } : null,
+    ].filter(Boolean)));
+  }
+
+  function draw() {
+    drawTools();
     if (data.series.length) {
       grid ??= coverGrid(box, { manage: () => manage, start: back?.cards, onDrawn: locate });
       cardsShown = grid.count;
@@ -1903,12 +1914,6 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
       box.innerHTML = stateHtml({ title: t(kinds.libKey(kind, "empty")), body: t(kinds.libKey(kind, "emptyHint")), actions: `<a class="btn btn-secondary" href="${homeHash(kind, "")}">${ICON.search} ${esc(t("dl.search"))}</a><a class="btn btn-quiet" href="#/importer">${esc(t("imp.nav"))}</a>` });
     }
     features.libraryDrawn({ box, data, show: grid?.show }); // hook: filters and search
-    tools.querySelector("#manage")?.addEventListener("click", () => { manage = false; draw(); });
-    tools.querySelector("#lib-more")?.addEventListener("click", (event) => popMenu(event.currentTarget, [
-      me.role === "admin" ? { label: t("sh.lib.followed"), icon: ICON.bell, href: "#/series" } : null,
-      { label: t("sh.lib.import"), icon: ICON.plus, href: "#/importer" },
-      data.can_delete && data.series.length ? { label: t("sh.lib.manage"), icon: ICON.trash, run: () => { manage = true; draw(); } } : null,
-    ].filter(Boolean)));
   }
 
   /* Downloads that finished but Kavita has not indexed yet: say so, and refresh until they land. */
@@ -1958,6 +1963,7 @@ async function renderLibrary(token, { manage = false, kind = kinds.DEFAULT } = {
       draw();
     } else btn.disabled = false;
   });
+  drawTools();
   const first = await load();
   if (first) poll(token, first, load);
 }
