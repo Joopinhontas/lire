@@ -32,6 +32,9 @@ def core():
 EVENTS = ("grabbed", "imported", "renamed", "failed", "blocklisted", "upgraded", "deleted", "removed",
           "request_approved", "request_refused")  # what the history records (events.emit)
 ADMIN_NEWS = ("grabbed", "upgraded", "failed", "blocklisted", "request_created")  # what can ring the admins' bell
+# The id of Lire's own application on AniList, through which readers send their progress. An id is public: signing in
+# this way has no secret. Left empty on purpose, sending is not offered.
+ANILIST_CLIENT = "62150"
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 READERS = ("kavita", "komga")
 
@@ -102,6 +105,7 @@ FIELDS = {
     "download.stall_hours": ("download", "STALL_HOURS", "float", 6.0, None),
     "download.blocklist_days": ("download", "BLACKLIST_DAYS", "float", 14.0, None),
     "lists.anilist_sync_hours": ("lists", "FOLLOW_INTERVAL_HOURS", "float", 12.0, None),
+    "lists.anilist_client_id": ("lists", "ANILIST_CLIENT_ID", "str", ANILIST_CLIENT, None),
     "lists.google_books_key": ("lists", "GOOGLE_BOOKS_API_KEY", "secret", "", None),
     **{f"connect.{e}": ("connect", None, "bool", True, None) for e in ADMIN_NEWS},
     "connect.readers": ("connect", None, "bool", True, None),  # readers may add their own ntfy topic or Discord webhook

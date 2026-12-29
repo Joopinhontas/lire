@@ -85,12 +85,31 @@ def anilist_card(m):
     }
 
 
-async def anilist(query, variables):
+class AniListCodeRefused(httpx.HTTPError):
+    """AniList does not take a reader's code any more (it lasts a year, and can be revoked), or never did."""
+
+
+async def _ask_anilist(query, variables, headers=None):
     for attempt in range(3):
-        r = await http.post("https://graphql.anilist.co", json={"query": query, "variables": variables})
+        r = await http.post("https://graphql.anilist.co", json={"query": query, "variables": variables}, headers=headers)
         if r.status_code < 500 or attempt == 2:
-            break
+            return r
         await asyncio.sleep(0.5 * (attempt + 1))  # AniList answers the odd 500 under load
+
+
+async def anilist(query, variables):
+    return _anilist_data(await _ask_anilist(query, variables))
+
+
+async def anilist_as(code, query, variables):
+    """The same in the name of the reader who gave this code (anilist_progress.py)."""
+    r = await _ask_anilist(query, variables, {"Authorization": f"Bearer {code}"})
+    if r.status_code == 401 or r.status_code == 400 and "invalid token" in r.text.lower():
+        raise AniListCodeRefused("code refused by AniList")
+    return _anilist_data(r)
+
+
+def _anilist_data(r):
     r.raise_for_status()
     data = r.json()
     if not isinstance(data, dict) or not data.get("data"):

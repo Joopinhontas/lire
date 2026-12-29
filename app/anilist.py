@@ -1,5 +1,6 @@
 """A reader's AniList account: their public CURRENT and PLANNING manga lists, what Lire already has of them, and
-following what they read. Only the AniList username and user id are stored: public lists need no token.
+following what they read. Only the AniList username and user id are needed for that: public lists need no code
+(sending the progress does, see anilist_progress.py).
 
 Following a series from a list monitors it (monitor.monitor_series); members who need approval get requests
 instead. The optional sync runs in its own supervised loop (main.LOOP_PLAN["anilist"])."""
@@ -135,9 +136,10 @@ def states(user, ids, names_in_library, lists):
 
 
 def view(link):
+    import anilist_progress
     return {"linked": True, "username": link["username"], "anilist_id": link["anilist_id"], "lang": link["lang"],
             "sync": bool(link["sync"]), "last_sync": link["last_sync"] or None, "last_result": link["last_result"],
-            "queued": len(link["pending"])}
+            "queued": len(link["pending"]), **anilist_progress.view(link["user_id"])}
 
 
 def follow_series(user, entry, lang):
@@ -197,7 +199,8 @@ async def anilist_view(request: Request, refresh: bool = False):
     user = request.state.user
     link = link_of(user["id"])
     if not link:
-        return {"linked": False}
+        import anilist_progress
+        return {"linked": False, **anilist_progress.view(user["id"])}
     try:
         lists = await cached_lists(link, refresh)
     except httpx.HTTPError as exc:
@@ -228,7 +231,8 @@ async def link_account(body: LinkBody, request: Request):
     with db() as con:
         con.execute("""INSERT INTO anilist_links (user_id, anilist_id, username, lang, created_at) VALUES (?,?,?,?,?)
                        ON CONFLICT(user_id) DO UPDATE SET anilist_id = excluded.anilist_id,
-                       username = excluded.username, sync = 0, seen = NULL, pending = NULL, last_result = NULL""",
+                       username = excluded.username, sync = 0, seen = NULL, pending = NULL, last_result = NULL,
+                       code = NULL, code_ends = NULL, send = 0, sent = NULL, send_result = NULL""",
                     (user["id"], found["id"], found["name"], core().DEFAULT_LANG, time.time()))
     _lists.pop(user["id"], None)
     core().log.info("anilist account linked for %s", user["username"])
@@ -298,7 +302,9 @@ async def follow(body: FollowBody, request: Request):
 
 async def sync_pass():
     """Linked readers with sync on: follow (or queue requests for) series newly added to CURRENT, then turn up to
-    PENDING_PER_PASS queued series into requests. One broken account never stops the others."""
+    PENDING_PER_PASS queued series into requests. Then what was read goes to AniList (anilist_progress.py), which may
+    ask for a sooner pass. One broken account never stops the others."""
+    import anilist_progress
     import features
     m = core()
     with db() as con:
@@ -337,3 +343,4 @@ async def sync_pass():
             save(user["id"], pending=link["pending"])
         if not budget:
             break
+    return await anilist_progress.send_pass()

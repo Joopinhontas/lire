@@ -93,7 +93,8 @@ Connexions et secrets vivent dans `lire.env` ; [`lire.env.example`](../lire.env.
 | `WANTED_SEARCH_HOURS` / `WANTED_SEARCH_MAX` | `24` / `3` | Heures entre deux recherches automatiques d'une série, et séries cherchées par passe |
 | `RSS_SYNC_MINUTES` | `30` | Minutes entre deux lectures des dernières sorties des indexeurs |
 | `GOOGLE_BOOKS_API_KEY` | vide | Dates de sortie du calendrier |
-| `FOLLOW_INTERVAL_HOURS` | `12` | Heures entre deux lectures des listes AniList reliées par les lecteurs |
+| `FOLLOW_INTERVAL_HOURS` | `12` | Heures entre deux échanges avec les comptes AniList reliés par les lecteurs : listes lues, progression envoyée |
+| `ANILIST_CLIENT_ID` | celle de Lire | Application AniList par laquelle les lecteurs [envoient leur progression](#anilist) ; l'identifiant est public. Pour ne pas proposer l'envoi, vide le champ dans **Réglages > Bibliothèques > Listes** |
 | `GRAB_MAX` | `60` | Nombre de fichiers qu'un téléchargement peut demander, au plus (1 à 400). Lire leurs liens prend le temps que la limite de débit de l'indexeur impose (100 fichiers, un toutes les 4 s : environ 7 minutes). **Télécharger** plusieurs fichiers depuis une fiche, approuver la demande d'un membre et **Chercher les manquants** se poursuivent en arrière-plan et la page peut être quittée : le résultat, avec la raison de chaque fichier qui n'est pas parti, arrive sur la page ou dans les notifications. Un redémarrage de Lire abandonne ce qui n'était pas encore envoyé ; une demande en cours d'approbation repasse alors en attente |
 | `STALL_HOURS` / `BLACKLIST_DAYS` | `6` / `14` | Quand un téléchargement est jugé bloqué, et combien de temps sa sortie reste en liste noire |
 | `LOG_LEVEL` | `INFO` | Niveau du journal affiché dans Système |
@@ -271,6 +272,17 @@ Quand Lire ne sait pas lire un nom de fichier (pas de numéro de tome, des chapi
 ## AniList
 
 Rien à configurer : un lecteur ouvre **Ma liste AniList** dans le menu du compte et donne un nom d'utilisateur AniList public. Lire montre ce qu'il lit ou prévoit de lire et qui n'est pas encore en bibliothèque, et peut le demander automatiquement (pour les membres, en passant par les approbations).
+
+**Envoyer ma lecture à AniList**, sur la même page, marche dans l'autre sens : chaque manga avance dans la liste AniList du lecteur quand il termine un tome.
+
+1. **Obtenir mon code sur AniList** ouvre AniList, qui demande l'accord et montre un code.
+2. Colle ce code dans Lire. Il relie aussi le compte : pas besoin de donner le nom d'utilisateur.
+
+- Seul ce qui est terminé à partir de là est envoyé. Un bouton envoie ce qui était déjà lu, quand AniList est en retard.
+- Lire envoie le plus haut tome terminé, jamais un numéro plus bas que celui d'AniList. Les séries en pause, abandonnées ou en relecture sur AniList gardent ce statut, et les séries terminées ne sont pas touchées. Une série est marquée terminée quand son dernier tome est lu et qu'AniList la dit finie.
+- Mangas seulement : ni comics, ni romans, ni magazines. Une série dont Lire n'est pas sûr de la fiche AniList est listée sur la page, et rien n'est envoyé pour elle.
+- L'envoi se fait toutes les `FOLLOW_INTERVAL_HOURS` heures.
+- Le code donne accès au compte AniList : Lire le garde dans sa base, ne le montre plus jamais et l'efface quand le compte est délié. AniList le fait durer un an ; Lire le dit alors dans les notifications, et un nouveau code reprend là où l'ancien s'est arrêté.
 
 ## Clé d'API
 

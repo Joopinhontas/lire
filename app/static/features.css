@@ -279,6 +279,11 @@ a.menu-item { text-decoration: none; }
 .feat-al-account, .feat-al-settings { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); margin-bottom: var(--s-4); }
 .feat-al-account p { margin: 0; font-weight: 600; margin-right: auto; }
 .feat-al-settings p { margin: 0; flex-basis: 100%; }
+.feat-al-send { max-width: 46rem; margin-bottom: var(--s-6); }
+.feat-al-send .banner, .feat-al-send .feat-al-settings, .feat-al-code { margin: var(--s-4) 0; }
+.feat-al-code { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s-3) var(--s-4); }
+.feat-al-send .section-hint + .section-hint { margin-top: var(--s-3); }
+.feat-al-code .field { flex: 1 1 14rem; }
 .feat-al-lang { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--ink-2); font-size: var(--fs-3); }
 .feat-al-lang .input { width: auto; min-height: 44px; }
 .feat-al-cover { width: 44px; height: 64px; object-fit: cover; border-radius: 6px; background: var(--surface); display: block; }

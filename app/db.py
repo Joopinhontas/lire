@@ -122,7 +122,11 @@ COLUMNS = (("grabs", "user_id", "INTEGER"), ("grabs", "cover", "TEXT"), ("users"
            # 2.6.0: books, audiobooks and magazines
            ("series_monitor", "author_ref", "TEXT"),  # the followed author a book row came from
            ("users", "abs_id", "TEXT"),  # the Audiobookshelf account Lire made for this person
-           ("quality_profiles", "kind", "TEXT"))  # the kind a profile Lire made belongs to (NULL: any)
+           ("quality_profiles", "kind", "TEXT"),  # the kind a profile Lire made belongs to (NULL: any)
+           # 3.5.0: reading progress sent to AniList (anilist_progress.py)
+           ("anilist_links", "code", "TEXT"), ("anilist_links", "code_ends", "REAL"),
+           ("anilist_links", "send", "INTEGER NOT NULL DEFAULT 0"), ("anilist_links", "sent", "TEXT"),
+           ("anilist_links", "send_result", "TEXT"))
 # Download clients have a category and a save folder per kind (dlclients.SHELVES); the first two come with the
 # table itself, the others are added here when the table is older than them.
 CLIENT_COLUMNS = tuple((f"{k}_{c}", "TEXT") for k in kinds.NAMES for c in ("category", "root"))

@@ -707,6 +707,37 @@ function alSection(id, title, entries, approval, extra = "") {
     ${body}</section>`;
 }
 
+/** Sending what is read to AniList: get a code there and paste it, then a switch and what went last. How far AniList is
+ * behind comes after the page (alBehind): it takes a few requests. */
+function alSend(p) {
+  if (!p) return "";
+  const say = (key, params) => c.esc(c.t(key, params));
+  const warn = p.expired || p.failed ? `<div class="banner">${c.ICON.alert}<p>${say(p.expired ? "feat.al.send.expired" : "feat.al.send.failed")}</p></div>` : "";
+  const last = p.sent.length ? `<p class="section-hint">${say("feat.al.send.last", { when: c.relTime(p.sent_at),
+    list: p.sent.map((s) => c.t("feat.al.send.one", { title: s.title, n: s.volumes })).join(", ") })}</p>` : "";
+  const connect = p.authorize ? `<p class="section-hint">${say("feat.al.send.step")}</p>
+    <form class="feat-al-code" id="feat-al-code-form" novalidate>
+      <a class="btn btn-secondary" href="${c.esc(p.authorize)}" target="_blank" rel="noopener noreferrer">${say("feat.al.send.get")}</a>
+      <div class="field"><label for="feat-al-code">${say("feat.al.send.code")}</label>
+        <input class="input" id="feat-al-code" name="code" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" required maxlength="6000"></div>
+      <button class="btn btn-primary" type="submit">${say("feat.al.send.connect")}</button>
+    </form>` : "";
+  const run = `<div class="feat-al-settings">
+      <button class="btn btn-small${p.on ? " btn-on" : ""}" type="button" data-al-send aria-pressed="${p.on}">${p.on ? ICON.check : ICON.clock}<span>${say("feat.al.send.toggle")}</span></button>
+      <p class="section-hint">${say(p.on ? "feat.al.send.on" : "feat.al.send.off")}</p></div>`;
+  return `<section class="section feat-al-send" aria-labelledby="h-feat-al-send">
+    <div class="section-head"><h2 id="h-feat-al-send">${say("feat.al.send.title")}</h2></div>
+    ${p.connected ? "" : `<p class="section-hint">${say("feat.al.send.hint")}</p>`}${warn}${p.connected ? run : connect}${last}
+    <div id="feat-al-behind"></div></section>`;
+}
+
+function alBehind(data) {
+  const all = data.pending ? `<button class="btn btn-secondary" type="button" data-al-send-all>${c.esc(c.t("feat.al.send.all", { what: c.tn(data.pending, "n.series") }))}</button>` : "";
+  const unknown = data.unknown.length ? `<details class="more"><summary><span>${c.esc(c.t("feat.al.send.unknown", { n: data.unknown.length }))}</span></summary>
+    <p class="note">${c.esc(c.t("feat.al.send.unknownHint"))}</p><p class="note">${c.esc(data.unknown.join(", "))}</p></details>` : "";
+  return all + unknown;
+}
+
 /** Route #/anilist: link an AniList account, see its lists against the library, follow what is being read. */
 export async function renderAniList(token) {
   c.setView(`<div class="page feat-anilist">
@@ -724,7 +755,7 @@ export async function renderAniList(token) {
           <input class="input" id="feat-al-name" name="username" autocomplete="off" autocapitalize="none" spellcheck="false" required minlength="2" maxlength="30"></div>
         <p class="section-hint">${c.esc(c.t("feat.al.publicHint"))}</p>
         <div><button class="btn btn-primary" type="submit">${c.esc(c.t("feat.al.link"))}</button></div>
-      </form>`;
+      </form>${alSend(data.progress)}`;
       return;
     }
     const approval = data.approval_required;
@@ -745,10 +776,19 @@ export async function renderAniList(token) {
           <select class="input" data-al-lang>${AL_LANGS.map((l) => `<option value="${l}"${l === data.lang ? " selected" : ""}>${c.esc(c.t(`lang.${l}`))}</option>`).join("")}</select></label>
         <p class="section-hint">${c.esc(c.t(data.sync ? (approval ? "feat.al.syncOnAsk" : "feat.al.syncOn") : "feat.al.syncOff"))}</p>
       </div>
-      ${last}${queued}
+      ${last}${queued}${alSend(data.progress)}
       ${alSection("h-feat-al-current", c.t("feat.al.current"), current, approval, all)}
       ${alSection("h-feat-al-planning", c.t("feat.al.planning"), data.lists.planning || [], approval)}`;
     c.applyStagger(box);
+    if (data.progress?.on) loadBehind();
+  }
+
+  async function loadBehind() {
+    try {
+      const behind = await c.api("/api/anilist/progress");
+      const place = document.getElementById("feat-al-behind");
+      if (token === c.token() && place) place.innerHTML = alBehind(behind);
+    } catch { /* the page stands without it */ }
   }
 
   function done(res, title) {
@@ -760,12 +800,16 @@ export async function renderAniList(token) {
 
   box.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const input = box.querySelector("#feat-al-name");
-    const btn = box.querySelector("#feat-al-form button");
-    if (!input.value.trim()) { input.focus(); return; }
+    const code = event.target.id === "feat-al-code-form";
+    const input = event.target.querySelector("input");
+    const btn = event.target.querySelector("button");
+    const value = input.value.trim();
+    if (!value) { input.focus(); return; }
     btn.disabled = true;
     try {
-      await c.api("/api/anilist/link", { method: "POST", body: { username: input.value.trim() } });
+      if (code) await c.api("/api/anilist/connect", { method: "POST", body: { code: value } });
+      else await c.api("/api/anilist/link", { method: "POST", body: { username: value } });
+      if (code) c.toast(c.t("feat.al.send.connected"));
       await load();
     } catch (err) {
       if (err instanceof c.AuthError) return;
@@ -788,7 +832,9 @@ export async function renderAniList(token) {
     const sync = event.target.closest("[data-al-sync]");
     const unlink = event.target.closest("[data-al-unlink]");
     const refresh = event.target.closest("[data-al-refresh]");
-    const btn = one || all || sync || unlink || refresh;
+    const send = event.target.closest("[data-al-send]");
+    const sendAll = event.target.closest("[data-al-send-all]");
+    const btn = one || all || sync || unlink || refresh || send || sendAll;
     if (!btn) return;
     try {
       if (unlink) {
@@ -803,6 +849,13 @@ export async function renderAniList(token) {
         done(await c.api("/api/anilist/follow", { method: "POST", body: { ids: [Number(one.dataset.alFollow)] } }), entry?.title || "");
       }
       if (all) done(await c.api("/api/anilist/follow", { method: "POST", body: { all_current: true } }), "");
+      if (send) await c.api("/api/anilist/progress", { method: "PUT", body: { on: send.getAttribute("aria-pressed") !== "true" } });
+      if (sendAll) {
+        const { pending } = await c.api("/api/anilist/progress/send", { method: "POST" });
+        c.toast(c.t("feat.al.send.sending", { what: c.tn(pending, "n.series") }));
+        btn.remove();
+        return;
+      }
       if (sync) await c.api("/api/anilist/settings", { method: "PUT", body: { sync: sync.getAttribute("aria-pressed") !== "true" } });
       await load(Boolean(refresh));
     } catch (err) {

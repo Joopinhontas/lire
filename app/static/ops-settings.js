@@ -27,7 +27,7 @@ const SECTIONS = [
     ["watchdog", ["download.top_priority", "download.stall_hours"], "", ["download.grab_max", "download.blocklist_days"]],
     ["categories", ["download.manga_category", "download.comics_category", "download.book_category",
       "download.audiobook_category", "download.magazine_category"]]]],
-  ["lists", "listes", [["anilist", ["lists.anilist_sync_hours"]], ["books", ["lists.google_books_key"]]]],
+  ["lists", "listes", [["anilist", ["lists.anilist_sync_hours"], "", ["lists.anilist_client_id"]], ["books", ["lists.google_books_key"]]]],
   ["connect", "notifications", [["connections", []], ["events", ["connect.grabbed", "connect.failed", "connect.upgraded", "connect.request_created"], "", ["connect.blocklisted"]],
     ["readers", ["connect.readers", "connect.reader_ntfy_server"]]]],
   ["tags", "etiquettes", [["extra", ["download.extra_tags"]]]],

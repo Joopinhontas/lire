@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 import abs as audiobookshelf
 import activity
 import anilist
+import anilist_progress
 import art
 import book_packs
 import book_tidy
@@ -73,7 +74,8 @@ class RedactSecrets(logging.Filter):
     def __init__(self, values=()):
         super().__init__()
         literals = "|".join(re.escape(v) for v in values if v and len(v) >= 8)
-        self.pattern = re.compile(r"(?i)(?<=apikey=)[^&\s'\"]+" + (f"|{literals}" if literals else ""))
+        jwt = r"eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]+"  # the code of an AniList account
+        self.pattern = re.compile(rf"(?i)(?<=apikey=)[^&\s'\"]+|{jwt}" + (f"|{literals}" if literals else ""))
 
     def clean(self, text: str) -> str:
         return self.pattern.sub("[redacted]", text)
@@ -2485,8 +2487,8 @@ async def healthz():
     return {"ok": True}
 
 
-for router in (art.router, features.router, notify.router, tidy.router, wrapped.router, anilist.router, *monitor.ROUTERS,
-               activity.router, live.router, conf.router, dlclients.router, system.router, connect.router,
+for router in (art.router, features.router, notify.router, tidy.router, wrapped.router, anilist.router,
+               anilist_progress.router, *monitor.ROUTERS, activity.router, live.router, conf.router, dlclients.router, system.router, connect.router,
                manual_import.router, uploads.router, list_import.router, *books.ROUTERS, newsstand.router, magazines.router):  # before the SPA catch-all below
     app.include_router(router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
