@@ -70,7 +70,7 @@ flowchart LR
 | [Ollama](https://ollama.com/) (optional) | Translates synopses that exist in only one language |
 | Google Books API key (optional) | Release dates for the calendar: requests without a key are refused. The key is free: in the [Google Cloud console](https://console.cloud.google.com/) create a project, enable "Books API" (APIs & Services > Library), then Credentials > Create credentials > API key, restricted to the Books API. Paste it in Settings > Lists and press "Test the key" |
 
-qBittorrent, the reader(s) and Lire must see the same folders: qBittorrent writes to them, Kavita and Komga read them, Lire mounts them to delete series cleanly.
+qBittorrent, the reader(s) and Lire must see the same folders: qBittorrent writes to them, Kavita and Komga read them, Lire mounts them to delete series cleanly. The one exception is a torrent client with [a folder of finished downloads](#a-client-on-another-machine-or-downloads-kept-apart).
 
 Lire needs an administrator's key or account in each reader. It creates a library with the first download that needs it, once the folder is mounted, and finds libraries by their name. It never changes, renames or moves a library you made: when yours has another name or stands on another path than Settings say, **System** and the **Test** button say which one, and what to correct.
 
@@ -116,6 +116,22 @@ qBittorrent stays the default, and Lire can drive any number of clients side by 
 | NZBGet | usenet | No recheck, never deletes files |
 
 The page lists the same limits per client, and Activity only offers the actions a download's client can do. Usenet results show up in searches once a usenet client is enabled; seeders and minimum-seeder rules do not apply to them. In the usenet client, point each category to a subfolder of its shelf (for example `/data/manga/.usenet`): when a job is done Lire moves it into the series folder, never overwriting anything; a job it cannot move (a folder Lire does not see, no permission) shows the reason in Activity. A database from 2.4 keeps working: its `QBIT_*` settings become the first client, and a qBittorrent client whose address, login or password is left empty keeps following them. SABnzbd checks host names: add the name Lire uses to reach it to its `host_whitelist`.
+
+### A client on another machine, or downloads kept apart
+
+By default a client saves straight into the library. When it cannot (a seedbox whose finished files are synchronised home) or should not (downloads and library kept apart, as Sonarr and Radarr do), open **Folders of finished downloads** in the settings of a torrent client and give, for each shelf, the folder where **Lire** finds the finished files. It is the same place as the save folder of that shelf, seen from Lire: `/downloads/manga/Berserk` on the client is `/completed/manga/Berserk` in Lire. Other languages use the sibling folder, as in the library (`/completed/manga-lang/en`). Mount it in Lire, read-only if you like (hard links need the library and this folder under one mount, writable); a folder inside the library is refused. **Test** says when Lire cannot see it.
+
+- Once a torrent is finished, Lire waits until each of its files is there at the size the client gives. Until then Activity shows "Waiting for the files". A synchronisation that leaves files out (`.nfo`...) keeps it waiting: skip those files in the client, or synchronise them too. It should write under a temporary name until a file is whole, as rsync and Syncthing do.
+- The files then go into the series folder, by a hard link when both folders are under one mount of Lire's container, by a copy otherwise (the stock compose file mounts each shelf on its own, so it copies). A hard link also needs a disk that knows them, and files Lire's user owns or may write. While a large copy runs, renaming and uploads wait, and a series cannot be deleted. Nothing is overwritten, and the originals are never renamed, moved or deleted: seeding goes on untouched.
+- Renaming, upgrades and packs then work on the library's files only. A volume you rename or delete there does not come back.
+- Deleting a series in Lire or removing a download takes its torrents out of the client but leaves their files in the client's folder.
+- Turned on for a client that already saved into the library, it leaves the torrents Lire already imported as they were: let the downloads under way be imported before you set it. A torrent added there by hand cannot be told from one kept apart: move it to another folder first, or its library file keeps its name for as long as the torrent is in the client.
+- **Torrents imported earlier from the copy of a script** count as saved into the library too: deleting their series, or removing them with their files, still deletes the client's files, as before. To keep those, take the torrent out of the client yourself first, without its files.
+- Shelves that share a save folder, as books and audiobooks do by default, share the completed folder set for one of them.
+- Once the folder is emptied again, the files of the torrents Lire placed or grabbed with it are still left alone. A cross-seed of one is too, as long as that one stays in the client. A torrent added by hand and never picked in Lire is not: it counts again as saved into the library.
+- A torrent added by hand is imported once its release is picked, by you or by the search of a monitored series. It has to be saved in its series folder on the client, with the shelf's category: nothing is downloaded again. Saved elsewhere, or without that category on a client that has them, it stays out and Lire says why when you pick it: on a client with this folder set, Lire moves no torrent of that shelf, nor one that has no category and is outside all its save folders. Until you put it right, the volume counts as missing. As long as Lire has not taken it, a library file with the very same name and folder keeps its name.
+- Filled by mistake for a client that does save into the library, it keeps its downloads waiting. Empty it: they are imported from the library, under the names the client gave them.
+- Empty, the default, changes nothing.
 
 ## Books and audiobooks
 
@@ -307,7 +323,7 @@ Open Lire in Safari, tap Share, then **Add to Home Screen**. It runs full screen
 
 ## On a NAS (Unraid, TrueNAS SCALE, Synology)
 
-The image is built for amd64 and arm64. Whatever the NAS, the one rule is that qBittorrent, Kavita and Lire see the same manga and comics folders: `MANGA_SAVE_ROOT` and `COMICS_SAVE_ROOT` are those folders as qBittorrent sees them, `KAVITA_MANGA_ROOT` and `KAVITA_COMICS_ROOT` as Kavita sees them, and Lire mounts them at `/library/manga` and `/library/comics` (plus `/library/manga-lang` and `/library/comics-lang` for other languages). Keep `/state` on persistent storage.
+The image is built for amd64 and arm64. Whatever the NAS, the one rule, unless the client has [a folder of finished downloads](#a-client-on-another-machine-or-downloads-kept-apart), is that qBittorrent, Kavita and Lire see the same manga and comics folders: `MANGA_SAVE_ROOT` and `COMICS_SAVE_ROOT` are those folders as qBittorrent sees them, `KAVITA_MANGA_ROOT` and `KAVITA_COMICS_ROOT` as Kavita sees them, and Lire mounts them at `/library/manga` and `/library/comics` (plus `/library/manga-lang` and `/library/comics-lang` for other languages). Keep `/state` on persistent storage.
 
 Books and magazines follow the same rule: `BOOKS_SAVE_ROOT` and `MAGAZINES_SAVE_ROOT` as qBittorrent sees them, `KAVITA_BOOKS_ROOT` and `KAVITA_MAGAZINES_ROOT` as Kavita sees them, `/library/books` and `/library/magazines` in Lire.
 

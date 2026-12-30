@@ -1,6 +1,7 @@
 """Import: the one path every finished Lire download takes into the library.
 
-    loose images packed into CBZ -> the books of a pack given to their own folders (book_packs) -> volumes renamed
+    files taken from the completed folder of their client, when it has one (completed.py) -> loose images packed into CBZ
+    -> the books of a pack given to their own folders (book_packs) -> volumes renamed
     (Settings > Media management) -> the file an upgrade replaces set aside -> each reader (Kavita, Komga) scans the series folder -> events (history, the reader's notification)
 
 The scanner loop looks at qBittorrent every pass and imports each series folder whose downloads are complete and
@@ -25,7 +26,7 @@ import profiles
 import readers
 import settings as conf
 import tidy
-from dlclients import OFFLINE, USENET
+from dlclients import OFFLINE, PLACED_TAG, USENET
 from pack import ARCHIVES, files_under, hidden, pack_images
 from parse import fmt_volumes, parse_volumes
 
@@ -60,10 +61,13 @@ class DiskFull(Exception):
 
 async def pack_torrent(t):
     """CBZ for every loose-image volume of a finished torrent; returns the files written."""
+    import completed
     m = core()
     content = local_path(t, t.get("content_path"))
     series_dir = local_path(t, f"{m.torrent_shelf(t)['save'].rstrip('/')}/{m.series_folder(t)}")
     if not conf.get("media.pack_images") or content is None or series_dir is None or not content.is_dir():
+        return []
+    if await asyncio.to_thread(completed.holds, series_dir):
         return []
     if kinds.get(m.torrent_shelf(t)["kind"]).folder == kinds.AUTHOR_TITLE:  # a book's cover is no comic page
         return []
@@ -138,6 +142,8 @@ async def start():
         log.warning("prepare libraries: %r", exc)
     try:
         for t in await m.svc.qbit.torrents():
+            if t.get("source") and PLACED_TAG not in m.torrent_tags(t):  # not in the library yet: packed once placed
+                continue
             if t.get("category") in m.CATEGORY_KIND and "lire" in m.torrent_tags(t) and t.get("progress", 0) >= 1:
                 try:
                     scan["rescan"] |= bool(await pack_torrent(t))
@@ -288,6 +294,12 @@ async def astray(t) -> bool:
     tells nothing."""
     qbit, content, save = core().svc.qbit, local_path(t, t.get("content_path")), local_path(t, t.get("save_path"))
     key = (t.get("client"), t.get("remote"))
+    if t.get("apart") and PLACED_TAG not in core().torrent_tags(t) and (content is None or save is None):
+        # Grabbed for a completed folder, then moved by its client out of every save folder: the library has nothing.
+        if key not in qbit.problems:
+            log.warning("%s: finished in %s, outside the save folders", t.get("name"), t.get("content_path"))
+        qbit.problems[key] = {"code": "unseen_folder", "path": t.get("content_path")}
+        return True
     if t.get("protocol") == USENET or content is None or save is None or content.exists():  # settle() looks after usenet
         qbit.problems.pop(key, None)
         return False
@@ -360,6 +372,7 @@ async def import_folder(kind, lang, folder, torrents):
 async def scanner_pass():
     """One look at the download clients. Returns SOON while something is on the way: a volume that takes thirty
     seconds to download no longer waits as long again to be seen."""
+    import completed
     m = core()
     if scan["tick"] == 0:
         await start()
@@ -378,7 +391,7 @@ async def scanner_pass():
             continue
         if t.get("state") == "moving":
             scan["rescan"] = True
-        elif t.get("progress", 0) >= 1 and not await astray(t):
+        elif t.get("progress", 0) >= 1 and (await completed.bring(t) if t.get("source") else not await astray(t)):
             ready.setdefault((m.CATEGORY_KIND[t["category"]], m.torrent_lang(t), m.series_folder(t)), []).append(t)
     failed = None
     for (kind, lang, folder), found in ready.items():

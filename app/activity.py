@@ -188,6 +188,8 @@ def queue_state(t, tags):
     if t.get("state") == OFFLINE and "lire" in tags and "lire-scanned" not in tags:
         return "offline"
     if t.get("progress", 0) >= 1 and t.get("state") in (*DONE_STATES, OFFLINE):
+        if t.get("awaiting") and "lire" in tags and "lire-scanned" not in tags:  # its files are not here yet
+            return "awaiting"
         # A torrent Lire did not start never gets the "scanned" tag: it is simply finished, not stuck importing.
         return "importing" if "lire" in tags and "lire-scanned" not in tags else "done"
     return m.STATE_CODES.get(t.get("state"), "waiting")
@@ -224,10 +226,11 @@ async def queue(all: bool = False):
             "seeds": t.get("num_seeds", 0), "seeds_total": t.get("num_complete", 0), "peers": t.get("num_leechs", 0),
             "priority": t.get("priority", 0), "added": t.get("added_on", 0), "ratio": round(t.get("ratio", 0), 2),
             "user": names.get(uid), "client": t.get("client_name"), "protocol": t.get("protocol", "torrent"),
-            "can": [] if t.get("state") == OFFLINE else sorted(can.get(t.get("client"), ())),
-            "problem": t.get("problem")})
+            "can": [] if t.get("state") == OFFLINE else sorted(
+                set(can.get(t.get("client"), ())) - ({"delete_files"} if t.get("apart") else set())),
+            "problem": t.get("problem"), "apart": bool(t.get("apart"))})
     order = {"error": 0, "missing": 0, "set_aside": 1, "offline": 1, "downloading": 2, "importing": 3, "checking": 3, "moving": 3,
-             "searching": 4, "waiting": 4, "queued": 5, "paused": 6, "done": 7}
+             "awaiting": 4, "searching": 4, "waiting": 4, "queued": 5, "paused": 6, "done": 7}
     items.sort(key=lambda i: (order.get(i["state"], 4), i["priority"] or 10**6, -i["added"]))
     return {"items": items, "total_speed": sum(i["dlspeed"] for i in items), "offline": m.svc.qbit.offline()}
 
@@ -251,6 +254,7 @@ async def remove_from_queue(info_hash: str, body: Removal, request: Request):
     blocklist keeps the release away."""
     m, h, user = core(), check_hash(info_hash), request.state.user
     t = await lire_torrent(h)
+    body.delete_files &= not t.get("apart")  # they stay (Downloads.delete): the event says so
     await m.svc.qbit.delete([t["hash"]], files=body.delete_files)
     m.watch.pop(h, None)
     if body.blocklist:

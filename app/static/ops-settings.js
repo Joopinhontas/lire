@@ -316,6 +316,14 @@ function clientField(name, labelKey, value, { type = "text", placeholder = "", h
     ${hint ? `<p class="hint" id="${id}-help">${h.esc(hint)}</p>` : ""}</div>`;
 }
 
+/** Folded: the folder of each shelf where Lire finds the finished files of a client that does not save into the library. */
+function completedHtml(c) {
+  const set = c && SHELF_KEYS.some((k) => c.completed[k]);
+  return `<details class="more ops-advanced"${set ? " open" : ""}><summary><span>${h.esc(h.t("ops.cl.completed"))}</span></summary>
+    <p class="hint">${h.esc(h.t("ops.cl.completed.help"))}</p>
+    ${SHELF_KEYS.map((k) => clientField(`${k}_completed`, `mi.kind.${k}`, c ? c.completed[k] : "")).join("")}</details>`;
+}
+
 function clientForm(c, kind, defaults) {
   const inh = c ? c.inherited : { url: "", username: "", categories: defaults.categories, roots: defaults.roots };
   const secretSet = Boolean(c && c.secret_set);
@@ -336,7 +344,7 @@ function clientForm(c, kind, defaults) {
       ${SHELF_KEYS.map((k) => `<div class="ops-cl-shelf">
         ${clientField(`${k}_category`, `ops.cl.category.${k}`, c ? c.categories[k] : "", { placeholder: inh.categories[k] })}
         ${clientField(`${k}_root`, `ops.cl.root.${k}`, c ? c.roots[k] : "", { placeholder: inh.roots[k] })}</div>`).join("")}
-      ${usenet ? `<p class="hint">${h.esc(h.t("ops.cl.usenetFolder", { client: kind.label, root: (c && c.roots.manga) || inh.roots.manga }))}</p>` : ""}
+      ${usenet ? `<p class="hint">${h.esc(h.t("ops.cl.usenetFolder", { client: kind.label, root: (c && c.roots.manga) || inh.roots.manga }))}</p>` : completedHtml(c)}
     </fieldset>
     <div><p class="ops-cl-sub">${h.esc(h.t("ops.cl.caps", { client: kind.label }))}</p>${capsHtml(kind)}</div>
     <div class="ops-row-btns">

@@ -449,7 +449,7 @@ def release_view(m, key, r, by_hash):
     t = by_hash.get(r.info_hash or "")
     return {"key": key, "title": r.title, "seeders": r.seeders, "size": r.size, "format": r.fmt,
             "formats": sorted(r.formats), "official": r.official, "collection": r.collection, "doubt": r.doubt,
-            "state": ("done" if t.get("progress", 0) >= 1 else "downloading") if t else "available",
+            "state": m.release_state(t),
             "progress": round(t.get("progress", 0), 3) if t else None}
 
 
@@ -476,7 +476,9 @@ async def format_view(entry, lang, user, by_hash, released=None):
     in_shelf = m.in_lang(entry["releases"], lang)
     others = [release_view(m, keys[id(r)], r, by_hash) for r in in_shelf if not r.reject]
     others.sort(key=lambda x: (x["collection"], x["doubt"], x["state"] != "available", -x["seeders"]))
+    under_way = {x["state"] for x in others} & {"downloading", "awaiting"}
     tile = {"state": state_of(s, have, downloading, asked, released, bool(ok)), "date": released,
+            "awaiting": under_way == {"awaiting"},  # downloaded, its files not there yet
             "file": found.name if found else Path((v or {}).get("file") or "").name or None,
             "best": release_view(m, keys[id(ok[0])], ok[0], by_hash) if ok else None,
             "monitored": bool(s and s["monitored"]), "series_id": s["id"] if s else None, "request": asked}

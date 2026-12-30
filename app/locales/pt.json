@@ -51,6 +51,8 @@
   "feed_too_many_redirects": "redirecionamentos demais",
   "feed_other": "resposta ilegível",
   "unknown_release": "lançamento desconhecido",
+  "saved_elsewhere": "já está no {client}, mas fora da pasta “{folder}”: o Lire não move os arquivos dele. Mova-o nesse cliente e escolha este lançamento de novo",
+  "other_category": "já está no {client}, mas sem a categoria “{category}”: defina-a nesse cliente e escolha este lançamento de novo",
   "indexer_refused": "o indexador recusou o download",
   "link_failed": "o indexador não forneceu o arquivo: {why}",
   "not_in_library": "Esta série não está nesta biblioteca, apague-a pelo seu leitor (Kavita ou Komga).",

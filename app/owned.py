@@ -512,7 +512,7 @@ async def arriving(root) -> set[Path]:
     for t in await m.svc.qbit.torrents():
         if t.get("progress", 0) >= 1 and not str(t.get("state", "")).startswith(("moving", "checking")):
             continue
-        save = tidy.to_local(t.get("save_path"))
+        save = None if t.get("apart") else tidy.to_local(t.get("save_path"))
         if save and (save == root or root in save.parents or save in root.parents):
             busy |= {save / f["name"] for f in await m.svc.qbit.files(t["hash"])}
     return busy

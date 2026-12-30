@@ -15,6 +15,7 @@ from collections import Counter
 from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path, PurePosixPath
+from stat import S_ISREG
 from urllib.parse import quote, urlencode
 
 import httpx
@@ -348,6 +349,15 @@ def mounted(kind) -> bool:
     return Path(KINDS[kinds.get(kind).home]["local"]).is_dir()
 
 
+def placeable(sh) -> bool:
+    """True when Lire itself may put files on a shelf: its folder is mounted (the '-lang' one for another language), or
+    that one can be made in the mount that holds the default-language folder too, not in Lire's own container."""
+    home = Path(KINDS[kinds.get(sh["kind"]).home]["local"])
+    if sh["lang"] == DEFAULT_LANG:
+        return home.is_dir()
+    return sh["local"].parent.is_dir() or (home.is_dir() and not os.path.ismount(home))
+
+
 def torrent_lang(t):
     tags = {x.strip() for x in (t.get("tags") or "").split(",")}
     tagged = next((x[len("lire-lang-"):] for x in tags if x.startswith("lire-lang-")), None)
@@ -392,7 +402,8 @@ async def ensure_library(sh, refused=None):
             lib = None
         elif not lib and (copy or mounted(sh["kind"])):
             try:
-                sh["local"].mkdir(parents=True, exist_ok=True)
+                if placeable(sh) or not any(c.cfg.completed for c in svc.qbit.enabled()):  # else taken for a mount
+                    sh["local"].mkdir(parents=True, exist_ok=True)
                 template = rd.lib_name(shelf(sh["kind"]))
                 if copy and await rd.library(template):
                     lib = await rd.create_library(rd.lib_name(sh), template, rd.root(sh))
@@ -1215,6 +1226,7 @@ async def in_reader(rd, entry, sh):
 
 async def ownership(entry, lang=DEFAULT_LANG):
     """(owned, downloading, torrents by hash, {series id: name} in the index reader) of one series and language."""
+    import completed
     sh, rd, unknown = shelf(entry["kind"], lang), readers.index(), None
     ref = (entry["kind"], str(kinds.entry_ref(entry)), lang)
     try:
@@ -1234,13 +1246,23 @@ async def ownership(entry, lang=DEFAULT_LANG):
         t = by_hash.get(r.info_hash or "")
         if r.reject or not t:
             continue
-        if t.get("progress", 0) >= 1:
+        if release_state(t) == "done":
             owned |= {v for v in r.volumes if v >= 1}
-        else:
+        elif not completed.foreign(t, torrent_tags(t)):
             downloading |= {v for v in r.volumes if v >= 1}
     out = Ownership((owned, downloading - owned, by_hash, kseries))
     out.unknown = unknown
     return out
+
+
+def release_state(t) -> str:
+    import completed
+    if not t:
+        return "available"
+    if completed.foreign(t, torrent_tags(t)):  # taking it has Lire import it
+        return "available"
+    return ("downloading" if t.get("progress", 0) < 1 else "awaiting" if completed.waiting(t, torrent_tags(t))
+            else "done")
 
 
 def release_view(key, r, vols, by_hash):
@@ -1248,7 +1270,7 @@ def release_view(key, r, vols, by_hash):
     return {
         "key": key, "title": r.title, "volumes": sorted(vols), "label": fmt_volumes(vols), "seeders": r.seeders,
         "size": r.size, "format": r.fmt, "official": r.official, "unofficial": r.unofficial, "variant": r.variant,
-        "state": ("done" if t.get("progress", 0) >= 1 else "downloading") if t else "available",
+        "state": release_state(t),
         "progress": round(t.get("progress", 0), 3) if t else None,
     }
 
@@ -1400,6 +1422,19 @@ def recall_hashes():
         KNOWN_HASHES.update(con.execute("SELECT release_id, info_hash FROM release_hashes").fetchall())
 
 
+def remember_grab(entry, r, user_id, folder, lang, override=False):
+    """What tells the volumes of a download on its way, and who to tell once it is imported; its event too."""
+    with db() as con:
+        con.execute("INSERT INTO grabs (anilist_id, series, folder, release, info_hash, volumes, created_at, user_id, cover)"
+                    " VALUES (?,?,?,?,?,?,?,?,?)", (entry["anilist_id"], entry["card"]["title"], folder, r.title,
+                                                  r.info_hash, fmt_volumes(r.volumes), time.time(), user_id,
+                                                  entry["card"].get("cover")))
+    events.emit("grabbed", series=entry["card"]["title"], volumes=fmt_volumes(r.volumes), release=r.title,
+                info_hash=r.info_hash, user_id=user_id, kind=entry["kind"], lang=lang,
+                ref=entry["anilist_id"] or entry["card"]["id"], indexer=r.raw.get("indexer"), size=r.size,
+                **({"override": True} if override else {}))
+
+
 async def add_release(entry, r, user_id, lang=DEFAULT_LANG, override=False, fetched=None):
     """Hand one release to its download client, remember the grab and record the event. `fetched`: its download link
     already read (fetch_all)."""
@@ -1420,15 +1455,7 @@ async def add_release(entry, r, user_id, lang=DEFAULT_LANG, override=False, fetc
             await svc.qbit.top_priority([r.info_hash])
         except httpx.HTTPError:
             pass
-    with db() as con:
-        con.execute("INSERT INTO grabs (anilist_id, series, folder, release, info_hash, volumes, created_at, user_id, cover)"
-                    " VALUES (?,?,?,?,?,?,?,?,?)", (entry["anilist_id"], entry["card"]["title"], folder, r.title,
-                                                  r.info_hash, fmt_volumes(r.volumes), time.time(), user_id,
-                                                  entry["card"].get("cover")))
-    events.emit("grabbed", series=entry["card"]["title"], volumes=fmt_volumes(r.volumes), release=r.title,
-                info_hash=r.info_hash, user_id=user_id, kind=entry["kind"], lang=lang,
-                ref=entry["anilist_id"] or entry["card"]["id"], indexer=r.raw.get("indexer"), size=r.size,
-                **({"override": True} if override else {}))
+    remember_grab(entry, r, user_id, folder, lang, override)
 
 
 def failed_hashes() -> set:
@@ -1565,15 +1592,45 @@ async def grab_entry(entry, keys, user_id, lang=DEFAULT_LANG, override=False, pr
             errors.append({"key": key, "title": r.title, "error": dlclients.client_words(exc)[1]})
     series_hashes = {r.info_hash for r in in_lang(entry["releases"], lang) if r.info_hash and not r.reject}
     stray = [t["hash"] for t in torrents if t["hash"].lower() in series_hashes
-             and t.get("category") == target["category"] and (t.get("save_path") or "").rstrip("/") != save]
+             and not t.get("apart") and not t.get("stays") and t.get("category") == target["category"]
+             and (t.get("save_path") or "").rstrip("/") != save]
     if stray:
         try:
-            await svc.qbit.move(stray, save)
+            await svc.qbit.move(stray, save, entry["kind"])
             await svc.qbit.add_tags(stray, f"lire,{entry['tag']},lire-lang-{lang}")
         except httpx.HTTPError as exc:
             log.warning("move: %s", exc)
             stray = []
-    if added:
+    # Added by hand in a completed folder, where Lire moves nothing: taken here and tagged, it is imported from there.
+    taken = {r.info_hash: r for r in map(entry["by_key"].get, keys) if r and r.info_hash and (override or not r.reject)}
+    by_hand = [t for t in torrents if t["hash"].lower() in taken and (t.get("source") or t.get("stays"))
+               and "lire" not in torrent_tags(t)]
+    at = {t["hash"]: svc.qbit.placed_at(t, save, entry["kind"]) for t in by_hand}  # as its client names them
+    there = [t["hash"] for t in by_hand if t.get("source") and t["saved"].rstrip("/") == at[t["hash"]][0]]
+    mine = [t["hash"] for t in by_hand if t["hash"] in there
+            and (t.get("guessed") or t.get("category") == target["category"])]
+    for t in by_hand:
+        if t["hash"] not in mine and (title := taken[t["hash"].lower()].title) in skipped:
+            skipped.remove(title)
+            where, category = at[t["hash"]]
+            errors.append({"title": title, "error": tr("other_category" if t["hash"] in there else "saved_elsewhere",
+                                                       client=t.get("client_name"), folder=where, category=category)})
+    if mine:
+        try:
+            await svc.qbit.add_tags(mine, f"lire,{entry['tag']},lire-lang-{lang},{dlclients.APART_TAG}",
+                                    category=target["category"])
+            for h in mine:
+                r = taken[h.lower()]
+                remember_grab(entry, r, user_id, folder, lang, override)
+                if r.title in skipped:
+                    skipped.remove(r.title)
+                added.append(r.title)
+        except httpx.HTTPError as exc:
+            log.warning("tags: %s", exc)
+            for title in {taken[h.lower()].title for h in mine} & set(skipped):  # not taken: neither started nor there
+                skipped.remove(title)
+                errors.append({"title": title, "error": dlclients.client_words(exc)[1]})
+    if added or mine:
         wake_scanner()
     return {"added": added, "skipped": skipped, "moved": len(stray), "errors": errors, "folder": folder}
 
@@ -1812,15 +1869,20 @@ def landed(folder, kind, known) -> bool:
 
 @app.get("/api/downloads")
 async def downloads():
+    import completed
     torrents = [t for t in await svc.qbit.torrents(sort="added_on", reverse="true") if t.get("category") in CATEGORY_KIND]
     groups: dict[tuple, dict] = {}
+    late = completed.lately(monitor.ARRIVING)
     for t in torrents:
         folder, lang = series_folder(t), torrent_lang(t)
         g = groups.setdefault((folder, lang), {"folder": folder, "kind": CATEGORY_KIND[t["category"]], "lang": lang,
-                                               "cover": None, "mine": False, "recent": False, "size": 0, "done": 0, "speed": 0, "items": [], "added": 0, "eta": 0})
+                                               "cover": None, "mine": False, "recent": False, "pending": False, "size": 0, "done": 0, "speed": 0, "items": [], "added": 0, "eta": 0})
         progress = t.get("progress", 0)
         g["mine"] |= "lire" in torrent_tags(t)
-        g["recent"] |= not 0 < (t.get("completion_on") or 0) < time.time() - monitor.ARRIVING
+        pending = completed.pending(t, torrent_tags(t))  # "awaiting" as in Activity, "importing" once they are here
+        g["pending"] |= pending
+        g["recent"] |= (not 0 < (t.get("completion_on") or 0) < time.time() - monitor.ARRIVING
+                        or (dlclients.PLACED_TAG in torrent_tags(t) and t["hash"].lower() in late))
         g["size"] += t.get("size", 0)
         g["done"] += t.get("size", 0) * progress
         g["speed"] += t.get("dlspeed", 0)
@@ -1828,6 +1890,7 @@ async def downloads():
         if progress < 1 and 0 < t.get("eta", 0) < 8640000:
             g["eta"] = max(g["eta"], t["eta"])
         state = "done" if progress >= 1 and t.get("state") != "moving" else STATE_CODES.get(t.get("state"), "waiting")
+        state = "awaiting" if pending and t.get("awaiting") else state
         state = "error" if t.get("problem") else state
         g["items"].append({"name": t["name"], "progress": round(progress, 4), "state": state,
                            "speed": t.get("dlspeed", 0), "size": t.get("size", 0), "seeds": t.get("num_seeds", 0)})
@@ -1841,12 +1904,13 @@ async def downloads():
             # Only what Lire started is on its way to the library: it neither moves nor announces other torrents.
             # Past the time a reader takes to index it, it is not on its way any more (renamed since, for one).
             waited = g["mine"] and g["recent"] and known is not None and not landed(g["folder"], g["kind"], known)
-            g["status"] = "importing" if waited else "done"
+            g["status"] = ("awaiting" if g["pending"] and states & {"awaiting", "error"}
+                           else "importing" if waited or g["pending"] else "done")
         else:
             g["status"] = ("moving" if "moving" in states else "downloading" if g["speed"] > 0
                            else "searching" if states == {"searching"} else "waiting")
         g["cover"] = await art.cover_for(g["kind"], g["lang"], g["folder"])
-        del g["done"], g["mine"], g["recent"]
+        del g["done"], g["mine"], g["recent"], g["pending"]
         out.append(g)
     out.sort(key=lambda g: (g["status"] == "done", g["progress"] >= 1, -g["added"]))
     return {"groups": out, "offline": svc.qbit.offline()}
@@ -2176,10 +2240,21 @@ async def strangers_in(rd, paths, target, rel) -> list[str]:
     return found
 
 
+def room(path: Path) -> int:
+    """The bytes freed when a file or a folder goes: not a file with another hard link, nor what a link leads to."""
+    stats = [p.lstat() for p in (path.rglob("*") if path.is_dir() else [path] if path.exists() else [])]
+    return sum(s.st_size for s in stats if S_ISREG(s.st_mode) and s.st_nlink == 1)
+
+
 @app.delete("/api/admin/library/{series_id}")
 async def delete_series(series_id: str, request: Request, kind: str = kinds.DEFAULT, lang: str = ""):
     """Delete a series from the disk (its torrents too); the id is the one the admin's reader showed. Everything is
-    checked before anything goes: the folder must be the series' own, in the reader's whole listing and on the disk."""
+    checked before anything goes: the folder must be the series' own, in the reader's whole listing and on the disk.
+    Never while files are being moved or copied: they would bring the folder back."""
+    return await tidy.guarded(remove_series(series_id, request, kind, lang))
+
+
+async def remove_series(series_id, request, kind, lang):
     paths = shelf(kinds.pick(kind), pick_lang(lang))
     rd, _ = user_reader(request, series_id)
     try:
@@ -2211,10 +2286,18 @@ async def delete_series(series_id: str, request: Request, kind: str = kinds.DEFA
     torrents = [t for t in await svc.qbit.torrents()
                 if _within(t.get("save_path"), save_path) or _within(t.get("content_path"), save_path)]
     alone = local.is_dir()  # before the download client empties it
+    own = [t for t in torrents if not t.get("apart")]
+    freed = sum(t.get("size", 0) for t in own)
+    if len(own) < len(torrents):  # copied from a completed folder: only the disk tells what goes
+        try:
+            freed = await asyncio.to_thread(room, local)
+        except OSError as exc:
+            log.warning("delete %s: %r", rel, exc)
+            raise HTTPException(409, tr("up_readonly")) from exc
     if torrents:
         await svc.qbit.delete([t["hash"] for t in torrents])
 
-    for _ in range(20 if torrents else 0):
+    for _ in range(20 if own else 0):
         if not local.exists() or (local.is_dir() and not any(local.rglob("*.*"))):
             break
         await asyncio.sleep(0.5)
@@ -2236,7 +2319,6 @@ async def delete_series(series_id: str, request: Request, kind: str = kinds.DEFA
         except httpx.HTTPError as exc:
             log.warning("%s scan after delete: %s", each.name, exc)
     cache.clear()
-    freed = sum(t.get("size", 0) for t in torrents)
     log.info("series %s (%s) deleted by %s, %d torrents", target.get("name"), rel,
              request.state.user["username"], len(torrents))
     events.emit("deleted", series=target.get("name"), user_id=request.state.user["id"], kind=kind,

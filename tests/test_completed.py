@@ -1,0 +1,1202 @@
+"""Completed folders: the finished files of a torrent are read from a folder of their own and placed in the library.
+Whatever happens, that folder is left exactly as it was."""
+import asyncio
+import errno
+import os
+import shutil
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from conftest import fresh_app
+from test_library_files import CSRF, S, told, tree
+
+H = "ab" * 20
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+@pytest.fixture()
+def box(tmp_path, monkeypatch):
+    main = fresh_app(monkeypatch, tmp_path / "state", LIBRARY_MANGA_DIR=tmp_path / "manga",
+                     LIBRARY_COMICS_DIR=tmp_path / "comics", LIBRARY_BOOKS_DIR=tmp_path / "books")
+    import importer
+    import settings
+    dc = main.dlclients
+    root, done = tmp_path / "manga", tmp_path / "completed" / "manga"
+    root.mkdir()
+    done.mkdir(parents=True)
+    calls, items, files = [], [], {}
+
+    class Fake(dc.Transmission):  # tags kept by Lire
+        can = dc.QBittorrent.can
+
+        async def items(self):
+            return [dict(i) for i in items]
+
+        async def files(self, remote):
+            return [{"index": n, **f} for n, f in enumerate(files[remote])]
+
+        async def rename_file(self, *a):
+            calls.append(("rename", *a))
+
+        async def move(self, *a):
+            calls.append(("move", *a))
+
+        async def delete(self, ids, files=True):
+            calls.append(("delete", ids, files))
+
+    settings.put({"media.rename": True})  # before the client: saving a setting loads the clients again
+    client = Fake(dc.Config(1, "Box", "transmission", "http://box", roots={"manga": "/downloads/manga"},
+                            completed={"manga": str(done)}))
+    main.svc.qbit.configure([client.cfg], {"manga": "/data/manga"}, {"manga": "manga"})
+    main.svc.qbit.clients = [client]
+
+    async def none(*a, **k):
+        return None
+    for name in ("library", "scan_folder", "scan_library"):
+        monkeypatch.setattr(main.svc.kavita, name, none)
+    monkeypatch.setattr(importer, "ensure_covers", none)
+    importer.scan["tick"] = 1
+
+    def finished(*names, h=H, folder=S, sub="", **extra):
+        """A torrent the client has finished; nothing of it is here yet."""
+        items.append({"remote": h, "hash": h, "name": names[0].split("/")[0], "category": "", "tags": "", "progress": 1,
+                      "state": "stalledUP", "size": 10, "save_path": f"/downloads/manga{sub}/{folder}", "completion_on": 1,
+                      "content_path": f"/downloads/manga{sub}/{folder}/{names[0].split('/')[0]}"})
+        files[h] = [{"name": n, "size": len(f"is {n}".encode()), "priority": 1, **extra} for n in names]
+        lang = sub.rsplit("/", 1)[-1] or "fr"
+        main.svc.qbit.store.save(1, h, info_hash=h, category="manga", tags=f"lire,lire-4242,lire-lang-{lang}",
+                                 save_path=f"/data/manga{sub}/{folder}")
+
+    def sync(*names, folder=S, base=done):
+        for n in names:
+            (base / folder / n).parent.mkdir(parents=True, exist_ok=True)
+            (base / folder / n).write_text(f"is {n}")
+
+    def tags(h=H):
+        return main.svc.qbit.store.load(1)[h]["tags"]
+
+    def scan():
+        run(importer.scanner_pass())
+    box = type("Box", (), dict(main=main, root=root, done=done, calls=calls, items=items, files=files, cfg=client.cfg,
+                               finished=staticmethod(finished), sync=staticmethod(sync), tags=staticmethod(tags),
+                               scan=staticmethod(scan)))
+    return box
+
+
+def state(box):
+    [t] = run(box.main.svc.qbit.torrents())
+    import activity
+    return activity.queue_state(t, box.main.torrent_tags(t))
+
+
+def test_a_finished_torrent_waits_for_all_its_files_then_is_imported_from_them(box):
+    box.finished("R/Hana.Saga.T01.cbz", "R/Hana.Saga.T02.cbz")
+    box.scan()
+    assert state(box) == "awaiting" and told(box.main) == [] and not box.main.svc.qbit.problems
+    box.sync("R/Hana.Saga.T01.cbz", "R/Hana.Saga.T02.cbz")
+    half = box.done / S / "R/Hana.Saga.T02.cbz"
+    half.write_text("is")  # still being copied
+    box.scan()
+    assert state(box) == "awaiting" and tree(box.root) == {}
+    box.sync("R/Hana.Saga.T02.cbz")
+    before = tree(box.done)
+    box.scan()
+    assert set(tree(box.root)) == {f"{S}/{S} T01.cbz", f"{S}/{S} T02.cbz"}
+    assert state(box) == "done" and told(box.main) == ["imported"] and "lire-scanned" in box.tags()
+    assert tree(box.done) == before and box.calls == []  # the client was asked for nothing
+    assert os.path.samefile(box.root / S / f"{S} T01.cbz", box.done / S / "R/Hana.Saga.T01.cbz")
+
+
+def test_a_copy_is_made_when_the_disk_cannot_link(box, monkeypatch):
+    def link(*a, **k):
+        raise OSError(errno.EXDEV, "another disk")
+    monkeypatch.setattr(os, "link", link)
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    box.scan()
+    assert tree(box.root) == {f"{S}/{S} T01.cbz": "is R/Hana.Saga.T01.cbz"}
+    assert (box.root / S / f"{S} T01.cbz").stat().st_nlink == 1 and len(tree(box.done)) == 1
+
+
+def test_a_copy_that_fails_is_said_and_tried_again(box, monkeypatch):
+    real = shutil.copy2
+
+    def full(*a, **k):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def link(*a, **k):
+        raise OSError(errno.EXDEV, "another disk")
+    monkeypatch.setattr(os, "link", link)
+    monkeypatch.setattr(shutil, "copy2", full)
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    box.scan()
+    assert tree(box.root) == {} and state(box) == "error" and told(box.main) == []
+    assert [p["code"] for p in box.main.svc.qbit.problems.values()] == ["not_copied"]
+    monkeypatch.setattr(shutil, "copy2", real)
+    box.scan()
+    assert len(tree(box.root)) == 1 and state(box) == "done" and not box.main.svc.qbit.problems
+
+
+def test_nothing_is_overwritten(box):
+    (box.root / S / "R").mkdir(parents=True)
+    (box.root / S / "R/notes.txt").write_text("mine")
+    box.finished("R/Hana.Saga.T01.cbz", "R/notes.txt")
+    box.sync("R/Hana.Saga.T01.cbz", "R/notes.txt")
+    box.scan()
+    found = tree(box.root / S)
+    assert found["R/notes.txt"] == "mine" and found["R/notes (2).txt"] == "is R/notes.txt"
+
+
+def test_a_volume_deleted_from_the_library_does_not_come_back(box):
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    box.scan()
+    (box.root / S / f"{S} T01.cbz").unlink()
+    box.main.svc.qbit.store.save(1, H, tags="lire,lire-4242,lire-lang-fr,lire-placed")  # an import cut short
+    box.scan()
+    assert tree(box.root) == {}
+
+
+def test_an_import_cut_short_after_the_tidy_places_nothing_twice(box, monkeypatch):
+    """The reader is down once the files are placed and renamed; or Lire stopped before it tagged the torrent."""
+    import importer
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+
+    async def down(*a):
+        raise RuntimeError("down")
+    with monkeypatch.context() as mp:
+        mp.setattr(importer.readers.index(), "scan_folder", down)
+        with pytest.raises(RuntimeError):
+            box.scan()
+    assert "lire-placed" in box.tags() and "lire-scanned" not in box.tags()
+    box.main.svc.qbit.store.save(1, H, tags="lire,lire-4242,lire-lang-fr")
+    box.scan()
+    assert set(tree(box.root)) == {f"{S}/{S} T01.cbz"} and "lire-scanned" in box.tags()
+
+
+def test_a_book_a_script_already_copied_is_not_placed_twice(box):
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    (box.root / S).mkdir()
+    shutil.copy2(box.done / S / "R/Hana.Saga.T01.cbz", box.root / S / f"{S} T01.cbz")
+    box.scan()
+    assert set(tree(box.root)) == {f"{S}/{S} T01.cbz"} and told(box.main) == ["imported"]
+
+
+def test_the_tidy_never_asks_the_client_to_rename(box):
+    """The client holds the same relative names as the library: a rename asked of it would break its seeding."""
+    import tidy
+    box.finished("Hana.Saga.T01.cbz")
+    box.main.svc.qbit.store.add_tags(1, [H], "lire-placed")
+    (box.root / S).mkdir()
+    (box.root / S / "Hana.Saga.T01.cbz").write_text("is Hana.Saga.T01.cbz")
+    assert run(tidy.torrent_files())[0] == {}
+    run(tidy.tidy_folder("manga", "fr", S, scan=False))
+    assert set(tree(box.root)) == {f"{S}/{S} T01.cbz"} and box.calls == []
+
+
+def test_a_language_shelf_reads_the_sibling_folder(box):
+    box.finished("R/Hana.Saga.T01.cbz", sub="-lang/en")
+    box.sync("R/Hana.Saga.T01.cbz", base=box.done.parent / "manga-lang/en")
+    [t] = run(box.main.svc.qbit.torrents())
+    assert t["source"] == f"{box.done}-lang/en/{S}" and t["save_path"] == f"/data/manga-lang/en/{S}"
+    assert t["source_root"] == f"{box.done}-lang"
+    import completed
+    files = {f["name"] for f in box.files[H]}
+    assert set(completed.there(*map(Path, (t["source_root"], t["source"])), box.files[H])) == files
+
+
+def test_skipped_files_are_not_waited_for(box):
+    box.finished("R/Hana.Saga.T01.cbz", "R/Hana.Saga.T01.pdf")
+    box.files[H][1]["priority"] = 0
+    box.sync("R/Hana.Saga.T01.cbz")
+    box.scan()
+    assert set(tree(box.root)) == {f"{S}/{S} T01.cbz"}
+
+
+def test_the_padding_of_a_hybrid_torrent_is_not_waited_for(box):
+    box.finished("R/Hana.Saga.T01.cbz", "R/.pad/4096", "R/Hana.Saga.T02.cbz")
+    box.sync("R/Hana.Saga.T01.cbz", "R/Hana.Saga.T02.cbz")
+    box.scan()
+    assert set(tree(box.root)) == {f"{S}/{S} T01.cbz", f"{S}/{S} T02.cbz"} and state(box) == "done"
+
+
+@pytest.mark.parametrize("name", ["../../secret.cbz", "/etc/secret.cbz", "../Other/secret.cbz"])
+def test_a_name_that_leaves_the_folder_is_refused(box, name):
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.files[H] = [{"name": name, "size": 6, "priority": 1}]
+    (box.done / S).mkdir()
+    (box.done / "Other").mkdir()
+    for place in (box.done.parent, box.done / "Other"):  # the last one is in the folder, but not the series'
+        (place / "secret.cbz").write_text("secret")
+    box.scan()
+    assert [p["code"] for p in box.main.svc.qbit.problems.values()] == ["leads_out"]
+    assert tree(box.root) == {} and "lire-scanned" not in box.tags()
+
+
+def test_a_link_out_of_the_completed_folder_is_not_followed(box, tmp_path):
+    (tmp_path / "secret").write_text("is R/Hana.Saga.T01.cbz")
+    box.finished("R/Hana.Saga.T01.cbz")
+    (box.done / S / "R").mkdir(parents=True)
+    (box.done / S / "R/Hana.Saga.T01.cbz").symlink_to(tmp_path / "secret")
+    box.scan()
+    assert tree(box.root) == {} and state(box) == "error"
+
+
+def test_a_completed_folder_that_is_not_mounted_is_a_problem(box):
+    box.finished("R/Hana.Saga.T01.cbz")
+    shutil.rmtree(box.done)
+    box.scan()
+    assert [p["code"] for p in box.main.svc.qbit.problems.values()] == ["unseen_folder"] and state(box) == "error"
+
+
+def test_without_a_completed_folder_nothing_changes(box):
+    box.cfg.completed = {}
+    box.finished("R/Hana.Saga.T01.cbz")
+    [t] = run(box.main.svc.qbit.torrents())
+    assert t["source"] is None and t["awaiting"] is False
+
+
+def test_a_torrent_grabbed_again_is_placed_again(box, monkeypatch):
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    box.scan()
+    (box.root / S / f"{S} T01.cbz").unlink()
+
+    async def add(*a, **k):
+        return H
+    monkeypatch.setattr(box.main.svc.qbit.clients[0], "add", add)
+    run(box.main.svc.qbit.add("magnet", f"magnet:?xt=urn:btih:{H}", f"/data/manga/{S}", "lire,lire-4242", info_hash=H))
+    assert box.tags() == "lire,lire-4242,lire-apart"
+    box.scan()
+    assert set(tree(box.root)) == {f"{S}/{S} T01.cbz"}
+
+
+def test_a_torrent_imported_before_the_folder_was_set_stays_as_it_was(box):
+    """Its files are in the library: the client is still asked to rename them, and to delete them with the series."""
+    import tidy
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.main.svc.qbit.store.add_tags(1, [H], "lire-scanned")
+    (box.root / S / "R").mkdir(parents=True)
+    (box.root / S / "R/Hana.Saga.T01.cbz").write_text("is R/Hana.Saga.T01.cbz")
+    [t] = run(box.main.svc.qbit.torrents())
+    assert t["source"] is None and len(run(tidy.torrent_files())[0]) == 1
+    run(box.main.svc.qbit.delete([H]))
+    assert box.calls == [("delete", [H], True)]
+
+
+@pytest.mark.parametrize("category", ["comics", ""])
+def test_a_shelf_nested_in_another_is_not_kept_apart_with_it(box, category):
+    box.cfg.roots.update(manga="/downloads", comics="/downloads/comics")
+    box.finished("X.cbz")
+    box.items[0].update(category=category, save_path="/downloads/comics/X")
+    box.main.svc.qbit.store.save(1, H, category=category or None)
+    assert run(box.main.svc.qbit.torrents())[0]["source"] is None
+    box.items[0]["save_path"] = "/downloads/X"
+    assert run(box.main.svc.qbit.torrents())[0]["source"] == f"{box.done}/X"
+
+
+def test_shelves_in_one_folder_share_the_completed_folder_their_own_first(box):
+    box.cfg.roots.update(book="/downloads/books", audiobook="/downloads/books")
+    box.cfg.completed["audiobook"] = "/done/audio"
+    kept = box.main.svc.qbit.kept_apart
+    client = box.main.svc.qbit.clients[0]
+    assert kept(client, "/downloads/books/A/B", "book", "") == ("/done/audio/A/B", "/done/audio")
+    box.cfg.completed["book"] = "/done/books"
+    assert kept(client, "/downloads/books/A/B", "book", "")[1] == "/done/books"
+    assert kept(client, "/downloads/books-lang/en/A", "audiobook", "")[0] == "/done/audio-lang/en/A"
+
+
+def test_a_series_folder_linked_into_the_completed_folder_is_refused(box):
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    (box.root / S).symlink_to(box.done / S)
+    before = tree(box.done)
+    box.scan()
+    assert tree(box.done) == before
+    assert [p["code"] for p in box.main.svc.qbit.problems.values()] == ["leads_out"]
+    import tidy
+    done = run(tidy.tidy_folder("manga", "fr", S, scan=False))  # nor by a tidy asked for by hand
+    assert tree(box.done) == before and box.calls == [] and done["moved"] == 0
+    assert run(tidy.set_aside(box.root / S / "R/Hana.Saga.T01.cbz")) is None and tree(box.done) == before
+
+
+def test_awaited_volumes_are_on_their_way_not_owned(box, monkeypatch):
+    main = box.main
+    from types import SimpleNamespace as Obj
+
+    async def nothing(*a):
+        return set(), {}
+    monkeypatch.setattr(main, "in_reader", nothing)
+    r = Obj(info_hash=H, volumes={1}, reject=None, lang="fr", langs={"fr"}, title="T01", seeders=1, size=1, raw={}, fmt="cbz",
+            official=False, unofficial=False, variant="Standard")
+    monkeypatch.setattr(main, "in_lang", lambda releases, lang: releases)
+    entry = {"kind": "manga", "anilist_id": 4242, "card": {"id": 4242, "title": S}, "releases": [r]}
+    box.finished("R/Hana.Saga.T01.cbz")
+
+    def seen():
+        owned, downloading, by_hash, _ = run(main.ownership(entry))
+        return owned, downloading, main.release_view("k", r, {1}, by_hash)["state"]
+    assert seen() == (set(), {1}, "awaiting")
+    box.items[0]["progress"] = 0.5
+    assert seen() == (set(), {1}, "downloading")
+    box.items[0]["progress"] = 1
+
+    # The same torrent added by hand: not in the library, and imported once this release is taken.
+    store = main.svc.qbit.store
+    store.save(1, H, tags="")
+    assert seen() == (set(), set(), "available")
+    box.sync("R/Hana.Saga.T01.cbz")
+    box.scan()
+    assert tree(box.root) == {}
+
+    async def library(*a):
+        return 1
+    monkeypatch.setattr(main, "ensure_library", library)
+    monkeypatch.setattr(main, "folder_for", lambda entry, lang: S)
+    entry.update(by_key={"k": r}, tag="lire-4242")
+    took = run(main.grab_entry(entry, ["k"], 1))
+    assert took["added"] == ["T01"] and not took["skipped"] and box.calls == []
+    assert seen() == (set(), {1}, "awaiting")
+    box.scan()
+    assert seen() == ({1}, set(), "done") and len(tree(box.root)) == 1
+
+
+def by_hand(box, monkeypatch, *releases, lang="fr", kind="manga"):
+    """Torrents added by hand in the completed folder, and the page of their series: {key: release}, grab(keys)."""
+    from types import SimpleNamespace as Obj
+    main = box.main
+
+    async def library(*a):
+        return 1
+    monkeypatch.setattr(main, "ensure_library", library)
+    monkeypatch.setattr(main, "folder_for", lambda entry, lang: S)
+    by_key = {f"k{n}": Obj(info_hash=h, volumes={n}, reject=reject, langs={lang}, title=f"T{n:02}", raw={}, size=10)
+              for n, (h, reject) in enumerate(releases, 1)}
+    for n, (h, _) in enumerate(releases, 1):
+        box.finished(f"R{n}/Hana.Saga.T{n:02}.cbz", h=h, sub="" if lang == "fr" else f"-lang/{lang}")
+        main.svc.qbit.store.forget(1, [h])  # Lire knows nothing of it
+    entry = {"kind": kind, "anilist_id": 4242, "card": {"id": 4242, "title": S}, "releases": [*by_key.values()],
+             "by_key": by_key, "tag": "lire-4242"}
+    return lambda *keys, **kw: run(main.grab_entry(entry, list(keys), 1, lang, **kw))
+
+
+def test_a_torrent_added_by_hand_and_taken_is_on_its_way_and_its_import_is_told(box, monkeypatch):
+    import monitor
+    grab = by_hand(box, monkeypatch, (H, None))
+    assert run(monitor.downloading_map()) == {}
+    res = grab("k1")
+    assert (res["added"], res["skipped"], res["errors"]) == (["T01"], [], [])
+    assert run(monitor.downloading_map()) == {("lire-4242", "fr"): {1}}  # not searched again
+    assert grab("k1")["skipped"] == ["T01"]
+    with box.main.db() as con:
+        assert con.execute("SELECT count(*) FROM history WHERE event = 'grabbed'").fetchone() == (1,)
+        assert con.execute("SELECT folder, release, info_hash, user_id FROM grabs").fetchall() == [(S, "T01", H, 1)]
+    box.sync("R1/Hana.Saga.T01.cbz")
+    box.scan()
+    with box.main.db() as con:
+        assert con.execute("SELECT user_id FROM notifications WHERE kind = 'imported'").fetchall() == [(1,)]
+
+
+def test_a_torrent_added_by_hand_and_taken_keeps_its_files_once_the_folder_is_emptied(box, monkeypatch):
+    """The setting is cleared before the files were placed, then the torrent removed."""
+    by_hand(box, monkeypatch, (H, None))("k1")
+    box.cfg.completed = {}
+    run(box.main.svc.qbit.torrents())
+    run(box.main.svc.qbit.delete([H], files=True))
+    assert box.calls == [("delete", [H], False)]
+
+
+@pytest.mark.parametrize("category", ["manga", "", "cross-seed"])
+@pytest.mark.parametrize("saved", ["/downloads/other/Hana Saga", "/downloads/manga", "/downloads/manga/Other"])
+def test_a_torrent_added_by_hand_elsewhere_is_not_moved_and_that_is_said(box, monkeypatch, saved, category):
+    grab = by_hand(box, monkeypatch, (H, None))
+    box.items[0].update(category=category, save_path=saved)
+    [t] = run(box.main.svc.qbit.torrents())
+    assert box.main.release_state(t) == "available"  # neither owned nor on its way: it can be picked
+    res = grab("k1")
+    assert (res["added"], res["skipped"], res["moved"]) == ([], [], 0) and box.calls == []
+    assert [e["title"] for e in res["errors"]] == ["T01"] and f"/downloads/manga/{S}" in res["errors"][0]["error"]
+    box.cfg.completed = {}
+    [t] = run(box.main.svc.qbit.torrents())
+    assert box.main.release_state(t) == "done"  # as before
+    if category == "manga" and saved == "/downloads/other/Hana Saga":  # without the folder: moved into the library, as before
+        assert grab("k1")["moved"] == 1 and box.calls == [("move", [H], f"/downloads/manga/{S}")]
+
+
+@pytest.mark.parametrize("category", ["", "cross-seed"])
+def test_a_torrent_added_by_hand_without_the_category_is_not_taken_and_that_is_said(box, monkeypatch, category):
+    grab = by_hand(box, monkeypatch, (H, None))
+    box.main.svc.qbit.clients[0].native_tags = True  # qBittorrent: it has categories, so the folder is not enough
+    box.items[0]["category"] = category
+    for _ in range(2):  # a search that comes back is not told it was started
+        res = grab("k1")
+        assert (res["added"], res["skipped"], res["moved"]) == ([], [], 0) and box.calls == []
+        assert [e["title"] for e in res["errors"]] == ["T01"] and "manga" in res["errors"][0]["error"]
+
+
+def test_only_the_releases_taken_are_imported_a_rejected_one_when_forced(box, monkeypatch):
+    second, third = "cd" * 20, "ef" * 20
+    grab = by_hand(box, monkeypatch, (H, None), (second, None), (third, "wrong_series"))
+
+    def taken():
+        return {t["hash"] for t in run(box.main.svc.qbit.torrents()) if "lire" in box.main.torrent_tags(t)}
+    grab("k1", "k3")
+    assert taken() == {H}
+    grab("k3", override=True)
+    assert taken() == {H, third}
+
+
+async def nothing(*a, **k):
+    return None
+
+
+def test_a_torrent_added_by_hand_in_a_language_folder_is_taken_too(box, monkeypatch):
+    """The client has no categories: the folder alone tells the shelf, '-lang' included when it is kept apart."""
+    import readers
+    ensure = box.main.ensure_library
+    grab = by_hand(box, monkeypatch, (H, None), lang="en")
+    box.cfg.completed = {}
+    assert run(box.main.svc.qbit.torrents())[0]["category"] == ""  # as before
+    box.cfg.completed = {"manga": str(box.done)}
+    grab("k1")
+    box.sync("R1/Hana.Saga.T01.cbz", base=box.done.parent / "manga-lang/en")
+    with monkeypatch.context() as mp:  # a mount for each shelf, and none for the other languages
+        mp.setattr(os.path, "ismount", lambda p: Path(p) == box.root)
+        mp.setattr(readers, "named_otherwise", lambda *a: None)
+        for name in ("library", "create_library", "new_library"):
+            mp.setattr(type(readers.index()), name, nothing)
+        run(ensure(box.main.shelf("manga", "en")))  # what a grab does first
+        box.scan()
+        assert not (box.root.parent / "manga-lang").exists()
+        assert [(p["code"], p["path"]) for p in box.main.svc.qbit.problems.values()] == [
+            ("unseen_shelf", str(box.root.parent / "manga-lang"))]
+    box.scan()  # one mount for the whole library: made in it
+    assert "lire-lang-en" in box.tags() and "lire-scanned" in box.tags()
+    assert len(tree(box.root.parent / "manga-lang/en")) == 1
+
+
+@pytest.mark.parametrize("completed", [("book",), ("audiobook",), ("book", "audiobook")])
+@pytest.mark.parametrize("sub", ["", "-lang/en"])
+def test_a_book_added_by_hand_in_a_folder_two_shelves_share_is_of_the_shelf_it_is_taken_for(box, completed, sub):
+    """Books and audiobooks, by default: the folder says one of them, the release that is taken says which."""
+    main, qbit = box.main, box.main.svc.qbit
+    qbit.roots.update(book="/data/books", audiobook="/data/books")
+    qbit.categories.update(book="books", audiobook="audiobooks")
+    box.cfg.roots.update(book="/downloads/books", audiobook="/downloads/books")
+    box.cfg.completed = {k: str(box.done.parent / k) for k in completed}
+    box.finished("Hana.epub", folder="A/B")
+    box.items[0]["save_path"] = f"/downloads/books{sub}/A/B"
+    qbit.store.forget(1, [H])
+    [t] = run(qbit.torrents())
+    assert t["guessed"] and t["source"] and t["save_path"] == f"/data/books{sub}/A/B"
+    run(qbit.add_tags([H], "lire,lire-b-OL1W,lire-apart", category="books"))
+    box.cfg.completed = {}  # remembered, whatever the setting becomes
+    [t] = run(qbit.torrents())
+    assert t["category"] == "books" and not t["guessed"] and main.CATEGORY_KIND[t["category"]] == "book"
+
+
+def test_a_guessed_shelf_does_not_stop_a_release_from_being_taken(box, monkeypatch):
+    grab = by_hand(box, monkeypatch, (H, None))
+    box.main.svc.qbit.categories["comics"] = "comics"
+    box.cfg.roots["comics"] = box.cfg.roots["manga"]  # the folder of both: the last one is guessed
+    assert run(box.main.svc.qbit.torrents())[0]["category"] == "comics"
+    grab("k1")
+    [t] = run(box.main.svc.qbit.torrents())
+    assert t["category"] == "manga" and "lire-apart" in box.tags()
+
+
+@pytest.mark.parametrize("shelves", [("manga", "comics"), ("comics", "manga")])
+def test_a_comic_added_by_hand_in_the_folder_it_shares_with_manga_is_taken(box, monkeypatch, shelves):
+    qbit = box.main.svc.qbit
+    (box.root.parent / "comics").mkdir()
+    qbit.roots = {k: f"/data/{k}" for k in shelves}
+    qbit.categories["comics"] = "comics"
+    box.cfg.roots = dict.fromkeys(shelves, "/downloads/manga")
+    box.cfg.completed = dict.fromkeys(shelves, str(box.done))
+    res = by_hand(box, monkeypatch, (H, None), kind="comics")("k1")
+    assert (res["added"], res["errors"]) == (["T01"], [])
+    box.sync("R1/Hana.Saga.T01.cbz")
+    box.scan()
+    assert len(tree(box.root.parent / "comics")) == 1 and tree(box.root) == {} and box.calls == []
+
+
+def test_a_torrent_added_by_hand_is_not_said_taken_when_its_client_does_not_answer(box, monkeypatch):
+    import httpx
+    grab = by_hand(box, monkeypatch, (H, None))
+
+    async def down(*a, **k):
+        raise httpx.ConnectError("down")
+    with monkeypatch.context() as mp:
+        mp.setattr(box.main.svc.qbit, "add_tags", down)
+        res = grab("k1")
+    assert (res["added"], res["skipped"]) == ([], []) and [e["title"] for e in res["errors"]] == ["T01"]
+    with box.main.db() as con:
+        assert con.execute("SELECT count(*) FROM grabs").fetchone() == (0,)
+    assert grab("k1")["added"] == ["T01"]
+
+
+def test_a_client_that_saves_at_the_root_still_tells_its_shelf(box):
+    box.cfg.completed, box.cfg.roots["manga"] = {}, "/"
+    box.finished("Hana.Saga.T01.cbz")
+    box.main.svc.qbit.store.forget(1, [H])
+    assert run(box.main.svc.qbit.torrents())[0]["category"] == "manga"
+
+
+def test_images_are_not_packed_through_a_link_into_a_completed_folder(box):
+    """A torrent of the library itself, whose series folder a link leads there."""
+    import importer
+    from PIL import Image
+    other = box.done.parent / "manga-lang" / "en" / S
+    for n in range(1, 4):
+        page = other / f"R/Hana Saga T01/{n:03}.jpg"
+        page.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (800, 1200), "white").save(page)
+    (box.root / S).symlink_to(other)
+    box.finished("R/Hana Saga T01/001.jpg")
+    [t] = run(box.main.svc.qbit.torrents())
+    before = sorted(other.rglob("*"))
+    assert run(importer.pack_torrent({**t, "source": None})) == [] and sorted(other.rglob("*")) == before
+
+
+def test_a_series_folder_linked_into_another_completed_folder_is_refused(box):
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    other = box.done.parent / "manga-lang" / "en" / S
+    other.mkdir(parents=True)
+    (box.root / S).symlink_to(other)
+    box.scan()
+    assert tree(other) == {} and [p["code"] for p in box.main.svc.qbit.problems.values()] == ["leads_out"]
+
+
+def test_the_folder_is_saved_tested_and_refused_inside_the_library(box, monkeypatch):
+    from test_dlclients import as_user
+    main = box.main
+    client = as_user(main, "admin")[0]
+    url = "/api/admin/download-clients"
+    body = {"name": "Box", "kind": "transmission", "url": "http://box", "manga_completed": f"{box.done}/"}
+    res = client.post(url, json=body, headers=CSRF)
+    [mine] = [c for c in res.json()["clients"] if c["name"] == "Box"]
+    assert mine["completed"]["manga"] == str(box.done) and mine["completed"]["comics"] == ""
+    assert main.svc.qbit.first("transmission").cfg.completed == {"manga": str(box.done)}
+    for bad in ("/", "rel", str(box.root), f"{box.root}/in", f"{box.root}-lang/en", str(box.root.parent)):
+        assert client.post(url, json={**body, "manga_completed": bad}, headers=CSRF).status_code == 400, bad
+
+    assert client.post(url, json={**body, "manga_root": "/"}, headers=CSRF).status_code == 400
+    real, twice = os.stat, box.root.parent / "mnt"  # the library's folder, mounted a second time
+    (twice / "in").mkdir(parents=True)
+    above = box.root.parent / "above"  # and the folder above it
+    mounts = {str(twice): box.root, str(above): box.root.parent}
+    monkeypatch.setattr(os, "stat", lambda p, *a, **k: real(mounts.get(str(p), p), *a, **k))
+    for bad in (twice, twice / "in", above):
+        assert client.post(url, json={**body, "manga_completed": str(bad)}, headers=CSRF).status_code == 400, bad
+
+    async def version(self):
+        return "4"
+    monkeypatch.setattr(main.dlclients.Transmission, "version", version)
+    assert client.post(f"{url}/test", json=body, headers=CSRF).json()["ok"]
+    gone = {**body, "comics_completed": "/nowhere"}
+    assert client.post(f"{url}/test", json=gone, headers=CSRF).json() == {
+        "ok": False, "detail": "completed_unseen", "error": "/nowhere"}
+    locked = box.root.parent / "locked"
+    locked.mkdir(mode=0)
+    if not os.access(locked, os.R_OK):  # root reads everything
+        res = client.post(f"{url}/test", json={**body, "comics_completed": str(locked)}, headers=CSRF).json()
+        assert (res["ok"], res["detail"]) == (False, "completed_unseen")
+    saved = client.post(url, json={**gone, "name": "Gone"}, headers=CSRF).json()["clients"]
+    cid = next(c["id"] for c in saved if c["name"] == "Gone")
+    assert client.post(f"{url}/test", json={**gone, "id": cid, "comics_completed": ""}, headers=CSRF).json()["ok"]
+    row = {"id": cid, "kind": "transmission", "name": "Gone"}  # the button of its row sends no field of the form
+    assert client.post(f"{url}/test", json=row, headers=CSRF).json()["detail"] == "completed_unseen"
+    usenet = {**body, "name": "Nzb", "kind": "sabnzbd"}
+    client.post(url, json=usenet, headers=CSRF)
+    assert main.svc.qbit.first("sabnzbd").cfg.completed == {}
+
+
+@pytest.mark.parametrize("gone", [False, True])
+def test_a_deleted_series_leaves_the_completed_folder_alone(box, monkeypatch, gone):
+    from fastapi.testclient import TestClient
+    main, rd = box.main, box.main.readers.index()
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    box.scan()
+    box.items.append({**box.items[0], "remote": "cd" * 20, "hash": "cd" * 20, "category": "cross-seed"})
+    mine = {"id": 1, "name": S, "libraryId": 1, "folderPath": f"/manga/{S}"}
+
+    def answers(value):
+        async def answer(*a, **k):
+            return value
+        return answer
+    for name, value in (("library", 1), ("recent_series", [mine]), ("series", mine), ("volumes", []),
+                        ("scan_library", None)):
+        monkeypatch.setattr(rd, name, answers(value))
+    client = TestClient(main.app, headers=CSRF)
+    client.cookies.set(main.COOKIE_PLAIN, main.make_session(1, 1))
+    import tidy
+    tidy.state["running"] = True  # a pack being copied would bring the folder back
+    assert client.delete("/api/admin/library/1?kind=manga").status_code == 409 and box.calls == []
+    tidy.state["running"] = False
+    if gone:  # removed by hand, the reader still lists it
+        shutil.rmtree(box.root / S)
+    res = client.delete("/api/admin/library/1?kind=manga")
+    assert res.status_code == 200, res.text
+    assert res.json()["freed"] == 0  # linked, not copied
+    assert not (box.root / S).exists() and len(tree(box.done)) == 1
+    assert box.calls == [("delete", [H, "cd" * 20], False)]
+
+
+@pytest.mark.parametrize("category", ["", "cross-seed"])
+def test_a_cross_seed_of_the_same_files_is_left_alone(box, monkeypatch, category):
+    """Its category says nothing of Lire's shelves, but its files are those of the completed folder."""
+    other = "cd" * 20
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.items.append({**box.items[0], "remote": other, "hash": other, "category": category})
+    box.files[other] = box.files[H]
+    box.sync("R/Hana.Saga.T01.cbz")
+    box.scan()
+    assert set(tree(box.root)) == {f"{S}/{S} T01.cbz"} and box.calls == []
+    assert all(t["source"] for t in run(box.main.svc.qbit.torrents()))
+
+
+def test_a_long_wait_still_counts_as_on_its_way(box, monkeypatch):
+    import monitor
+
+    async def none_yet(*a):
+        return set()
+    monkeypatch.setattr(box.main, "shelved_folders", none_yet)  # the reader has not listed it
+    box.finished("R/Hana.Saga.T01.cbz")  # completion_on: long ago
+    with box.main.db() as con:
+        con.execute("INSERT INTO grabs (anilist_id, series, folder, release, info_hash, volumes, created_at, user_id) "
+                    "VALUES (4242, ?, ?, 'R', ?, '1', 1, 1)", (S, S, H))
+    box.scan()
+    assert run(monitor.downloading_map()) == {("lire-4242", "fr"): {1}}
+    [group] = run(box.main.downloads())["groups"]
+    assert group["status"] == "awaiting" and [i["state"] for i in group["items"]] == ["awaiting"]
+    box.sync("R/Hana.Saga.T01.cbz")
+    box.scan()
+    assert "lire-scanned" in box.tags() and run(monitor.downloading_map()) == {("lire-4242", "fr"): {1}}  # being indexed
+    assert run(box.main.downloads())["groups"][0]["status"] == "importing"
+    with box.main.db() as con:
+        con.execute("UPDATE history SET at = at - ?", (monitor.ARRIVING,))
+    assert run(monitor.downloading_map()) == {} and run(box.main.downloads())["groups"][0]["status"] == "done"
+
+
+def test_nothing_is_placed_on_a_shelf_that_is_not_mounted(box):
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    box.root.rmdir()
+    box.scan()
+    assert not box.root.exists() and told(box.main) == [] and "lire-placed" not in box.tags()
+    assert list(box.main.svc.qbit.problems.values()) == [{"code": "unseen_shelf", "path": str(box.root)}]
+    box.root.mkdir()
+    box.scan()
+    assert told(box.main) == ["imported"] and not box.main.svc.qbit.problems
+
+
+def test_a_copy_that_cannot_fit_is_not_begun(box, monkeypatch):
+    def link(*a, **k):
+        raise OSError(errno.EXDEV, "other disk")
+    copies, copy = [], shutil.copy2
+    monkeypatch.setattr(os, "link", link)
+    monkeypatch.setattr(shutil, "copy2", lambda src, dst: copies.append(src) or copy(src, dst))
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    with monkeypatch.context() as mp:
+        mp.setattr(shutil, "disk_usage", lambda path: SimpleNamespace(free=1))
+        box.scan()
+    assert copies == [] and [p["code"] for p in box.main.svc.qbit.problems.values()] == ["not_copied"]
+    box.scan()
+    assert len(copies) == 1 and state(box) == "done"
+
+
+def test_a_language_folder_not_synchronised_yet_is_waited_for(box):
+    (box.root.parent / "manga-lang").mkdir()
+    box.finished("R/Hana.Saga.T01.cbz", sub="-lang/en")
+    box.scan()
+    assert state(box) == "awaiting" and not box.main.svc.qbit.problems
+
+
+@pytest.mark.parametrize("error", [PermissionError(13, "denied"), RuntimeError("Symlink loop")])
+def test_a_folder_lire_may_not_read_holds_back_nothing_else(box, monkeypatch, error):
+    import completed
+    other = "cd" * 20
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.finished("R/Other.T01.cbz", h=other, folder="Other")
+    box.sync("R/Other.T01.cbz", folder="Other")
+    real = completed.there
+
+    def there(root, source, files):
+        if source.name == S:
+            raise error
+        return real(root, source, files)
+    monkeypatch.setattr(completed, "there", there)
+    box.scan()
+    assert "lire-scanned" in box.tags(other) and "lire-scanned" not in box.tags()
+    assert [p["code"] for p in box.main.svc.qbit.problems.values()] == ["unseen_folder"]
+
+
+def test_a_torrent_that_downloads_again_is_not_waiting(box):
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.scan()
+    assert state(box) == "awaiting"
+    box.items[0].update(progress=0.2, state="downloading")
+    assert state(box) == "downloading"
+    run(box.main.svc.qbit.delete([H], files=False))
+    assert not box.main.svc.qbit.awaiting
+
+
+def test_removing_a_download_never_deletes_its_files(box):
+    from test_dlclients import as_user
+    client = as_user(box.main, "admin")[0]
+    box.finished("R/Hana.Saga.T01.cbz")
+    [row] = client.get("/api/admin/queue?all=true").json()["items"]
+    assert row["apart"] and "delete_files" not in row["can"]
+    res = client.post(f"/api/admin/queue/{H}/remove", json={"delete_files": True}, headers=CSRF)
+    assert res.status_code == 200 and box.calls == [("delete", [H], False)]
+
+
+def test_the_files_still_downloading_are_not_looked_for_in_the_library(box):
+    import owned
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.items[0].update(progress=0.2, state="downloading")
+    assert run(owned.arriving(box.root)) == set()
+
+
+@pytest.mark.parametrize("tag", ["lire-placed", "lire-apart"])
+def test_the_files_stay_protected_once_the_folder_is_emptied(box, tag):
+    """The setting is cleared after the import, or before it: the client's files are still not Lire's."""
+    import tidy
+    other = "cd" * 20
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.main.svc.qbit.store.add_tags(1, [H], tag)
+    box.items.append({**box.items[0], "remote": other, "hash": other, "category": "cross-seed"})
+    box.files[other] = box.files[H]
+    box.cfg.completed = {}
+    (box.root / S / "R").mkdir(parents=True)
+    (box.root / S / "R/Hana.Saga.T01.cbz").write_text("is R/Hana.Saga.T01.cbz")
+    qbit = box.main.svc.qbit
+    assert [(t["source"], t["apart"]) for t in run(qbit.torrents())] == [(None, True)] * 2
+    run(tidy.tidy_folder("manga", "fr", S, scan=False))
+    placed = tag == "lire-placed"  # else Lire put nothing there: the file is the client's
+    assert set(tree(box.root)) == {f"{S}/{S} T01.cbz" if placed else f"{S}/R/Hana.Saga.T01.cbz"}
+    for refused in (qbit.move([H], f"/data/manga/{S}"), qbit.rename_file(H, "a", "b")):
+        with pytest.raises(box.main.dlclients.Unsupported):
+            run(refused)
+    run(qbit.delete([H, other], files=True))
+    assert box.calls == [("delete", [H, other], False)]
+
+
+@pytest.mark.parametrize("completed", ["audiobook", "manga", None])
+def test_two_releases_of_an_audiobook_never_share_a_folder_of_the_client(box, monkeypatch, completed):
+    """The library's work folder is empty while the first one is awaited: that says nothing of the client's."""
+    dc, sent = box.main.dlclients, []
+
+    async def add(self, kind, payload, save_path, tags, category="", name=None, flatten=False):
+        sent.append((save_path, flatten))
+        return H
+    monkeypatch.setattr(dc.QBittorrent, "add", add)
+    box.cfg.roots.update(book="/downloads/books", audiobook="/downloads/audio")
+    box.cfg.completed = {completed: "/completed/x"} if completed else {}
+    qbit = box.main.svc.qbit
+    qbit.clients = [dc.QBittorrent(box.cfg)]
+    qbit.roots.update(book="/data/books", audiobook="/data/books")
+    qbit.categories["audiobook"] = "audiobooks"
+    run(qbit.add("magnet", f"magnet:?xt=urn:btih:{H}", "/data/books/A/B", "lire", category="audiobooks", flatten=True))
+    assert sent == [("/downloads/audio/A/B", False) if completed == "audiobook" else ("/downloads/books/A/B", True)]
+
+
+def test_an_audiobook_is_moved_to_the_folder_it_would_be_saved_in(box):
+    qbit = box.main.svc.qbit
+    qbit.roots.update(book="/data/books", audiobook="/data/books")
+    box.cfg.roots.update(book="/downloads/books", audiobook="/downloads/audio")
+    box.finished("R/01.mp3")
+    box.items[0]["save_path"] = "/downloads/elsewhere"
+    [t] = run(qbit.torrents())
+
+    def named():
+        return qbit.placed_at(t, "/data/books/A/B", "audiobook")[0]
+    for shelf in ("book", "audiobook"):  # a folder for manga only, then for books too: as before
+        run(qbit.move([H], "/data/books/A/B", "audiobook"))
+        assert named() == box.calls.pop()[2] == "/downloads/books/A/B"
+        box.cfg.completed[shelf] = f"/completed/{shelf}"
+    assert named() == "/downloads/audio/A/B"
+    run(qbit.move([H], "/data/books/A/B", "audiobook"))
+    assert box.calls == [("move", [H], "/downloads/audio/A/B")]
+
+
+def audiobook(box, *names):
+    """A finished audiobook of A/B in a completed folder: (the library's shelf, the completed folder)."""
+    main, books, done = box.main, box.root.parent / "books", box.done.parent / "books"
+    (books / "A/B").mkdir(parents=True)
+    main.svc.qbit.roots["audiobook"], main.svc.qbit.categories["audiobook"] = "/data/books", "audiobooks"
+    box.cfg.roots["audiobook"], box.cfg.completed["audiobook"] = "/downloads/books", str(done)
+    box.finished(*names, folder="A/B")
+    box.items[0]["save_path"] = "/downloads/books/A/B"
+    main.svc.qbit.store.save(1, H, category="audiobooks", tags="lire,lire-a-OL1W,lire-lang-fr", save_path="/data/books/A/B")
+    box.sync(*names, folder="A/B", base=done)
+    return books, done
+
+
+def renaming(monkeypatch, on):
+    import settings
+    get = settings.get
+    monkeypatch.setattr(settings, "get", lambda key, *a: on if key == "media.rename" else get(key, *a))
+
+
+@pytest.mark.parametrize("rename", [True, False])
+@pytest.mark.parametrize("extra, there, placed", [
+    ([], {}, {"01.mp3", "CD2/02.mp3"}),
+    ([], {"B.epub": "the ebook"}, {"B.epub", "01.mp3", "CD2/02.mp3"}),
+    ([], {"B.m4b": "another release"}, {"B.m4b", "R/01.mp3", "R/CD2/02.mp3"}),
+    ([], {"R/01.mp3": "is R/01.mp3"}, {"R/01.mp3", "R/CD2/02.mp3"}),  # the copy of a script
+    ([], {"01.mp3": "is R/01.mp3", "02.mp3": "x"}, {"01.mp3", "02.mp3", "R/01.mp3", "R/CD2/02.mp3"}),  # shares a track
+    (["R/B.epub"], {}, {"B.epub", "01.mp3", "CD2/02.mp3"})])
+def test_an_audiobook_kept_apart_is_lifted_in_the_library_only(box, monkeypatch, rename, extra, there, placed):
+    renaming(monkeypatch, rename)
+    names = ["R/01.mp3", "R/CD2/02.mp3", *extra]
+    books, done = audiobook(box, *names)
+    for name, text in there.items():
+        (books / "A/B" / name).parent.mkdir(exist_ok=True)
+        (books / "A/B" / name).write_text(text)
+    box.scan()
+    if rename and "R/01.mp3" in there:  # tidy lifts it
+        placed = {"01.mp3", "CD2/02.mp3"}
+    assert set(tree(books)) == {f"A/B/{n}" for n in placed}
+    assert set(tree(done)) == {f"A/B/{n}" for n in names} and box.calls == []
+
+
+def test_an_audiobook_with_an_ebook_keeps_its_folder_beside_the_ebook_of_the_work(box, monkeypatch):
+    renaming(monkeypatch, False)
+    books, _ = audiobook(box, "R/01.mp3", "R/B.epub")
+    (books / "A/B/B.epub").write_text("the ebook of the work")
+    box.scan()
+    assert set(tree(books)) == {"A/B/B.epub", "A/B/R/01.mp3", "A/B/R/B.epub"}
+
+
+@pytest.mark.parametrize("came, inside", [
+    ({}, ""), ({"B.epub": "the ebook", "metadata.json": "{}"}, ""),
+    ({"01.mp3": "another release"}, "R/"), ({"R2/01.mp3": "another release"}, "R/"),
+    ({"01.mp3": "is R/01.mp3", "03.mp3": "another release"}, "R/")])  # that has a track of this one
+def test_an_audiobook_cut_short_leaves_nothing_then_comes_whole(box, monkeypatch, came, inside):
+    import book_packs
+    renaming(monkeypatch, False)
+    books, _ = audiobook(box, "R/01.mp3", "R/CD2/02.mp3")
+    place, seen = book_packs.place, []
+
+    def short(src, dst, part=None):
+        seen.append(src.name)
+        if seen == ["01.mp3", "02.mp3"]:
+            raise OSError(errno.ENOSPC, "disk full")
+        place(src, dst, part)
+    monkeypatch.setattr(book_packs, "place", short)
+    box.scan()
+    assert list((books / "A/B").iterdir()) == []
+    for name, text in came.items():
+        (books / "A/B" / name).parent.mkdir(exist_ok=True)
+        (books / "A/B" / name).write_text(text)
+    box.scan()
+    assert set(tree(books)) == {f"A/B/{n}" for n in (*came, f"{inside}01.mp3", f"{inside}CD2/02.mp3")}
+    assert not list((books / "A/B").glob(".lire-*"))
+
+
+@pytest.mark.parametrize("copied", ["", "is R/01.mp3"])
+def test_an_audiobook_stopped_between_two_of_its_tracks_is_not_split(box, monkeypatch, copied):
+    """By a restart or a disk that fails, or a script that copied only some of them."""
+    renaming(monkeypatch, False)
+    books, _ = audiobook(box, "R/01.mp3", "R/CD2/02.mp3")
+    rename = Path.rename
+
+    def fails(self, dst):
+        if self.parent.name.startswith(".lire-") and Path(dst).name == "02.mp3":
+            raise OSError(errno.EIO, "disk")
+        return rename(self, dst)
+    if copied:
+        (books / "A/B/01.mp3").write_text(copied)
+    else:
+        with monkeypatch.context() as m:
+            m.setattr(Path, "rename", fails)
+            box.scan()
+        assert set(tree(books)) == {"A/B/01.mp3"} and "lire-placed" not in box.tags()
+    box.scan()
+    assert set(tree(books)) == {"A/B/01.mp3", "A/B/CD2/02.mp3"} and "lire-placed" in box.tags()
+
+
+@pytest.mark.parametrize("rename", [True, False])
+@pytest.mark.parametrize("stopped", [True, False])
+def test_an_audiobook_in_parts_stays_whole_in_its_folder(box, monkeypatch, rename, stopped):
+    renaming(monkeypatch, rename)
+    names = ["R/Part I/01.mp3", "R/Part II/02.mp3"]
+    books, _ = audiobook(box, *names)
+    if stopped:
+        (books / "A/B/R/Part I").mkdir(parents=True)
+        (books / "A/B/R/Part I/01.mp3").write_text("is R/Part I/01.mp3")
+    box.scan()
+    assert set(tree(books)) == {f"A/B/{n}" for n in names} and "lire-placed" in box.tags()
+
+
+def test_an_audiobook_that_does_not_fit_is_not_copied_again_and_again(box, monkeypatch):
+    renaming(monkeypatch, False)
+    books, _ = audiobook(box, "R/01.mp3", "R/02.mp3", "R/03.mp3")
+    copies, copy = [], shutil.copy2
+
+    def link(*a, **k):
+        raise OSError(errno.EXDEV, "other disk")
+    monkeypatch.setattr(os, "link", link)
+    monkeypatch.setattr(shutil, "copy2", lambda src, dst: copies.append(src) or copy(src, dst))
+    with monkeypatch.context() as m:
+        m.setattr(shutil, "disk_usage", lambda path: SimpleNamespace(free=len("is R/01.mp3")))
+        box.scan()
+    assert len(copies) == 1 and list((books / "A/B").iterdir()) == []
+    assert [p["code"] for p in box.main.svc.qbit.problems.values()] == ["not_copied"]
+    box.scan()
+    assert set(tree(books)) == {"A/B/01.mp3", "A/B/02.mp3", "A/B/03.mp3"}
+
+
+def test_two_tracks_that_are_one_file_are_both_placed(box, monkeypatch):
+    renaming(monkeypatch, False)
+    books, done = audiobook(box, "R/01.mp3", "R/02.mp3")
+    (done / "A/B/R/02.mp3").unlink()
+    (done / "A/B/R/02.mp3").symlink_to("01.mp3")
+    box.scan()
+    assert set(tree(books)) == {"A/B/01.mp3", "A/B/02.mp3"}
+
+
+@pytest.mark.parametrize("there", [{}, {"B.m4b": "another release"}])
+def test_an_audiobook_placed_but_not_tagged_is_not_placed_twice(box, monkeypatch, there):
+    renaming(monkeypatch, False)
+    books, _ = audiobook(box, "R/01.mp3", "R/CD2/02.mp3")
+    for name, text in there.items():
+        (books / "A/B" / name).write_text(text)
+    qbit, down = box.main.svc.qbit, [True]
+    add_tags = qbit.add_tags
+
+    async def flaky(*a, **k):
+        if down:
+            down.pop()
+            raise httpx.ConnectError("down")
+        await add_tags(*a, **k)
+    monkeypatch.setattr(qbit, "add_tags", flaky)
+    box.scan()
+    before = tree(books)
+    assert len(before) == 2 + len(there) and "lire-placed" not in box.tags()
+    box.scan()
+    assert tree(books) == before and "lire-placed" in box.tags()
+
+
+@pytest.mark.parametrize("names, copied", [(["R/01.mp3", "R/CD2/02.mp3"], ["01.mp3", "CD2/02.mp3"]),
+                                           (["R/x.m4b"], ["B.m4b"])])
+def test_an_audiobook_a_script_already_copied_is_not_placed_twice(box, monkeypatch, names, copied):
+    renaming(monkeypatch, False)
+    books, _ = audiobook(box, *names)
+    for name, there in zip(names, copied, strict=True):
+        (books / "A/B" / there).parent.mkdir(exist_ok=True)
+        (books / "A/B" / there).write_text(f"is {name}")
+    box.scan()
+    assert set(tree(books)) == {f"A/B/{n}" for n in copied} and "lire-placed" in box.tags()
+
+
+def test_a_lifted_disc_folder_linked_into_the_completed_folder_is_refused(box, monkeypatch):
+    renaming(monkeypatch, False)
+    books, done = audiobook(box, "R/01.mp3", "R/CD2/02.mp3")
+    (done / "Other").mkdir()
+    (books / "A/B/CD2").symlink_to(done / "Other")
+    before = tree(done)
+    box.scan()
+    assert tree(done) == before and not (books / "A/B/01.mp3").exists()
+    assert [p["code"] for p in box.main.svc.qbit.problems.values()] == ["leads_out"]
+
+
+@pytest.mark.parametrize("emptied", [True, False])
+def test_a_folder_set_by_mistake_never_renames_what_the_client_seeds(box, emptied):
+    """The client saves into the library after all: the files there are its own, not copies of Lire."""
+    import tidy
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.main.svc.qbit.store.add_tags(1, [H], "lire-apart")
+    box.sync("R/Hana.Saga.T01.cbz", base=box.root)
+    box.scan()
+    assert state(box) == "awaiting"
+    if emptied:
+        box.cfg.completed = {}
+        box.scan()
+        assert state(box) == "done"
+    held, _ = run(tidy.torrent_files())
+    mv = {"from": "R/Hana.Saga.T01.cbz", "to": f"{S} T01.cbz"}
+    assert run(tidy.move(box.root / S, mv, held)) == "refused"
+    assert set(tree(box.root)) == {f"{S}/R/Hana.Saga.T01.cbz"} and box.calls == []
+
+
+def test_a_copy_overwrites_no_file_of_the_torrent_with_its_temporary_name(box, monkeypatch):
+    def link(*a, **k):
+        raise OSError(errno.EXDEV, "other disk")
+    monkeypatch.setattr(os, "link", link)
+    names = ["R/a.txt", "R/a.txt.part"]
+    box.finished("R/Hana.Saga.T01.cbz", *names[::-1])
+    box.sync("R/Hana.Saga.T01.cbz", *names)
+    box.scan()
+    assert {f"{S}/{n}": f"is {n}" for n in names}.items() <= tree(box.root).items()
+
+
+@pytest.mark.parametrize("letter", ["x", "é"])
+def test_a_very_long_name_already_taken_gets_a_shorter_one(box, letter):
+    name = "Hana.Saga.T01." + letter * (236 // len(letter.encode())) + ".cbz"
+    (box.root / S).mkdir()
+    (box.root / S / name).write_text("another file")
+    box.finished(name)
+    box.sync(name)
+    box.scan()
+    assert state(box) == "done" and not box.main.svc.qbit.problems
+    assert sorted(tree(box.root).values()) == sorted(["another file", f"is {name}"])
+
+
+def test_a_very_long_name_is_copied_too(box, monkeypatch):
+    def link(*a, **k):
+        raise OSError(errno.EXDEV, "other disk")
+    monkeypatch.setattr(os, "link", link)
+    name = "Hana.Saga.T01." + "x" * 237 + ".cbz"  # 255 bytes: the most a disk takes
+    box.finished(name)
+    box.sync(name)
+    box.scan()
+    assert state(box) == "done" and len(tree(box.root)) == 1 and not box.main.svc.qbit.problems
+
+
+@pytest.mark.parametrize("emptied", [False, True])
+def test_a_torrent_its_client_moved_out_of_the_save_folders_is_not_said_imported(box, emptied):
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.main.svc.qbit.store.add_tags(1, [H], "lire-apart")
+    box.sync("R/Hana.Saga.T01.cbz")
+    home = {k: box.items[0][k] for k in ("save_path", "content_path")}
+    box.items[0].update(save_path="/elsewhere/done", content_path="/elsewhere/done/R")
+    before = dict(box.cfg.completed)
+    if emptied:
+        box.cfg.completed = {}
+    box.scan()
+    assert told(box.main) == [] and "lire-scanned" not in box.tags()
+    [t] = run(box.main.svc.qbit.torrents())
+    assert t["problem"] == {"code": "unseen_folder", "path": "/elsewhere/done/R"}
+    box.items[0].update(home)  # moved back
+    box.cfg.completed = before
+    box.scan()
+    assert told(box.main) == ["imported"] and set(tree(box.root)) == {f"{S}/{S} T01.cbz"}
+    assert not box.main.svc.qbit.problems
+
+
+def test_a_cross_seed_of_a_file_already_in_the_library_keeps_its_name(box):
+    """Imported before the folder was set, then cross-seeded: renamed through one, the other would lose it."""
+    import tidy
+    other = "cd" * 20
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.main.svc.qbit.store.add_tags(1, [H], "lire-scanned")
+    box.items.append({**box.items[0], "remote": other, "hash": other, "category": "cross-seed"})
+    box.files[other] = box.files[H]
+    (box.root / S / "R").mkdir(parents=True)
+    (box.root / S / "R/Hana.Saga.T01.cbz").write_text("is R/Hana.Saga.T01.cbz")
+    run(tidy.tidy_folder("manga", "fr", S, scan=False))
+    assert set(tree(box.root)) == {f"{S}/R/Hana.Saga.T01.cbz"} and box.calls == []
+
+
+def test_a_copy_in_a_recycle_folder_is_not_the_book(box):
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    (box.root / S / "#recycle").mkdir(parents=True)
+    shutil.copy2(box.done / S / "R/Hana.Saga.T01.cbz", box.root / S / "#recycle/old.cbz")
+    box.scan()
+    assert f"{S}/{S} T01.cbz" in tree(box.root)
+
+
+def test_a_folder_of_the_release_linked_into_the_completed_folder_is_refused(box):
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    (box.done / "Other").mkdir()
+    (box.root / S).mkdir()
+    (box.root / S / "R").symlink_to(box.done / "Other")
+    before = tree(box.done)
+    box.scan()
+    assert tree(box.done) == before
+    assert [p["code"] for p in box.main.svc.qbit.problems.values()] == ["leads_out"]
+
+
+def test_a_new_grab_in_the_same_series_folder_is_not_kept_apart_once_the_folder_is_emptied(box):
+    """The client saves into the library again: it holds the new volume there, an old one is still kept apart."""
+    import tidy
+    other = "cd" * 20
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    box.scan()
+    box.cfg.completed = {}
+    box.finished("Q/Hana.Saga.T02.cbz", h=other)
+    box.items[1].update(progress=0.3, state="downloading")
+    (box.root / S / "Q").mkdir()
+    (box.root / S / "Q/Hana.Saga.T02.cbz").write_text("half")
+    assert [t["apart"] for t in run(box.main.svc.qbit.torrents())] == [True, False]
+    run(tidy.tidy_folder("manga", "fr", S, scan=False))
+    assert f"{S}/Q/Hana.Saga.T02.cbz" in tree(box.root) and box.calls == []
+
+
+def test_a_long_copy_tells_it_is_alive_at_each_file(box):
+    import completed
+    beats = []
+    src = box.done / "a.cbz"
+    src.write_text("x")
+    completed.place_all({"a.cbz": src, "b.txt": src}, box.root / S, lambda: beats.append(1))
+    assert len(beats) == 2
+
+
+def test_a_series_deleted_while_its_files_were_looked_for_does_not_come_back(box, monkeypatch):
+    import completed
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    real = completed.there
+
+    def there(*a):
+        box.files[H] = []  # the torrent goes with its series
+        return real(*a)
+    monkeypatch.setattr(completed, "there", there)
+    box.scan()
+    assert not (box.root / S).exists() and "lire-placed" not in box.tags()
+
+
+def test_the_room_a_series_frees_counts_neither_links_nor_shared_files(box):
+    folder = box.root / S
+    folder.mkdir()
+    (folder / "copy.cbz").write_text("12345")
+    (folder / "linked.cbz").write_text("123")
+    os.link(folder / "linked.cbz", box.done / "linked.cbz")
+    (folder / "elsewhere.cbz").symlink_to(box.root.parent / "big")
+    (box.root.parent / "big").write_text("1234567")
+    assert box.main.room(folder) == 5 and box.main.room(folder / "copy.cbz") == 5
+    assert box.main.room(folder / "gone") == 0  # a folder removed by hand
+
+
+def test_a_download_removed_during_its_copy_is_not_announced(box, monkeypatch):
+    import completed
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    real = completed.place_all
+
+    def place_all(*a):
+        box.files[H] = []
+        return real(*a)
+    monkeypatch.setattr(completed, "place_all", place_all)
+    box.scan()
+    assert told(box.main) == [] and "lire-placed" not in box.tags()
+
+
+def test_the_start_packs_nothing_in_the_completed_folder(box):
+    import importer
+    from PIL import Image
+    pages = [f"R/Hana Saga T01/{n:03}.jpg" for n in range(1, 4)]
+    box.finished(*pages)
+    for page in pages:
+        (box.done / S / page).parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (800, 1200), "white").save(box.done / S / page)
+    (box.root / S).symlink_to(box.done / S)
+    before = sorted(p for p in box.done.rglob("*"))
+    run(importer.start())
+    assert sorted(p for p in box.done.rglob("*")) == before

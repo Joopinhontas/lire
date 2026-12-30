@@ -20,8 +20,10 @@ The import may find nothing to share: the library is filled by another program a
 A wanted book then counts as owned while its file sits in the folder of another book of its series (elsewhere), so it
 is not downloaded again. Nothing is moved."""
 import asyncio
+import errno
 import logging
 import os
+import shutil
 from pathlib import Path, PurePosixPath
 
 import httpx
@@ -196,8 +198,9 @@ def brought(tags) -> list[str]:
     return [t[len(WITH_TAG):] for t in tags if t.startswith(WITH_TAG)]
 
 
-def place(src: Path, dst: Path):
-    """The same file under a second name; a copy where the disk cannot link. Never over another file."""
+def place(src: Path, dst: Path, part: Path | None = None):
+    """The same file under a second name; a copy where the disk cannot link. Never over another file. `part`: the
+    temporary name of a copy tried again at each pass, so not begun when it cannot fit."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     try:
         if src.is_symlink():  # a hard link would keep the way a relative link leads, wrong from another folder
@@ -207,7 +210,9 @@ def place(src: Path, dst: Path):
     except FileExistsError:
         raise
     except OSError:
-        tidy.copy_whole(src, dst)
+        if part and src.stat().st_size > shutil.disk_usage(dst.parent).free:
+            raise OSError(errno.ENOSPC, "not enough space", str(dst)) from None
+        tidy.copy_whole(src, dst, part)
 
 
 async def share(sh, folder) -> list[str]:
@@ -240,6 +245,7 @@ async def share(sh, folder) -> list[str]:
 async def hand_over(sh, work, rels, ref, held) -> str | None:
     """One book of a pack put in its own folder, in the best format there is; the pack's files are set aside."""
     import books
+    import completed
     import owned
     lang = sh["lang"]
     card = await books.card_for(ref, lang)
@@ -248,6 +254,8 @@ async def hand_over(sh, work, rels, ref, held) -> str | None:
     row = books.row_of(ref, lang)
     target = (row or {}).get("folder") or books.folder_for(card, lang)
     if books.disk_file(lang, target, KIND, owned.wanted({"lang": lang, "folder": target, "title": None}, card)):
+        return None
+    if await asyncio.to_thread(completed.holds, sh["local"] / target):
         return None
     formats = book_tidy.formats_for(KIND, lang, target)
     best = book_tidy.pick([PurePosixPath(r).name for r in rels], formats)

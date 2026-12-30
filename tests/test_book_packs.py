@@ -209,6 +209,22 @@ def test_a_book_already_there_keeps_its_file(pack):
     assert (root / FIRST / PACK / "A Crown of Reeds" / "A Crown of Reeds.epub").is_file()
 
 
+def test_a_book_folder_linked_into_a_completed_folder_is_given_nothing(pack, tmp_path, monkeypatch):
+    main, books, root, qb, land, settings = pack
+    import completed
+    import importer
+    done = tmp_path / "completed"
+    done.mkdir()
+    real = completed.holds
+    monkeypatch.setattr(completed, "holds", lambda folder: real(folder) or os.path.realpath(folder) == str(done))
+    (root / HOME).mkdir(parents=True)
+    (root / HOME / "02 - A Crown of Reeds").symlink_to(done)
+    land()
+    run(importer.scanner_pass())
+    assert not list(done.iterdir()) and (root / FIRST / PACK / "A Crown of Reeds" / "A Crown of Reeds.epub").is_file()
+    assert (root / HOME / "03 - The Salt Gate" / "03 - The Salt Gate.epub").is_file()  # the others are still given
+
+
 def test_a_catalogue_that_is_down_never_stops_the_import(pack, monkeypatch):
     main, books, root, qb, land, settings = pack
     import importer

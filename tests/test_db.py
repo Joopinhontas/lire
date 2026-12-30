@@ -201,8 +201,9 @@ def test_a_2_5_0_database_gains_the_2_6_schema_keeps_every_row_and_migrates_once
         user_cols = db.columns(con, "users")
     assert {"author_follows", "feed_items"} <= tables and after["author_follows"] == after["feed_items"] == []
     assert "author_ref" in series_cols and "series_monitor_author" in indexes and "abs_id" in user_cols
-    assert client_cols[-6:] == ["book_category", "book_root", "audiobook_category", "audiobook_root",
-                                "magazine_category", "magazine_root"]
+    assert client_cols[-11:] == ["book_category", "book_root", "audiobook_category", "audiobook_root",
+                                 "magazine_category", "magazine_root", "manga_completed", "comics_completed",
+                                 "book_completed", "audiobook_completed", "magazine_completed"]
     marker = [r for r in after["settings"] if r[0] == "db.kind_profiles"]
     assert [r[1] for r in marker] == ['["book", "audiobook", "magazine"]']  # which kinds got their profile
     kept = {**after, "settings": [r for r in after["settings"] if r not in marker]}
@@ -211,7 +212,7 @@ def test_a_2_5_0_database_gains_the_2_6_schema_keeps_every_row_and_migrates_once
             continue
         assert [row[:len(old_row)] for row, old_row in zip(kept[table], before[table])] == before[table], table
         assert len(kept[table]) == len(before[table]), table
-    assert [row[len(before["download_clients"][0]):] for row in after["download_clients"]] == [(None,) * 6] * 2
+    assert [row[len(before["download_clients"][0]):] for row in after["download_clients"]] == [(None,) * 11] * 2
     assert [row[:-1] for row in after["quality_profiles"][:2]] == before["quality_profiles"]  # Standard, Scans
     assert [(p[0], p[1], p[-1]) for p in after["quality_profiles"]] == [
         (1, "Standard", None), (2, "Scans", None), (3, "Ebook", "book"), (4, "Audiobook", "audiobook"),
