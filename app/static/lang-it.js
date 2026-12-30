@@ -998,6 +998,8 @@ export default {
   "ops.tag.lire-m-x": "La rivista (elemento Wikidata)",
   "ops.tag.lire-lang-x": "La lingua della release",
   "ops.tag.lire-scanned": "Completato e segnalato a {readers}",
+  "ops.tag.lire-placed": "Aggiunto alla biblioteca dalla cartella dei download finiti",
+  "ops.tag.lire-apart": "I suoi file originali non vengono toccati, anche se poi svuoti quell'impostazione",
   "ops.tag.lire-stalled": "Accantonato dal watchdog o a mano",
   "ops.key.set": "Chiave attiva, finisce con {hint}",
   "ops.key.none": "Nessuna chiave",

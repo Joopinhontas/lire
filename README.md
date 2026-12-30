@@ -69,7 +69,7 @@ Your books stand on it in volume, cut from their own covers. On the way, they fi
 | **Bring** | What you already have: drop files or folders from the browser, or a list from Goodreads, MyAnimeList, Babelio, Calibre or a spreadsheet, and Lire follows each series after your last volume |
 | **Watch** | Followed series, missing volumes, a calendar of what is to come, quality profiles, upgrades, honest counts ("70 of 78 known") |
 | **Find** | AniList, MangaDex, Open Library, Google Books and Wikidata for the records; Prowlarr for the releases, shown as each indexer answers; free classics from Project Gutenberg and LibriVox; free magazines from their publishers |
-| **Fetch** | qBittorrent, Transmission, Deluge, rTorrent, SABnzbd and NZBGet, side by side |
+| **Fetch** | qBittorrent, Transmission, Deluge, rTorrent, SABnzbd and NZBGet, side by side, even on another machine such as a seedbox |
 | **File** | One folder per series or work, names your reader sorts right, one library per language, nothing ever overwritten or deleted |
 | **Read** | "Continue" picks up where you left off in Kavita, Komga or Audiobookshelf, at the right page or minute |
 | **Share** | Accounts for friends with requests and approvals, single sign-on, notifications to Discord, Telegram, ntfy, email and more |

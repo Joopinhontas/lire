@@ -1,10 +1,10 @@
 // Settings: one page per section, fields built from /api/admin/settings. What people change stands first; the rest
 // (addresses, keys, folders, categories) is folded. A field says where its value comes from when it is not the
 // default (saved here, environment); secrets are write-only ("set" / "not set").
-import { h, ICON, badge, busy, fmtDate, ui } from "./ops-core.js?v=37";
-import { settingsPage } from "./settings-frame.js?v=37";
-import * as connections from "./ops-connect.js?v=37";
-import * as kinds from "./kinds.js?v=37";
+import { h, ICON, badge, busy, fmtDate, ui } from "./ops-core.js?v=38";
+import { settingsPage } from "./settings-frame.js?v=38";
+import * as connections from "./ops-connect.js?v=38";
+import * as kinds from "./kinds.js?v=38";
 
 // [section, slug, groups]; group: [name, keys, service to test, advanced keys].
 const SECTIONS = [
@@ -40,7 +40,7 @@ const REQUIRED = { kavita: ["media.kavita_url", "media.komga_url"], prowlarr: ["
 const TEST_KEYS = { kavita: ["media.kavita_url", null, "media.kavita_key"], komga: ["media.komga_url", "media.komga_user", "media.komga_key"],
   prowlarr: ["indexers.prowlarr_url", null, "indexers.prowlarr_key"],
   audiobookshelf: ["media.abs_url", null, "media.abs_key"] };
-const LIRE_TAGS = ["lire", ...kinds.LIST.map((k) => `${k.tag}${k.tagRef}`), "lire-lang-<xx>", "lire-scanned", "lire-stalled"];
+const LIRE_TAGS = ["lire", ...kinds.LIST.map((k) => `${k.tag}${k.tagRef}`), "lire-lang-<xx>", "lire-scanned", "lire-placed", "lire-apart", "lire-stalled"];
 
 const label = (key) => h.t(`ops.set.${key}`);
 const help = (key) => (h.has(`ops.set.${key}.help`) ? h.t(`ops.set.${key}.help`) : "");
@@ -100,7 +100,7 @@ async function apiKeyHtml() {
     <div class="ops-key-out" id="ops-key-out" hidden></div>
     <div class="ops-row-btns"><button class="btn btn-secondary btn-small" type="button" data-key="new">${ICON.key}<span>${h.esc(h.t(k.set ? "ops.key.regen" : "ops.key.make"))}</span></button>
       ${k.set ? `<button class="btn btn-quiet btn-small" type="button" data-key="revoke">${ICON.x}<span>${h.esc(h.t("ops.key.revoke"))}</span></button>` : ""}</div>
-    <details class="more"><summary><span>${h.esc(h.t("ops.key.routes", { n: k.routes.length }))}</span></summary>
+    <details class="more"><summary><span>${h.esc(h.t("ops.key.routes", { n: k.routes.length }))}</span>${ICON.down}</summary>
       <p class="note">${h.esc(h.t("ops.key.howto"))}</p><pre class="ops-code">curl -H "X-Api-Key: …" ${h.esc(location.origin)}/api/admin/queue</pre>
       <ul class="ops-routes">${k.routes.map((r) => `<li><code>${h.esc(r.method)} ${h.esc(r.path)}</code><span>${h.esc(r.summary)}</span></li>`).join("")}</ul>
       <p class="note"><a href="/api/docs/openapi.json" target="_blank" rel="noopener">openapi.json</a></p></details></div>`;
@@ -109,7 +109,7 @@ async function apiKeyHtml() {
 /** Settings > Lists > Release dates: how to get a Google Books key, and a test through the server (the key never
  * comes back to the page). */
 const booksHelp = (set) => `<div class="ops-row-btns"><button class="btn btn-secondary btn-small" type="button" data-books-test>${ICON.play2}<span>${h.esc(h.t("books.test"))}</span></button><span class="ops-test" id="ops-test-books" role="status"></span></div>
-  <details class="more ops-books"${set ? "" : " open"}><summary><span>${h.esc(h.t("books.steps"))}</span></summary>
+  <details class="more ops-books"${set ? "" : " open"}><summary><span>${h.esc(h.t("books.steps"))}</span>${ICON.down}</summary>
   <ol class="ops-steps">
     <li>${h.esc(h.t("books.step1"))} <a href="https://console.cloud.google.com/" target="_blank" rel="noopener noreferrer">console.cloud.google.com</a></li>
     ${["books.step2", "books.step3", "books.step4", "books.step5", "books.step6"].map((k) => `<li>${h.esc(h.t(k))}</li>`).join("")}
@@ -170,7 +170,7 @@ export async function render(token, parts) {
     const test = service ? `<div class="ops-row-btns"><button class="btn btn-secondary btn-small" type="button" data-test="${service}">${ICON.play2}<span>${h.esc(h.t("ops.test"))}</span></button><span class="ops-test" id="ops-test-${service}" role="status"></span></div>` : "";
     // Advanced fields: folded under the main ones (defaults that work), open by itself when one is set.
     const more = advanced.map((k) => byKey[k]).filter(Boolean);
-    const folded = more.length ? `<details class="more ops-advanced"${more.some((f) => f.source !== "default") ? " open" : ""}><summary><span>${h.esc(h.t("ops.advanced"))}</span></summary>${more.map(fieldHtml).join("")}</details>` : "";
+    const folded = more.length ? `<details class="more ops-advanced"${more.some((f) => f.source !== "default") ? " open" : ""}><summary><span>${h.esc(h.t("ops.advanced"))}</span>${ICON.down}</summary>${more.map(fieldHtml).join("")}</details>` : "";
     const inner = `${after ? "" : extra}${list.map(fieldHtml).join("")}${folded}${after ? extra : ""}${test}`, title = h.esc(h.t(`ops.grp.${group}`));
     const fold = FOLDED.includes(group), empty = REQUIRED[group]?.every((k) => !byKey[k]?.value);
     fieldsets.push(fold ? `<details class="ops-group ops-fold"${empty ? " open" : ""}><summary><h3>${title}</h3>${ICON.down}</summary><div>${inner}</div></details>`
@@ -319,7 +319,7 @@ function clientField(name, labelKey, value, { type = "text", placeholder = "", h
 /** Folded: the folder of each shelf where Lire finds the finished files of a client that does not save into the library. */
 function completedHtml(c) {
   const set = c && SHELF_KEYS.some((k) => c.completed[k]);
-  return `<details class="more ops-advanced"${set ? " open" : ""}><summary><span>${h.esc(h.t("ops.cl.completed"))}</span></summary>
+  return `<details class="more ops-advanced"${set ? " open" : ""}><summary><span>${h.esc(h.t("ops.cl.completed"))}</span>${ICON.down}</summary>
     <p class="hint">${h.esc(h.t("ops.cl.completed.help"))}</p>
     ${SHELF_KEYS.map((k) => clientField(`${k}_completed`, `mi.kind.${k}`, c ? c.completed[k] : "")).join("")}</details>`;
 }

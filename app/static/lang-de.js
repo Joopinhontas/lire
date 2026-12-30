@@ -998,6 +998,8 @@ export default {
   "ops.tag.lire-m-x": "Das Magazin (Wikidata-Element)",
   "ops.tag.lire-lang-x": "Die Sprache des Releases",
   "ops.tag.lire-scanned": "Fertig und an {readers} gemeldet",
+  "ops.tag.lire-placed": "Aus dem Ordner der fertigen Downloads in die Bibliothek übernommen",
+  "ops.tag.lire-apart": "Seine Originaldateien bleiben unberührt, auch wenn diese Einstellung später geleert wird",
   "ops.tag.lire-stalled": "Vom Watchdog oder von Hand aussortiert",
   "ops.key.set": "Schlüssel aktiv, endet auf {hint}",
   "ops.key.none": "Kein Schlüssel",

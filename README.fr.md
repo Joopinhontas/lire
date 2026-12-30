@@ -69,7 +69,7 @@ Tes livres y sont en volume, taillés dans leurs propres couvertures. En route, 
 | **Apporter** | Ce que tu as déjà : dépose des fichiers ou des dossiers depuis le navigateur, ou une liste venue de Goodreads, MyAnimeList, Babelio, Calibre ou d'un tableur, et Lire suit chaque série après ton dernier tome |
 | **Suivre** | Séries suivies, tomes manquants, calendrier des sorties à venir, profils de qualité, remplacements, comptes honnêtes (« 70 sur 78 connus ») |
 | **Trouver** | AniList, MangaDex, Open Library, Google Books et Wikidata pour les fiches ; Prowlarr pour les sorties, affichées dès que chaque indexeur répond ; classiques gratuits de Project Gutenberg et LibriVox ; magazines gratuits chez leurs éditeurs |
-| **Récupérer** | qBittorrent, Transmission, Deluge, rTorrent, SABnzbd et NZBGet, côte à côte |
+| **Récupérer** | qBittorrent, Transmission, Deluge, rTorrent, SABnzbd et NZBGet, côte à côte, même sur une autre machine comme une seedbox |
 | **Ranger** | Un dossier par série ou par œuvre, des noms que ta liseuse trie bien, une bibliothèque par langue, rien n'est jamais écrasé ni supprimé |
 | **Lire** | « Reprendre » repart où tu t'es arrêté dans Kavita, Komga ou Audiobookshelf, à la bonne page ou à la bonne minute |
 | **Partager** | Comptes pour les amis avec demandes et validations, connexion unique, notifications vers Discord, Telegram, ntfy, e-mail et plus |

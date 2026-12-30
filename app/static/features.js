@@ -2,10 +2,10 @@
 // install hint and offline banner. app.js hands over its helpers through init()
 // and calls the hooks below; nothing here touches app.js internals directly.
 
-import { activityTabs, activityTitle } from "./activity-tabs.js?v=37";
-import * as kinds from "./kinds.js?v=37";
-import { menu } from "./pop.js?v=37";
-import { href as shelfHref } from "./shelf.js?v=37";
+import { activityTabs, activityTitle } from "./activity-tabs.js?v=38";
+import * as kinds from "./kinds.js?v=38";
+import { menu } from "./pop.js?v=38";
+import { href as shelfHref } from "./shelf.js?v=38";
 
 let c = null; // helpers from app.js: api, esc, t, tn, toast, ...
 
@@ -534,7 +534,7 @@ export async function renderTidy(token) {
 
 /** Route #/bilan?y=YYYY. */
 export async function renderWrapped(token, params) {
-  const wrapped = await import("./wrapped.js?v=37");
+  const wrapped = await import("./wrapped.js?v=38");
   if (token === c.token()) await wrapped.render(token, params, c);
 }
 

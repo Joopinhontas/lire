@@ -998,6 +998,8 @@ export default {
   "ops.tag.lire-m-x": "La revista (elemento de Wikidata)",
   "ops.tag.lire-lang-x": "El idioma del lanzamiento",
   "ops.tag.lire-scanned": "Terminada y notificada a {readers}",
+  "ops.tag.lire-placed": "Añadida a la biblioteca desde la carpeta de descargas terminadas",
+  "ops.tag.lire-apart": "Sus archivos originales no se tocan, aunque luego se vacíe ese ajuste",
   "ops.tag.lire-stalled": "Apartada por el vigilante o a mano",
   "ops.key.set": "Clave activa, termina en {hint}",
   "ops.key.none": "Sin clave",

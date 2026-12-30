@@ -188,6 +188,8 @@
 .ops-cl-add .input { width: auto; flex: 1 1 12rem; max-width: 20rem; }
 .ops-cl-shelves { display: grid; gap: var(--s-4); margin: 0; padding: 0; border: 0; min-width: 0; }
 .ops-cl-shelves > legend { padding: 0; margin-bottom: var(--s-2); font-size: var(--fs-3); color: var(--ink-2); font-weight: 600; }
+.ops-cl-shelves > .more { margin-top: 0; }
+.ops-cl-shelves > .more > * + * { margin-top: var(--s-4); }
 .ops-cl-shelf { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--s-3) var(--s-4); }
 .ops-caps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: var(--s-2) var(--s-4); }
 @media (max-width: 699px) {
