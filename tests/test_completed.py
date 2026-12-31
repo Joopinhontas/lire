@@ -1640,7 +1640,7 @@ READS = {"read": (filecmp, "cmp"), "stat": (os.path, "samefile")}
 @pytest.mark.parametrize("minutes", [1, 10, 40, 3000])
 @pytest.mark.parametrize("call", READS)
 def test_a_volume_whose_book_cannot_be_read_is_never_placed_twice(box, monkeypatch, call, minutes):
-    """Its name is still listed. The others go on once it is no dropped call; alone, the download waits and says it."""
+    """Its name is still listed. The others are filed and shown; the download waits and says it, for as long as it takes."""
     now = clock(monkeypatch)
     names = ["R/Hana.Saga.T01.cbz", "R/Hana.Saga.T02.FR.cbz"]  # of another size: that tells them apart without a read
     (box.root / S).mkdir()
@@ -1654,8 +1654,10 @@ def test_a_volume_whose_book_cannot_be_read_is_never_placed_twice(box, monkeypat
         failing(m, *READS[call], lambda a, b: b.endswith("T01.cbz"), times=10 ** 9)
         for now[0] in range(0, minutes, max(1, minutes // 40)):
             box.scan()
-        assert ("lire-scanned" in box.tags()) == (minutes >= 40) and "lire-placed" not in box.tags("cd" * 20)
-        assert {"code": "unread", "path": str(box.root / S / f"{S} T01.cbz")} in box.main.svc.qbit.problems.values()
+        assert made(box) == [f"{S} T01.cbz", f"{S} T02.cbz"]
+        assert "lire-placed" not in box.tags() and "lire-placed" not in box.tags("cd" * 20)
+        assert list(box.main.svc.qbit.problems.values()) == [
+            {"code": "unread", "path": str(box.root / S / f"{S} T01.cbz")}] * 2
     box.scan()
     assert made(box) == [f"{S} T01.cbz", f"{S} T02.cbz"] and not box.main.svc.qbit.problems
     assert "lire-scanned" in box.tags() and "lire-scanned" in box.tags("cd" * 20)
@@ -1823,6 +1825,105 @@ def test_clean_names_come_soon_after_a_folder_can_be_listed_again(box, monkeypat
     now[0] += 1 if how == "fails" else 32  # its next try
     box.scan()
     assert set(tree(box.root)) == {f"{S}/{S} T01.cbz"}
+
+
+PACK = ["R/Hana.Saga.T01.cbz", "R/Hana.Saga.T02.cbz", "R/Hana.Saga.T03/1.jpg", "R/Hana.Saga.T03/2.jpg"]
+
+
+@pytest.mark.parametrize("where", ["source", "library"])
+@pytest.mark.parametrize("restart", [False, True])
+def test_an_unreadable_folder_holds_back_no_volume_beside_it(box, monkeypatch, where, restart):
+    """The books are filed, named and shown once; the download waits, and ends when its folder can be read."""
+    import completed
+    scans = []
+
+    async def scan_folder(path):
+        scans.append(path)
+    monkeypatch.setattr(box.main.svc.kavita, "scan_folder", scan_folder)
+    box.finished(*PACK)
+    box.sync(*PACK)
+    closed = (box.done / S if where == "source" else box.root / S) / "R/Hana.Saga.T03"
+    closed.mkdir(parents=True, exist_ok=True)
+    closed.chmod(0)
+    books = [f"{S} T01.cbz", f"{S} T02.cbz"]
+    for _ in range(4):
+        box.scan()
+        if restart:
+            completed.FILED.clear()
+        assert made(box) == books and "lire-placed" not in box.tags()
+        assert [p["code"] for p in box.main.svc.qbit.problems.values()] == [
+            "unseen_folder" if where == "source" else "not_copied"]
+    assert len(scans) == (4 if restart else 1) and told(box.main) == []
+    closed.chmod(0o755)
+    for _ in range(2):
+        box.scan()
+    assert made(box) == [*books, f"{S} T03.cbz"] and told(box.main) == ["imported"] and not any(map(any, completed.FILED.values()))
+    assert "lire-scanned" in box.tags() and not box.main.svc.qbit.problems
+
+
+def test_a_damaged_book_downloaded_again_with_others_is_told_until_it_is_deleted(box, monkeypatch):
+    """What comes with it is filed, named and shown at once; the volume itself, as soon as the damaged one is gone."""
+    scans, look, names = [], notices(box, monkeypatch), ["R/Hana.Saga.T03.cbz", "R/Hana.Saga.T04.cbz"]
+
+    async def scan_folder(path):
+        scans.append(path)
+    monkeypatch.setattr(box.main.svc.kavita, "scan_folder", scan_folder)
+    (box.root / S).mkdir()
+    damaged = box.root / S / f"{S} T03.cbz"
+    damaged.write_text(f"xx {names[0]}")
+    box.finished(*names)
+    box.sync(*names)
+    with monkeypatch.context() as m:
+        failing(m, filecmp, "cmp", lambda a, b: b == str(damaged), times=10 ** 9)
+        box.scan()
+        assert made(box) == [f"{S} T03.cbz", f"{S} T04.cbz"] and len(scans) == 1
+        [(event, text)] = look(2)
+        assert event == "health_issue" and str(damaged) in text
+        for _ in range(8):
+            box.scan()
+        assert "lire-placed" not in box.tags() and len(scans) == 1 and look(3) == []
+        damaged.unlink()
+        for _ in range(2):
+            box.scan()
+    assert made(box) == [f"{S} T03.cbz", f"{S} T04.cbz"] and damaged.read_text() == f"is {names[0]}"
+    assert "lire-scanned" in box.tags() and [e for e, _ in look(2)] == ["health_restored"]
+
+
+@pytest.mark.parametrize("late", ["missing", "short"])
+def test_nothing_is_filed_beside_an_unreadable_folder_while_a_file_is_to_come(box, late):
+    box.finished(*PACK)
+    box.sync(*PACK)
+    book, closed = box.done / S / PACK[1], box.done / S / "R/Hana.Saga.T03"
+    whole = book.read_bytes()
+    book.write_bytes(whole[:3])
+    if late == "missing":
+        book.unlink()
+    closed.chmod(0)
+    for _ in range(3):
+        box.scan()
+    assert tree(box.root) == {}
+    book.write_bytes(whole)
+    box.scan()
+    assert made(box) == [f"{S} T01.cbz", f"{S} T02.cbz"]
+    closed.chmod(0o755)
+
+
+@pytest.mark.parametrize("case", ["set in parts", "upgrade", "unreadable alone"])
+def test_what_waits_whole_beside_an_unreadable_file(box, monkeypatch, case):
+    no_link(monkeypatch)
+    names = {"set in parts": ["R/Hana.Saga.T01.rar", "R/Hana.Saga.T01.r00"], "upgrade": PACK[:2], "unreadable alone": PACK[1:2]}[case]
+    box.finished(*names)
+    box.sync(*names)
+    if case == "upgrade":
+        with box.main.db() as con:
+            con.execute("INSERT INTO upgrades (series_id, number, info_hash) VALUES (1, 1, ?)", (H,))
+    bad = box.done / S / names[-1]
+    bad.chmod(0)
+    for _ in range(2):
+        box.scan()
+    bad.chmod(0o644)
+    assert not [p for p in tree(box.root) if p.endswith("T01.cbz") and case != "upgrade"]
+    assert not any(p.startswith(f"{S}/{S}") for p in tree(box.root)) and "lire-placed" not in box.tags()
 
 
 def test_a_folder_that_is_never_readable_holds_back_no_other_name(box, monkeypatch):

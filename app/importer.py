@@ -479,6 +479,20 @@ def readable_again(key) -> bool:
     return False
 
 
+async def show(sh, folder):
+    """The clean names of what was just put in a series folder, then the readers. Its download is not over."""
+    try:
+        if conf.get("media.rename"):
+            await tidy_up(sh["kind"], sh["lang"], folder, scan=False)
+    except tidy.Running:
+        raise
+    except Exception as exc:  # noqa: BLE001  renaming is a nicety, never block an import
+        log.warning("rename %s: %r", folder, exc)
+    await scan_readers(sh, sh["kind"], folder)
+    log.info("scan requested for %s/%s", sh["kind"], folder)
+    monitor.refresh_soon(sh["kind"], sh["lang"], folder)
+
+
 async def tidy_again():
     for key, (_, at) in conf.get_raw(UNTIDY, {}).items():
         if tidy.state["running"] or not conf.get("media.rename"):
@@ -590,6 +604,8 @@ async def scanner_pass():
             log.warning("covers: %r", exc)
     scan["tick"] += 1
     torrents = [t for t in await m.svc.qbit.torrents() if t.get("category") in m.CATEGORY_KIND]
+    for gone in completed.FILED.keys() - {(t["hash"], t.get("added_on")) for t in torrents}:
+        del completed.FILED[gone]
     ready: dict[tuple[str, str, str], list] = {}
     for t in torrents:
         tags = m.torrent_tags(t)

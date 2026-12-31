@@ -465,14 +465,16 @@ class Held(dict):
 
 async def torrent_files(only: Path | None = None):
     """The files the download clients hold (Held) and the paths still downloading."""
+    import completed
     m = core()
-    held, busy, apart = Held(), set(), []
+    held, busy, apart, ours, theirs = Held(), set(), [], set(), set()
     for t in await m.svc.qbit.torrents():
         save = to_local(t.get("save_path"))
         if save is None or (only is not None and only != save and only not in save.parents and save not in only.parents):
             continue
         if t.get("apart"):  # its files are in a completed folder: it holds none of the library's
             apart.append((t["hash"], save, PLACED_TAG in m.torrent_tags(t)))
+            ours |= {save / name for name in completed.shown(t)}
             continue
         done = t.get("progress", 0) >= 1 and not str(t.get("state", "")).startswith(("moving", "checking"))
         for f in await m.svc.qbit.files(t["hash"]):
@@ -483,7 +485,6 @@ async def torrent_files(only: Path | None = None):
             if not done:
                 busy.add(path)
     if held or not all(placed for *_, placed in apart):
-        ours, theirs = set(), set()
         for info_hash, save, placed in apart:
             (ours if placed else theirs).update({save / f["name"] for f in await m.svc.qbit.files(info_hash)})
         # Placed: Lire's own copies, unless a torrent that has its files there holds them too. Not placed: a file there

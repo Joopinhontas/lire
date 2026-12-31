@@ -29,8 +29,8 @@ import kinds
 import settings as conf
 import tidy
 from dlclients import PLACED_TAG
-from pack import ARCHIVES, DROPPED, LOST, SYSTEM_DIRS, WRITING, Unread, digest, files_under, hidden, is_taken, own_copy, \
-    unfinished, unread, volume_name, was_read
+from pack import ARCHIVES, DROPPED, LOST, SYSTEM_DIRS, WRITING, Unread, digest, files_under, full, hidden, is_taken, \
+    own_copy, unfinished, unread, volume_name, was_read
 
 log = logging.getLogger("lire")
 QUIET = 86400  # seconds: a copy nothing has written to for that long is cut short, another Lire's too
@@ -277,19 +277,21 @@ def same_volume(a: str, b: str, series) -> bool | None:
     return False if va and special_b or vb and special_a else None
 
 
-def place_all(found: dict[str, Path], series_dir: Path, alive=lambda: None, together=False, names=()) -> int:
+def place_all(found: dict[str, Path], series_dir: Path, alive=lambda: None, together=False, names=(), filed=None) -> int:
     """Each file under its own name in the series folder, ' (2)' when another file has it. One the folder already
     holds, whatever its name (a pass cut short, a copy made by a script), is not placed twice; a track only counts in
     its own folder, two releases of an audiobook may share one. `together`: see `bring_near`.
     A book of the library that cannot be read is there for the volume its name says (`names`: the other titles of the
-    series): that one is not placed again, the others are. A download of nothing else waits (Unread).
-    `alive` is called at each file: a pack copied for long is not a scanner that hangs."""
+    series): that one is not placed again, the others are. The download waits (Unread) until it can be read, or is gone.
+    `alive` is called at each file: a pack copied for long is not a scanner that hangs. `filed` gets the names that are
+    in the library, those from before an error too; books come first, a page that fails holds none of them back."""
+    filed = set() if filed is None else filed
     sweep(series_dir)
 
     def books():
         return [series_dir / rel for rel in files_under(series_dir, sure=True)
                 if Path(rel).suffix.lower() in importer.BOOKS and not hidden(rel)]
-    held, lost, wait = books(), {}, []
+    held, lost = books(), {}
 
     def missing(name, src, held=held):
         alike = [h for h in held if h.parent == (series_dir / name).parent] if book_tidy.is_audio(name) else held
@@ -303,8 +305,6 @@ def place_all(found: dict[str, Path], series_dir: Path, alive=lambda: None, toge
                 there = same_volume(h.name, name, (series_dir.name, *names))
                 if there or there is None and exc.lasts < LOST:
                     lost[name] = exc
-                    if not there or exc.lasts < DROPPED:
-                        wait.append(exc)
         return name not in lost
 
     def taken(src, dst):
@@ -316,7 +316,12 @@ def place_all(found: dict[str, Path], series_dir: Path, alive=lambda: None, toge
             if exc.lasts < DROPPED:
                 raise
             return False
-    todo = {name: src for name, src in found.items() if missing(name, src)}
+    todo = {}
+    for name, src in sorted(found.items(), key=lambda item: item[1].suffix.lower() not in importer.BOOKS):
+        if missing(name, src):
+            todo[name] = src
+        elif name not in lost:
+            filed.add(name)
     near, placed = series_dir / f".lire-{digest(chr(0).join(sorted(map(str, found.values()))))}", 0
     try:
         for name, src in (bring_near(todo, near, alive) if together else todo).items():
@@ -325,6 +330,7 @@ def place_all(found: dict[str, Path], series_dir: Path, alive=lambda: None, toge
             while taken(src, dst):
                 dst, n = series_dir / numbered(name, n), n + 1
             if is_taken(dst):
+                filed.add(name)
                 continue
             if together:
                 dst.parent.mkdir(parents=True, exist_ok=True)
@@ -333,12 +339,74 @@ def place_all(found: dict[str, Path], series_dir: Path, alive=lambda: None, toge
                 # Another Lire may have placed and renamed it during the copy.
                 book_packs.place(src, dst, unfinished(dst), lambda name=name, src=src: missing(name, src, books()))
             placed += 1
+            filed.add(name)
     finally:
         if together:
             shutil.rmtree(near, ignore_errors=True)
-    if wait or lost and len(lost) == sum(src.suffix.lower() in importer.BOOKS for src in found.values()):
-        raise (wait or list(lost.values()))[0]
+    if lost:
+        raise next(iter(lost.values()))
     return placed
+
+
+FILED: dict[tuple, tuple] = {}  # {download: (its names already in the library, the books shown before the rest)}
+
+
+def filed_of(t) -> tuple[set, set]:
+    """The same torrent grabbed again is another download."""
+    return FILED.setdefault((t["hash"], t.get("added_on")), (set(), set()))
+
+
+def shown(t) -> set:
+    return FILED.get((t["hash"], t.get("added_on")), ((), ()))[1]
+
+
+async def file_beside(t, sh, series_dir: Path, files, alive):
+    """The books of a torrent held back by one file that cannot be read or copied: in the library, under their clean names
+    and shown, while the torrent itself waits as before, its pages with it. Nothing as long as a file is still to come."""
+    m, h, (filed, seen) = importer.core(), t["hash"], filed_of(t)
+    with m.db() as con:  # both files would stay side by side until the end
+        upgrade = con.execute("SELECT 1 FROM upgrades WHERE status = 'grabbed' AND info_hash = ?", (h.lower(),)).fetchone()
+    kind = kinds.get(sh["kind"])
+    if upgrade or kind.flatten or kind.folder == kinds.AUTHOR_TITLE:
+        return
+    titles, _ = tidy.known_names(sh["kind"], series_dir.name)
+    parts = tidy.in_parts([f["name"] for f in files])
+
+    def books():
+        out = {}
+        for f in files:
+            try:
+                got = there(Path(t["source_root"]), Path(t["source"]), [f])
+            except OSError:
+                continue
+            if got is None:
+                return {}
+            out |= {name: src for name, src in got.items() if src.suffix.lower() in importer.BOOKS
+                    and name not in parts and not holds((series_dir / name).parent)}
+        return out
+
+    def place(found):
+        for name in [n for n in found if n not in filed]:
+            try:
+                place_all({name: found[name]}, series_dir, alive, False, titles, filed)
+            except (OSError, shutil.Error) as exc:
+                if full(exc):
+                    return
+
+    async def run():
+        found = await asyncio.to_thread(books)
+        if found and await m.svc.qbit.files(h):  # not deleted meanwhile
+            await asyncio.to_thread(place, found)
+        return (filed & found.keys()) - seen
+    new = set()
+    try:
+        if new := await tidy.guarded(run()):
+            log.info("%s: %d books filed, the rest waits", t.get("name"), len(new))
+            seen |= new
+            await importer.show(sh, series_dir.name)
+    except (tidy.Running, LeadsOut, RuntimeError, httpx.HTTPError) as exc:  # next pass
+        seen -= new
+        log.warning("%s: %r", t.get("name"), exc)
 
 
 async def bring(t) -> bool:
@@ -364,7 +432,7 @@ async def bring(t) -> bool:
 
     m, root, source = importer.core(), Path(t["source_root"]), Path(t["source"])
     sh = m.torrent_shelf(t)
-    series_dir = importer.local_path(t, t.get("save_path"))
+    series_dir, files = importer.local_path(t, t.get("save_path")), []
     try:
         if series_dir is None:
             return problem("unseen_folder", t.get("content_path"))
@@ -399,6 +467,8 @@ async def bring(t) -> bool:
         return problem("unread", exc.filename)
     except (OSError, RuntimeError) as exc:  # no right to look there, links that loop
         log.warning("%s: %r", t.get("name"), exc)
+        if files:
+            await file_beside(t, sh, series_dir, files, alive)
         return problem("unseen_folder", str(root))
     if not whole:
         qbit.problems.pop(key, None)
@@ -409,11 +479,13 @@ async def bring(t) -> bool:
         return False
 
     titles, _ = tidy.known_names(sh["kind"], series_dir.name)
+    filed = set() if audiobook else filed_of(t)[0]
 
     async def place():
         if not await qbit.files(t["hash"]):  # deleted with its series since: its folder must not come back
             return None
-        n = await asyncio.to_thread(place_all, found, series_dir, alive, audiobook, titles)
+        n = await asyncio.to_thread(place_all, {name: src for name, src in found.items() if name not in filed}, series_dir,
+                                    alive, audiobook, titles, filed)
         return n if await qbit.files(t["hash"]) else None  # removed during the copy: nothing to announce
 
     try:
@@ -421,6 +493,7 @@ async def bring(t) -> bool:
         if placed is None:
             return False
         await qbit.add_tags([t["hash"]], PLACED_TAG)
+        FILED.pop((t["hash"], t.get("added_on")), None)
     except tidy.Running:  # files are being moved: next pass
         return False
     except httpx.HTTPError as exc:  # not tagged: next pass, which places nothing twice
@@ -428,6 +501,8 @@ async def bring(t) -> bool:
         return False
     except (OSError, shutil.Error) as exc:
         log.warning("%s: %r", t.get("name"), exc)
+        if not full(exc):
+            await file_beside(t, sh, series_dir, files, alive)
         return problem("unread", exc.filename) if isinstance(exc, Unread) else problem("not_copied", str(source))
     qbit.awaiting.discard(key)
     qbit.problems.pop(key, None)
