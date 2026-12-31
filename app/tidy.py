@@ -623,22 +623,26 @@ async def restore_pass():
 
 async def run(plans, held, scan=True) -> dict:
     """Apply plans one series folder at a time: progress saved, files moved, the event recorded, and Kavita
-    rescans the folder (unless the caller scans it itself: the import pipeline)."""
+    rescans the folder (unless the caller scans it itself: the import pipeline). `later` in the report: something
+    kept its name for a reason that may pass (a disk, a client or a reader that fails, a download under way)."""
     m = core()
-    report = {"at": time.time(), "folders": [], "moved": 0, "skipped": 0}
+    report = {"at": time.time(), "folders": [], "moved": 0, "skipped": 0, "later": False}
     for plan in plans:
         if plan["busy"] or not plan["moves"]:
+            report["later"] |= bool(plan["moves"])
             continue
         sh = m.shelf(plan["kind"], plan["lang"])
         try:
             await snapshot(sh, plan["folder"], plan["moves"])
         except httpx.HTTPError as exc:  # without a snapshot a merge could lose progress: leave this one alone
             m.log.warning("tidy %s: no progress snapshot (%s), skipped", plan["folder"], exc)
+            report["later"] = True
             continue
         res = await apply_plan(sh, plan, held)
         report["folders"].append(res)
         report["moved"] += res["moved"]
         report["skipped"] += len(res["skipped"])
+        report["later"] |= any(s["reason"] in ("refused", "error") for s in res["skipped"])
         if res["moved"]:
             m.log.info("tidy %s: %d files renamed, %d skipped", plan["folder"], res["moved"], len(res["skipped"]))
             events.emit("renamed", series=plan["folder"], kind=plan["kind"], lang=plan["lang"], moved=res["moved"],

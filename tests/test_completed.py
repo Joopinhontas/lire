@@ -4,6 +4,7 @@ import asyncio
 import errno
 import os
 import shutil
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1200,3 +1201,164 @@ def test_the_start_packs_nothing_in_the_completed_folder(box):
     before = sorted(p for p in box.done.rglob("*"))
     run(importer.start())
     assert sorted(p for p in box.done.rglob("*")) == before
+
+
+# ---------- A client, or a proxy in front of it, that lists a change late ----------
+
+@pytest.fixture()
+def lagging(box, monkeypatch):
+    """The same client keeping its own tags, whose list is `lag` seconds old. `box.now` is the clock."""
+    qbit, client = box.main.svc.qbit, box.main.svc.qbit.clients[0]
+    real, box.now, box.lag, shown = time.time, 0.0, 0, {}
+    monkeypatch.setattr(time, "time", lambda: real() + box.now)
+
+    async def items():
+        return [{**i, "tags": next(tags for at, tags in reversed(shown[i["remote"]]) if at <= box.now - box.lag)}
+                for i in box.items]
+
+    async def add_tags(ids, tags):
+        for i in ids:
+            shown[i].append((box.now, f"{shown[i][-1][1]}, {tags}"))
+    client.native_tags = True
+    monkeypatch.setattr(client, "items", items)
+    monkeypatch.setattr(client, "add_tags", add_tags)
+
+    def finished(*names, h=H):
+        box.finished(*names, h=h)
+        qbit.store.forget(1, [h])
+        box.items[-1]["category"] = "manga"
+        shown[h] = [(-1e9, "lire, lire-4242, lire-lang-fr")]
+    client.cfg.categories["manga"] = "manga"
+
+    def passes(n=8, every=5):
+        for _ in range(n):
+            box.scan()
+            box.now += every
+    box.late, box.passes, box.shown = finished, passes, shown
+    return box
+
+
+def process_gone(box):
+    """What a process keeps in memory is gone; the database stays."""
+    qbit = box.main.svc.qbit
+    for known in (qbit.seen, qbit.where, qbit.problems, qbit.apart, qbit.awaiting):
+        known.clear()
+
+
+@pytest.mark.parametrize("lag", [0, 1, 3, 30])
+def test_a_client_that_lists_its_tags_late_does_not_keep_the_release_name(lagging, lag):
+    box = lagging
+    box.lag = lag
+    box.late("Hana.Saga.T01.FRENCH-TEAM/Hana.Saga.T01.FRENCH-TEAM.cbz")
+    box.sync("Hana.Saga.T01.FRENCH-TEAM/Hana.Saga.T01.FRENCH-TEAM.cbz")
+    box.scan()
+    assert set(tree(box.root)) == {f"{S}/{S} T01.cbz"}  # before the readers see it, without another download
+    box.passes()
+    assert set(tree(box.root)) == {f"{S}/{S} T01.cbz"} and told(box.main) == ["imported"]
+
+
+@pytest.mark.parametrize("lag", [0, 1, 3, 30])
+def test_a_client_that_lists_its_tags_late_and_a_pack(lagging, lag):
+    box = lagging
+    box.lag = lag
+    names = [f"Hana.Saga.T01-T03/Hana.Saga.T0{n}.cbz" for n in (1, 2, 3)]
+    box.late(*names)
+    box.sync(*names)
+    box.passes()
+    assert set(tree(box.root)) == {f"{S}/{S} T0{n}.cbz" for n in (1, 2, 3)} and told(box.main) == ["imported"]
+
+
+@pytest.mark.parametrize("lag", [0, 1, 3, 30])
+def test_a_client_that_lists_its_tags_late_and_loose_pages(lagging, lag):
+    box = lagging
+    box.lag = lag
+    names = [f"Hana Saga T01/{n:03}.jpg" for n in range(3)]
+    box.late(*names)
+    box.sync(*names)
+    box.passes()
+    assert [f for f in tree(box.root) if f.endswith(".cbz")] == [f"{S}/{S} T01.cbz"] and told(box.main) == ["imported"]
+
+
+@pytest.mark.parametrize("lag", [0, 1, 3, 30])
+def test_a_restart_before_the_rename_with_a_client_that_lists_its_tags_late(lagging, monkeypatch, lag):
+    import importer
+    box = lagging
+    box.lag = lag
+    box.late("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+
+    class Stopped(BaseException):
+        pass
+
+    async def stop(*a, **k):
+        raise Stopped
+    with monkeypatch.context() as patch:
+        patch.setattr(importer, "import_folder", stop)
+        with pytest.raises(Stopped):
+            box.scan()
+    process_gone(box)
+    box.now += 0.2
+    box.passes()
+    assert set(tree(box.root)) == {f"{S}/{S} T01.cbz"} and told(box.main) == ["imported"]
+
+
+def test_a_volume_deleted_while_the_client_lists_its_tag_late_does_not_come_back(lagging):
+    box = lagging
+    box.lag = 30
+    box.late("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    box.scan()
+    (box.root / S / f"{S} T01.cbz").unlink()
+    process_gone(box)
+    box.passes()
+    assert tree(box.root) == {} and told(box.main) == ["imported"]
+
+
+def test_what_lire_wrote_is_not_believed_for_ever(lagging):
+    """The tag taken off by hand in the client counts, once a late list can no longer explain it."""
+    box = lagging
+    box.late("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    box.scan()
+    box.shown[H].append((box.now, "lire, lire-4242, lire-lang-fr"))
+    [t] = run(box.main.svc.qbit.torrents())
+    assert "lire-placed" in t["tags"]
+    box.now += 700
+    [t] = run(box.main.svc.qbit.torrents())
+    assert "lire-placed" not in t["tags"]
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_a_rename_refused_for_a_passing_reason_is_tried_again(lagging, monkeypatch, restart):
+    import importer
+    import tidy
+    box, real = lagging, tidy.rename_on_disk
+
+    def fails(*a):
+        raise OSError(errno.EIO, "Input/output error")
+    box.late("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    monkeypatch.setattr(tidy, "rename_on_disk", fails)
+    box.scan()
+    assert set(tree(box.root)) == {f"{S}/R/Hana.Saga.T01.cbz"} and told(box.main) == ["imported"]
+    if restart:
+        process_gone(box)
+    monkeypatch.setattr(tidy, "rename_on_disk", real)
+    box.passes(2)
+    assert set(tree(box.root)) == {f"{S}/{S} T01.cbz"} and told(box.main).count("imported") == 1
+    assert importer.conf.get_raw(importer.UNTIDY) is None
+
+
+def test_a_rename_that_never_works_is_given_up(lagging, monkeypatch):
+    import importer
+    import tidy
+    box, tried = lagging, []
+
+    def fails(*a):
+        tried.append(a)
+        raise OSError(errno.EIO, "Input/output error")
+    box.late("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    monkeypatch.setattr(tidy, "rename_on_disk", fails)
+    box.passes(90, every=3600)
+    assert len(tried) == importer.TIDY_TRIES + 1 and importer.conf.get_raw(importer.UNTIDY) is None

@@ -32,6 +32,8 @@ from parse import fmt_volumes, parse_volumes
 
 log = logging.getLogger("lire")
 SCANNED_TAG = "lire-scanned"
+UNTIDY = "library.untidy"  # {"kind/lang/folder": [tries, not before]}: folders to rename again; outlives a restart
+TIDY_TRIES = 12  # at the next pass, then 1, 3, 7, 15... minutes later: about three days in all
 BOOKS = {*ARCHIVES, *(f".{fmt}" for fmt in tidy.BOOK_FORMATS)}
 SOON = 8  # seconds between two passes while a download is on the way (else main.LOOP_PLAN decides)
 COVERS_EVERY = 450
@@ -317,6 +319,38 @@ async def astray(t) -> bool:
     return True
 
 
+async def tidy_up(kind, lang, folder, scan=True):
+    """The clean names of a series folder. What kept its name for a reason that may pass is tried again (tidy_again):
+    the torrent that brought it is tagged once and for all."""
+    key, later = f"{kind}/{lang}/{folder}", True
+    tries, _ = conf.get_raw(UNTIDY, {}).get(key, (0, 0))
+    try:
+        report = await tidy.tidy_folder(kind, lang, folder, scan=scan)
+        later = bool(report and report["later"])
+    except tidy.Running:
+        later = None
+        raise
+    finally:
+        if later is not None and (later or tries):
+            known = conf.get_raw(UNTIDY, {})
+            known.pop(key, None)
+            if later and tries < TIDY_TRIES:
+                known[key] = [tries + 1, time.time() + 60 * (2 ** tries - 1)]
+            conf.put_raw(UNTIDY, known or None)
+
+
+async def tidy_again():
+    for key, (_, at) in conf.get_raw(UNTIDY, {}).items():
+        if tidy.state["running"] or not conf.get("media.rename"):
+            return
+        if time.time() < at < time.time() + 60 * 2 ** TIDY_TRIES:
+            continue
+        try:
+            await tidy_up(*key.split("/", 2))
+        except Exception as exc:  # noqa: BLE001  renaming is a nicety
+            log.warning("rename %s again: %r", key, exc)
+
+
 async def import_folder(kind, lang, folder, torrents):
     """The whole pipeline for the finished downloads of one series folder; False when it has to wait for a later pass."""
     m = core()
@@ -339,7 +373,7 @@ async def import_folder(kind, lang, folder, torrents):
         log.warning("import %s: pack not shared out: %r", folder, exc)
     try:
         if conf.get("media.rename"):  # clean names before Kavita first sees the files
-            await tidy.tidy_folder(kind, lang, folder, scan=False)
+            await tidy_up(kind, lang, folder, scan=False)
         upgraded = await tidy.guarded(finish_upgrades(sh, folder, hashes, before))
     except tidy.Running:  # a run pressed on the page meanwhile: what is left is done in the next pass
         return False
@@ -393,6 +427,7 @@ async def scanner_pass():
             scan["rescan"] = True
         elif t.get("progress", 0) >= 1 and (await completed.bring(t) if t.get("source") else not await astray(t)):
             ready.setdefault((m.CATEGORY_KIND[t["category"]], m.torrent_lang(t), m.series_folder(t)), []).append(t)
+    await tidy_again()
     failed = None
     for (kind, lang, folder), found in ready.items():
         if tidy.state["running"]:  # a tidy run is moving files: this folder waits for the next pass

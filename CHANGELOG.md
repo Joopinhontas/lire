@@ -2,6 +2,11 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+- With completed folders, a volume no longer keeps the name of its release when the download client, or a proxy in front of it, lists a tag a moment after it was set. A rename that failed for a reason that may pass is tried again for about three days.
+
 ## [3.6.0] - 2026-12-30
 
 ### Added

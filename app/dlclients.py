@@ -58,6 +58,7 @@ def default_roots() -> dict:
     return {k.name: f"/data/{kinds.get(k.home).dir}" for k in kinds.KINDS.values()}
 TIMEOUT = httpx.Timeout(30, connect=10)  # a machine that is off must not hold every page for half a minute
 APART_TAG = "lire-apart"  # grabbed for a completed folder: its files are never Lire's, whatever the settings become
+WROTE = 600  # seconds a tag Lire has just written counts whatever the client lists: it, or a proxy, may lag
 PLACED_TAG = "lire-placed"  # its files were put in the library from a completed folder (completed.py)
 INFINITE_ETA = 8640000  # qBittorrent's "unknown"
 DONE_UP = "stoppedUP"  # a usenet job that finished: nothing to seed
@@ -1141,7 +1142,8 @@ def capabilities(kind: str) -> dict:
 # ---------- What Lire remembers of items in clients without tags ----------
 
 class ItemStore:
-    """Tags, Lire category and target folder of the items Lire added to clients that do not keep tags."""
+    """Tags, Lire category and target folder of the items Lire added to clients that do not keep tags; of the others,
+    the tags Lire has just written (wrote)."""
     COLS = ("remote_id", "info_hash", "category", "tags", "save_path", "moved_to")
 
     def __init__(self, db):
@@ -1158,7 +1160,7 @@ class ItemStore:
             con.execute("INSERT OR IGNORE INTO client_items (client_id, remote_id, added_at) VALUES (?,?,?)",
                         (client_id, remote, time.time()))
             for key, value in values.items():
-                if key in self.COLS[1:]:
+                if key in self.COLS[1:] or key == "added_at":
                     con.execute(f"UPDATE client_items SET {key} = ? WHERE client_id = ? AND remote_id = ?",
                                 (value, client_id, remote))
 
@@ -1169,10 +1171,33 @@ class ItemStore:
             have += [x.strip() for x in tags.split(",") if x.strip() and x.strip() not in have]
             self.save(client_id, remote, tags=",".join(have))
 
+    def wrote(self, client_id, remotes, tags):
+        """Tags a client that keeps them has just accepted, for WROTE seconds: they outlive a restart."""
+        now, new = time.time(), [x.strip() for x in tags.split(",") if x.strip()]
+        with self.db() as con:
+            con.execute("DELETE FROM client_items WHERE client_id = ? AND info_hash IS NULL AND category IS NULL "
+                        "AND abs(? - added_at) > ?", (client_id, now, WROTE))
+        known = self.just_wrote(client_id)
+        for remote in remotes:
+            have = known.get(remote, [])
+            self.save(client_id, remote, tags=",".join(have + [x for x in new if x not in have]), added_at=now)
+
+    def just_wrote(self, client_id) -> dict:
+        with self.db() as con:
+            rows = con.execute("SELECT remote_id, tags FROM client_items WHERE client_id = ? AND info_hash IS NULL "
+                               "AND category IS NULL AND abs(? - added_at) <= ?", (client_id, time.time(), WROTE)).fetchall()
+        return {remote: [x for x in (tags or "").split(",") if x] for remote, tags in rows}
+
     def forget(self, client_id, remotes):
         with self.db() as con:
             con.executemany("DELETE FROM client_items WHERE client_id = ? AND remote_id = ?",
                             [(client_id, r) for r in remotes])
+
+
+def with_tags(item: dict, wrote) -> dict:
+    have = [x.strip() for x in (item.get("tags") or "").split(",") if x.strip()]
+    late = [x for x in wrote or () if x not in have]
+    return {**item, "tags": ",".join(have + late)} if late else item
 
 
 # ---------- All clients as one ----------
@@ -1340,7 +1365,9 @@ class Downloads:
                     log.warning("download client not answering: %s", exc)
                 self.lost[cid] = (time.time() if time.time() - asked > 2 else 0, exc)
         meta = self.store.load(cid) if self.store and not client.native_tags else {}
-        found = [self.present(client, it, meta.get(it["remote"])) for it in self.seen.get(cid, ())]
+        wrote = self.store.just_wrote(cid) if self.store and client.native_tags else {}
+        found = [self.present(client, with_tags(it, wrote.get(it["remote"])), meta.get(it["remote"]))
+                 for it in self.seen.get(cid, ())]
         raw = [it.get("content_path") for it in self.seen.get(cid, ())]
         kept = {path for path, it in zip(raw, found) if path and it["apart"]}
         for path, it in zip(raw, found):  # a cross-seed of one kept apart shares its files, and has no tag of Lire
@@ -1442,7 +1469,7 @@ class Downloads:
             if own := [i for i in ids if i not in apart]:
                 await client.delete(own, files=files and "delete_files" in client.can)
             self.seen.pop(client.cfg.id, None)
-            if self.store and not client.native_tags:
+            if self.store:
                 self.store.forget(client.cfg.id, ids)
             for remote in ids:
                 self.awaiting.discard((client.cfg.id, remote))
@@ -1487,6 +1514,9 @@ class Downloads:
         for client, ids in await self.groups(hashes):
             if client.native_tags:
                 await client.add_tags(ids, tags)
+                # A torrent just taken over may still be moving: until the client shows all of it, it is not Lire's.
+                if self.store and "lire" not in [x.strip() for x in tags.split(",")]:
+                    self.store.wrote(client.cfg.id, ids, tags)
             elif self.store:
                 self.store.add_tags(client.cfg.id, ids, tags)
                 for i in ids if category else ():
