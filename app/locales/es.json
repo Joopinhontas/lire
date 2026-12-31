@@ -197,6 +197,7 @@
   "shelf_lost": "La carpeta {path} no existe, no se puede leer o está vacía: lo que Lire conoce en ella sigue contando como tuyo y no se busca nada para esta estantería.",
   "reader_empty": "{reader} ya no muestra el contenido de {path}: lo que Lire conoce en él sigue contando como tuyo y no se busca nada para esta estantería.",
   "backup_old": "No hay copia de la base de datos desde hace más de {hours} h.",
+  "tags_left": "{client} no ha dejado que Lire mueva sus etiquetas: {err}",
   "proxy_untrusted": "Proxy inverso sin declarar: {address}. Todos los lectores comparten su dirección.",
   "downloads": "El cliente de descarga"
  }

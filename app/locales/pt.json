@@ -197,6 +197,7 @@
   "shelf_lost": "A pasta {path} não existe, não pode ser lida ou está vazia: o que o Lire conhece nela continua contando como seu, nada é buscado para esta estante.",
   "reader_empty": "O {reader} não lista mais o conteúdo de {path}: o que o Lire conhece nele continua contando como seu, nada é buscado para esta estante.",
   "backup_old": "Nenhum backup do banco de dados há mais de {hours} h.",
+  "tags_left": "{client} não deixou o Lire mover suas etiquetas: {err}",
   "proxy_untrusted": "Proxy reverso não declarado: {address}. Todos os leitores compartilham o endereço dele.",
   "downloads": "O cliente de download"
  }

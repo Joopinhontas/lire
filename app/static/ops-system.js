@@ -5,7 +5,7 @@ import { settingsPage } from "./settings-frame.js?v=38";
 const TABS = { "": "status", taches: "tasks", sauvegardes: "backups", evenements: "events", journaux: "logs" };
 const LEVEL = { ERROR: [ICON.x, "bad"], CRITICAL: [ICON.x, "bad"], WARNING: [ICON.alert, "bad"], INFO: [ICON.info, "idle"], DEBUG: [ICON.info, "idle"] };
 const SERVICE_PAGE = { prowlarr: "indexeurs", downloads: "client" }; // the others are readers, set in Libraries
-const FIX_LINK = { library_missing: "#/reglages/gestion-medias", backup_old: "#/systeme/sauvegardes", not_filed: "#/activite",
+const FIX_LINK = { library_missing: "#/reglages/gestion-medias", backup_old: "#/systeme/sauvegardes", tags_left: "#/reglages/client", not_filed: "#/activite",
   loop_dead: "#/systeme/taches", loop_stalled: "#/systeme/taches" };
 
 export async function render(token, parts) {

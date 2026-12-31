@@ -604,6 +604,7 @@ async def scanner_pass():
             log.warning("covers: %r", exc)
     scan["tick"] += 1
     torrents = [t for t in await m.svc.qbit.torrents() if t.get("category") in m.CATEGORY_KIND]
+    await m.svc.qbit.move_tags()
     for gone in completed.FILED.keys() - {(t["hash"], t.get("added_on")) for t in torrents}:
         del completed.FILED[gone]
     ready: dict[tuple[str, str, str], list] = {}

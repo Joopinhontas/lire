@@ -6,6 +6,7 @@ All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.c
 
 ### Added
 - **Lire tells when a finished download is not filed.** A copy or a packing that fails, a library that is not mounted, files Lire cannot see: only Activity said so. It is now a health problem, shown in System > Status and sent to your connections, then once more when it is over. Files that may still come are given the hours of "Stuck after" first. Downloads held back by the same problem share one message.
+- **Lire's tags can stay out of qBittorrent.** With the new setting of a qBittorrent client, a torrent only shows the tag `lire` and yours; the series, the language and what is already imported stay in Lire's database, as for the other clients. Turning it on moves the tags already there, turning it off puts them back. Off by default.
 
 ### Fixed
 - With completed folders, a volume no longer keeps the name of its release when the download client, or a proxy in front of it, lists a tag a moment after it was set. A rename that failed for a reason that may pass is tried again for about three days.

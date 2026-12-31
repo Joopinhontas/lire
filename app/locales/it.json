@@ -197,6 +197,7 @@
   "shelf_lost": "La cartella {path} manca, non è leggibile o è vuota: ciò che Lire vi conosce conta ancora come posseduto, per questo scaffale non si cerca nulla.",
   "reader_empty": "{reader} non elenca più il contenuto di {path}: ciò che Lire vi conosce conta ancora come posseduto, per questo scaffale non si cerca nulla.",
   "backup_old": "Nessun backup del database da più di {hours} h.",
+  "tags_left": "{client} non ha lasciato che Lire spostasse le sue etichette: {err}",
   "proxy_untrusted": "Reverse proxy non dichiarato: {address}. Tutti i lettori condividono il suo indirizzo.",
   "downloads": "Il client di download"
  }

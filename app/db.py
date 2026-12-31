@@ -140,6 +140,7 @@ COLUMNS = (("grabs", "user_id", "INTEGER"), ("grabs", "cover", "TEXT"), ("users"
 CLIENT_COLUMNS = tuple((f"{k}_{c}", "TEXT") for k in kinds.NAMES for c in ("category", "root"))
 # Where Lire finds the finished files of a client that does not save into the library (completed.py)
 CLIENT_COLUMNS += tuple((f"{k}_completed", "TEXT") for k in kinds.NAMES)
+CLIENT_COLUMNS += (("tags_in_lire", "INTEGER"),)  # qBittorrent only shows the tag 'lire' (dlclients)
 
 
 def columns(con, table) -> set:

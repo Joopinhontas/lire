@@ -197,6 +197,7 @@
   "shelf_lost": "Der Ordner {path} fehlt, ist nicht lesbar oder leer: Was Lire dort kennt, gilt weiter als vorhanden, für dieses Regal wird nichts gesucht.",
   "reader_empty": "{reader} listet den Inhalt von {path} nicht mehr auf: Was Lire dort kennt, gilt weiter als vorhanden, für dieses Regal wird nichts gesucht.",
   "backup_old": "Seit mehr als {hours} Std. kein Datenbank-Backup.",
+  "tags_left": "{client} hat Lire seine Tags nicht verschieben lassen: {err}",
   "proxy_untrusted": "Nicht angegebener Reverse Proxy: {address}. Alle Leser teilen sich seine Adresse.",
   "downloads": "Der Download-Client"
  }
