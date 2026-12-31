@@ -34,7 +34,8 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 from dlclients import PLACED_TAG
 from i18n import tr
-from pack import ARCHIVES, IMAGES, files_under, glued_name, hidden, in_a_title, volume_name, volume_of
+from pack import ARCHIVES, IMAGES, files_under, glued_name, hidden, in_a_title, own_copy, unfinished, volume_name, \
+    volume_of, writing
 from parse import ARTICLES, EXTRAS, FORMATS, GLUED_RE, IN_ONE_RE, MARKER, NOISE, OFFICIAL, REMAINDER_FILLER, \
     STOP_TOKENS, UNOFFICIAL, VARIANTS, _strip_meta, alias_tokens, fold, glued_volumes, lone_s, parse_volumes, tokens
 from parse_book import AUDIO_FORMATS, EBOOK_FORMATS, SAMPLE_WORDS
@@ -513,7 +514,7 @@ def folder_plan(sh, folder: str, held, busy, titles=None) -> dict:
         titles = other_titles() if titles is None else titles
         plan = plan_folder(folder, files, hashes, titles.get((sh["kind"], sh["lang"], folder), ()))
     plan.update(kind=sh["kind"], lang=sh["lang"], library=sh["library"],
-                busy=any(series_dir / rel in busy or rel.lower().endswith(PARTIAL) for rel in files))
+                busy=any(series_dir / rel in busy or (rel.lower().endswith(PARTIAL) and not own_copy(rel)) for rel in files))
     return plan
 
 
@@ -551,20 +552,17 @@ def link_to_same(src: Path, dst: Path):
         raise OSError(errno.ELOOP, "link not followed from its new folder", str(src))
 
 
-def copy_whole(src: Path, dst: Path, part: Path | None = None):
-    """`src` copied to another disk under a '.part' name (or as `part`), checked, then put in place if the name is still
-    free. What stops midway leaves nothing behind."""
-    part = part or dst.with_name(dst.name + ".part")
-    try:
+def copy_whole(src: Path, dst: Path, part: Path | None = None, still=None):
+    """`src` copied to another disk under a temporary name (or as `part`), checked, then put in place if the name is still
+    free, and `still()` says it is wanted. What stops midway leaves nothing behind."""
+    with writing(part or unfinished(dst)) as part:
         shutil.copy2(src, part)
         if part.stat().st_size != src.stat().st_size:
             raise OSError(errno.EIO, "copy incomplete", str(dst))
-        if os.path.lexists(dst):
+        if os.path.lexists(dst) or (still and not still()):
+            raise FileExistsError(dst)
             raise FileExistsError(dst)
         part.rename(dst)
-    except BaseException:
-        part.unlink(missing_ok=True)
-        raise
 
 
 def rename_on_disk(src: Path, dst: Path):

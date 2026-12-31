@@ -12,9 +12,10 @@ not come back."""
 import asyncio
 import errno
 import filecmp
-import hashlib
 import logging
 import os
+import re
+import secrets
 import shutil
 import time
 from pathlib import Path, PurePosixPath
@@ -27,9 +28,10 @@ import importer
 import kinds
 import tidy
 from dlclients import PLACED_TAG
-from pack import files_under, hidden
+from pack import ARCHIVES, SYSTEM_DIRS, WRITING, digest, files_under, hidden, own_copy, unfinished, volume_name
 
 log = logging.getLogger("lire")
+QUIET = 86400  # seconds: a copy nothing has written to for that long is cut short, another Lire's too
 
 
 def inside(name: str) -> bool:
@@ -127,10 +129,6 @@ def lifted(found: dict[str, Path], work: Path) -> dict[str, Path]:
     return found if other or ebook else out
 
 
-def digest(text: str) -> str:
-    return hashlib.sha1(text.encode(errors="surrogateescape")).hexdigest()[:16]
-
-
 def bring_near(found: dict[str, Path], near: Path, alive) -> dict[str, Path]:
     """The files linked or copied into `near`, a hidden folder of the work: only once they are all there do the tracks
     of an audiobook get their names in the library."""
@@ -141,11 +139,73 @@ def bring_near(found: dict[str, Path], near: Path, alive) -> dict[str, Path]:
         if os.path.lexists(path) and not same(src, path):
             path.unlink()
         if not os.path.lexists(path):
-            book_packs.place(src, path, path.with_name(path.name + ".part"))
+            book_packs.place(src, path, unfinished(path))
             left -= src.stat().st_size
         if left > shutil.disk_usage(near).free and not os.path.samefile(src, path):  # copies: not all of it at each pass
             raise OSError(errno.ENOSPC, "not enough space for the whole audiobook", str(near))
     return out
+
+
+def clock(folder: Path) -> float:
+    """The time where the folder is: a share dates its files by the clock of its server, which may be hours away."""
+    probe = folder / f".lire-{secrets.token_hex(8)}.part"
+    probe.touch(exist_ok=False)
+    try:
+        return probe.stat().st_ctime
+    finally:
+        probe.unlink()
+
+
+def cut_by_360(path: Path) -> bool:
+    """'<name>.cbz.part' as Lire 3.6.0 left it, tidy waits for it for ever. Other programs use such names: only one that
+    is empty, that has the name and the first page of a volume Lire was packing ('<series> T05.cbz', '0001.jpg' stored
+    as it is), or that is the start of the finished file."""
+    whole = path.with_suffix("")
+    volume = re.search(r"(\d+)$", whole.stem)
+    ours = volume and whole.name in {volume_name(path.parent.name, int(volume[1]), width=w) for w in (2, 3)}
+    if path.suffix != ".part" or whole.suffix.lower() not in ARCHIVES:
+        return False
+    with path.open("rb") as part:
+        head = part.read(45)
+        stored = head[:4] == b"PK\3\4" and head[8:10] == b"\0\0"
+        if not head or (ours and stored and re.match(rb"0001\.(?:jpe?g|png|webp|gif|avif|bmp)", head[30:])):
+            return True
+        if not whole.is_file() or whole.stat().st_size < path.stat().st_size:
+            return False
+        part.seek(0)
+        with whole.open("rb") as file:
+            while block := part.read(1 << 20):
+                if file.read(len(block)) != block:
+                    return False
+    return True
+
+
+def sweep(folder: Path):
+    """Remove the unfinished copies a killed Lire left in a folder, never one under way: neither one this process is
+    writing, nor one written to in the last day (QUIET), it may be another Lire's."""
+    now = None
+    for rel in files_under(folder):
+        path = folder / rel
+        if path in WRITING or {p.lower() for p in PurePosixPath(rel).parts} & SYSTEM_DIRS or not rel.endswith(".part"):
+            continue
+        try:
+            if not (own_copy(rel) or (not hidden(rel) and cut_by_360(path))):
+                continue
+            now = now or clock(folder)
+            if now - path.lstat().st_ctime > QUIET:
+                path.unlink()
+                log.info("%s removed: the copy was cut short", path)
+                if path.parent.name.startswith(".lire-") and not any(path.parent.iterdir()):
+                    path.parent.rmdir()
+        except OSError as exc:
+            log.warning("%s not removed: %r", path, exc)
+
+
+def sweep_all(shelves):
+    for sh in shelves:
+        if sh["local"].is_dir():
+            for folder in sorted(p for p in sh["local"].iterdir() if p.is_dir() and not hidden(p.name) and not holds(p)):
+                sweep(folder)
 
 
 def place_all(found: dict[str, Path], series_dir: Path, alive=lambda: None, together=False) -> int:
@@ -153,10 +213,14 @@ def place_all(found: dict[str, Path], series_dir: Path, alive=lambda: None, toge
     holds, whatever its name (a pass cut short, a copy made by a script), is not placed twice; a track only counts in
     its own folder, two releases of an audiobook may share one. `together`: see `bring_near`.
     `alive` is called at each file: a pack copied for long is not a scanner that hangs."""
-    held = [series_dir / rel for rel in files_under(series_dir)
-            if Path(rel).suffix.lower() in importer.BOOKS and not hidden(rel)]
+    sweep(series_dir)
 
-    def missing(name, src):
+    def books():
+        return [series_dir / rel for rel in files_under(series_dir)
+                if Path(rel).suffix.lower() in importer.BOOKS and not hidden(rel)]
+    held = books()
+
+    def missing(name, src, held=held):
         alike = [h for h in held if h.parent == (series_dir / name).parent] if book_tidy.is_audio(name) else held
         return src.suffix.lower() not in importer.BOOKS or not any(same(src, h) for h in alike)
     todo = {name: src for name, src in found.items() if missing(name, src)}
@@ -172,8 +236,9 @@ def place_all(found: dict[str, Path], series_dir: Path, alive=lambda: None, toge
             if together:
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 src.rename(dst)
-            else:  # the temporary name is short, and no name of the torrent
-                book_packs.place(src, dst, dst.with_name(f".lire-{digest(dst.name)}.part"))
+            else:
+                # Another Lire may have placed and renamed it during the copy.
+                book_packs.place(src, dst, unfinished(dst), lambda name=name, src=src: missing(name, src, books()))
             placed += 1
     finally:
         if together:

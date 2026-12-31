@@ -2,6 +2,7 @@
 Whatever happens, that folder is left exactly as it was."""
 import asyncio
 import errno
+import hashlib
 import json
 import os
 import shutil
@@ -1351,6 +1352,143 @@ def test_a_start_packs_the_pages_left_loose_by_the_setting(box):
     box.main.svc.qbit.clients = clients
     run(importer.start())
     assert made(box) == ["Hana Saga T01.cbz"]
+
+
+def killed_copy(dst):
+    """The file a Lire killed in the middle of a copy leaves."""
+    part = dst.with_name(f".lire-{hashlib.sha1(dst.name.encode()).hexdigest()[:16]}.part")
+    part.parent.mkdir(parents=True, exist_ok=True)
+    part.write_text("half")
+    return part
+
+
+def server_clock(monkeypatch, ahead):
+    """The clock of the share, `ahead` seconds after the one that dated the files so far."""
+    import completed
+    monkeypatch.setattr(completed, "clock", lambda folder: time.time() + ahead)
+
+
+def test_a_copy_cut_short_by_a_kill_does_not_hold_back_the_series(box, monkeypatch):
+    """Its torrent has left the client since: nothing would write that file again."""
+    import importer
+    part = killed_copy(box.root / S / "R/Hana.Saga.T01.cbz")
+    box.finished("R2/Hana.Saga.T02.cbz")
+    box.sync("R2/Hana.Saga.T02.cbz")
+    box.scan()
+    assert (box.root / S / f"{S} T02.cbz").is_file() and part.is_file()  # too young: another Lire may be writing it
+    server_clock(monkeypatch, 86401)
+    box.scan()
+    assert part.is_file()  # looked for once a day
+    importer.scan["swept"] -= 86401
+    box.scan()
+    assert not part.exists()
+
+
+def test_only_lire_s_own_copies_cut_short_are_removed(box, monkeypatch):
+    import completed
+    folder = box.root / S
+    old = killed_copy(folder / "x.cbz")
+    others = [folder / n for n in ("Hana Saga T03.cbz.part", ".Hana Saga T04.cbz.part", "Hana Saga T05.cbz.!qB", ".lire-x.part",
+                                   "@eaDir/" + old.name, "#recycle/" + old.name, "T06.part")]
+    for path in others:
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("another program's")
+    (folder / "Hana Saga T03.cbz").write_text("Another program's")
+    server_clock(monkeypatch, 86401)
+    completed.sweep_all(box.main.shelves())
+    assert not old.exists() and all(p.is_file() for p in others)
+
+
+def test_the_leftovers_of_3_6_0_no_longer_hold_back_their_series(box, monkeypatch):
+    import completed
+    folder = box.root / S
+    folder.mkdir()
+    for name in ("Hana Saga T01.cbz.part", "Kumo T01.cbz.part"):  # the first as Lire named what it packed
+        with zipfile.ZipFile(folder / name, "w") as archive:
+            archive.writestr("0001.jpg", "x" * 99)
+        os.truncate(folder / name, 60)
+    (folder / "Hana Saga T02.cbz.part").touch()
+    (folder / "Hana Saga T03.cbz.part").write_bytes(b"the st")  # copied, then imported again
+    (folder / "Hana Saga T03.cbz").write_bytes(b"the start of it")
+    completed.sweep(folder)
+    assert len(list(folder.iterdir())) == 5  # not before a day
+    server_clock(monkeypatch, 86401)
+    completed.sweep(folder)
+    assert {p.name for p in folder.iterdir()} == {"Hana Saga T03.cbz", "Kumo T01.cbz.part"}
+
+
+def test_the_leftovers_in_a_linked_series_folder_go_too(box, monkeypatch, tmp_path):
+    """Not those of a link to the folder of the downloads: nothing there is Lire's."""
+    import completed
+    for name in ("disk2", "done"):
+        (tmp_path / name).mkdir(exist_ok=True)
+        (tmp_path / name / "Hana Saga T02.cbz.part").touch()
+        (box.root / f"{S} {name}").symlink_to(tmp_path / name)
+    monkeypatch.setattr(completed, "holds", lambda p: p.resolve() == tmp_path / "done")
+    server_clock(monkeypatch, 86401)
+    completed.sweep_all([{"local": box.root}])
+    assert not list((tmp_path / "disk2").iterdir()) and list((tmp_path / "done").iterdir())
+
+
+@pytest.mark.parametrize("ahead", [-7200, -60, 0, 60, 7200])
+@pytest.mark.parametrize("lire", ["this one", "another one"])
+def test_a_copy_under_way_is_never_removed_whatever_the_clock_of_the_share(box, monkeypatch, ahead, lire):
+    """`ahead`: the server's clock dates the files and the probe alike, Lire's own is never compared with them."""
+    import completed
+    import tidy
+    folder = box.root / S
+    folder.mkdir()
+    src, seen = box.root / "src.cbz", []
+    src.write_text("whole")
+    real_copy, real_stat = shutil.copy2, Path.lstat
+
+    def stat(path):
+        st = real_stat(path)
+        return SimpleNamespace(st_ctime=st.st_ctime + ahead, st_mode=st.st_mode) if path.name.startswith(".lire-") else st
+
+    def slow(a, b):
+        Path(b).write_text("half")
+        if lire == "another one":
+            monkeypatch.setattr(completed, "WRITING", set())
+        else:
+            server_clock(monkeypatch, ahead + 30 * 86400)  # however long it takes
+        completed.sweep(folder)
+        seen.append(Path(b).is_file())
+        return real_copy(a, b)
+    monkeypatch.setattr(Path, "lstat", stat)
+    server_clock(monkeypatch, ahead)
+    monkeypatch.setattr(shutil, "copy2", slow)
+    tidy.copy_whole(src, folder / "Hana Saga T01.cbz")
+    assert seen == [True] and [p.name for p in folder.iterdir()] == ["Hana Saga T01.cbz"]
+
+
+def test_the_clock_is_the_one_of_the_folder(tmp_path):
+    import completed
+    assert abs(completed.clock(tmp_path) - time.time()) < 5 and list(tmp_path.iterdir()) == []
+
+
+def test_a_volume_another_lire_placed_and_renamed_meanwhile_is_not_placed_twice(box, monkeypatch):
+    real = shutil.copy2
+
+    def slow(a, b):
+        out = real(a, b)
+        if not made(box):
+            shutil.copyfile(a, box.root / S / "Hana Saga T01.cbz")
+        return out
+    monkeypatch.setattr(shutil, "copy2", slow)
+    monkeypatch.setattr(os, "link", lambda *a, **k: (_ for _ in ()).throw(OSError(errno.EXDEV, "another disk")))
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    box.scan()
+    box.scan()
+    assert [p.name for p in (box.root / S).rglob("*") if p.is_file()] == ["Hana Saga T01.cbz"] and "lire-placed" in box.tags()
+
+
+def test_two_lires_never_write_the_same_temporary_file(tmp_path, monkeypatch):
+    import pack
+    first = pack.unfinished(tmp_path / "x.cbz")
+    monkeypatch.setattr(pack, "SESSION", "another process")
+    assert pack.unfinished(tmp_path / "x.cbz") != first and pack.own_copy(first.name) and pack.own_copy(f"a/.lire-{'0' * 16}/{first.name}")
 
 
 def test_the_start_packs_nothing_in_the_completed_folder(box):

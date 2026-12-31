@@ -38,7 +38,8 @@ BOOKS = {*ARCHIVES, *(f".{fmt}" for fmt in tidy.BOOK_FORMATS)}
 SOON = 8  # seconds between two passes while a download is on the way (else main.LOOP_PLAN decides)
 COVERS_EVERY = 450
 FULL_EVERY = 45
-scan = {"tick": 0, "rescan": False, "covers": 0.0, "full": 0.0}
+SWEEP_EVERY = 86400
+scan = {"tick": 0, "rescan": False, "covers": 0.0, "full": 0.0, "swept": 0.0}
 cover_tries: dict[str, float] = {}
 
 
@@ -416,6 +417,12 @@ async def scanner_pass():
     seconds to download no longer waits as long again to be seen."""
     import completed
     m = core()
+    if time.time() - scan["swept"] > SWEEP_EVERY:
+        scan["swept"] = time.time()
+        try:
+            await asyncio.to_thread(completed.sweep_all, m.shelves())
+        except Exception as exc:  # noqa: BLE001  the disk only keeps a file for nothing
+            log.warning("unfinished copies: %r", exc)
     if scan["tick"] == 0:
         await start()
     if scan["tick"] == 0 or (scan["covers"] and time.time() - scan["covers"] > COVERS_EVERY):

@@ -5,12 +5,15 @@ twice. Lire packs the images next to the other volumes and its Kavita libraries 
 the original files stay where they are so the torrent keeps seeding.
 """
 import errno
+import hashlib
 import itertools
 import os
 import re
+import secrets
 import shutil
 import zipfile
 import zlib
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
@@ -30,6 +33,10 @@ TITLE_NUMBER_RE = re.compile(r"(?<!\d)[1-9]\d*(?:er|e?re|e|i?eme|o|n?de|nd|st|rd
 COUNTED = (PLAIN_AFTER - VARIANTS.keys()) | {
     "ausgabe", "auflage", "book", "buch", "edicion", "edizione", "episode", "issue", "libro", "livre", "opus", "part", "parte",
     "partie", "print", "printing", "season", "saison", "teil", "tirage", "volumen"}
+# unfinished(); the second form is 3.6.0's, in the hidden folder of an audiobook.
+LEFT_RE = re.compile(r"(?:.*/)?\.lire-[0-9a-f]{16}(?:/[0-9a-f]{16})?\.part", re.S)
+SESSION = secrets.token_hex(8)  # two Lires on one library never write the same temporary file
+WRITING: set[Path] = set()  # the temporary files this process is writing (completed.sweep)
 
 
 def hidden(rel) -> bool:
@@ -57,6 +64,33 @@ def files_under(folder) -> list[str]:
             except OSError:  # a link that leads to itself: the others still count
                 continue
     return sorted(out)
+
+
+def digest(text: str) -> str:
+    return hashlib.sha1(text.encode(errors="surrogateescape")).hexdigest()[:16]
+
+
+def unfinished(dst: Path) -> Path:
+    """The temporary name of a file being written in the library: short, hidden, and Lire's own (completed.sweep)."""
+    return dst.with_name(f".lire-{digest(SESSION + dst.name)}.part")
+
+
+@contextmanager
+def writing(part: Path):
+    """Around the writing of a temporary file: nothing of it stays behind when it stops midway."""
+    WRITING.add(part)
+    try:
+        yield part
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+    finally:
+        WRITING.discard(part)
+
+
+def own_copy(rel) -> bool:
+    """A temporary file of Lire: finished under its own name or never, so nothing waits for it."""
+    return bool(LEFT_RE.fullmatch(str(rel)))
 
 
 def natural_key(path: Path):
@@ -237,15 +271,11 @@ def pack_images(content: Path, series_dir: Path, series: str, holds=None, reads=
                     continue
             if shutil.disk_usage(series_dir).free < sum(image.stat().st_size for image in images):
                 raise OSError(errno.ENOSPC, "not enough room for", str(target))  # known before writing for nothing
-            partial = target.with_name(target.name + ".part")
-            try:
+            with writing(unfinished(target)) as partial:
                 with zipfile.ZipFile(partial, "w", zipfile.ZIP_STORED, strict_timestamps=False) as archive:
                     for index, image in enumerate(images, 1):
                         archive.write(image, f"{index:04d}{image.suffix.lower()}")
                 partial.replace(target)
-            except BaseException:
-                partial.unlink(missing_ok=True)  # a '.part' left there would read as a download under way for ever
-                raise
         except Exception as exc:  # noqa: BLE001
             if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
                 raise
