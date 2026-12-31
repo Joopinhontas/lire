@@ -1,7 +1,10 @@
 """The notice of a new version: what GitHub's list of releases becomes, when it is read, who is told."""
 import asyncio
 import json
+import shutil
+import subprocess
 import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -180,3 +183,17 @@ def test_connections_are_told_once_a_version(wire):  # noqa: F811
     assert sent[0]["json"]["url"] == "https://lire.example.org/#/systeme"
     known(newer)
     assert len(sent) == 2 and newer in sent[1]["json"]["message"]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node")
+def test_the_notes_are_shown_as_text_never_as_the_page_s_own_html():
+    def html(text):
+        script = Path(__file__).with_name("update_notes.mjs")
+        return subprocess.run(["node", str(script)], input=text, capture_output=True, text=True, check=True).stdout
+    assert html("Hi.\n\n### Added\n- **One**: `x`\n  goes on\n- two\n\n1. a\n") == \
+        "<p>Hi.</p><h5>Added</h5><ul><li><b>One</b>: <code>x</code> goes on</li><li>two</li><li>a</li></ul>"
+    assert html("```bash\na && b\n**c**\n```\nend") == '<pre class="ops-code">a &#38;&#38; b\n**c**</pre><p>end</p>'
+    assert html("[g](https://example.org/a)") == \
+        '<p><a href="https://example.org/a" target="_blank" rel="noopener noreferrer">g</a></p>'
+    hostile = html('<img src=x onerror=alert(1)> [a](javascript:alert(1)) [b](https://x.example/"onmouseover=alert(1)')
+    assert "<img" not in hostile and 'href="javascript' not in hostile and '"onmouseover' not in hostile

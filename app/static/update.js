@@ -25,16 +25,19 @@ export async function look() {
   return found;
 }
 
-/** The text of a release: titles, lists, bold, code and https links. Everything is escaped first. */
+/** The text of a release: titles, lists, bold, code, blocks of code and https links. Everything is escaped first. */
 export function notesHtml(text) {
   const inline = (s) => h.esc(s.replace(/!\[[^\]]*\]\([^)]*\)/g, ""))
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
     .replace(/\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
   const blocks = [];
+  let code = false;
   for (const line of text.split("\n")) {
     const last = blocks.at(-1);
-    const title = /^#{1,6}\s+(.*)/.exec(line), item = /^\s*[-*]\s+(.*)/.exec(line);
+    if (/^\s*```/.test(line)) { code = !code; if (code) blocks.push(["pre", ""]); continue; }
+    if (code) { last[1] += `${last[1] ? "\n" : ""}${line}`; continue; }
+    const title = /^#{1,6}\s+(.*)/.exec(line), item = /^\s*(?:[-*]|\d+\.)\s+(.*)/.exec(line);
     if (title) blocks.push(["h", title[1]]);
     else if (item) blocks.push(["li", item[1]]);
     else if (!line.trim()) blocks.push(["", ""]);
@@ -45,7 +48,8 @@ export function notesHtml(text) {
   for (const [kind, body] of blocks) {
     if (!kind) continue;
     if (open !== (kind === "li")) { open = !open; html += open ? "<ul>" : "</ul>"; }
-    html += kind === "h" ? `<h5>${inline(body)}</h5>` : `<${kind}>${inline(body)}</${kind}>`;
+    if (kind === "pre") html += `<pre class="ops-code">${h.esc(body)}</pre>`;
+    else html += kind === "h" ? `<h5>${inline(body)}</h5>` : `<${kind}>${inline(body)}</${kind}>`;
   }
   return html + (open ? "</ul>" : "");
 }

@@ -282,5 +282,6 @@
 .upd-notes h5 { margin: var(--s-4) 0 var(--s-1); color: var(--ink); font-size: var(--fs-3); }
 .upd-notes ul { margin: 0; padding-left: 1.2em; }
 .upd-notes ul + p, .upd-notes p + ul, .upd-notes p + p { margin-top: var(--s-2); }
+.upd-notes .ops-code { margin: var(--s-2) 0 var(--s-3); }
 .upd-notes li + li { margin-top: var(--s-2); }
 .upd-notes a { color: var(--ink); }
