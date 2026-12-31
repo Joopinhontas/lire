@@ -1869,6 +1869,156 @@ def test_a_name_the_disk_fails_to_look_up_is_never_written_over(box, monkeypatch
     assert sorted(tree(box.root).values()) == ["is Hana Saga 01.cbz", "the first edition"]
 
 
+@pytest.mark.parametrize("call", ["read a page", "list the pages", "look at the folder"])
+def test_pages_are_packed_after_a_read_that_failed_once(box, monkeypatch, call):
+    pages(box, "Tome 1")
+    with monkeypatch.context() as m:
+        left = {"read a page": lambda: failing(m, zipfile.ZipFile, "write", lambda *a: True),
+                "list the pages": lambda: failing(m, os, "scandir", lambda p: p.endswith("Tome 1"), errno.EACCES),
+                "look at the folder": lambda: failing(m, Path, "is_dir", lambda p: p.endswith("/R"))}[call]()
+        box.scan()
+    assert left == [0] and made(box) == []
+    box.scan()
+    assert made(box) == ["Hana Saga T01.cbz"] and told(box.main) == ["imported"]
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_a_page_nobody_can_read_holds_back_its_volume_only(box, monkeypatch, unreadable, restart):
+    import importer
+    names, scans = ["R/Tome 1/1.jpg", "R/Tome 2/1.jpg", "R/Tome 4/1.jpg", "R/Hana.Saga.T03.cbz"], []
+
+    async def scan_folder(path):
+        scans.append(path)
+    monkeypatch.setattr(box.main.svc.kavita, "scan_folder", scan_folder)
+    unreadable.add("Tome 2")
+    box.finished(*names)
+    box.sync(*names)
+    box.scan()
+    filed = [f"{S} T0{n}.cbz" for n in (1, 3, 4)]
+    whole = {n: (box.root / S / n).stat().st_mtime_ns for n in filed}
+    assert made(box) == filed and "lire-scanned" in box.tags() and len(scans) == 1 and told(box.main) == ["imported"]
+    if restart:
+        run(importer.start())
+    box.scan()
+    assert len(scans) == 1  # nothing new to show
+    assert {n: (box.root / S / n).stat().st_mtime_ns for n in filed} == whole
+    unreadable.clear()
+    now = time.time
+    monkeypatch.setattr(time, "time", lambda: now() + 3600)
+    box.scan()
+    assert made(box) == sorted([*filed, f"{S} T02.cbz"]) and len(scans) == 2 and told(box.main) == ["imported"]
+    assert importer.conf.get_raw(importer.UNPACKED) is None
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_a_download_that_brought_nothing_yet_is_announced_with_its_first_volume(box, monkeypatch, unreadable, restart):
+    """Until then it is on its way, as one just imported: not searched again."""
+    import completed
+    import importer
+    unreadable |= {"Tome 1", "Tome 2"}
+    pages(box, "Tome 1", "Tome 2")
+    box.scan()
+    assert "lire-scanned" in box.tags() and told(box.main) == [] and H in completed.lately(60)
+    unreadable.remove("Tome 1")
+    now = clock(monkeypatch)
+    now[0] = 60
+    if restart:
+        run(importer.start())
+    box.scan()
+    assert made(box) == [f"{S} T01.cbz"] and told(box.main) == ["imported"]
+    unreadable.clear()
+    now[0] = 600
+    box.scan()
+    assert len(made(box)) == 2 and told(box.main) == ["imported"] and importer.conf.get_raw(importer.UNPACKED) is None
+
+
+def test_a_download_deleted_before_its_last_pages_is_forgotten(box, unreadable):
+    import importer
+    unreadable.add("Tome 1")
+    pages(box, "Tome 1")
+    box.scan()
+    assert importer.conf.get_raw(importer.UNPACKED)
+    box.items.clear()
+    box.scan()
+    assert importer.conf.get_raw(importer.UNPACKED) is None
+
+
+def test_a_folder_of_pages_that_cannot_be_listed_holds_back_its_volume_only(tmp_path, monkeypatch):
+    """What tells a spin-off from the series may be in it: a title Lire does not know waits too."""
+    from pack import volume_dirs
+    from tidy import folder_reader
+    for d in ("Tome 1", "Tome 2/Chapitre 1", "Tome 2/Chapitre 2", "Hana Saga Last Order T03"):
+        (tmp_path / "R" / d).mkdir(parents=True)
+        for n in range(12):
+            (tmp_path / "R" / d / f"{n}.jpg").write_text(d)
+    private(monkeypatch, tmp_path / "R/Tome 2/Chapitre 2")
+    given = []
+    with pytest.raises(OSError):
+        for pages in volume_dirs(tmp_path / "R", folder_reader(S)):
+            given.append(pages.volumes)
+    assert given == [(1,)]
+
+
+def test_the_disk_may_spell_a_folder_another_way_than_the_client(tmp_path, monkeypatch):
+    """A share that ignores case or accents opens it under both names: it was listed."""
+    import pack
+    (tmp_path / "R/Tome 1").mkdir(parents=True)
+    (tmp_path / "R/Tome 1/1.jpg").write_text("x")
+    real = os.lstat, os.path.samefile
+    monkeypatch.setattr(os, "lstat", lambda p, *a, **k: real[0](str(p).replace("TOME", "Tome"), *a, **k))
+    monkeypatch.setattr(os.path, "samefile", lambda a, b: real[1](*(str(p).replace("TOME", "Tome") for p in (a, b))))
+    assert len(list(pack.volume_dirs(tmp_path / "R", None, [tmp_path / "R/TOME 1/1.jpg"]))) == 1
+
+
+def test_a_download_of_one_file_is_not_asked_for_its_pages(box, monkeypatch):
+    """rTorrent lists all it has to answer for one."""
+    import importer
+    box.finished("Hana.Saga.T01.cbz")
+    box.sync("Hana.Saga.T01.cbz")
+    box.scan()
+    [t], asked = run(box.main.svc.qbit.torrents()), []
+
+    async def files(h):
+        asked.append(h)
+        return []
+    monkeypatch.setattr(box.main.svc.qbit, "files", files)
+    assert run(importer.pack_torrent(t)) == [] and asked == []
+
+
+def test_a_long_series_does_not_hold_back_the_rest(box):
+    series = "Hana Saga " + "x" * 239
+    names = ["R/Tome 1/1.jpg", "R/T02.cbz"]
+    box.finished(*names, folder=series)
+    box.sync(*names, folder=series)
+    box.scan()
+    assert "lire-scanned" in box.tags()
+
+
+
+def test_pages_are_packed_after_a_folder_that_was_listed_empty_once(box, monkeypatch):
+    """No error at all: the client says the pages are there, and they are."""
+    import contextlib
+
+    import importer
+    pages(box, "Tome 1", "Tome 2")
+    real, left = os.scandir, [1]
+
+    def scandir(path="."):
+        if left[0] and str(path).endswith("Tome 1"):
+            left[0] -= 1
+            return contextlib.nullcontext([])
+        return real(path)
+    monkeypatch.setattr(os, "scandir", scandir)
+    box.scan()
+    assert left == [0] and made(box) == ["Hana Saga T02.cbz"]
+    box.scan()
+    assert made(box) == ["Hana Saga T01.cbz", "Hana Saga T02.cbz"]
+    (box.root / S / "R/Tome 1/1.jpg").unlink()  # a page that is really gone holds nothing back
+    (box.root / S / "Hana Saga T01.cbz").unlink()
+    run(importer.start())
+    assert made(box) == ["Hana Saga T02.cbz"]
+
+
 # ---------- A client, or a proxy in front of it, that lists a change late ----------
 
 @pytest.fixture()

@@ -9,7 +9,6 @@ not yet tagged 'lire-scanned'. A folder is never imported while a tidy run is mo
 Reading progress is saved before a rename (tidy.snapshot) and put back by the tidy task once the readers rescanned.
 Nothing downloaded is deleted here: a replaced file only gets a '.replaced' suffix."""
 import asyncio
-import errno
 import logging
 import os
 import time
@@ -28,13 +27,14 @@ import readers
 import settings as conf
 import tidy
 from dlclients import OFFLINE, PLACED_TAG, USENET
-from pack import ARCHIVES, UNREAD, files_under, hidden, pack_images
+from pack import ARCHIVES, IMAGES, UNREAD, files_under, full, hidden, pack_images
 from parse import fmt_volumes, parse_volumes
 
 log = logging.getLogger("lire")
 SCANNED_TAG = "lire-scanned"
 UNREAD_KEPT = "library.unread"  # pack.UNREAD
 UNTIDY = "library.untidy"  # {"kind/lang/folder": [tries, not before]}: folders to rename again; outlives a restart
+UNPACKED = "library.unpacked"  # {hash: [tries, not before, untold]}: some of its pages still to pack; outlives a restart
 TIDY_TRIES = 20  # at the next pass, then 1, 3, 7, 15... minutes later, at last every six hours: about three days in all
 BOOKS = {*ARCHIVES, *(f".{fmt}" for fmt in tidy.BOOK_FORMATS)}
 SOON = 8  # seconds between two passes while a download is on the way (else main.LOOP_PLAN decides)
@@ -60,8 +60,14 @@ def local_path(t, path):
     return Path(str(sh["local"]) + path[len(root):])
 
 
-class DiskFull(Exception):
-    """No room to pack a download: it is not imported yet, a later pass tries again."""
+class NotPacked(Exception):
+    """Some pages could not be packed. `full`: the disk has no room, the download is not imported yet. `bare`: it has
+    brought nothing at all, there is nothing to announce."""
+
+    def __init__(self, exc: OSError, made=(), content=None):
+        super().__init__(str(exc))
+        self.full, self.made = full(exc), list(made)
+        self.bare = not made and not any(Path(rel).suffix.lower() in BOOKS for rel in files_under(content))
 
 
 async def pack_torrent(t):
@@ -71,9 +77,7 @@ async def pack_torrent(t):
     m = core()
     content = local_path(t, t.get("content_path"))
     series_dir = local_path(t, f"{m.torrent_shelf(t)['save'].rstrip('/')}/{m.series_folder(t)}")
-    if not conf.get("media.pack_images") or content is None or series_dir is None or not content.is_dir():
-        return []
-    if await asyncio.to_thread(completed.holds, series_dir):
+    if not conf.get("media.pack_images") or content is None or series_dir is None:
         return []
     if kinds.get(m.torrent_shelf(t)["kind"]).folder == kinds.AUTHOR_TITLE:  # a book's cover is no comic page
         return []
@@ -81,20 +85,78 @@ async def pack_torrent(t):
     def packed(pages):
         with m.db() as con:
             con.execute("INSERT OR REPLACE INTO packed_pages VALUES (?, ?, ?)", (t["hash"], pages, time.time()))
-    made = []
+    made, folder, save = [], m.series_folder(t), local_path(t, t.get("save_path"))
     try:
-        folder = m.series_folder(t)
+        if not content.is_dir() or await asyncio.to_thread(completed.holds, series_dir):
+            return []
+        try:
+            files = [] if t.get("protocol") == USENET or save is None else await m.svc.qbit.files(t["hash"])
+        except httpx.HTTPError:
+            files = []
+        pages = [path for f in files if (path := save / f["name"]).suffix.lower() in IMAGES and content in path.parents]
         with m.db() as con:
             done = {f for f, in con.execute("SELECT folder FROM packed_pages WHERE info_hash = ?", (t["hash"],))}
         await asyncio.to_thread(pack_images, content, series_dir, folder, lambda stem: tidy.volumes_held(stem, folder),
-                                tidy.folder_reader(folder, *tidy.known_names(m.torrent_shelf(t)["kind"], folder)), done, packed, made)
-    except Exception as exc:  # noqa: BLE001  one odd release (a page Lire cannot read) never blocks the others
+                                tidy.folder_reader(folder, *tidy.known_names(m.torrent_shelf(t)["kind"], folder)), done, packed, made,
+                                pages)
+    except OSError as exc:  # full, or a read that failed once: nothing says there is nothing to pack
         log.warning("pack %s: %r", t.get("name"), exc)
-        if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
-            raise DiskFull(str(exc)) from exc
+        raise NotPacked(exc, made, content) from exc
+    except Exception as exc:  # noqa: BLE001  one odd release never blocks the others
+        log.warning("pack %s: %r", t.get("name"), exc)
     if made:
         log.info("packed %s into %s", t.get("name"), made)
     return made
+
+
+def remember_unpacked(t, failed: bool, untold=0):
+    """Its pages are tried again: at the next pass, then 1, 3, 7... minutes later, at last every six hours. `untold`: when
+    it was imported, if nobody was told because it had brought nothing yet."""
+    known = conf.get_raw(UNPACKED, {})
+    tries = known.pop(t["hash"], (0,))[0]
+    if failed:
+        known[t["hash"]] = [tries + 1, time.time() + min(60 * (2 ** min(tries, 9) - 1), 6 * 3600), untold]
+    elif not tries:
+        return
+    conf.put_raw(UNPACKED, known or None)
+
+
+async def pack(t, late=False) -> NotPacked | list:
+    """pack_torrent, what fails kept for later: the names it made, or its NotPacked. `late`: imported already."""
+    try:
+        got = await pack_torrent(t)
+    except NotPacked as exc:
+        got = exc
+    failed = isinstance(got, NotPacked)
+    untold = conf.get_raw(UNPACKED, {}).get(t["hash"], (0, 0, 0))[2] if late else failed and got.bare and time.time()
+    if late and untold and (got.made if failed else got):
+        announce(core().CATEGORY_KIND[t["category"]], core().torrent_lang(t), core().series_folder(t), [t])
+        untold = 0
+    if not failed or late or not got.full:
+        remember_unpacked(t, failed, untold or 0)
+    return got
+
+
+async def pack_again(torrents):
+    """The pages that could not be packed when their download was imported."""
+    m, listed = core(), {t["hash"]: t for t in torrents}
+    for h, (_, at, _) in conf.get_raw(UNPACKED, {}).items():
+        t = listed.get(h)
+        if t is None:  # deleted from its client
+            remember_unpacked({"hash": h}, False)
+            continue
+        if tidy.state["running"]:
+            return
+        if (t.get("state") == OFFLINE or SCANNED_TAG not in m.torrent_tags(t)
+                or time.time() < at < time.time() + 6 * 3600):  # further: the clock has moved
+            continue
+        got = await pack(t, late=True)
+        if made := got.made if isinstance(got, NotPacked) else got:
+            kind, lang, folder = m.CATEGORY_KIND[t["category"]], m.torrent_lang(t), m.series_folder(t)
+            log.info("%s: %s packed at last", t.get("name"), made)
+            scan["rescan"] = True
+            await scan_readers(m.shelf(kind, lang), kind, folder)
+            monitor.refresh_soon(kind, lang, folder)
 
 
 async def prepare_libraries():
@@ -158,10 +220,14 @@ async def start():
             if t.get("source") and PLACED_TAG not in m.torrent_tags(t):  # not in the library yet: packed once placed
                 continue
             if t.get("category") in m.CATEGORY_KIND and "lire" in m.torrent_tags(t) and t.get("progress", 0) >= 1:
+                if t["hash"] in conf.get_raw(UNPACKED, {}):
+                    got = await pack(t, late=True)
+                    scan["rescan"] |= bool(got.made if isinstance(got, NotPacked) else got)
+                    continue
                 try:
                     scan["rescan"] |= bool(await pack_torrent(t))
-                except DiskFull:  # logged; the next start packs it
-                    continue
+                except NotPacked as exc:  # logged; the next start packs it
+                    scan["rescan"] |= bool(exc.made)
     except Exception as exc:  # noqa: BLE001
         log.warning("startup pack: %r", exc)
 
@@ -377,16 +443,40 @@ async def tidy_again():
             log.warning("rename %s again: %r", key, exc)
 
 
+async def scan_readers(sh, kind, *folders):
+    for rd in readers.configured() or [readers.index()]:
+        try:
+            for path in folders:
+                await rd.scan_folder(f"{rd.root(sh)}/{path}")
+        except httpx.HTTPError:
+            if rd is readers.index():
+                raise  # the folder is tried again next pass
+            log.warning("%s scan of %s/%s failed", rd.name, kind, folders[0])
+
+
+def announce(kind, lang, folder, torrents):
+    for t in torrents:
+        events.emit("imported", series=folder, release=t.get("name"), info_hash=t["hash"], kind=kind, lang=lang)
+    if torrents:
+        landed([t["hash"] for t in torrents], page_of(kind, torrents))
+
+
 async def import_folder(kind, lang, folder, torrents):
     """The whole pipeline for the finished downloads of one series folder; False when it has to wait for a later pass."""
     m = core()
     sh = m.shelf(kind, lang)
+    waiting, bare = [], []
+    for t in torrents:
+        got = await pack(t)
+        if isinstance(got, NotPacked) and got.full:  # neither announced nor tagged: the next pass finds it again
+            waiting.append(t)
+        elif isinstance(got, NotPacked) and got.bare:  # announced with its first volume
+            bare.append(t)
+    if waiting:
+        torrents = [t for t in torrents if t not in waiting]
+        if not torrents:
+            return False
     hashes = [t["hash"] for t in torrents]
-    try:
-        for t in torrents:
-            await pack_torrent(t)
-    except DiskFull:  # neither announced nor tagged: the next pass finds it again
-        return False
     if tidy.state["running"]:  # a run started while the pages were packed: this folder waits for the next pass
         return False
     upgraded, given = [], []
@@ -409,20 +499,11 @@ async def import_folder(kind, lang, folder, torrents):
         import books  # never list audio files
         await books.audio_imported(sh, folder)
     else:
-        for rd in readers.configured() or [readers.index()]:
-            try:
-                for path in (folder, *given):
-                    await rd.scan_folder(f"{rd.root(sh)}/{path}")
-            except httpx.HTTPError:
-                if rd is readers.index():
-                    raise  # the folder is tried again next pass
-                log.warning("%s scan of %s/%s failed", rd.name, kind, folder)
+        await scan_readers(sh, kind, folder, *given)
     await m.svc.qbit.add_tags(hashes, SCANNED_TAG)
     log.info("scan requested for %s/%s", kind, folder)
     monitor.refresh_soon(kind, lang, folder)
-    for t in torrents:
-        events.emit("imported", series=folder, release=t.get("name"), info_hash=t["hash"], kind=kind, lang=lang)
-    landed(hashes, page_of(kind, torrents))
+    announce(kind, lang, folder, [t for t in torrents if t not in bare])
     for s, number in upgraded:
         events.emit("upgraded", series=s["title"], volumes=fmt_volumes({number}), kind=kind, lang=lang, ref=s["ref"],
                     admins=True, link=f"#/series/{s['id']}")
@@ -472,6 +553,10 @@ async def scanner_pass():
             ready.setdefault((m.CATEGORY_KIND[t["category"]], m.torrent_lang(t), m.series_folder(t)), []).append(t)
     await tidy_again()
     failed = None
+    try:
+        await pack_again(torrents)
+    except Exception as exc:  # noqa: BLE001  tried again later, never before the imports
+        log.warning("pages packed again: %r", exc)
     for (kind, lang, folder), found in ready.items():
         if tidy.state["running"]:  # a tidy run is moving files: this folder waits for the next pass
             continue

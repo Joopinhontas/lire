@@ -167,12 +167,15 @@ def natural_key(path: Path):
     return [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", path.name)]
 
 
-def image_dirs(root: Path):
+def image_dirs(root: Path, known=(), unread=None):
     """Folders holding images and no archive, with their images in reading order. A link to a folder counts for its own
-    files, nothing below it is looked at."""
+    files, nothing below it is looked at. `known`: the pages the client says are there; a folder of them that is there,
+    and that is not listed, is a share that answered with an empty one. `unread` gets each (path, error) of what could
+    not be read, instead of an error for all."""
     if not root.is_dir():
         return
     found: dict[Path, list] = {}
+    unread = [] if unread is None else unread
     todo = [(root, False)]
     while todo:
         folder, linked = todo.pop()
@@ -180,8 +183,10 @@ def image_dirs(root: Path):
             with os.scandir(folder) as listed:
                 entries = list(listed)
         except OSError as exc:
-            if folder == root or not (isinstance(exc, FileNotFoundError) or hidden(folder.relative_to(root))):
+            if folder == root:
                 raise
+            if not isinstance(exc, FileNotFoundError) and not hidden(folder.relative_to(root)):
+                unread.append((folder, exc))
             continue
         for e in entries:
             try:
@@ -192,7 +197,11 @@ def image_dirs(root: Path):
                     found.setdefault(folder, []).append(folder / e.name)
             except OSError as exc:
                 if exc.errno != errno.ELOOP and not hidden((folder / e.name).relative_to(root)):
-                    raise
+                    unread.append((folder / e.name, exc))
+    for page in {page.parent: page for page in known if page.parent not in found}.values():
+        # The disk may spell the folder its own way (accents, case): it is then listed under another name.
+        if page.parent == page.parent.resolve() and is_taken(page) and not any(os.path.samefile(page.parent, f) for f in found):
+            unread.append((page.parent, OSError(errno.EIO, "listed without its pages", str(page.parent))))
     for folder, files in sorted(found.items(), key=lambda item: (item[0] != root, natural_key(item[0]))):
         images = [f for f in files if f.suffix.lower() in IMAGES]
         if images and not any(f.suffix.lower() in ARCHIVES for f in files):
@@ -226,14 +235,16 @@ def volumes_of_book(stem: str) -> tuple:
     return () if re.search(r" SP\d", stem) else stated(stem) or (lone_number(stem),)
 
 
-def volume_dirs(root: Path, reads=None):
+def volume_dirs(root: Path, reads=None, known=()):
     """Each volume shipped as images: one folder of pages, or one folder per volume holding one folder per chapter
     ('Tome 70/Chapitre 758/01.jpg'). `reads` (tidy.folder_reader): whether a folder is proven to be no volume of the
     series, the title it says besides, and its name as a special; without it, any number is a volume. A title that comes
     with a volume the series has under its own name in the same download is another one, all of it. A few pictures beside
-    the book of the same volume are its covers."""
+    the book of the same volume are its covers. `known`: see image_dirs. Once every volume that was wholly read is given,
+    the first error of the others is raised."""
     groups: dict[Path, tuple[tuple, list]] = {}
-    for folder, images in image_dirs(root):
+    unread: list[tuple[Path, OSError]] = []
+    for folder, images in image_dirs(root, known, unread):
         inside = [folder, *(p for p in folder.parents if p == root or root in p.parents)]
         home = next((p for p in inside if any(stated(p.name))), None)  # the nearest that names its volume, 'T00' none
         volumes = stated(home.name) if home else (lone_number(folder.name),)
@@ -248,12 +259,16 @@ def volume_dirs(root: Path, reads=None):
     for home, (volumes, parts) in sorted(groups.items(), key=lambda group: group[1][0]):  # stable: first folder first
         rel = PurePosixPath(home.relative_to(root).as_posix())
         special, title, name = read[home]
+        if any(home == path or home in path.parents for path, _ in unread) or (unread and title and not special):
+            continue  # a page of it may be missing, or the volume that tells it is another title
         special = name if special or title in others else None
         if sum(len(images) for _, images in parts) <= COVERS and any(rel in book.parents or (
                 not special and volumes == volumes_of_book(book.stem)) for book in books):
             continue
         parts.sort(key=lambda part: [natural_key(home.joinpath(p)) for p in part[0].relative_to(home).parts])
         yield Pages(str(rel), volumes, special, [i for _, images in parts for i in images])
+    if unread:
+        raise unread[0][1]
 
 
 def in_a_title(name: str) -> bool:
@@ -345,18 +360,18 @@ def free_name(folder: Path, name: str) -> Path:
 
 
 def pack_images(content: Path, series_dir: Path, series: str, holds=None, reads=None, done=frozenset(),
-                packed=lambda folder: None, made=None) -> list[str]:
+                packed=lambda folder: None, made=None, known=()) -> list[str]:
     """Write '<series> T<nn>.cbz' for every volume shipped as images the series has no archive for yet. `holds`: the
     volumes an archive of the series stands for, from its name (tidy.volumes_held); a half volume or an artbook is not
     the volume. `reads`: see volume_dirs; what is proven to be no volume is packed as a special, no reader lists loose
     images. `done`: folders packed before, whose volume may be deleted since; `packed` is told of each one that now is.
     A page keeps no date a zip cannot write (before 1980), and nothing unfinished stays behind. A volume that fails does
-    not hold back the others; `made` is filled as they are written."""
+    not hold back the others; `made` is filled as they are written. `known`: see image_dirs."""
     holds = holds or (lambda stem: {volume_of(stem)} - {None})
     made = [] if made is None else made
     have, archives, failed = set(), None, None
     try:
-        for folder, volumes, special, images in volume_dirs(content, reads):
+        for folder, volumes, special, images in volume_dirs(content, reads, known):
             if folder in done:
                 continue
             if archives is None:  # what the series has, looked at only when there are pages to pack

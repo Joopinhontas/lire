@@ -55,9 +55,10 @@ def waiting(t, tags) -> bool:
 
 def lately(seconds) -> set[str]:
     """Hashes of the downloads imported in the last `seconds`: the client may have finished them long before."""
+    untold = {h.lower() for h, (*_, at) in importer.conf.get_raw(importer.UNPACKED, {}).items() if at > time.time() - seconds}
     with importer.core().db() as con:
         return {h for h, in con.execute("SELECT info_hash FROM history WHERE event = 'imported' AND at > ?",
-                                        (time.time() - seconds,)) if h}
+                                        (time.time() - seconds,)) if h} | untold
 
 
 def foreign(t, tags) -> bool:
