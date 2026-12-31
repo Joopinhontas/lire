@@ -1285,7 +1285,7 @@ class Downloads:
             h = meta["info_hash"]  # a hybrid torrent this client lists under its v2 hash
         if client.protocol == USENET:
             h = (meta or {}).get("info_hash") or hashlib.sha1(f"{c.id}:{item['remote']}".encode()).hexdigest()
-            problem = None
+            problem = problem if (problem or {}).get("code") == "not_packed" else None
             if meta and meta.get("save_path"):
                 save = meta["save_path"]
                 if meta.get("moved_to"):
@@ -1540,7 +1540,8 @@ class Downloads:
             for item in items:
                 if not (meta.get(item["remote"]) or {}).get("moved_to"):
                     places.setdefault((item.get("content_path") or "").rstrip("/"), []).append(item)
-            self.problems = {k: v for k, v in self.problems.items() if k[0] != c.id}
+            self.problems = {k: v for k, v in self.problems.items()
+                             if k[0] != c.id or v["code"] == "not_packed"}
             for path, jobs in places.items():
                 ours = [i for i in jobs if i.get("state") == DONE_UP and (meta.get(i["remote"]) or {}).get("save_path")]
                 if not ours or (path and any(i.get("state") not in (DONE_UP, USENET_FAILED) for i in jobs)):

@@ -26,6 +26,7 @@ import book_packs
 import book_tidy
 import importer
 import kinds
+import settings as conf
 import tidy
 from dlclients import PLACED_TAG
 from pack import ARCHIVES, DROPPED, LOST, SYSTEM_DIRS, WRITING, Unread, digest, files_under, hidden, is_taken, own_copy, \
@@ -92,6 +93,38 @@ def there(root: Path, source: Path, files) -> dict[str, Path] | None:
             return None
         out[f["name"]] = path
     return out
+
+
+def arrived(source: Path, files) -> str | None:
+    """What the folders of a torrent hold, temporary files of the program that copies them included: it changes as long
+    as something comes in. None when the disk does not tell."""
+    seen = []
+    for folder in sorted({source, *((source / f["name"]).parent for f in files)}):
+        try:
+            with os.scandir(folder) as found:
+                stats = [(e.name, e.stat(follow_symlinks=False)) for e in found]
+            seen += sorted((str(folder), name, st.st_size, st.st_blocks, st.st_mtime_ns) for name, st in stats)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return None
+    return digest(repr(seen))
+
+
+AWAITED = "download.awaited"  # {hash: [what had arrived, when it last changed]}, by Lire's own clock; outlives a restart
+
+
+def note_arrivals(h: str, seen: str | None):
+    known, now = conf.get_raw(AWAITED, {}), time.time()
+    old = known.get(h)
+    if not old or old[1] > now or seen not in (None, old[0]):
+        listed = importer.core().svc.qbit.where
+        conf.put_raw(AWAITED, {k: v for k, v in known.items() if k in listed} | {h: [seen, now]})
+
+
+def stuck_since(h: str) -> float:
+    """When the last bytes of an awaited torrent came in; now when Lire never saw it."""
+    return conf.get_raw(AWAITED, {}).get(h, (None, time.time()))[1]
 
 
 def same(a: Path, b: Path) -> bool:
@@ -315,7 +348,7 @@ async def bring(t) -> bool:
     key = (t.get("client"), t.get("remote"))
     if PLACED_TAG in importer.core().torrent_tags(t):
         qbit.awaiting.discard(key)
-        qbit.problems.pop(key, None)
+        importer.cleared(key)
         return True
 
     def problem(code, path):
@@ -372,6 +405,7 @@ async def bring(t) -> bool:
         if key not in qbit.awaiting:
             log.info("%s: finished, waiting for its files in %s", t.get("name"), source)
         qbit.awaiting.add(key)
+        note_arrivals(t["hash"], await asyncio.to_thread(arrived, source, files))
         return False
 
     titles, _ = tidy.known_names(sh["kind"], series_dir.name)

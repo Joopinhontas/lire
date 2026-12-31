@@ -4,6 +4,9 @@ All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.c
 
 ## Unreleased
 
+### Added
+- **Lire tells when a finished download is not filed.** A copy or a packing that fails, a library that is not mounted, files Lire cannot see: only Activity said so. It is now a health problem, shown in System > Status and sent to your connections, then once more when it is over. Files that may still come are given the hours of "Stuck after" first. Downloads held back by the same problem share one message.
+
 ### Fixed
 - With completed folders, a volume no longer keeps the name of its release when the download client, or a proxy in front of it, lists a tag a moment after it was set. A rename that failed for a reason that may pass is tried again for about three days.
 - **The number of a title no longer becomes a volume.** "Naruto - Le 7e Hokage" was renamed to volume 7, in place of the real one, and "Fairy Tail S T01" was taken for volume 1 of Fairy Tail. Files already renamed keep the name they got.

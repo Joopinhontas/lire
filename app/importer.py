@@ -27,7 +27,7 @@ import readers
 import settings as conf
 import tidy
 from dlclients import OFFLINE, PLACED_TAG, USENET
-from pack import ARCHIVES, IMAGES, UNREAD, files_under, full, hidden, pack_images
+from pack import ARCHIVES, IMAGES, UNREAD, Unread, files_under, full, hidden, pack_images
 from parse import fmt_volumes, parse_volumes
 
 log = logging.getLogger("lire")
@@ -62,11 +62,11 @@ def local_path(t, path):
 
 class NotPacked(Exception):
     """Some pages could not be packed. `full`: the disk has no room, the download is not imported yet. `bare`: it has
-    brought nothing at all, there is nothing to announce."""
+    brought nothing at all, there is nothing to announce. `path`: what the library does not let read, if that is why."""
 
     def __init__(self, exc: OSError, made=(), content=None):
         super().__init__(str(exc))
-        self.full, self.made = full(exc), list(made)
+        self.full, self.made, self.path = full(exc), list(made), exc.filename if isinstance(exc, Unread) else None
         self.bare = not made and not any(Path(rel).suffix.lower() in BOOKS for rel in files_under(content))
 
 
@@ -123,11 +123,16 @@ def remember_unpacked(t, failed: bool, untold=0):
 
 async def pack(t, late=False) -> NotPacked | list:
     """pack_torrent, what fails kept for later: the names it made, or its NotPacked. `late`: imported already."""
+    key, problems = (t.get("client"), t.get("remote")), core().svc.qbit.problems
     try:
         got = await pack_torrent(t)
     except NotPacked as exc:
         got = exc
     failed = isinstance(got, NotPacked)
+    if failed:
+        problems[key] = {"code": "not_packed", "path": got.path or str(core().torrent_shelf(t)["local"] / core().series_folder(t))}
+    elif (problems.get(key) or {}).get("code") == "not_packed":
+        del problems[key]
     untold = conf.get_raw(UNPACKED, {}).get(t["hash"], (0, 0, 0))[2] if late else failed and got.bare and time.time()
     if late and untold and (got.made if failed else got):
         announce(core().CATEGORY_KIND[t["category"]], core().torrent_lang(t), core().series_folder(t), [t])
@@ -381,12 +386,12 @@ async def astray(t) -> bool:
         return True
     try:
         if t.get("protocol") == USENET or content is None or save is None or content.exists():  # settle() looks after usenet
-            qbit.problems.pop(key, None)
+            cleared(key)
             return False
         files = [f for f in await qbit.files(t["hash"]) if f.get("priority", 1)]
         series_dir = core().torrent_shelf(t)["local"] / core().series_folder(t)
         if not files or any((save / f["name"]).exists() for f in files) or filed(series_dir, files):
-            qbit.problems.pop(key, None)
+            cleared(key)
             return False
     except httpx.HTTPError:  # nothing says they are gone
         return False
@@ -396,6 +401,49 @@ async def astray(t) -> bool:
         log.warning("%s: finished in %s, but no file is there", t.get("name"), t.get("content_path"))
         qbit.problems[key] = {"code": "unseen_folder", "path": t.get("content_path")}
     return True
+
+
+def cleared(key):
+    """The files of a download are where they belong. Pages that could not be packed keep their own problem."""
+    problems = core().svc.qbit.problems
+    if (problems.get(key) or {}).get("code") != "not_packed":
+        problems.pop(key, None)
+
+
+async def unfiled() -> list | None:
+    """What System > Health says of each finished download Lire cannot file: the problem its import met, or files that
+    have stopped coming (completed.stuck_since). None while nothing tells: a client that does not answer, or no pass
+    since the start."""
+    import completed
+    m = core()
+    loop = m.LOOPS.get("scanner")
+    if loop is not None and not loop.get("finished"):
+        return None
+    try:
+        torrents = await m.svc.qbit.torrents()
+    except httpx.HTTPError:
+        return None
+    out, hours = [], conf.get("download.stall_hours")
+    for t in torrents:
+        tags = m.torrent_tags(t)
+        imported = SCANNED_TAG in tags and (t.get("problem") or {}).get("code") != "not_packed"  # all but some pages
+        if ("lire" not in tags or imported or m.STALLED_TAG in tags or t.get("progress", 0) < 1
+                or t.get("category") not in m.CATEGORY_KIND):
+            continue
+        problem = t.get("problem")
+        if (problem or {}).get("code") == "unseen_folder" and local_path(t, t.get("content_path")) \
+                and local_path(t, t.get("save_path")):
+            # Where Lire looks, and not there yet: a script may bring it from another machine.
+            completed.note_arrivals(t["hash"], None)
+            if time.time() - completed.stuck_since(t["hash"]) < hours * 3600:
+                continue
+        if not problem and t.get("awaiting") and time.time() - completed.stuck_since(t["hash"]) >= hours * 3600:
+            problem = {"code": "not_arrived", "path": t.get("source"), "hours": f"{hours:g}"}
+        if problem:
+            out.append({"level": "error", "code": "not_filed", "params": {
+                "hash": t["hash"], "name": t.get("name") or t["hash"], "reason": problem["code"],
+                "path": problem.get("path") or "", "hours": problem.get("hours", "")}})
+    return out
 
 
 async def tidy_up(kind, lang, folder, scan=True):

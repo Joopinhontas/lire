@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
 import db as database
 import disk
+import importer
 import kinds
 import monitor
 import settings as conf
@@ -235,7 +236,8 @@ async def health(fresh: bool = False):
     for address, at in list(m.untrusted_proxies.items()):
         if time.time() - at < PROXY_SEEN:
             out.append({"level": "warning", "code": "proxy_untrusted", "params": {"address": address}})
-    return {"items": out}
+    unfiled = await importer.unfiled()
+    return {"items": out + (unfiled or []), "unsure": ["not_filed"] if unfiled is None else []}
 
 
 @router.post("/api/admin/system/shelves/{kind}/{lang}/empty")
