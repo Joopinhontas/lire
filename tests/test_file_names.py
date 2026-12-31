@@ -1,5 +1,7 @@
 """What a file of a series folder is, from its name: a volume, a special, or something Lire leaves alone. A wrong answer
 renames an artbook to volume 1, hides a volume behind it, or packs nothing because a guide holds the number."""
+import zipfile
+
 import pytest
 from pack import files_under, hidden, pack_images
 from tidy import classify, is_numbered_special, plan_folder, volumes_held
@@ -32,7 +34,8 @@ def test_the_number_of_a_special_is_no_volume(stem):
 
 
 @pytest.mark.parametrize("stem", ["Hana Saga Z T01", "Hana Saga Super 05", "Shin Hana Saga T01", "Hana Saga 2 T01",
-                                  "Hana Saga T12.5", "Hana Saga Chapitre 12", "Hana Saga T01-T10"])
+                                  "Hana Saga T12.5", "Hana Saga Chapitre 12", "Hana Saga T01-T10",
+                                  "Hana Saga T01T02", "T01T02"])
 def test_spin_offs_halves_chapters_and_ranges_are_left_alone(stem):
     assert classify(stem, S) is None
 
@@ -77,7 +80,7 @@ def test_hors_alone_is_a_word_of_a_title():
 
 
 def test_the_volumes_an_archive_stands_for():
-    assert volumes_held("Hana Saga T01-T03", S) == {1, 2, 3} and volumes_held("Hana Saga T04", S) == {4}
+    assert volumes_held("Hana Saga T01-T03", S) == volumes_held("Hana Saga T01T03", S) == {1, 2, 3} and volumes_held("Hana Saga T04", S) == {4}
     for stem in ("Hana Saga T01-T10 (extraits)", "Hana Saga T12.5", "Hana Saga - Artbook Tome 5", "Hana Saga Z T01-T03"):
         assert volumes_held(stem, S) == set(), stem
 
@@ -164,6 +167,37 @@ def test_images_are_packed_unless_an_archive_holds_the_volume(tmp_path, beside, 
     (folder / beside).write_bytes(b"there")
     assert pack_images(folder / "Tome 5", folder, S, lambda stem: volumes_held(stem, S)) == (["Hana Saga T05.cbz"] if made else [])
     assert (folder / beside).read_bytes() == b"there"
+
+
+def packed(folder, series, *dirs):
+    """{CBZ made: the folder its pages come from}; one page per folder, which says it."""
+    for d in dirs:
+        (folder / "R" / d).mkdir(parents=True)
+        (folder / "R" / d / "1.jpg").write_text(d)
+    made = pack_images(folder / "R", folder, series, lambda stem: volumes_held(stem, series))
+    return {name: zipfile.ZipFile(folder / name).read("0001.jpg").decode() for name in made}
+
+
+def test_pages_of_two_volumes_are_both(tmp_path):
+    made = packed(tmp_path, S, "Hana Saga T01T02", "Hana Saga T04T06T09")
+    assert set(made) == {"Hana Saga Tome 01-02.cbz", "Hana Saga T04T06T09.cbz"}
+    assert volumes_held("Hana Saga Tome 01-02", S) == {1, 2} and volumes_held("Hana Saga T04T06T09", S) == {4, 6, 9}
+    assert moves(plan_folder(S, list(made))) == {}
+
+
+def test_a_folder_of_volume_0_gives_way_to_the_numbers_inside(tmp_path):
+    for folder in ("Hana Saga T00/08", "Hana Saga T00/T09"):
+        (tmp_path / "R" / folder).mkdir(parents=True)
+        (tmp_path / "R" / folder / "1.jpg").write_text(folder)
+    (tmp_path / S).mkdir()
+    assert pack_images(tmp_path / "R", tmp_path / S, S) == ["Hana Saga T08.cbz", "Hana Saga T09.cbz"]
+
+
+def test_two_volumes_in_one_file_are_named_after_both():
+    files = ["P/Hana.Saga.T01T02.FR.cbz", "P/T03T04.cbz", "Hana Saga Z T05T06.cbz", "P/Hana Saga T07T09T11.cbz"]
+    plan = moves(plan_folder(S, files))
+    assert plan == {files[0]: "Hana Saga Tome 01-02.cbz", files[1]: "Hana Saga Tome 03-04.cbz", files[3]: "Hana Saga T07T09T11.cbz"}
+    assert moves(plan_folder(S, [*plan.values(), files[2]])) == {}
 
 
 def test_every_file_of_a_folder_is_listed_once(tmp_path):

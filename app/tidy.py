@@ -34,9 +34,9 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 from dlclients import PLACED_TAG
 from i18n import tr
-from pack import ARCHIVES, IMAGES, files_under, hidden, volume_name, volume_of
-from parse import ARTICLES, EXTRAS, FORMATS, IN_ONE_RE, MARKER, NOISE, OFFICIAL, REMAINDER_FILLER, STOP_TOKENS, \
-    UNOFFICIAL, VARIANTS, _strip_meta, alias_tokens, fold, lone_s, parse_volumes, tokens
+from pack import ARCHIVES, IMAGES, files_under, glued_name, hidden, volume_name, volume_of
+from parse import ARTICLES, EXTRAS, FORMATS, GLUED_RE, IN_ONE_RE, MARKER, NOISE, OFFICIAL, REMAINDER_FILLER, \
+    STOP_TOKENS, UNOFFICIAL, VARIANTS, _strip_meta, alias_tokens, fold, glued_volumes, lone_s, parse_volumes, tokens
 from parse_book import AUDIO_FORMATS, EBOOK_FORMATS, SAMPLE_WORDS
 from pydantic import BaseModel, Field
 
@@ -258,7 +258,8 @@ def plan_folder(series: str, files, held=None, names=()) -> dict:
         path = PurePosixPath(rel)
         if path.suffix.lower() not in ARCHIVES or hidden(rel):
             continue
-        kind, volume, title = read_name(path.stem, series, names)
+        # 'T01T02' is placed as volume 1 is, under the name of both.
+        kind, volume, title = read_name(GLUED_RE.sub(r"\1", path.stem) if glued_volumes(path.stem) else path.stem, series, names)
         read.append((rel, kind, volume, title))
         if kind == "T" and title is None:
             bare.setdefault(str(path.parent), []).append(rel)
@@ -272,6 +273,7 @@ def plan_folder(series: str, files, held=None, names=()) -> dict:
             unmapped.append(rel)
         else:
             found.append((rel, kind, volume, PurePosixPath(rel).suffix.lower()))
+    glued = {rel: numbers for rel, kind, _, _ in found if kind == "T" and (numbers := glued_volumes(PurePosixPath(rel).stem))}
     width = 3 if any(v and v >= 100 for _, _, v, _ in found) else 2
     sp_re = re.compile(re.escape(series) + r" SP(\d{2,3})(?:\+\d+)?$")
     numbers = {}
@@ -286,6 +288,8 @@ def plan_folder(series: str, files, held=None, names=()) -> dict:
 
     def base(item):
         rel, kind, volume, ext = item
+        if rel in glued:
+            return glued_name(series, glued[rel], ext)
         return volume_name(series, volume, ext, width) if kind == "T" else f"{series} SP{numbers[rel]:02d}{ext}"
 
     taken, given = set(files), set()
@@ -305,7 +309,7 @@ def plan_folder(series: str, files, held=None, names=()) -> dict:
         given.add(target)
     by_volume: dict[int, list] = {}
     for rel, kind, volume, _ in found:
-        if kind == "T":
+        if kind == "T" and rel not in glued:
             by_volume.setdefault(volume, []).append(rel)
     moved = {m["from"] for m in moves}
     left = {str(PurePosixPath(f).parent) for f in files if f not in moved}

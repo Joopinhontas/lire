@@ -143,6 +143,7 @@ BARE_TAIL_RE = re.compile(rf"^[\s\W]*?(?:(?:n|no|nr|num|numero)(?![a-z])[\s\W]*?
 LIST_RE = re.compile(rf"{MARKER}\s*{NUM}((?:\s*(?:&|et|,|\s)\s*(?:{MARKER})?\s*0*\d{{1,3}}{END})+)")
 SINGLE_RE = re.compile(rf"{MARKER}\s*{NUM}{END}")
 DOT_PAIR_RE = re.compile(r"(?<=[\[(])\s*(t\d{1,3})\.(t\d{1,3})\s*(?=[\])])")
+GLUED_RE = re.compile(r"(?<![a-z0-9])(t\d{1,3})((?:t\d{1,3})+)(?![a-z0-9])", re.I)  # "T01T02"
 COUNTED = r"\s+(?:tomes|tomos|volumes|volumi|vols|baende|bande)\b"
 COUNT_RE = re.compile(rf"(?:integrale\s+)?(\d{{1,3}}){COUNTED}(?!\s+(?:in|en)\s+(?:1|one|un)\b)")
 # "T05 v2", "v05v2", "05 - The Title v2": the second upload of volume 5. "v1 v2 v3" is a list: all numbers are written
@@ -303,6 +304,21 @@ PLAIN_AFTER = NOISE | VARIANTS.keys() | REMAINDER_FILLER | OFFICIAL | UNOFFICIAL
     "volumes", "volumi"}
 
 
+def glued_volumes(name) -> tuple:
+    """(1, 2) for "Iron Petals T01T02"; () when the name holds no such marker, or one that does not go up."""
+    m = GLUED_RE.search(name)
+    numbers = tuple(int(n) for n in re.findall(r"\d+", m[0])) if m else ()
+    return numbers if all(a < b for a, b in zip(numbers, numbers[1:])) else ()
+
+
+def _unglued(s):
+    """A folded name with "T01T02" and "T01T02T03" written as ranges, "T01T03T05" as a list."""
+    n = glued_volumes(s)
+    if not n:
+        return s
+    return GLUED_RE.sub(f"t{n[0]}-t{n[-1]}" if len(n) == 2 or n[-1] - n[0] == len(n) - 1 else ", ".join(f"t{x}" for x in n), s, 1)
+
+
 def lone_s(name, rest) -> bool:
     """The `rest` of a name after its series starts with an S that is a word of the title: "Fairy Tail S T01". Not the
     one of "Collector's", whatever became of its apostrophe ("Fairy.Tail.s.T01")."""
@@ -319,7 +335,7 @@ def _worded(s, end, names=frozenset()):
 def parse_volumes(title, names=frozenset()):
     """(volumes, chapters only, extras after a range). `names`: words of the authors, which may follow a range."""
     s = fold(title).replace("t0me", "tome")
-    s = DOT_PAIR_RE.sub(r"\1-\2", s)  # "[T01.T08]" is a range, not volumes 1 and 8
+    s = _unglued(DOT_PAIR_RE.sub(r"\1-\2", s))  # "[T01.T08]" is a range, not volumes 1 and 8
     s = REUPLOAD_RE.sub(lambda m: ("v" if m.group(1)[0] == "0" else "") + m.group(1) + " ", _spaced(s))
     chapters = bool(CHAPTER_RE.search(s))
     s = CHAPTER_RE.sub(" ", s)
@@ -479,7 +495,7 @@ def match_series(title, aliases, loose=frozenset(), authors=frozenset(), numbere
     them must not carry extra title words after its volume marker, or it is another work sharing the short name.
     `authors` are name tokens a release may add before or after the title ("Eden It's an Endless World - Hiroki Endo").
     `numbered`: read "Iron Petals Nº 3" as volume 3, for a release; the name of a series may be "Yokai No. 8"."""
-    body = re.sub(r"\bbd\.\s?(?=\d)", "band ", IN_ONE_RE.sub(" ", fold(_strip_meta(title))))
+    body = re.sub(r"\bbd\.\s?(?=\d)", "band ", IN_ONE_RE.sub(" ", _unglued(fold(_strip_meta(title)))))
     known = {t for alias in aliases for t in alias} | set(authors)
     segments = re.split(r"\s[/|]\s|\s\|\s", body)
     best_reason = "other_title"

@@ -222,6 +222,15 @@ def test_a_lone_s_after_the_name_makes_another_title(title, series, ok):
     assert (r.reject is None and r.volumes == {1}) if ok else r.reject == "other_series"
 
 
+@pytest.mark.parametrize("title,volumes", [
+    ("Iron Petals T01T02 [CBZ] FR", {1, 2}), ("Iron.Petals.T01T03.FRENCH.CBZ", {1, 2, 3}), ("Iron Petals [T09T10T11] FR", {9, 10, 11}),
+    ("Iron Petals T01T03T05 [CBZ] FR", {1, 3, 5}),
+    ("Iron Petals T05v2 [CBZ] FR", {5}), ("Iron Petals T01 T02 [CBZ] FR", {1, 2})])
+def test_volumes_glued_together_are_all_read(title, volumes):
+    r = read(title)
+    assert r.reject is None and r.volumes == volumes
+
+
 def test_a_series_named_with_a_number_is_not_the_shorter_one():
     from parse import match_series
     assert not match_series("Yokai No. 8", [["yokai"]])[0]  # a library series, not a release

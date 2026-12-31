@@ -11,7 +11,7 @@ import shutil
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from parse import ARTICLES, PLAIN_AFTER, VARIANTS, fold, parse_volumes
+from parse import ARTICLES, PLAIN_AFTER, VARIANTS, fold, glued_volumes, parse_volumes
 
 IMAGES = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".bmp"}
 ARCHIVES = {".cbz", ".cbr", ".cb7", ".zip", ".rar", ".7z", ".pdf", ".epub"}
@@ -75,20 +75,29 @@ def named_volume(name: str):
     return next(iter(volumes)) if len(volumes) == 1 and not chapters_only else None
 
 
+def stated(name: str) -> tuple:
+    """The volumes a folder of pages says it holds: 'Tome 64', 'T01T02'; () for a bare number, chapters or a range."""
+    volume = named_volume(name)
+    if volume is not None:
+        return (volume,)
+    glued = glued_volumes(name)
+    return glued if parse_volumes(name)[0] == set(glued) else ()
+
+
 def volume_dirs(root: Path):
-    """(volume number, images in reading order) of each volume shipped as images: one folder of pages, or one
-    folder per volume holding one folder per chapter ('Tome 70/Chapitre 758/01.jpg')."""
-    groups: dict[Path, tuple[int, list]] = {}
+    """(volume numbers, images in reading order) of each volume shipped as images: one folder of pages, or one folder per
+    volume holding one folder per chapter ('Tome 70/Chapitre 758/01.jpg')."""
+    groups: dict[Path, tuple[tuple, list]] = {}
     for folder, images in image_dirs(root):
         inside = [folder, *(p for p in folder.parents if p == root or root in p.parents)]
-        home = next((p for p in inside if named_volume(p.name)), None)  # the nearest that names its volume
-        volume = named_volume(home.name) if home else volume_of(folder.name)
-        if volume is None or (home and home != folder and len(parse_volumes(folder.name)[0]) > 1):
+        home = next((p for p in inside if any(stated(p.name))), None)  # the nearest that names its volume, 'T00' none
+        volumes = stated(home.name) if home else (volume_of(folder.name),)
+        if volumes == (None,) or (home and home != folder and len(parse_volumes(folder.name)[0]) > 1):
             continue
-        groups.setdefault(home or folder, (volume, []))[1].append((folder, images))
-    for home, (volume, parts) in sorted(groups.items(), key=lambda group: group[1][0]):  # stable: first folder first
+        groups.setdefault(home or folder, (volumes, []))[1].append((folder, images))
+    for home, (volumes, parts) in sorted(groups.items(), key=lambda group: group[1][0]):  # stable: first folder first
         parts.sort(key=lambda part: [natural_key(home.joinpath(p)) for p in part[0].relative_to(home).parts])
-        yield volume, [image for _, images in parts for image in images]
+        yield volumes, [image for _, images in parts for image in images]
 
 
 def in_a_title(name: str) -> bool:
@@ -126,6 +135,14 @@ def volume_name(series: str, volume: int, ext: str = ".cbz", width: int = 2) -> 
     return f"{series} {marker}{volume:0{width}d}{ext}"
 
 
+def glued_name(series: str, volumes, ext: str = ".cbz") -> str:
+    """The clean name of 'T01T02', which readers take for a special: 'One Piece Tome 01-02.cbz' is both volumes for Kavita
+    and for Lire. Three that do not follow each other ('T01T03T05') have no such name."""
+    if len(volumes) == 2 or volumes[-1] - volumes[0] == len(volumes) - 1:
+        return f"{series} Tome {volumes[0]:02d}-{volumes[-1]:02d}{ext}"
+    return f"{series} {''.join(f'T{v:02d}' for v in volumes)}{ext}"
+
+
 def pack_images(content: Path, series_dir: Path, series: str, holds=None) -> list[str]:
     """Write '<series> T<nn>.cbz' for every volume shipped as images the series has no archive for yet. `holds`: the
     volumes an archive of the series stands for, from its name (tidy.volumes_held); a half volume or an artbook is not
@@ -136,9 +153,10 @@ def pack_images(content: Path, series_dir: Path, series: str, holds=None) -> lis
         if archive.suffix.lower() in ARCHIVES and not hidden(archive.relative_to(series_dir)) and archive.is_file():
             have |= holds(archive.stem)
     made = []
-    for volume, images in volume_dirs(content):
-        target = series_dir / volume_name(series, volume, width=3 if volume >= 100 else 2)
-        if volume in have or target.exists():
+    for volumes, images in volume_dirs(content):
+        target = series_dir / (glued_name(series, volumes) if len(volumes) > 1 else
+                               volume_name(series, volumes[0], width=3 if volumes[0] >= 100 else 2))
+        if have.issuperset(volumes) or target.exists():
             continue
         if shutil.disk_usage(series_dir).free < sum(image.stat().st_size for image in images):
             raise OSError(errno.ENOSPC, "not enough room for", str(target))  # known before writing for nothing
@@ -151,6 +169,6 @@ def pack_images(content: Path, series_dir: Path, series: str, holds=None) -> lis
         except BaseException:
             partial.unlink(missing_ok=True)  # a '.part' left there would read as a download under way for ever
             raise
-        have.add(volume)
+        have |= set(volumes)
         made.append(target.name)
     return made
