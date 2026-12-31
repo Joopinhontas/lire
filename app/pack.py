@@ -205,39 +205,56 @@ def free_name(folder: Path, name: str) -> Path:
     return next(folder / n for n in names if not os.path.lexists(folder / n))
 
 
-def pack_images(content: Path, series_dir: Path, series: str, holds=None, reads=None) -> list[str]:
+def pack_images(content: Path, series_dir: Path, series: str, holds=None, reads=None, done=frozenset(),
+                packed=lambda folder: None, made=None) -> list[str]:
     """Write '<series> T<nn>.cbz' for every volume shipped as images the series has no archive for yet. `holds`: the
     volumes an archive of the series stands for, from its name (tidy.volumes_held); a half volume or an artbook is not
     the volume. `reads`: see volume_dirs; what is proven to be no volume is packed as a special, no reader lists loose
-    images. A page keeps no date a zip cannot write (before 1980), and nothing unfinished stays behind."""
+    images. `done`: folders packed before, whose volume may be deleted since; `packed` is told of each one that now is.
+    A page keeps no date a zip cannot write (before 1980), and nothing unfinished stays behind. A volume that fails does
+    not hold back the others; `made` is filled as they are written."""
     holds = holds or (lambda stem: {volume_of(stem)} - {None})
-    made, have, archives = [], set(), []
+    made = [] if made is None else made
+    have, archives, failed = set(), {}, None
     for archive in series_dir.rglob("*"):
         if archive.suffix.lower() in ARCHIVES and not hidden(archive.relative_to(series_dir)) and archive.is_file():
-            archives.append(archive)
-            have |= holds(archive.stem)
-    for _, volumes, special, images in volume_dirs(content, reads):
-        if packed_as(images, [path for path in archives if path.suffix.lower() == ".cbz"]):
+            archives[archive] = holds(archive.stem)
+            have |= archives[archive]
+    for folder, volumes, special, images in volume_dirs(content, reads):
+        if folder in done:
             continue
-        if special:
-            target = free_name(series_dir, special)
-        else:
-            target = series_dir / (glued_name(series, volumes) if len(volumes) > 1 else
-                                   volume_name(series, volumes[0], width=3 if volumes[0] >= 100 else 2))
-            if have.issuperset(volumes) or target.exists():
-                continue
-        if shutil.disk_usage(series_dir).free < sum(image.stat().st_size for image in images):
-            raise OSError(errno.ENOSPC, "not enough room for", str(target))  # known before writing for nothing
-        partial = target.with_name(target.name + ".part")
         try:
-            with zipfile.ZipFile(partial, "w", zipfile.ZIP_STORED, strict_timestamps=False) as archive:
-                for index, image in enumerate(images, 1):
-                    archive.write(image, f"{index:04d}{image.suffix.lower()}")
-            partial.replace(target)
-        except BaseException:
-            partial.unlink(missing_ok=True)  # a '.part' left there would read as a download under way for ever
-            raise
-        have |= set() if special else set(volumes)
-        archives.append(target)
+            if twin := packed_as(images, [path for path in archives if path.suffix.lower() == ".cbz"]):
+                if not (special and archives[twin]):  # an artbook that took a number (3.6.0): both come back once it is deleted
+                    packed(folder)
+                continue
+            if special:
+                target = free_name(series_dir, special)
+            else:
+                target = series_dir / (glued_name(series, volumes) if len(volumes) > 1 else
+                                       volume_name(series, volumes[0], width=3 if volumes[0] >= 100 else 2))
+                if have.issuperset(volumes) or target.exists():
+                    continue
+            if shutil.disk_usage(series_dir).free < sum(image.stat().st_size for image in images):
+                raise OSError(errno.ENOSPC, "not enough room for", str(target))  # known before writing for nothing
+            partial = target.with_name(target.name + ".part")
+            try:
+                with zipfile.ZipFile(partial, "w", zipfile.ZIP_STORED, strict_timestamps=False) as archive:
+                    for index, image in enumerate(images, 1):
+                        archive.write(image, f"{index:04d}{image.suffix.lower()}")
+                partial.replace(target)
+            except BaseException:
+                partial.unlink(missing_ok=True)  # a '.part' left there would read as a download under way for ever
+                raise
+        except Exception as exc:  # noqa: BLE001
+            if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
+                raise
+            failed = failed or exc
+            continue
+        archives[target] = set() if special else set(volumes)
+        have |= archives[target]
+        packed(folder)
         made.append(target.name)
+    if failed:
+        raise failed
     return made

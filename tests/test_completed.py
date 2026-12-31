@@ -1219,6 +1219,140 @@ def test_pages_of_another_followed_series_or_of_an_artbook_never_take_the_number
                     "Hana Saga T06.cbz": "is R/Flower Tale 06/1.jpg"}
 
 
+@pytest.fixture
+def unreadable(monkeypatch):
+    """Pages Lire cannot read: those of the folders named in the set."""
+    folders, real = set(), zipfile.ZipFile.write
+
+    def write(self, path, *a, **k):
+        if Path(path).parent.name in folders:
+            raise PermissionError(errno.EACCES, "a page Lire cannot read")
+        return real(self, path, *a, **k)
+    monkeypatch.setattr(zipfile.ZipFile, "write", write)
+    return folders
+
+
+def test_a_start_brings_back_no_volume_made_of_pages(box, unreadable):
+    """Nor when another volume of the same download is still to pack."""
+    import importer
+    unreadable.add("Tome 2")
+    pages(box, "Tome 1", "Tome 2", "Tome 3")
+    box.scan()
+    folder = box.root / S
+    assert "lire-scanned" in box.tags() and made(box) == ["Hana Saga T01.cbz", "Hana Saga T03.cbz"]
+    (folder / "Hana Saga T01.cbz").unlink()
+    (folder / "Hana Saga T03.cbz").rename(folder / "Mon edition.cbz")
+    run(importer.start())
+    assert made(box) == ["Mon edition.cbz"]
+    unreadable.clear()
+    run(importer.start())
+    assert made(box) == ["Hana Saga T02.cbz", "Mon edition.cbz"]
+
+
+def test_a_volume_deleted_while_the_reader_is_down_stays_deleted(box, monkeypatch):
+    import importer
+    pages(box, "Tome 1")
+
+    async def down(*a):
+        raise RuntimeError("down")
+    with monkeypatch.context() as m:
+        m.setattr(importer.readers.index(), "scan_folder", down)
+        with pytest.raises(RuntimeError):
+            box.scan()
+    assert made(box) == ["Hana Saga T01.cbz"] and "lire-scanned" not in box.tags()
+    (box.root / S / "Hana Saga T01.cbz").unlink()
+    box.scan()
+    assert made(box) == [] and "lire-scanned" in box.tags()
+
+
+@pytest.mark.parametrize("why", ["unseen", "held"])
+def test_a_start_packs_the_pages_an_import_did_not_see(box, monkeypatch, why):
+    import completed
+    import importer
+    pages(box, "Tome 1")
+    real = importer.local_path
+    with monkeypatch.context() as m:
+        if why == "unseen":
+            m.setattr(importer, "local_path", lambda t, p: None if p == t.get("content_path") else real(t, p))
+        else:
+            [t] = run(box.main.svc.qbit.torrents())
+            assert run(completed.bring(t))
+            m.setattr(completed, "holds", lambda folder: True)
+        box.scan()
+    assert "lire-scanned" in box.tags() and made(box) == []
+    run(importer.start())
+    assert made(box) == ["Hana Saga T01.cbz"]
+
+
+def test_the_first_start_after_3_6_0_packs_what_it_left_and_knows_what_it_made(box):
+    """3.6.0 kept no list: a CBZ of the very pages of a folder is that folder's, under any name."""
+    import importer
+    pages(box, "Tome 1", "Tome 2", "Tome 3")
+    box.scan()
+    (box.root / S / "Hana Saga T02.cbz").rename(box.root / S / "Mon edition.cbz")
+    (box.root / S / "Hana Saga T03.cbz").unlink()  # its packing had failed
+    with box.main.db() as con:
+        con.execute("DELETE FROM packed_pages")
+    run(importer.start())
+    assert made(box) == ["Hana Saga T01.cbz", "Hana Saga T03.cbz", "Mon edition.cbz"]
+    for name in made(box):
+        (box.root / S / name).unlink()
+    run(importer.start())
+    assert made(box) == []
+
+
+def test_deleting_the_artbook_3_6_0_took_for_a_volume_brings_both_back(box):
+    import importer
+    pages(box, "Artbook 3", "Tome 3")
+    box.scan()
+    (box.root / S / "Hana Saga SP03 - Artbook.cbz").replace(box.root / S / "Hana Saga T03.cbz")
+    with box.main.db() as con:
+        con.execute("DELETE FROM packed_pages")
+    run(importer.start())
+    assert made(box) == ["Hana Saga T03.cbz"]
+    (box.root / S / "Hana Saga T03.cbz").unlink()
+    run(importer.start())
+    assert made(box) == ["Hana Saga SP03 - Artbook.cbz", "Hana Saga T03.cbz"]
+
+
+def test_a_release_grabbed_again_is_packed_again(box):
+    import importer
+    pages(box, "Tome 1")
+    box.scan()
+    (box.root / S / "Hana Saga T01.cbz").unlink()
+    [t] = run(box.main.svc.qbit.torrents())
+    entry = {"anilist_id": 4242, "kind": "manga", "card": {"title": S, "id": 4242}}
+    box.main.remember_grab(entry, SimpleNamespace(title=S, info_hash=t["hash"].upper(), volumes={1}, raw={}, size=1), None, S, "fr")
+    run(importer.start())
+    assert made(box) == ["Hana Saga T01.cbz"]
+
+
+def test_a_start_packs_the_pages_lire_was_stopped_before(box):
+    import completed
+    import importer
+    pages(box, "Tome 1")
+    [t] = run(box.main.svc.qbit.torrents())
+    assert run(completed.bring(t))  # stopped here: in the library, neither packed nor imported
+    assert "lire-placed" in box.tags() and "lire-scanned" not in box.tags() and not list((box.root / S).glob("*.cbz"))
+    run(importer.start())
+    assert [p.name for p in (box.root / S).glob("*.cbz")] == ["Hana Saga T01.cbz"]
+
+
+def test_a_start_packs_the_pages_left_loose_by_the_setting(box):
+    import importer
+    import settings
+    clients = box.main.svc.qbit.clients
+    settings.put({"media.pack_images": False})
+    box.main.svc.qbit.clients = clients  # saving a setting loads them again
+    pages(box, "Tome 1")
+    box.scan()
+    assert "lire-scanned" in box.tags() and made(box) == []
+    settings.put({"media.pack_images": True})
+    box.main.svc.qbit.clients = clients
+    run(importer.start())
+    assert made(box) == ["Hana Saga T01.cbz"]
+
+
 def test_the_start_packs_nothing_in_the_completed_folder(box):
     import importer
     from PIL import Image

@@ -12,6 +12,7 @@ All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.c
 - **"T01T02" is volumes 1 and 2**, not volume 1. It is now named "Tome 01-02".
 - **The cover beside a book no longer becomes the volume.** Ten pictures or fewer beside the book of the same volume are its covers.
 - **Pages of an artbook, a "Hors-série" or a spin-off no longer take the number of a volume.** "Gunnm Artbook 3" in loose images made "Gunnm T03.cbz", and the real volume 3 was then never packed. When the name proves it, such pages now make "Gunnm SP03 - Artbook.cbz". A folder of pages without any number ("Pluto Artbook") is still not packed. An artbook already named "T03" stays: delete it, and the next start of Lire packs both, if the download is still there. The first start after this update looks at the downloads already filed: it can add such specials, and volumes whose packing had failed or was switched off.
+- **A volume made of loose images that you delete or rename stays so.** Every restart packed it again. One deleted before this update comes back once more, at the first start.
 
 ## [3.6.0] - 2026-12-30
 

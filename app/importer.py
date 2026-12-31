@@ -62,7 +62,8 @@ class DiskFull(Exception):
 
 
 async def pack_torrent(t):
-    """CBZ for every loose-image volume of a finished torrent; returns the files written."""
+    """CBZ for every loose-image volume of a finished torrent; returns the files written. Each folder of pages is packed
+    once: a volume deleted or renamed since does not come back, one that could not be packed is tried at each start."""
     import completed
     m = core()
     content = local_path(t, t.get("content_path"))
@@ -73,15 +74,21 @@ async def pack_torrent(t):
         return []
     if kinds.get(m.torrent_shelf(t)["kind"]).folder == kinds.AUTHOR_TITLE:  # a book's cover is no comic page
         return []
+
+    def packed(pages):
+        with m.db() as con:
+            con.execute("INSERT OR REPLACE INTO packed_pages VALUES (?, ?, ?)", (t["hash"], pages, time.time()))
+    made = []
     try:
         folder = m.series_folder(t)
-        made = await asyncio.to_thread(pack_images, content, series_dir, folder, lambda stem: tidy.volumes_held(stem, folder),
-                                       tidy.folder_reader(folder, *tidy.known_names(m.torrent_shelf(t)["kind"], folder)))
+        with m.db() as con:
+            done = {f for f, in con.execute("SELECT folder FROM packed_pages WHERE info_hash = ?", (t["hash"],))}
+        await asyncio.to_thread(pack_images, content, series_dir, folder, lambda stem: tidy.volumes_held(stem, folder),
+                                tidy.folder_reader(folder, *tidy.known_names(m.torrent_shelf(t)["kind"], folder)), done, packed, made)
     except Exception as exc:  # noqa: BLE001  one odd release (a page Lire cannot read) never blocks the others
         log.warning("pack %s: %r", t.get("name"), exc)
         if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
             raise DiskFull(str(exc)) from exc
-        return []
     if made:
         log.info("packed %s into %s", t.get("name"), made)
     return made
@@ -137,7 +144,7 @@ async def reader_covers(rd):
 
 
 async def start():
-    """Once, at start: library settings, then images finished before this version are packed."""
+    """Once, at start: library settings, then the pages no pass has packed yet."""
     m = core()
     try:
         await prepare_libraries()
