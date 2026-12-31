@@ -1,7 +1,9 @@
 """Shared fixtures: every test that needs the app gets a fresh one, on its own empty state folder."""
+import logging
 import sys
 from pathlib import Path
 
+import fastapi.dependencies.models
 import httpx
 import pytest
 
@@ -16,10 +18,22 @@ ENV = {
 PURE = {"parse", "pack"}  # no state and no settings read at import: safe to keep between tests
 
 
+def forget_app():
+    """What outlives a test and holds on to its app, about 6 MB each."""
+    root = logging.getLogger()
+    root.handlers = [h for h in root.handlers if type(h).__name__ != "RingHandler"]
+    for handler in root.handlers:
+        handler.filters = [f for f in handler.filters if type(f).__name__ != "RedactSecrets"]
+    for cached in vars(fastapi.dependencies.models).values():
+        if hasattr(cached, "cache_clear"):
+            cached.cache_clear()
+
+
 def fresh_app(monkeypatch, state_dir, **env):
     """Import the app anew with this environment: modules read their settings at import and keep state."""
     for key, value in {**ENV, "STATE_DIR": str(state_dir), **env}.items():
         monkeypatch.setenv(key, str(value))
+    forget_app()
     for name, mod in list(sys.modules.items()):
         if name not in PURE and Path(getattr(mod, "__file__", None) or "/").parent == APP:
             del sys.modules[name]
