@@ -10,6 +10,7 @@ All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.c
 - **A "Hors-série" without a number is a special**, renamed "SP01" like "HS" and "Artbook".
 - **An archive split in several files stays whole**: it keeps its names and its folder. Only its ".rar" was renamed and moved.
 - **"T01T02" is volumes 1 and 2**, not volume 1. It is now named "Tome 01-02".
+- **The cover beside a book no longer becomes the volume.** Ten pictures or fewer beside the book of the same volume are its covers.
 
 ## [3.6.0] - 2026-12-30
 

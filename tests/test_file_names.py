@@ -200,6 +200,24 @@ def test_two_volumes_in_one_file_are_named_after_both():
     assert moves(plan_folder(S, [*plan.values(), files[2]])) == {}
 
 
+@pytest.mark.parametrize("book,picture,pages,made", [
+    ("scan.cbz", "Covers/{}.jpg", 1, False), ("Hana Saga T05.mobi", "{}.jpg", 1, False), ("CBZ/scan.cbz", "Covers/{}.jpg", 10, False),
+    ("scan.cbz", "JPG/{}.jpg", 11, True), ("Hana Saga T05.mobi", "{}.jpg", 11, True), ("Bonus/bonus.cbz", "{}.jpg", 11, True),
+    ("._scan.cbz", "JPG/{}.jpg", 1, True), ("note.txt", "{}.jpg", 1, True), ("../Tome 05.mobi", "{}.jpg", 1, False),
+    ("../Tome 05.mobi", "{}.jpg", 11, True), ("../Hana Saga T05.cbz", "../Covers T05/{}.jpg", 1, False),
+    ("../Hana Saga T05.azw3", "../Hana Saga T05 cover/{}.jpg", 1, False), ("../Hana Saga T06.mobi", "{}.jpg", 1, True),
+    ("../../Hana Saga SP05 - Artbook.cbz", "{}.jpg", 1, True), ("../Hana Saga SP05.cbz", "{}.jpg", 1, True)])
+def test_the_covers_beside_a_book_are_no_volume(tmp_path, book, picture, pages, made):
+    raw = tmp_path / S / "R" / "Tome 05"
+    raw.mkdir(parents=True)
+    for rel in (book, *(picture.format(n) for n in range(pages))):
+        (raw / rel).parent.mkdir(parents=True, exist_ok=True)
+        (raw / rel).write_bytes(b"x")
+    out = tmp_path / "out"
+    out.mkdir()
+    assert pack_images(raw.parent, out, S) == (["Hana Saga T05.cbz"] if made else [])
+
+
 def test_every_file_of_a_folder_is_listed_once(tmp_path):
     for rel in ("b/2.cbz", "a.cbz", "b/c/3.cbz"):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)

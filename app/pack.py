@@ -18,6 +18,8 @@ ARCHIVES = {".cbz", ".cbr", ".cb7", ".zip", ".rar", ".7z", ".pdf", ".epub"}
 # Folders a NAS, a sync tool or a system keeps for itself: what lies in them is no book of the library.
 SYSTEM_DIRS = {"#recycle", "#snapshot", "@eadir", "@recycle", "@recently-snapshot", "@tmp", "$recycle.bin", "lost+found",
                "system volume information"}
+BOOKS = ARCHIVES | {".mobi", ".azw", ".azw3"}
+COVERS = 10  # pictures: as many or fewer beside a book are its covers, not the pages of a volume
 # A number a title may hold: an ordinal ('Le 7e Hokage'), or one after an article ('Les 3 ninjas').
 TITLE_NUMBER_RE = re.compile(r"(?<!\d)[1-9]\d*(?:er|e?re|e|i?eme|o|n?de|nd|st|rd|th)(?![a-z0-9])"
                              rf"|(?<![a-z0-9])(?<!, )(?:{'|'.join(sorted(ARTICLES))})\s+[1-9]\d*(?![a-z0-9])")
@@ -84,9 +86,15 @@ def stated(name: str) -> tuple:
     return glued if parse_volumes(name)[0] == set(glued) else ()
 
 
+def volumes_of_book(stem: str) -> tuple:
+    """The volume a book beside loose pages is, by its name; none for a special ('Gunnm SP01 - Artbook')."""
+    return () if re.search(r" SP\d", stem) else stated(stem) or (lone_number(stem),)
+
+
 def volume_dirs(root: Path):
     """(volume numbers, images in reading order) of each volume shipped as images: one folder of pages, or one folder per
-    volume holding one folder per chapter ('Tome 70/Chapitre 758/01.jpg')."""
+    volume holding one folder per chapter ('Tome 70/Chapitre 758/01.jpg'). A few pictures beside the book of the same
+    volume are its covers."""
     groups: dict[Path, tuple[tuple, list]] = {}
     for folder, images in image_dirs(root):
         inside = [folder, *(p for p in folder.parents if p == root or root in p.parents)]
@@ -95,7 +103,12 @@ def volume_dirs(root: Path):
         if volumes == (None,) or (home and home != folder and len(parse_volumes(folder.name)[0]) > 1):
             continue
         groups.setdefault(home or folder, (volumes, []))[1].append((folder, images))
+    books = [PurePosixPath(rel) for rel in files_under(root) if PurePosixPath(rel).suffix.lower() in BOOKS and not hidden(rel)]
     for home, (volumes, parts) in sorted(groups.items(), key=lambda group: group[1][0]):  # stable: first folder first
+        rel = PurePosixPath(home.relative_to(root).as_posix())
+        if sum(len(images) for _, images in parts) <= COVERS and any(
+                rel in book.parents or volumes == volumes_of_book(book.stem) for book in books):
+            continue
         parts.sort(key=lambda part: [natural_key(home.joinpath(p)) for p in part[0].relative_to(home).parts])
         yield volumes, [image for _, images in parts for image in images]
 
