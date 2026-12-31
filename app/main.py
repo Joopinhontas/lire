@@ -56,6 +56,7 @@ import readers
 import related
 import services as svc
 import tidy
+import updates
 import uploads
 import wrapped
 import settings as conf
@@ -450,7 +451,8 @@ async def watchdog_pass():
 LOOP_PLAN = {"scanner": (importer.scanner_pass, 45, 900, 0), "watchdog": (watchdog_pass, 60, 1800, 30),
              "tidy": (tidy.tidy_pass, 120, 3600 * 8, 90), "anilist": (anilist.sync_pass, 600, 3600, 60),
              "backup": (system.backup_pass, 3600, 7200, 120), **monitor.LOOP_PLAN, **connect.LOOP_PLAN,
-             **books.LOOP_PLAN, **magazines.LOOP_PLAN, **newsstand.LOOP_PLAN, **list_import.LOOP_PLAN}
+             **books.LOOP_PLAN, **magazines.LOOP_PLAN, **newsstand.LOOP_PLAN, **list_import.LOOP_PLAN,
+             **updates.LOOP_PLAN}
 LOOPS: dict[str, dict] = {}
 
 
@@ -2579,8 +2581,8 @@ async def healthz():
 
 for router in (art.router, features.router, notify.router, tidy.router, wrapped.router, anilist.router,
                anilist_progress.router, related.router, paper.router, *monitor.ROUTERS, activity.router, live.router,
-               conf.router, dlclients.router, system.router, connect.router, manual_import.router, uploads.router,
-               list_import.router, *books.ROUTERS, newsstand.router, magazines.router):  # before the SPA catch-all below
+               conf.router, dlclients.router, system.router, updates.router, connect.router, manual_import.router,
+               uploads.router, list_import.router, *books.ROUTERS, newsstand.router, magazines.router):  # before the SPA catch-all below
     app.include_router(router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 

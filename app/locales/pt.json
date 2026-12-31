@@ -161,6 +161,8 @@
   "request_refused": "Pedido recusado",
   "health_issue": "Problema encontrado",
   "health_restored": "Problema resolvido",
+  "update_available": "Nova versão do Lire",
+  "update_text": "O Lire {version} está disponível (instalada: {installed}).",
   "test": "Teste do Lire",
   "test_body": "Se você está lendo isto, a conexão “{name}” funciona.",
   "solved": "Resolvido: {text}",

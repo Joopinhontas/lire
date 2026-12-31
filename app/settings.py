@@ -114,6 +114,7 @@ FIELDS = {
     "general.log_level": ("general", "LOG_LEVEL", "choice", "INFO", LOG_LEVELS),
     "general.backup_every_hours": ("general", None, "float", 24.0, None),
     "general.backup_keep": ("general", None, "int", 7, None),
+    "general.update_check": ("general", "UPDATE_CHECK", "bool", True, None),
     "ui.language": ("ui", None, "choice", "", ("", *LANGS)),
     "ui.date_format": ("ui", None, "choice", "short", ("short", "long", "iso")),
     "ui.first_day": ("ui", None, "choice", "monday", ("monday", "sunday")),

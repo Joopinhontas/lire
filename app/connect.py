@@ -68,8 +68,8 @@ READER_PROVIDERS = {"ntfy": ("topic", "token"), "discord": ("webhook",)}  # the 
 READER_MAX = 3
 PUSHOVER_URL = "https://api.pushover.net/1/messages.json"
 
-EVENTS = (*conf.EVENTS, "request_created", "health_issue", "health_restored", "book_announced")  # what a
-# connection can pick
+EVENTS = (*conf.EVENTS, "request_created", "health_issue", "health_restored", "book_announced",
+          "update_available")  # what a connection can pick
 READER_EVENTS = ("imported", "request_approved", "request_refused", "book_announced")
 DEFAULT_EVENTS = ("grabbed", "imported", "upgraded", "failed", "request_created", "health_issue", "health_restored")
 
@@ -157,7 +157,9 @@ TEXT = {
            "deleted": "Série supprimée", "removed": "Téléchargement retiré", "request_created": "Nouvelle demande",
            "book_announced": "Nouveau livre d'un auteur suivi",
            "request_approved": "Demande acceptée", "request_refused": "Demande refusée",
-           "health_issue": "Problème détecté", "health_restored": "Problème résolu", "test": "Test de Lire",
+           "health_issue": "Problème détecté", "health_restored": "Problème résolu",
+           "update_available": "Nouvelle version de Lire",
+           "update_text": "Lire {version} est disponible (version installée : {installed}).", "test": "Test de Lire",
            "test_body": "Si tu lis ceci, la connexion « {name} » fonctionne.",
            "solved": "Résolu : {text}", "volume": "tome {v}", "volumes": "tomes {v}", "by": "demandée par {member}", "reason": "Raison : {reason}",
            "files": {"one": "{n} fichier renommé", "other": "{n} fichiers renommés"}, "stalled": "bloqué depuis {h} h",
@@ -191,7 +193,9 @@ TEXT = {
            "deleted": "Series deleted", "removed": "Download removed", "request_created": "New request",
            "book_announced": "New book by a followed author",
            "request_approved": "Request approved", "request_refused": "Request refused",
-           "health_issue": "Problem found", "health_restored": "Problem solved", "test": "Lire test",
+           "health_issue": "Problem found", "health_restored": "Problem solved",
+           "update_available": "New version of Lire",
+           "update_text": "Lire {version} is available (installed: {installed}).", "test": "Lire test",
            "test_body": "If you can read this, the \"{name}\" connection works.",
            "solved": "Solved: {text}", "volume": "volume {v}", "volumes": "volumes {v}", "by": "requested by {member}", "reason": "Reason: {reason}",
            "files": {"one": "{n} file renamed", "other": "{n} files renamed"}, "stalled": "stuck for {h} h",
@@ -228,7 +232,7 @@ SERVICES = {"prowlarr": "Prowlarr", "qbittorrent": "qBittorrent", "kavita": "Kav
             "downloads": {code: words["downloads"] for code, words in TEXT.items()}}
 DEFAULT_LINK = {"grabbed": "#/activite", "failed": "#/activite", "removed": "#/activite",
                 "blocklisted": "#/activite/liste-noire", "request_created": "#/approbations",
-                "health_issue": "#/systeme", "health_restored": "#/systeme"}
+                "health_issue": "#/systeme", "health_restored": "#/systeme", "update_available": "#/systeme"}
 
 
 def server_lang() -> str:
@@ -268,6 +272,8 @@ def message(event, lang, *, series=None, volumes=None, release=None, link="", re
     lines = []
     if event == "test":
         lines.append(say(lang, "test_body", name=details.get("name", "")))
+    elif event == "update_available":
+        lines.append(say(lang, "update_text", version=details.get("version", ""), installed=details.get("installed", "")))
     elif event.startswith("health_"):
         text = health_text(lang, details.get("health") or {}, solved=event == "health_restored")
         lines.append(say(lang, "solved", text=text) if event == "health_restored" else text)
