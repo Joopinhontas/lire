@@ -58,8 +58,8 @@ def strip_series(stem, series):
 
 def is_special(rest):
     import tidy
-    return bool(re.fullmatch(r"[^a-z0-9]*sp\d{1,3}(?:\+\d+)?", rest)) or (not any(parse_volumes(rest)[:2]) and bool(
-        set(tidy.HORS_SERIE_RE.sub(" hs ", rest).split()) & (tidy.SPECIAL_WORDS | {"annual"})))
+    return bool(tidy.SP_RE.fullmatch(rest)) or (not any(parse_volumes(rest)[:2]) and bool(
+        tidy.SP_RE.match(rest) or set(tidy.HORS_SERIE_RE.sub(" hs ", rest).split()) & (tidy.SPECIAL_WORDS | {"annual"})))
 
 
 def album_number(stem, rest):

@@ -1,10 +1,11 @@
 """What a file of a series folder is, from its name: a volume, a special, or something Lire leaves alone. A wrong answer
 renames an artbook to volume 1, hides a volume behind it, or packs nothing because a guide holds the number."""
 import zipfile
+from pathlib import PurePosixPath
 
 import pytest
 from pack import files_under, hidden, pack_images
-from tidy import classify, is_numbered_special, plan_folder, volumes_held
+from tidy import classify, folder_reader, is_numbered_special, plan_folder, volumes_held
 
 S = "Hana Saga"
 
@@ -169,13 +170,98 @@ def test_images_are_packed_unless_an_archive_holds_the_volume(tmp_path, beside, 
     assert (folder / beside).read_bytes() == b"there"
 
 
-def packed(folder, series, *dirs):
+def packed(folder, series, *dirs, names=(), others=()):
     """{CBZ made: the folder its pages come from}; one page per folder, which says it."""
     for d in dirs:
         (folder / "R" / d).mkdir(parents=True)
         (folder / "R" / d / "1.jpg").write_text(d)
-    made = pack_images(folder / "R", folder, series, lambda stem: volumes_held(stem, series))
+    made = pack_images(folder / "R", folder, series, lambda stem: volumes_held(stem, series), folder_reader(series, names, others))
     return {name: zipfile.ZipFile(folder / name).read("0001.jpg").decode() for name in made}
+
+
+# Ordinary volumes: a word Lire does not know proves nothing.
+@pytest.mark.parametrize("folder", [
+    "Hana Saga Volumen 05", "Hana Saga Libro 5", "Hana Saga Book 05", "Hana Saga TPB 05", "Hana Saga Deel 5", "Hana Saga Cilt 05",
+    "Hana Saga Parte 05", "Hana Saga Volume Unico 05", "Hana Saga New Edition 05", "Hana Saga Black Edition T05", "Hana Saga Star 05",
+    "Hana Saga Full Color 05", "Hana Saga \u00c9dition Limit\u00e9e T05", "Hana Saga HD 05", "Hana Saga - Urasaka - 05", "Hana Saga Last Order T05",
+    "Flower Tale 05", "Hana Saga T05 - Le Guide", "Hana Saga Tome 05 (\u00c9dition sp\u00e9ciale)", "\u00c9dition sp\u00e9ciale Hana Saga 05",
+    "Hana Saga T05 + artbook", "Hana Saga T05 (artbook inclus)", "Hana Saga HS Team T05", "Hana Saga s T05", "Hana Saga's T05",
+    "Hana Saga 5e partie", "Hana Saga La 5 parte", "Hana Saga \u00c9dition Sp\u00e9ciale/Tome 5", "Hana Saga (Hors-s\u00e9ries inclus)/Tome 5",
+    "Hana Saga 1-41 FR (art book inclus)/Tome 05", "Hana Saga T01-T10 + HS/05", "Hana Saga Int\u00e9grale et artbook/Tome 5",
+    "Hana Saga Guide Edition/Tome 5", "Hana Saga Anthologie/Tome 5", "Hana Saga Roman graphique/Tome 5", "Hana Saga Season 2/Tome 5",
+    "Hana Saga avec artbook T01-T10/Hana Saga T05", "Hana Saga T01-T10 artbook/Tome 5", "5", "Tome 5"])
+def test_pages_are_the_volume_their_number_says(tmp_path, folder):
+    assert packed(tmp_path, S, folder) == {"Hana Saga T05.cbz": folder}
+
+
+SIDE = {  # what proves that a number is no volume
+    "Hana Saga Artbook 3": "SP03 - Artbook", "Hors-s\u00e9rie 4": "SP04 - Hors-s\u00e9rie", "Hana Saga HS 5": "SP05 - HS",
+    "Hana.Saga.Art.Book.T06.FR": "SP06 - Art Book FR", "Hana Saga - Artbook - Fleurs T07": "SP07 - Artbook - Fleurs",
+    "Hana Saga Guide officiel 8": "SP08 - Guide officiel", "Hana Saga Fuera de serie 9": "SP09 - Fuera de serie",
+    "Hana Saga Libro de arte 10": "SP10 - Libro de arte", "Hana Saga Fuori serie 11": "SP11 - Fuori serie",
+    "Hana Saga Libro d'illustrazioni 12": "SP12 - Libro d'illustrazioni", "Hana Saga Artbuch 13": "SP13 - Artbuch",
+    "Hana Saga Sonderband 14": "SP14 - Sonderband", "Hana Saga Gashuu 15": "SP15 - Gashuu", "Artbooks/Tome 16": "SP16 - Artbooks",
+    "Hana Saga - Hors-s\u00e9ries/Hana Saga T17": "SP17 - Hors-s\u00e9ries", "Le 18e Hokage": "SP18 - Le 18e Hokage",
+    "Hana Saga S T19": "SP19 - S", "Hana Saga S/Tome 20": "SP20 - S", "Hana Saga Z T21": "SP21 - Z", "Hana Saga Z/Tome 22": "SP22 - Z",
+    "Kumo T23": "SP23 - Kumo"}
+
+
+def test_pages_proven_to_be_no_volume_are_packed_as_specials(tmp_path):
+    """The number of an artbook would hide the real volume, but no reader lists loose pages."""
+    reads = folder_reader(S, (), ["Hana Saga Z", "Kumo"])
+    made = packed(tmp_path, S, *SIDE, "Tome 3", others=["Hana Saga Z", "Kumo"])
+    assert made == {"Hana Saga T03.cbz": "Tome 3", **{f"Hana Saga {name}.cbz": pages for pages, name in SIDE.items()}}
+    assert moves(plan_folder(S, list(made))) == {}  # tidy leaves them
+    assert all(volumes_held(name[:-4], S) == ({3} if name.endswith("T03.cbz") else set()) for name in made)
+    (tmp_path / "Hana Saga SP21 - Z.cbz").rename(tmp_path / "Mon Z.cbz")
+    assert pack_images(tmp_path / "R", tmp_path, S, lambda stem: volumes_held(stem, S), reads) == []
+
+
+def test_a_title_that_comes_with_the_volumes_of_the_series_is_another_one(tmp_path):
+    assert packed(tmp_path, S, "Hana Saga Last Order T05", "Hana Saga Last Order T06", "Hana Saga T05", "Kumo/Tome 5", "Fleur T07") == {
+        "Hana Saga T05.cbz": "Hana Saga T05", "Hana Saga SP05 - Last Order.cbz": "Hana Saga Last Order T05",
+        "Hana Saga SP06 - Last Order.cbz": "Hana Saga Last Order T06", "Hana Saga SP05 - Kumo.cbz": "Kumo/Tome 5",
+        "Hana Saga T07.cbz": "Fleur T07"}
+
+
+def test_the_folder_of_the_download_may_name_an_artbook_among_its_volumes(tmp_path):
+    made = packed(tmp_path, S, "Hana Saga T05")
+    assert set(made) == {"Hana Saga T05.cbz"}
+    for folder in ("Hana Saga - Guide (T01-T10)", "Hana Saga + Guide (T01-T10)", "Hana Saga T01-T10 + Artbook"):
+        assert folder_reader(S)(PurePosixPath(folder, "Hana Saga T05"), 5)[0] is False
+    for folder in ("Hana Saga Artbooks", "Hana Saga - Artbook", "Hana Saga HS", "Hana Saga Hors-s\u00e9rie", "Artbooks",
+                   "Hana Saga - Guides", "Hana Saga Fanbooks"):
+        for home in ("Tome 5", "T05", "05", "Hana Saga T05"):
+            assert folder_reader(S)(PurePosixPath(folder, home), 5)[0] is True
+            assert folder_reader(S)(PurePosixPath("R", folder, home), 5)[0] is True
+    assert folder_reader(S)(PurePosixPath("Hana Saga Artbook 5"), 5)[0] is True
+
+
+@pytest.mark.parametrize("series,words", [
+    ("Hana Saga " + "monogatari " * 10, "secrets of the world " * 12), ("Hana Saga " + "\u82b1" * 60, "\u79d8\u5bc6" * 60),
+    ("Hana Saga " + "x" * 215, "secrets " * 20), ("Hana Saga", "secrets (" + "of the world " * 20 + ")")])
+def test_the_name_of_a_special_fits_the_disk(tmp_path, series, words):
+    """Whole, with what Lire may add to it, and cut between two characters."""
+    series = series.strip()
+    name = folder_reader(series)(PurePosixPath("R", f"Artbook {words} 3"), 3)[2]
+    assert name.startswith(f"{series} SP03") and not name.endswith("(") and name.count("(") == name.count(")")
+    assert len(f"{name}+999.cbz.99.replaced".encode()) <= 255 and "\ufffd" not in name
+    folder = f"Artbook {words}".encode()[:180].decode(errors="ignore") + " 3"
+    [made] = packed(tmp_path / series, series, folder)
+    assert made.startswith(f"{series} SP03")
+
+
+@pytest.mark.parametrize("text,whole", [
+    ("Guide (", "Guide "), ("Guide (a [b) c", "Guide "), ("a) b", "a b"), ("(a) [b]", "(a) [b]"), ("a (b) (c", "a (b) ")])
+def test_a_name_that_is_cut_keeps_no_bracket_open(text, whole):
+    from tidy import paired
+    assert paired(text) == whole
+
+
+
+def test_two_folders_of_one_name_are_both_packed(tmp_path):
+    made = packed(tmp_path, S, "A/Hana Saga Artbook 5", "B/Hana Saga Artbook 5")
+    assert set(made) == {"Hana Saga SP05 - Artbook.cbz", "Hana Saga SP05 - Artbook+2.cbz"}
 
 
 def test_pages_of_two_volumes_are_both(tmp_path):
@@ -215,7 +301,13 @@ def test_the_covers_beside_a_book_are_no_volume(tmp_path, book, picture, pages, 
         (raw / rel).write_bytes(b"x")
     out = tmp_path / "out"
     out.mkdir()
-    assert pack_images(raw.parent, out, S) == (["Hana Saga T05.cbz"] if made else [])
+    assert pack_images(raw.parent, out, S, None, folder_reader(S)) == (["Hana Saga T05.cbz"] if made else [])
+
+
+def test_the_number_of_the_series_is_no_volume_of_pages(tmp_path):
+    assert packed(tmp_path, "Station 21", "Station 21 - Artbook", "Station 21", "Station 21 T05") == {
+        "Station 21 Tome 05.cbz": "Station 21 T05", "Station 21 SP21 - Artbook.cbz": "Station 21 - Artbook",
+        "Station 21 SP21.cbz": "Station 21"}
 
 
 def test_every_file_of_a_folder_is_listed_once(tmp_path):

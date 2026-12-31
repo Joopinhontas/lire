@@ -75,7 +75,8 @@ async def pack_torrent(t):
         return []
     try:
         folder = m.series_folder(t)
-        made = await asyncio.to_thread(pack_images, content, series_dir, folder, lambda stem: tidy.volumes_held(stem, folder))
+        made = await asyncio.to_thread(pack_images, content, series_dir, folder, lambda stem: tidy.volumes_held(stem, folder),
+                                       tidy.folder_reader(folder, *tidy.known_names(m.torrent_shelf(t)["kind"], folder)))
     except Exception as exc:  # noqa: BLE001  one odd release (a page Lire cannot read) never blocks the others
         log.warning("pack %s: %r", t.get("name"), exc)
         if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):

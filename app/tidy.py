@@ -34,7 +34,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 from dlclients import PLACED_TAG
 from i18n import tr
-from pack import ARCHIVES, IMAGES, files_under, glued_name, hidden, volume_name, volume_of
+from pack import ARCHIVES, IMAGES, files_under, glued_name, hidden, in_a_title, volume_name, volume_of
 from parse import ARTICLES, EXTRAS, FORMATS, GLUED_RE, IN_ONE_RE, MARKER, NOISE, OFFICIAL, REMAINDER_FILLER, \
     STOP_TOKENS, UNOFFICIAL, VARIANTS, _strip_meta, alias_tokens, fold, glued_volumes, lone_s, parse_volumes, tokens
 from parse_book import AUDIO_FORMATS, EBOOK_FORMATS, SAMPLE_WORDS
@@ -51,6 +51,21 @@ NOT_A_VOLUME = {"artbook", "artbooks", "databook", "databooks", "fanbook", "fanb
                 "sketchbook"}  # wherever they stand in a name; a guide or a bonus only counts before the number
 SPECIAL_FIRST = SPECIAL_WORDS | NOT_A_VOLUME | {"sp", "hors", "guides", "specials"}
 HORS_SERIE_RE = re.compile(r"(?<![a-z])hors[^a-z0-9]*series?(?![a-z])")  # 'hors' alone may be a word of a title
+# What a folder of pages is proven to be, in the languages Lire handles, whatever number it carries.
+SIDE_RE = re.compile(
+    r"\b(?:(?:art|data|fan|guide|sketch|character|illustration)s? ?books?|hors series?"
+    r"|livres? d ?(?:art|illustrations?)|recueils? d ?illustrations?|libros? de (?:arte|ilustraciones)|fuera de serie"
+    r"|libr[oi] (?:d ?arte|(?:di |d ?)?illustrazioni)|fuori serie|artbuch(?:er)?|kunstbuch|fanbuch|bildband|sonder(?:band|bande|heft|hefte)"
+    r"|gashuu?|irasuto ?shuu?|setteishuu?)\b")
+# Short or common words: only right before the number, or as the whole name of a folder.
+SIDE_WORDS = {"hs", "sp", "guide", "guides", "guia", "guida"}
+SIDE_BETWEEN = {"t", "tome", "tomo", "band", "v", "vol", "volume", "n", "no", "nr", "num", "numero", "officiel", "official", "oficial",
+                "ufficiale"}
+# Volumes and something else beside them, or an edition of the volumes: 'Integrale + artbook', 'Guide Edition'.
+BUNDLE_RE = re.compile(
+    r"[+&]|\b(?:integrale?s?|complete?|completa|pack|collection|coleccion|collezione|edition|edicion|edizione|ausgabe|version|inclu[a-z]*|inkl"
+    r"|avec|with|bonus|con|mit|et|and|y|e|und|offert)\b")
+SP_RE = re.compile(r"[^a-z0-9]*sp\d{1,3}(?:\+\d+)?(?![a-z0-9])")  # right after the series: a special Lire named
 CHAPTER_WORDS = {"chapitre", "chapitres", "chapter", "chapters", "chap", "chaps", "ch", "chp"}
 # Words between the series name and the number that do not make it another series ('One Piece Edition Originale T01').
 FILLER = NOISE | ARTICLES | STOP_TOKENS | REMAINDER_FILLER | OFFICIAL | UNOFFICIAL | set(VARIANTS) | set(FORMATS) | {
@@ -130,8 +145,10 @@ def read_name(stem: str, series: str, names=()):
     rests = [r for r in (after_series(stem, n) for n in dict.fromkeys((series, *names))) if r is not None]
     said = set(tokens(stem)) - {w for n in (series, *names) for w in alias_tokens(n)}
     for rest in rests:
-        if re.fullmatch(r"[^a-z0-9]*sp\d{1,3}(?:\+\d+)?", rest):  # a special already named by Lire
+        if SP_RE.fullmatch(rest):  # a special already named by Lire
             return "SP", None, ""
+        if SP_RE.match(rest):  # one named after its folder (special_name) keeps its name
+            return None, None, ""
         volume = volume_of(rest)
         if volume and volume >= 1:
             lead = words_of(before_number(rest, volume))
@@ -238,6 +255,109 @@ def misplaced(rel: str, title, volume, series: str, names, bare_beside: dict) ->
         if rests and not held and all((w := set(tokens(r))) and not w & FILLER for r in rests):
             return True
     return False
+
+
+def side_book(text: str, whole=False) -> bool:
+    """A folder name, without its series and its number, that says an artbook, a guide or a 'Hors-série' and nothing that
+    makes it an edition or a bundle. `whole`: it says nothing else at all."""
+    text = re.sub(r"[^a-z0-9+&]+", " ", text)
+    if BUNDLE_RE.search(text):
+        return False
+    if whole:
+        text = re.split(r"\d", text)[0]  # 'Artbooks 1-3', but 'T01-T10 artbook' holds the volumes too
+        left = SIDE_RE.sub(" ", text).split()
+        return all(w in FILLER | SIDE_WORDS | SIDE_BETWEEN for w in left) and bool(SIDE_RE.search(text) or set(left) & SIDE_WORDS)
+    words = [w for w in words_of(text) if w not in SIDE_BETWEEN]
+    return bool(SIDE_RE.search(text) or words[-1:] and words[-1] in SIDE_WORDS)
+
+
+def folder_reader(series: str, names=(), others=()):
+    """How pack.volume_dirs reads the folders of pages of a series: (path from the folder the download is in, number) ->
+    (proven to be no volume, the title it says besides the series, its name as a special).
+
+    A number is the volume, as it always was, unless something proves it is not: an artbook or a 'Hors-série' by its own
+    name or its folder's, another followed series (`others`, their names), 'Le 7e Hokage', 'Hana Saga S', or the number
+    of the series itself ('Station 21 - Artbook')."""
+    ours = tuple(dict.fromkeys((series, *names)))
+
+    def key(text):
+        return tuple(w for w in tokens(text) if w not in FILLER)
+    known = {key(n) for n in others} - {key(n) for n in ours} - {()}
+
+    def read(rel, number):
+        path = PurePosixPath(rel)
+        home, above = path.name, path.parts[:-1]
+        rest = next((r for r in (after_series(home, n) for n in ours) if r is not None), None)
+        named = rest is not None
+        rest = rest if named else fold(_strip_meta(home)).replace("#", " ")
+        lead, full = before_number(rest, number), before_number(fold(_strip_meta(home)), number)
+        title = " ".join(w for w in words_of(lead) if w not in FILLER and not w.isdigit())
+        if not title and not named:  # 'Hana Saga Z/Tome 5': the folder says it, but what is above says it of all of them
+            title = " ".join(w for w in words_of(next((r for f in reversed(above[1:]) for r in (
+                strip_series(f, next((n for n in ours if after_series(f, n) is not None), "")),) if r.strip()), ""))
+                if w not in FILLER and not w.isdigit())
+        special = (
+            side_book(lead) or key(full) in known or says_s(home, ours)
+            or (named and not re.search(rf"(?<!\d)0*{number}(?!\d)", rest))
+            or (not parse_volumes(home)[0] and in_a_title(rest))
+            or any(side_book(strip_series(f, next((n for n in ours if after_series(f, n) is not None), "")), True)
+                   # The download's own folder may name an artbook among its volumes: 'Naruto - Guide (T01-T10)/'.
+                   for i, f in enumerate(above) if i or not parse_volumes(f)[0])
+            or any(says_s(f, ours) or (said := key(re.split(rf"\b{MARKER}?\s*\d", fold(f))[0])) in known
+                   and any(said[:len(key(n))] == key(n) for n in ours) for f in above))
+        return special, title, special_name(series, number, path, ours)
+    return read
+
+
+def paired(text: str) -> str:
+    """The text up to its first bracket that is never closed, without those never opened."""
+    opened, out = [], []
+    for c in text:
+        if c in "([{":
+            opened.append((c, len(out)))
+        elif c in ")]}":
+            if not opened or opened[-1][0] != "([{"[")]}".index(c)]:
+                continue
+            opened.pop()
+        out.append(c)
+    return "".join(out[:opened[0][1]] if opened else out)
+
+
+def special_name(series: str, number: int, path: PurePosixPath, names) -> str:
+    """'Hana Saga SP05 - Z' for the folder 'Hana Saga Z T05', 'Hana Saga SP06 - Artbooks' for 'Artbooks/Tome 6'. The 'SP'
+    comes right after the series: further on, Kavita cuts 'Station 21 - Artbook SP21' into a series named 'Station'. The
+    whole name fits a disk (255 bytes) with what may follow: '+12.cbz', '.2.replaced'."""
+    room = 255 - len(f"{series} SP{number:02d} - +999.cbz.99.replaced".encode(errors="surrogateescape"))
+    marked = re.compile(rf"[\s.-]*(?<![a-z0-9]){MARKER}[\s.-]*#?0*{number}(?!\d)(?:v\d)?|(?:^|[\s.-]+)#?0*{number}$", re.I)
+    for part in reversed(path.parts):
+        text = unicodedata.normalize("NFC", part.replace("_", " "))
+        flat = fold(text)
+        series_at = next((m for n in names if series_re(n) and (m := series_re(n).search(flat))), None) if len(flat) == len(text) else None
+        if series_at:
+            before = text[:series_at.start()]
+            text = (before if set(tokens(before)) - ARTICLES else "") + text[series_at.end():]
+        if part is path.parts[-1]:
+            text, own = marked.subn("", text, 1)
+        else:  # 'Artbooks 1-3/'
+            text, own = re.split(rf"[\s.-]*(?<![a-z0-9]){MARKER}?[\s.-]*#?\d", text, 1, re.I)[0], True
+        text = re.sub(r"\s+", " ", text if " " in text.strip() else text.replace(".", " ")).strip(" .-_,")
+        text = text.encode(errors="surrogateescape")[:min(150, max(room, 0))].decode(errors="ignore")
+        text = paired(text).strip(" .-_,")
+        if tokens(text) and not any(parse_volumes(text)[:2]):  # a number that would read as a volume or a chapter
+            return f"{series} SP{number:02d} - {text}"
+        if series_at and not own:  # the number was the series' own
+            break
+    return f"{series} SP{number:02d}"
+
+
+def known_names(kind, folder) -> tuple[list, list]:
+    """(other titles of the followed series kept in a folder, names of the other followed series)."""
+    rows = monitor.series_rows("WHERE kind = ?", (kind,))
+    ours = [n for s in rows if s["folder"] == folder for n in s["names"]]
+    same = {tuple(alias_tokens(n)) for n in (folder, *ours)}
+    return ours, [n for s in rows if not same & {tuple(alias_tokens(n)) for n in s["names"]} for n in s["names"]]
+
+
 def in_parts(files) -> set:
     """The archives of a set in several files ('x.rar' and 'x.r00', 'x.part1.rar', 'x.zip' and 'x.z01'): renamed or moved
     without the others, none of them opens."""

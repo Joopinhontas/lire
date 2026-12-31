@@ -2,9 +2,11 @@
 Whatever happens, that folder is left exactly as it was."""
 import asyncio
 import errno
+import json
 import os
 import shutil
 import time
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1187,6 +1189,34 @@ def test_a_download_removed_during_its_copy_is_not_announced(box, monkeypatch):
     monkeypatch.setattr(completed, "place_all", place_all)
     box.scan()
     assert told(box.main) == [] and "lire-placed" not in box.tags()
+
+
+def pages(box, *dirs):
+    """Folders of pages, as the files of a finished torrent: one page each, which says its folder."""
+    names = [f"R/{d}/1.jpg" for d in dirs]
+    box.finished(*names)
+    box.sync(*names)
+
+
+def made(box):
+    return sorted(p.name for p in (box.root / S).glob("*.cbz"))
+
+
+def follow(box, ref, folder, *names):
+    with box.main.db() as con:
+        con.execute("INSERT INTO series_monitor (kind, ref, lang, title, folder, names) VALUES ('manga', ?, 'fr', ?, ?, ?)",
+                    (ref, names[0], folder, json.dumps(names)))
+
+
+def test_pages_of_another_followed_series_or_of_an_artbook_never_take_the_number_of_a_volume(box):
+    follow(box, "4242", S, S, "Flower Tale")
+    follow(box, "77", "Hana Saga Z", "Hana Saga Z")
+    pages(box, "Tome 3", "Hana Saga Artbook 3", "Hana Saga Z T04", "Hana Saga Volumen 05", "Flower Tale 06")
+    box.scan()
+    held = {n: zipfile.ZipFile(box.root / S / n).read("0001.jpg").decode() for n in made(box)}
+    assert held == {"Hana Saga T03.cbz": "is R/Tome 3/1.jpg", "Hana Saga SP03 - Artbook.cbz": "is R/Hana Saga Artbook 3/1.jpg",
+                    "Hana Saga SP04 - Z.cbz": "is R/Hana Saga Z T04/1.jpg", "Hana Saga T05.cbz": "is R/Hana Saga Volumen 05/1.jpg",
+                    "Hana Saga T06.cbz": "is R/Flower Tale 06/1.jpg"}
 
 
 def test_the_start_packs_nothing_in_the_completed_folder(box):

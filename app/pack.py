@@ -5,11 +5,14 @@ twice. Lire packs the images next to the other volumes and its Kavita libraries 
 the original files stay where they are so the torrent keeps seeding.
 """
 import errno
+import itertools
 import os
 import re
 import shutil
 import zipfile
+import zlib
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 from parse import ARTICLES, PLAIN_AFTER, VARIANTS, fold, glued_volumes, parse_volumes
 
@@ -77,6 +80,13 @@ def named_volume(name: str):
     return next(iter(volumes)) if len(volumes) == 1 and not chapters_only else None
 
 
+class Pages(NamedTuple):
+    folder: str  # from the folder of the download
+    volumes: tuple  # one, or those of 'T01T02'
+    special: str | None  # the name of pages proven to be no volume
+    images: list
+
+
 def stated(name: str) -> tuple:
     """The volumes a folder of pages says it holds: 'Tome 64', 'T01T02'; () for a bare number, chapters or a range."""
     volume = named_volume(name)
@@ -91,26 +101,34 @@ def volumes_of_book(stem: str) -> tuple:
     return () if re.search(r" SP\d", stem) else stated(stem) or (lone_number(stem),)
 
 
-def volume_dirs(root: Path):
-    """(volume numbers, images in reading order) of each volume shipped as images: one folder of pages, or one folder per
-    volume holding one folder per chapter ('Tome 70/Chapitre 758/01.jpg'). A few pictures beside the book of the same
-    volume are its covers."""
+def volume_dirs(root: Path, reads=None):
+    """Each volume shipped as images: one folder of pages, or one folder per volume holding one folder per chapter
+    ('Tome 70/Chapitre 758/01.jpg'). `reads` (tidy.folder_reader): whether a folder is proven to be no volume of the
+    series, the title it says besides, and its name as a special; without it, any number is a volume. A title that comes
+    with a volume the series has under its own name in the same download is another one, all of it. A few pictures beside
+    the book of the same volume are its covers."""
     groups: dict[Path, tuple[tuple, list]] = {}
     for folder, images in image_dirs(root):
         inside = [folder, *(p for p in folder.parents if p == root or root in p.parents)]
         home = next((p for p in inside if any(stated(p.name))), None)  # the nearest that names its volume, 'T00' none
-        volumes = stated(home.name) if home else (volume_of(folder.name),)
+        volumes = stated(home.name) if home else (lone_number(folder.name),)
         if volumes == (None,) or (home and home != folder and len(parse_volumes(folder.name)[0]) > 1):
             continue
         groups.setdefault(home or folder, (volumes, []))[1].append((folder, images))
+    read = {home: reads(home.relative_to(root.parent), volumes[0]) if reads else (False, "", None)
+            for home, (volumes, _) in groups.items()}
+    own = {volumes for home, (volumes, _) in groups.items() if read[home][:2] == (False, "")}
+    others = {read[home][1] for home, (volumes, _) in groups.items() if volumes in own} - {""}
     books = [PurePosixPath(rel) for rel in files_under(root) if PurePosixPath(rel).suffix.lower() in BOOKS and not hidden(rel)]
     for home, (volumes, parts) in sorted(groups.items(), key=lambda group: group[1][0]):  # stable: first folder first
         rel = PurePosixPath(home.relative_to(root).as_posix())
-        if sum(len(images) for _, images in parts) <= COVERS and any(
-                rel in book.parents or volumes == volumes_of_book(book.stem) for book in books):
+        special, title, name = read[home]
+        special = name if special or title in others else None
+        if sum(len(images) for _, images in parts) <= COVERS and any(rel in book.parents or (
+                not special and volumes == volumes_of_book(book.stem)) for book in books):
             continue
         parts.sort(key=lambda part: [natural_key(home.joinpath(p)) for p in part[0].relative_to(home).parts])
-        yield volumes, [image for _, images in parts for image in images]
+        yield Pages(str(rel), volumes, special, [i for _, images in parts for i in images])
 
 
 def in_a_title(name: str) -> bool:
@@ -156,21 +174,58 @@ def glued_name(series: str, volumes, ext: str = ".cbz") -> str:
     return f"{series} {''.join(f'T{v:02d}' for v in volumes)}{ext}"
 
 
-def pack_images(content: Path, series_dir: Path, series: str, holds=None) -> list[str]:
+def checksum(path: Path) -> int:
+    crc = 0
+    with path.open("rb") as f:
+        while block := f.read(1 << 20):
+            crc = zlib.crc32(block, crc)
+    return crc
+
+
+def packed_as(images, archives) -> Path | None:
+    """The CBZ Lire made of these pages, whatever its name (the user may have renamed it): the size of each, then the
+    first and the last themselves."""
+    sizes = [image.stat().st_size for image in images]
+    for path in archives:
+        try:
+            if not 0 < path.stat().st_size - sum(sizes) <= 1000 * (len(sizes) + 1):  # pages are stored as they are
+                continue
+            with zipfile.ZipFile(path) as archive:
+                pages = archive.infolist()
+        except (OSError, zipfile.BadZipFile):
+            continue
+        if [p.file_size for p in pages] == sizes and all(pages[n].CRC == checksum(images[n]) for n in (0, -1)):
+            return path
+    return None
+
+
+def free_name(folder: Path, name: str) -> Path:
+    """'<name>.cbz', then '<name>+2.cbz', as tidy names a second file."""
+    names = (f"{name}{'' if n == 1 else f'+{n}'}.cbz" for n in itertools.count(1))
+    return next(folder / n for n in names if not os.path.lexists(folder / n))
+
+
+def pack_images(content: Path, series_dir: Path, series: str, holds=None, reads=None) -> list[str]:
     """Write '<series> T<nn>.cbz' for every volume shipped as images the series has no archive for yet. `holds`: the
     volumes an archive of the series stands for, from its name (tidy.volumes_held); a half volume or an artbook is not
-    the volume. A page keeps no date a zip cannot write (before 1980), and nothing unfinished stays behind."""
+    the volume. `reads`: see volume_dirs; what is proven to be no volume is packed as a special, no reader lists loose
+    images. A page keeps no date a zip cannot write (before 1980), and nothing unfinished stays behind."""
     holds = holds or (lambda stem: {volume_of(stem)} - {None})
-    have = set()
+    made, have, archives = [], set(), []
     for archive in series_dir.rglob("*"):
         if archive.suffix.lower() in ARCHIVES and not hidden(archive.relative_to(series_dir)) and archive.is_file():
+            archives.append(archive)
             have |= holds(archive.stem)
-    made = []
-    for volumes, images in volume_dirs(content):
-        target = series_dir / (glued_name(series, volumes) if len(volumes) > 1 else
-                               volume_name(series, volumes[0], width=3 if volumes[0] >= 100 else 2))
-        if have.issuperset(volumes) or target.exists():
+    for _, volumes, special, images in volume_dirs(content, reads):
+        if packed_as(images, [path for path in archives if path.suffix.lower() == ".cbz"]):
             continue
+        if special:
+            target = free_name(series_dir, special)
+        else:
+            target = series_dir / (glued_name(series, volumes) if len(volumes) > 1 else
+                                   volume_name(series, volumes[0], width=3 if volumes[0] >= 100 else 2))
+            if have.issuperset(volumes) or target.exists():
+                continue
         if shutil.disk_usage(series_dir).free < sum(image.stat().st_size for image in images):
             raise OSError(errno.ENOSPC, "not enough room for", str(target))  # known before writing for nothing
         partial = target.with_name(target.name + ".part")
@@ -182,6 +237,7 @@ def pack_images(content: Path, series_dir: Path, series: str, holds=None) -> lis
         except BaseException:
             partial.unlink(missing_ok=True)  # a '.part' left there would read as a download under way for ever
             raise
-        have |= set(volumes)
+        have |= set() if special else set(volumes)
+        archives.append(target)
         made.append(target.name)
     return made
