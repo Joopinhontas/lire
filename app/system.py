@@ -174,7 +174,8 @@ def disks():
             continue
         seen.add(dev)
         usage = shutil.disk_usage(path)
-        out.append({"label": label, "path": str(path), "total": usage.total, "free": usage.free})
+        out.append({"label": label, "path": str(path), "total": usage.total, "free": usage.free,
+                    "level": disk_level(usage.free, usage.total)})
     return out
 
 
@@ -224,8 +225,8 @@ async def health(fresh: bool = False):
     for name, problem in m.loop_problems().items():
         out.append({"level": "error", "code": f"loop_{problem}", "params": {"task": name}})
     for d in disks():
-        if level := disk_level(d["free"], d["total"]):
-            out.append({"level": level, "code": "disk_low",
+        if d["level"]:
+            out.append({"level": d["level"], "code": "disk_low",
                         "params": {"path": d["path"], "free": d["free"]}})
     lost = await monitor.lost_shelves()
     for (kind, lang), x in lost.items():

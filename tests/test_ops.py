@@ -465,7 +465,7 @@ def test_health_checks(ops, monkeypatch, tmp_path):
 
     monkeypatch.setattr(system, "services", fake_services)
     monkeypatch.setattr(system, "disks", lambda: [{"label": "manga:fr", "path": "/library/manga", "total": 1e12,
-                                                   "free": 2e8}])
+                                                   "free": 2e8, "level": "error"}])
     main.LOOPS.clear()
     main.LOOPS["scanner"] = {"task": Dead(), "beat": time.time(), "stale": 900}
     items = admin(main).get("/api/admin/system/health").json()["items"]
@@ -482,6 +482,22 @@ def test_health_checks(ops, monkeypatch, tmp_path):
     (600e9, 10e12, None), (400e9, 10e12, "warning"), (0.9e9, 10e12, "error")])
 def test_free_space_is_judged_by_the_size_of_the_disk(ops, free, total, level):
     assert ops[3].disk_level(free, total) == level
+
+
+def test_an_empty_state_volume_of_1_gb_is_not_low(ops, monkeypatch):
+    main, _, _, system = ops
+
+    async def no_services(fresh=False):
+        return {}
+
+    monkeypatch.setattr(system, "services", no_services)
+    client, usage = admin(main), system.shutil._ntuple_diskusage
+    for free, level in ((981_000_000, None), (40_000_000, "error")):
+        monkeypatch.setattr(system.shutil, "disk_usage", lambda path: usage(1_021_000_000, 1_021_000_000 - free, free))
+        disks = client.get("/api/admin/system/status").json()["disks"]
+        assert disks and {d["level"] for d in disks} == {level}
+        low = [i["level"] for i in client.get("/api/admin/system/health").json()["items"] if i["code"] == "disk_low"]
+        assert set(low) == ({level} if level else set())
 
 
 def test_tasks_run_now_and_logs(ops):

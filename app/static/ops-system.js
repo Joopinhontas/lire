@@ -55,7 +55,7 @@ async function status(token, box, fresh = false) {
     <section class="ops-section" aria-labelledby="h-disk"><div class="section-head"><h2 id="h-disk">${h.esc(h.t("ops.st.disks"))}</h2></div>
       <div class="list">${s.disks.map((d) => {
         const used = d.total ? 1 - d.free / d.total : 0;
-        const low = d.free < 5e9 || d.free < 0.05 * d.total;
+        const low = !!d.level;
         return `<div class="row" data-tone="${low ? "bad" : "idle"}"><span class="row-lead" aria-hidden="true">${low ? ICON.alert : ICON.disk}</span>
           <div class="row-main"><div class="row-title"><code>${h.esc(d.path)}</code></div><div class="row-meta tnum">${h.esc(h.t("ops.st.free", { free: h.fmtSize(d.free), total: h.fmtSize(d.total) }))}${low ? badge(ICON.alert, h.t("ops.st.low"), "bad") : ""}</div></div>
           <div class="bar" data-tone="${low ? "bad" : "idle"}" role="progressbar" aria-label="${h.esc(h.t("ops.st.used", { path: d.path }))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(used * 100)}"><span data-p="${used.toFixed(3)}"></span></div></div>`;
