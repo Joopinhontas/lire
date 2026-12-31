@@ -238,6 +238,12 @@ def misplaced(rel: str, title, volume, series: str, names, bare_beside: dict) ->
         if rests and not held and all((w := set(tokens(r))) and not w & FILLER for r in rests):
             return True
     return False
+def in_parts(files) -> set:
+    """The archives of a set in several files ('x.rar' and 'x.r00', 'x.part1.rar', 'x.zip' and 'x.z01'): renamed or moved
+    without the others, none of them opens."""
+    begun = {m[1].lower() for f in files if (m := re.fullmatch(r"(.*)\.[r-z]\d\d", f, re.I | re.S))}
+    return {f for f in files if re.search(r"\.part\d+\.rar$", f, re.I)
+            or (f.lower().endswith((".rar", ".zip")) and f.lower()[:-4] in begun)}
 
 
 def plan_folder(series: str, files, held=None, names=()) -> dict:
@@ -247,7 +253,7 @@ def plan_folder(series: str, files, held=None, names=()) -> dict:
     `names` are the other titles of the series. Unchanged files are not listed; running the plan, then planning again,
     gives no move (idempotent)."""
     held = held or {}
-    found, unmapped, read, bare = [], [], [], {}
+    found, unmapped, read, bare, parts = [], [], [], {}, in_parts(files)
     for rel in sorted(files):
         path = PurePosixPath(rel)
         if path.suffix.lower() not in ARCHIVES or hidden(rel):
@@ -262,7 +268,7 @@ def plan_folder(series: str, files, held=None, names=()) -> dict:
         # A title Lire does not know may be the series under another name, or another series kept in its folder: it is
         # the series only when it is alone and brings what the folder has not.
         other = kind == "T" and title and (len(titles) > 1 or volume in own)
-        if kind is None or other or (kind == "T" and misplaced(rel, title, volume, series, names, bare)):
+        if kind is None or other or rel in parts or (kind == "T" and misplaced(rel, title, volume, series, names, bare)):
             unmapped.append(rel)
         else:
             found.append((rel, kind, volume, PurePosixPath(rel).suffix.lower()))

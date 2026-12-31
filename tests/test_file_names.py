@@ -107,6 +107,16 @@ def test_a_title_lire_does_not_know_never_takes_the_name_of_an_owned_volume():
         "x/Fleur T04.cbz": "Hana Saga T04+2.cbz"}
 
 
+def test_an_archive_in_several_files_stays_whole():
+    sets = ["R/Hana Saga T01.rar", "R/Hana Saga T01.r00", "R/Hana Saga T01.r01", "Hana.Saga.T02.part1.rar", "Hana.Saga.T02.part2.rar",
+            "R/Hana Saga T03.PART01.RAR", "R/Hana Saga T04.zip", "R/Hana Saga T04.z01"]
+    alone = ["R/Hana Saga T05.rar", "R/Hana Saga T06.zip", "R/Hana Saga T07 part1.cbz"]
+    plan = plan_folder(S, [*sets, *alone])
+    assert moves(plan) == {"R/Hana Saga T05.rar": "Hana Saga T05.rar", "R/Hana Saga T06.zip": "Hana Saga T06.zip",
+                           "R/Hana Saga T07 part1.cbz": "Hana Saga T07.cbz"}
+    assert set(plan["unmapped"]) == {f for f in sets if f.lower().endswith((".rar", ".zip"))}
+
+
 def test_hidden_and_system_files_are_not_tidied():
     files = ["._Hana.Saga.T01.cbz", ".stversions/Hana Saga T02.cbz", "@eaDir/Hana.Saga.T03.cbz", "Hana.Saga.T01.cbz"]
     assert moves(plan_folder(S, files)) == {"Hana.Saga.T01.cbz": "Hana Saga T01.cbz"}

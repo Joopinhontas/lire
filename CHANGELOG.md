@@ -8,6 +8,7 @@ All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.c
 - With completed folders, a volume no longer keeps the name of its release when the download client, or a proxy in front of it, lists a tag a moment after it was set. A rename that failed for a reason that may pass is tried again for about three days.
 - **The number of a title no longer becomes a volume.** "Naruto - Le 7e Hokage" was renamed to volume 7, in place of the real one, and "Fairy Tail S T01" was taken for volume 1 of Fairy Tail. Files already renamed keep the name they got.
 - **A "Hors-série" without a number is a special**, renamed "SP01" like "HS" and "Artbook".
+- **An archive split in several files stays whole**: it keeps its names and its folder. Only its ".rar" was renamed and moved.
 
 ## [3.6.0] - 2026-12-30
 
