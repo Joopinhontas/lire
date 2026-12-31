@@ -108,7 +108,7 @@ qBittorrent reste le client par défaut, et Lire peut en piloter autant que voul
 
 | Client | Protocole | Ce qu'il ne sait pas faire |
 | --- | --- | --- |
-| qBittorrent | torrent | Tout marche, comme avant |
+| qBittorrent | torrent | Tout marche, comme avant ; ses étiquettes [peuvent être gardées par Lire](#les-étiquettes-de-lire-dans-qbittorrent) |
 | Transmission | torrent | Renomme seulement dans le même dossier : un fichier qui en sortirait garde son nom ; pas d'étiquettes (Lire les garde) |
 | Deluge (Web UI) | torrent | Pas d'étiquettes : Lire les garde lui-même |
 | rTorrent / ruTorrent (XML-RPC, `/RPC2`) | torrent | Ni renommage, ni déplacement, ni ordre de file, ne supprime jamais les fichiers |
@@ -116,6 +116,16 @@ qBittorrent reste le client par défaut, et Lire peut en piloter autant que voul
 | NZBGet | usenet | Pas de revérification, ne supprime jamais les fichiers |
 
 La page affiche ces limites pour chaque client, et Activité ne propose que les actions que le client d'un téléchargement sait faire. Les résultats usenet apparaissent dans les recherches dès qu'un client usenet est actif ; le nombre de sources et son minimum ne les concernent pas. Dans le client usenet, range chaque catégorie dans un sous-dossier de son rayon (par exemple `/data/manga/.usenet`) : à la fin d'un téléchargement, Lire le déplace dans le dossier de la série, sans jamais rien écraser ; s'il ne peut pas (dossier que Lire ne voit pas, droits), Activité dit pourquoi. Une base 2.4 continue de marcher : ses réglages `QBIT_*` deviennent le premier client, et un client qBittorrent dont l'adresse, l'identifiant ou le mot de passe reste vide continue de les suivre. SABnzbd vérifie les noms d'hôte : ajoute celui par lequel Lire le joint à son `host_whitelist`.
+
+### Les étiquettes de Lire dans qBittorrent
+
+Lire écrit ce qu'il sait d'un torrent sous forme d'étiquettes : `lire`, la série (`lire-105398`), la langue, `lire-picked`, `lire-scanned`... **Garder les étiquettes de Lire hors de qBittorrent**, dans les réglages d'un client qBittorrent, n'y laisse que `lire` et garde le reste dans la base de Lire, comme pour les clients sans étiquettes. Désactivé par défaut.
+
+- L'activer copie les étiquettes dans la base, les y vérifie, les retire des torrents, puis, environ deux minutes plus tard, supprime les noms qu'aucun torrent ne porte plus. Les étiquettes qui n'ont pas la forme de celles de Lire ne sont jamais touchées, celles de **Étiquettes ajoutées à chaque téléchargement** comprises. Une des tiennes qui a cette forme (`lire-2025`) est prise pour une de Lire sur un torrent qui porte `lire`, et seulement là. Le désactiver les réécrit.
+- Interrompu, ou refusé par le client, rien n'est perdu : Lire continue avec ce qu'il sait, réessaie toutes les heures, et Système > État le dit. Un proxy qui filtre le client doit laisser passer `torrents/addTags`, `torrents/removeTags`, `torrents/tags` et `torrents/deleteTags`.
+- `lire` reste, car elle dit qu'un torrent est à Lire : pose-la sur un torrent pour le lui confier, retire-la pour le reprendre.
+- Les autres étiquettes ne se lisent plus et ne se corrigent plus dans qBittorrent. Si la base est perdue, il ne reste que `lire`. Si elle est restaurée d'une sauvegarde, tout ce que Lire a noté après cette sauvegarde a disparu : les torrents ajoutés depuis n'ont plus que `lire`, et les tomes importés depuis sont importés de nouveau. Pour ces torrents, Lire ne sait plus la série, la langue, ni qu'ils étaient déjà importés. Il prend alors ceux qui sont terminés pour des nouveaux : ils sont annoncés de nouveau, un fichier que tu as renommé reprend le nom de Lire, et avec un dossier des téléchargements terminés un tome que tu as supprimé revient. Sauvegarde souvent la base, ou laisse ce réglage désactivé.
+- Retirer le client de Lire oublie aussi ses étiquettes, et une version plus ancienne de Lire ne connaît pas ce réglage : désactive-le d'abord, et attends que les étiquettes soient revenues. Un script qui enregistre le client par l'API sans `tags_in_lire` le désactive aussi, et les étiquettes sont réécrites.
 
 ### Un client sur une autre machine, ou des téléchargements à part
 
