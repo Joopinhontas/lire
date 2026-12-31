@@ -1,10 +1,10 @@
 // Settings: one page per section, fields built from /api/admin/settings. What people change stands first; the rest
 // (addresses, keys, folders, categories) is folded. A field says where its value comes from when it is not the
 // default (saved here, environment); secrets are write-only ("set" / "not set").
-import { h, ICON, badge, busy, fmtDate, ui } from "./ops-core.js?v=38";
-import { settingsPage } from "./settings-frame.js?v=38";
-import * as connections from "./ops-connect.js?v=38";
-import * as kinds from "./kinds.js?v=38";
+import { h, ICON, badge, busy, fmtDate, ui } from "./ops-core.js?v=39";
+import { settingsPage } from "./settings-frame.js?v=39";
+import * as connections from "./ops-connect.js?v=39";
+import * as kinds from "./kinds.js?v=39";
 
 // [section, slug, groups]; group: [name, keys, service to test, advanced keys].
 const SECTIONS = [

@@ -29,7 +29,7 @@ from i18n import tr
 
 router = APIRouter()
 log = logging.getLogger("lire")
-VERSION = "3.6.0"
+VERSION = "3.7.0"
 STARTED = time.time()
 PROXY_SEEN = 86400  # an undeclared proxy is reported while it was seen in the last day
 BACKUP_RE = re.compile(r"^lire-\d{8}-\d{6}(-[a-z]+)?\.db$")

@@ -2,7 +2,9 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
-## Unreleased
+## [3.7.0] - 2026-12-31
+
+Written by @nicodarge (#40).
 
 ### Added
 - **Lire tells when a finished download is not filed.** A copy or a packing that fails, a library that is not mounted, files Lire cannot see: only Activity said so. It is now a health problem, shown in System > Status and sent to your connections, then once more when it is over. Files that may still come are given the hours of "Stuck after" first. Downloads held back by the same problem share one message.

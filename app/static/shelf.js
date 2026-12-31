@@ -2,9 +2,9 @@
 //   drawNow      the library page, "Continue": what this person is reading or listening to
 //   render       #/etagere/<id>: a series of the library, its real volumes, what is missing around them
 //   SeriesShelf  the volumes of a series page, while indexers answer and downloads move
-import * as kinds from "./kinds.js?v=38";
-import { menu } from "./pop.js?v=38";
-import { Rayon, glowOf, land, light, stripOf, takeOff } from "./rayon.js?v=38";
+import * as kinds from "./kinds.js?v=39";
+import { menu } from "./pop.js?v=39";
+import { Rayon, glowOf, land, light, stripOf, takeOff } from "./rayon.js?v=39";
 
 let c = null; // helpers from app.js: api, esc, t, tn, toast, ...
 let shown = null; // the shelf on screen, stopped when the page changes
