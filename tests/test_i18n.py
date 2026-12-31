@@ -44,6 +44,13 @@ def test_every_language_has_every_server_message_and_notification(app_module):  
     assert "1,5" in connect.health_text("de", low) and "1.5" in connect.health_text("en", low)
 
 
+def test_every_task_has_a_name(app_module):  # noqa: F811
+    """System > Tasks builds these keys from the plan, which i18n_parity.mjs cannot see."""
+    static = Path(__file__).parent.parent / "app" / "static"
+    words = "".join(p.read_text(encoding="utf-8") for p in static.glob("*i18n.js"))
+    assert [name for name in app_module.LOOP_PLAN if f'"ops.task.{name}":' not in words] == []
+
+
 def test_a_synopsis_in_another_language_starts_from_english(app_module, monkeypatch):  # noqa: F811
     main = app_module
     monkeypatch.setattr(main.svc, "OLLAMA_URL", "")
