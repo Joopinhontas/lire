@@ -50,6 +50,7 @@ SPECIAL_WORDS = EXTRAS | {"hs", "special", "speciale", "speciaux"}
 NOT_A_VOLUME = {"artbook", "artbooks", "databook", "databooks", "fanbook", "fanbooks", "guidebook", "guidebooks",
                 "sketchbook"}  # wherever they stand in a name; a guide or a bonus only counts before the number
 SPECIAL_FIRST = SPECIAL_WORDS | NOT_A_VOLUME | {"sp", "hors", "guides", "specials"}
+HORS_SERIE_RE = re.compile(r"(?<![a-z])hors[^a-z0-9]*series?(?![a-z])")  # 'hors' alone may be a word of a title
 CHAPTER_WORDS = {"chapitre", "chapitres", "chapter", "chapters", "chap", "chaps", "ch", "chp"}
 # Words between the series name and the number that do not make it another series ('One Piece Edition Originale T01').
 FILLER = NOISE | ARTICLES | STOP_TOKENS | REMAINDER_FILLER | OFFICIAL | UNOFFICIAL | set(VARIANTS) | set(FORMATS) | {
@@ -116,6 +117,12 @@ def before_number(rest: str, volume: int) -> str:
     return IN_ONE_RE.sub(" ", text[:at.start()] if at else text)
 
 
+def says_special(rest: str) -> bool:
+    """A folded name that says a special and no volume: 'HS', 'Hors-série', 'Artbook'."""
+    return not any(parse_volumes(rest)[:2]) and bool(
+        set(tokens(HORS_SERIE_RE.sub(" hs ", rest))) & (SPECIAL_WORDS | NOT_A_VOLUME))
+
+
 def read_name(stem: str, series: str, names=()):
     """(kind, volume, title): 'T' and the volume for one volume, 'SP' for a special, None for anything else (chapters,
     ranges, a numbered artbook, a spin-off). `title` is '' when the file names the series (`series`, or one of `names`,
@@ -131,7 +138,7 @@ def read_name(stem: str, series: str, names=()):
             odd = {w for w in lead if w not in FILLER and not (w.isdigit() and (len(w) == 4 or int(w) == volume))}
             if not odd and not said & NOT_A_VOLUME:
                 return "T", volume, ""
-        elif not any(parse_volumes(rest)[:2]) and set(tokens(rest)) & (SPECIAL_WORDS | NOT_A_VOLUME):
+        elif says_special(rest):
             return "SP", None, ""
     if rests or any(alias_tokens(n) and strip_series(stem, n) != strip_series(stem, "") for n in (series, *names)):
         return None, None, ""  # it names the series and something more: a spin-off, or a title that contains it
@@ -142,7 +149,7 @@ def read_name(stem: str, series: str, names=()):
     if volume and volume >= 1:
         special = set(lead) & SPECIAL_FIRST or said & NOT_A_VOLUME
         return (None, None, title) if special else ("T", volume, title)
-    if not any(parse_volumes(rest)[:2]) and set(tokens(rest)) & (SPECIAL_WORDS | NOT_A_VOLUME):
+    if says_special(rest):
         return "SP", None, title
     return None, None, title
 

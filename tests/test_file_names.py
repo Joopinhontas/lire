@@ -65,6 +65,17 @@ def test_specials_without_a_number_and_other_titles_of_the_series():
     assert classify("Flower Tale Z T02", S, ("Flower Tale",)) is None
 
 
+@pytest.mark.parametrize("stem", ["Hana Saga Hors-S\u00e9rie", "Hana Saga Hors Serie", "Hana.Saga.Hors.S\u00e9rie.FRENCH.CBZ",
+                                  "Hana Saga - Hors-s\u00e9ries", "Hana Saga HS - Le d\u00e9but", "Hana Saga Hors-s\u00e9rie - Le d\u00e9but"])
+def test_a_hors_serie_without_a_number_is_a_special(stem):
+    assert classify(stem, S) == ("SP", None)
+    assert moves(plan_folder(S, [f"R/{stem}.cbz"])) == {f"R/{stem}.cbz": "Hana Saga SP01.cbz"}
+
+
+def test_hors_alone_is_a_word_of_a_title():
+    assert classify("Hana Saga - Hors du temps", S) is None
+
+
 def test_the_volumes_an_archive_stands_for():
     assert volumes_held("Hana Saga T01-T03", S) == {1, 2, 3} and volumes_held("Hana Saga T04", S) == {4}
     for stem in ("Hana Saga T01-T10 (extraits)", "Hana Saga T12.5", "Hana Saga - Artbook Tome 5", "Hana Saga Z T01-T03"):

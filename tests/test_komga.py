@@ -68,6 +68,12 @@ def test_books_become_volumes_numbered_by_file_name(komga_only):
     assert services.owned_numbers(list(vols.values())) == {1, 2, 3, 4}
 
 
+def test_a_hors_serie_is_a_special_in_komga_too(komga_only):
+    import komga
+    books = [{"id": n, "url": f"/manga/Hana Saga/Hana Saga {n}.cbz"} for n in ("T01", "HS", "Hors-s\u00e9rie", "Hors-S\u00e9rie 2")]
+    assert {v["minNumber"]: len(v["chapters"]) for v in komga.volumes_of(books, "Hana Saga")} == {1: 1, komga.SPECIAL: 3}
+
+
 def test_loose_books_keep_their_album_number(komga_only):
     import komga
     import services
