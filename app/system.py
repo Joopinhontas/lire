@@ -194,6 +194,13 @@ async def status(fresh: bool = False):
 DISK_WARN, DISK_ERROR = 5e9, 1e9
 
 
+def disk_level(free, total):
+    """None while there is room. A small volume, such as a state folder of 1 GB, is judged on its share left."""
+    if free >= max(min(DISK_WARN, 0.2 * total), 0.05 * total):
+        return None
+    return "error" if free < min(DISK_ERROR, 0.05 * total) else "warning"
+
+
 @router.get("/api/admin/system/health")
 async def health(fresh: bool = False):
     """Problems with an explanation code and a fix code, both translated by the page."""
@@ -217,8 +224,8 @@ async def health(fresh: bool = False):
     for name, problem in m.loop_problems().items():
         out.append({"level": "error", "code": f"loop_{problem}", "params": {"task": name}})
     for d in disks():
-        if d["free"] < DISK_WARN or d["free"] < 0.05 * d["total"]:
-            out.append({"level": "error" if d["free"] < DISK_ERROR else "warning", "code": "disk_low",
+        if level := disk_level(d["free"], d["total"]):
+            out.append({"level": level, "code": "disk_low",
                         "params": {"path": d["path"], "free": d["free"]}})
     lost = await monitor.lost_shelves()
     for (kind, lang), x in lost.items():

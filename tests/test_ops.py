@@ -475,6 +475,15 @@ def test_health_checks(ops, monkeypatch, tmp_path):
     main.LOOPS.clear()
 
 
+@pytest.mark.parametrize("free, total, level", [
+    (0.98e9, 1e9, None), (0.2e9, 1e9, None), (0.19e9, 1e9, "warning"), (0.04e9, 1e9, "error"), (0, 1e9, "error"),
+    (4e9, 20e9, None), (3.9e9, 20e9, "warning"), (0.9e9, 20e9, "error"),
+    (5e9, 100e9, None), (4.9e9, 100e9, "warning"), (0.9e9, 100e9, "error"),
+    (600e9, 10e12, None), (400e9, 10e12, "warning"), (0.9e9, 10e12, "error")])
+def test_free_space_is_judged_by_the_size_of_the_disk(ops, free, total, level):
+    assert ops[3].disk_level(free, total) == level
+
+
 def test_tasks_run_now_and_logs(ops):
     main, _, _, system = ops
     client = admin(main)
