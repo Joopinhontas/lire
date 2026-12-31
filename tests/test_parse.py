@@ -212,6 +212,16 @@ def test_a_number_after_the_name_may_start_another_title(title, series, ok):
     assert (r.reject is None and 3 in r.volumes) if ok else r.reject == "other_series"
 
 
+@pytest.mark.parametrize("title,series,ok", [
+    ("Iron Petals S T01 [CBZ] FR", "Iron Petals", False), ("Iron.Petals.S.T01.FRENCH.CBZ", "Iron Petals", False),
+    ("Iron Petals S T01 [CBZ] FR", "Iron Petals S", True), ("Iron Petals Collector's Edition T01 [CBZ] FR", "Iron Petals", True),
+    ("Iron Petals's T01 [CBZ] FR", "Iron Petals", True), ("Iron Petals\u00b4s T01 [CBZ] FR", "Iron Petals", True),
+    ("Iron Petals`s T01 [CBZ] FR", "Iron Petals", True), ("Iron.Petals.s.T01.FR.CBZ", "Iron Petals", True), ("Yokai's Garden T01 [CBZ] FR", "Yokai's Garden", True)])
+def test_a_lone_s_after_the_name_makes_another_title(title, series, ok):
+    r = read(title, series)
+    assert (r.reject is None and r.volumes == {1}) if ok else r.reject == "other_series"
+
+
 def test_a_series_named_with_a_number_is_not_the_shorter_one():
     from parse import match_series
     assert not match_series("Yokai No. 8", [["yokai"]])[0]  # a library series, not a release

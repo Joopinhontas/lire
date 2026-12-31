@@ -37,6 +37,27 @@ def test_spin_offs_halves_chapters_and_ranges_are_left_alone(stem):
     assert classify(stem, S) is None
 
 
+@pytest.mark.parametrize("stem", ["Hana Saga - Le 7e Hokage", "Hana Saga - Le 7\u00e8me Hokage", "Hana Saga - Les 3 ninjas",
+                                  "Hana.Saga.Les.3.ninjas", "Hana Saga 7e Hokage", "Hana Saga - The 3rd Kind", "Le 7e Hokage"])
+def test_the_number_of_a_title_is_no_volume(stem):
+    assert classify(stem, S) is None and not volumes_held(stem, S)
+
+
+@pytest.mark.parametrize("stem,volume", [
+    ("Hana Saga 5e tome", 5), ("Hana Saga - 5\u00e8me volume", 5), ("Hana Saga T05 2e \u00e9dition", 5), ("Hana Saga 05 Le combat", 5),
+    ("Hana Saga, Les 12 - Fleur", 12), ("Hana Saga l'int\u00e9grale 05", 5), ("Hana Saga Collector's Edition T01", 1),
+    ("Hana Saga's T01", 1), ("Hana Saga 5e", 5), ("Hana Saga 5e \u00e9dition", 5), ("Hana Saga 05d", 5)])
+def test_a_number_beside_such_words_is_still_a_volume(stem, volume):
+    assert classify(stem, S) == ("T", volume)
+
+
+def test_a_series_whose_name_ends_with_a_lone_s_is_another_one():
+    assert classify("Hana Saga S T01", S) is None and volumes_held("Hana Saga S T01-T03", S) == set()
+    assert classify("Hana Saga S T01", "Hana Saga S") == ("T", 1)
+    files = ["R/Hana Saga S T01.cbz", "R/Hana Saga T01.cbz", "Hana Saga S/T02.cbz", "S/T03.cbz"]
+    assert moves(plan_folder(S, files)) == {"R/Hana Saga T01.cbz": "Hana Saga T01.cbz", "S/T03.cbz": "Hana Saga T03.cbz"}
+
+
 def test_specials_without_a_number_and_other_titles_of_the_series():
     assert classify("Hana Saga - Artbook", S) == ("SP", None) == classify("Hana Saga SP01+2", S)
     assert classify("Kaiju No. 8 - Le Guide", "Kaiju No. 8") == ("SP", None)

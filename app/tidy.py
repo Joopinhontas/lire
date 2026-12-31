@@ -36,7 +36,7 @@ from dlclients import PLACED_TAG
 from i18n import tr
 from pack import ARCHIVES, IMAGES, files_under, hidden, volume_name, volume_of
 from parse import ARTICLES, EXTRAS, FORMATS, IN_ONE_RE, MARKER, NOISE, OFFICIAL, REMAINDER_FILLER, STOP_TOKENS, \
-    UNOFFICIAL, VARIANTS, _strip_meta, alias_tokens, fold, parse_volumes, tokens
+    UNOFFICIAL, VARIANTS, _strip_meta, alias_tokens, fold, lone_s, parse_volumes, tokens
 from parse_book import AUDIO_FORMATS, EBOOK_FORMATS, SAMPLE_WORDS
 from pydantic import BaseModel, Field
 
@@ -93,10 +93,11 @@ def series_re(series: str):
 
 def after_series(stem: str, series: str):
     """The file name after the series name, None when it does not name that series: another word glued before it
-    ('Shin Hana Saga T01') is another title, a collection set apart by a dash ('100% Marvel - Punisher') is not."""
+    ('Shin Hana Saga T01') is another title, a collection set apart by a dash ('100% Marvel - Punisher') is not. A lone
+    'S' after it is one too ('Hana Saga S T01')."""
     text, name = fold(_strip_meta(stem)).replace("#", " "), series_re(series)
     match = name.search(text) if name else None
-    if not match:
+    if not match or lone_s(stem, text[match.end():]):
         return None
     before = text[:match.start()]
     apart = re.search(r"(?:[\s._]-[\s._]*|[:|/]\s*)$", before)
@@ -206,6 +207,10 @@ def strangers(folder: Path, names, author: str | None = None, listed=frozenset()
     return sorted(out)
 
 
+def says_s(text: str, names) -> bool:
+    return any((rest := strip_series(text, n)) != strip_series(text, "") and lone_s(text, rest) for n in names)
+
+
 def misplaced(rel: str, title, volume, series: str, names, bare_beside: dict) -> bool:
     """A file that only says a number ('012.cbz', 'T01.cbz') is what its folder says: a chapter in 'Chapitre 012/' or
     beside other numbers in 'Tome 01/', a volume of something else in 'Artbooks/' or 'Hana Saga Z/'."""
@@ -219,6 +224,8 @@ def misplaced(rel: str, title, volume, series: str, names, bare_beside: dict) ->
                 volume not in held or len(bare_beside.get(str(path.parent), ())) > 1))):
             return True
         if words & SPECIAL_FIRST and not held:
+            return True
+        if not held and says_s(folder, (series, *names)):  # 'Hana Saga S/'
             return True
         rests = [r for r in (after_series(folder, n) for n in (series, *names)) if r is not None]
         if rests and not held and all((w := set(tokens(r))) and not w & FILLER for r in rests):

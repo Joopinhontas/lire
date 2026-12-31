@@ -116,6 +116,7 @@ EDITIONS = {
     "master": "Master",
 }
 REMAINDER_FILLER = {"en", "de", "du", "des", "d", "v", "version", "s"}  # "s": English possessive (Collector's)
+LONE_S_RE = re.compile(r"(?<![A-Za-z0-9'\u2018\u2019\u00b4`\u02bc\u2032])S(?![A-Za-z0-9])")  # a capital, no possessive: "Fairy Tail S"
 EXTRAS = {
     "artbook", "art", "guide", "anthologie", "anthology", "databook", "fanbook", "roman", "romans", "novel",
     "illustration", "illustrations", "bonus", "characters", "doujinshi", "calendrier", "coloriage",
@@ -300,6 +301,12 @@ def _spaced(s):
 PLAIN_AFTER = NOISE | VARIANTS.keys() | REMAINDER_FILLER | OFFICIAL | UNOFFICIAL | FORMATS.keys() | {
     "a", "au", "to", "and", "of", "sur", "by", "par", "hs", "tome", "tomes", "tomo", "tomos", "band", "vol", "vols", "volume",
     "volumes", "volumi"}
+
+
+def lone_s(name, rest) -> bool:
+    """The `rest` of a name after its series starts with an S that is a word of the title: "Fairy Tail S T01". Not the
+    one of "Collector's", whatever became of its apostrophe ("Fairy.Tail.s.T01")."""
+    return bool(re.match(r"[^a-z0-9]*s(?![a-z0-9])", rest or "") and LONE_S_RE.search(name))
 
 
 def _worded(s, end, names=frozenset()):
@@ -509,7 +516,8 @@ def match_series(title, aliases, loose=frozenset(), authors=frozenset(), numbere
                         return False, variant, "spin_off", alias
                     elif tok not in NOISE and tok not in ARTICLES and tok not in REMAINDER_FILLER and tok not in authors:
                         leftover.append(tok)
-                if leftover or _sequel(rest, authors) or (tuple(alias) in loose and _subtitle(rest, known)):
+                if (leftover or _sequel(rest, authors) or (tuple(alias) in loose and _subtitle(rest, known))
+                        or (after[:1] == ["s"] and lone_s(title, _tail(segment, alias)))):
                     best_reason = "other_series"
                     continue
                 return True, variant, None, alias

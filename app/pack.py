@@ -11,13 +11,20 @@ import shutil
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from parse import parse_volumes
+from parse import ARTICLES, PLAIN_AFTER, VARIANTS, fold, parse_volumes
 
 IMAGES = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".bmp"}
 ARCHIVES = {".cbz", ".cbr", ".cb7", ".zip", ".rar", ".7z", ".pdf", ".epub"}
 # Folders a NAS, a sync tool or a system keeps for itself: what lies in them is no book of the library.
 SYSTEM_DIRS = {"#recycle", "#snapshot", "@eadir", "@recycle", "@recently-snapshot", "@tmp", "$recycle.bin", "lost+found",
                "system volume information"}
+# A number a title may hold: an ordinal ('Le 7e Hokage'), or one after an article ('Les 3 ninjas').
+TITLE_NUMBER_RE = re.compile(r"(?<!\d)[1-9]\d*(?:er|e?re|e|i?eme|o|n?de|nd|st|rd|th)(?![a-z0-9])"
+                             rf"|(?<![a-z0-9])(?<!, )(?:{'|'.join(sorted(ARTICLES))})\s+[1-9]\d*(?![a-z0-9])")
+# After such a number, the word that says what it counts: '5e partie', 'La 5 parte', '5th issue'.
+COUNTED = (PLAIN_AFTER - VARIANTS.keys()) | {
+    "ausgabe", "auflage", "book", "buch", "edicion", "edizione", "episode", "issue", "libro", "livre", "opus", "part", "parte",
+    "partie", "print", "printing", "season", "saison", "teil", "tirage", "volumen"}
 
 
 def hidden(rel) -> bool:
@@ -84,17 +91,28 @@ def volume_dirs(root: Path):
         yield volume, [image for _, images in parts for image in images]
 
 
-def volume_of(name: str):
-    """Single volume number named by a folder ('Tome 64', 'T07', '12'); None for chapters or ranges."""
+def in_a_title(name: str) -> bool:
+    """The number starts a phrase of a title: 'Le 7e Hokage' (though 'Hokage' is an edition too), 'Les 3 ninjas'. Not
+    '5e tome', nor 'Kumo, Les 12 - Fleur'."""
+    text = re.sub(r"[._]", " ", fold(name))
+    number = TITLE_NUMBER_RE.search(text)
+    word = re.match(r"\s*([a-z]{2,})", text[number.end():]) if number else None
+    return bool(word) and word[1] not in COUNTED
+
+
+def lone_number(name: str):
+    """The one number of a name that is no chapter, list or range, whatever it counts."""
     volumes, chapters_only, _ = parse_volumes(name)
-    if chapters_only:
-        return None
-    if len(volumes) == 1:
-        return next(iter(volumes))
-    if volumes:
-        return None
+    if volumes or chapters_only:
+        return next(iter(volumes)) if len(volumes) == 1 and not chapters_only else None
     match = re.fullmatch(r"\D*?0*(\d{1,3})\D*", name)
     return int(match.group(1)) if match else None
+
+
+def volume_of(name: str):
+    """Single volume number named by a folder ('Tome 64', 'T07', '12'); None for chapters, ranges or a number that is
+    part of a title."""
+    return None if not parse_volumes(name)[0] and in_a_title(name) else lone_number(name)
 
 
 def volume_name(series: str, volume: int, ext: str = ".cbz", width: int = 2) -> str:
