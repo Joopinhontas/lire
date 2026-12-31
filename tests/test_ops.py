@@ -3,6 +3,7 @@ import asyncio
 import os
 import sqlite3
 import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -491,9 +492,9 @@ def test_an_empty_state_volume_of_1_gb_is_not_low(ops, monkeypatch):
         return {}
 
     monkeypatch.setattr(system, "services", no_services)
-    client, usage = admin(main), system.shutil._ntuple_diskusage
+    client = admin(main)
     for free, level in ((981_000_000, None), (40_000_000, "error")):
-        monkeypatch.setattr(system.shutil, "disk_usage", lambda path: usage(1_021_000_000, 1_021_000_000 - free, free))
+        monkeypatch.setattr(system.shutil, "disk_usage", lambda path: SimpleNamespace(total=1_021_000_000, free=free))
         disks = client.get("/api/admin/system/status").json()["disks"]
         assert disks and {d["level"] for d in disks} == {level}
         low = [i["level"] for i in client.get("/api/admin/system/health").json()["items"] if i["code"] == "disk_low"]
