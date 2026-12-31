@@ -32,6 +32,8 @@ from pack import ARCHIVES, SYSTEM_DIRS, WRITING, digest, files_under, hidden, ow
 
 log = logging.getLogger("lire")
 QUIET = 86400  # seconds: a copy nothing has written to for that long is cut short, another Lire's too
+NEAR_RE = re.compile(r"(?:.*/)?\.lire-[0-9a-f]{16}/[0-9a-f]{16}", re.S)  # a whole track beside them
+NEAR_KEPT = 7 * 86400  # the next pass goes on from these tracks: only an audiobook nobody asks for any more is that old
 
 
 def inside(name: str) -> bool:
@@ -182,17 +184,20 @@ def cut_by_360(path: Path) -> bool:
 
 def sweep(folder: Path):
     """Remove the unfinished copies a killed Lire left in a folder, never one under way: neither one this process is
-    writing, nor one written to in the last day (QUIET), it may be another Lire's."""
+    writing, nor one written to in the last day (QUIET), it may be another Lire's. The whole tracks of an audiobook cut
+    short go after a week without a change (NEAR_KEPT)."""
     now = None
     for rel in files_under(folder):
         path = folder / rel
-        if path in WRITING or {p.lower() for p in PurePosixPath(rel).parts} & SYSTEM_DIRS or not rel.endswith(".part"):
+        whole = bool(NEAR_RE.fullmatch(rel))
+        if path in WRITING or {p.lower() for p in PurePosixPath(rel).parts} & SYSTEM_DIRS or not (
+                whole or rel.endswith(".part")):
             continue
         try:
-            if not (own_copy(rel) or (not hidden(rel) and cut_by_360(path))):
+            if not (whole or own_copy(rel) or (not hidden(rel) and cut_by_360(path))):
                 continue
             now = now or clock(folder)
-            if now - path.lstat().st_ctime > QUIET:
+            if now - path.lstat().st_ctime > (NEAR_KEPT if whole else QUIET):
                 path.unlink()
                 log.info("%s removed: the copy was cut short", path)
                 if path.parent.name.startswith(".lire-") and not any(path.parent.iterdir()):

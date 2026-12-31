@@ -1491,6 +1491,39 @@ def test_two_lires_never_write_the_same_temporary_file(tmp_path, monkeypatch):
     assert pack.unfinished(tmp_path / "x.cbz") != first and pack.own_copy(first.name) and pack.own_copy(f"a/.lire-{'0' * 16}/{first.name}")
 
 
+@pytest.mark.parametrize("gone,days,left", [
+    (True, 7, []), (True, 6, [".lire-", "track"]),  # its torrent has left the client
+    (False, 0, ["01.mp3", "02.mp3"])])
+def test_an_audiobook_cut_short_by_a_kill_does_not_stay_for_ever(box, monkeypatch, gone, days, left):
+    import book_packs
+    import importer
+    renaming(monkeypatch, False)
+    books, _ = audiobook(box, "01.mp3", "02.mp3")
+    place, copied = book_packs.place, []
+
+    def killed(src, dst, part=None):
+        if src.name == "02.mp3":
+            part.write_text("half")
+            raise SystemExit
+        place(src, dst, part)
+    with monkeypatch.context() as m:
+        m.setattr(book_packs, "place", killed)
+        m.setattr(shutil, "rmtree", lambda *a, **k: None)
+        with pytest.raises(SystemExit):
+            box.scan()
+    near, = (books / "A/B").iterdir()
+    assert sorted(p.suffix for p in near.iterdir()) == ["", ".part"]
+    server_clock(monkeypatch, 60 + days * 86400)
+    if gone:
+        box.items.clear()
+    monkeypatch.setattr(book_packs, "place", lambda src, dst, part=None: copied.append(src.name) or place(src, dst, part))
+    importer.scan["swept"] = 0
+    box.scan()
+    there = [".lire-" if p.is_dir() else "track" if p.parent == near else p.name for p in sorted((books / "A/B").rglob("*"))]
+    assert there == left
+    assert copied == ([] if gone else ["02.mp3"])  # the track that was whole is not copied again
+
+
 def test_the_start_packs_nothing_in_the_completed_folder(box):
     import importer
     from PIL import Image

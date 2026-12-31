@@ -14,6 +14,7 @@ All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.c
 - **Pages of an artbook, a "Hors-série" or a spin-off no longer take the number of a volume.** "Gunnm Artbook 3" in loose images made "Gunnm T03.cbz", and the real volume 3 was then never packed. When the name proves it, such pages now make "Gunnm SP03 - Artbook.cbz". A folder of pages without any number ("Pluto Artbook") is still not packed. An artbook already named "T03" stays: delete it, and the next start of Lire packs both, if the download is still there. The first start after this update looks at the downloads already filed: it can add such specials, and volumes whose packing had failed or was switched off.
 - **A volume made of loose images that you delete or rename stays so.** Every restart packed it again. One deleted before this update comes back once more, at the first start.
 - **A copy cut short by a crash no longer stops the renaming of its series for ever.** Lire removes its own unfinished copies after a day. Among the "x.part" files of earlier versions, it deletes an empty one, whoever made it (.cbz, .cbr, .cb7, .zip, .rar, .7z, .pdf, .epub); one named like a volume that begins with a page "0001"; and one that is the start of the finished file beside it. Any other ".part" is left alone, and still holds back its series.
+- **An audiobook cut short by a crash no longer keeps its place on the disk**: its unfinished copy is removed after a week.
 
 ## [3.6.0] - 2026-12-30
 
