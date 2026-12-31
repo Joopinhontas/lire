@@ -2,6 +2,7 @@
 Whatever happens, that folder is left exactly as it was."""
 import asyncio
 import errno
+import filecmp
 import hashlib
 import json
 import os
@@ -1192,10 +1193,10 @@ def test_a_download_removed_during_its_copy_is_not_announced(box, monkeypatch):
     assert told(box.main) == [] and "lire-placed" not in box.tags()
 
 
-def pages(box, *dirs):
+def pages(box, *dirs, h=H):
     """Folders of pages, as the files of a finished torrent: one page each, which says its folder."""
     names = [f"R/{d}/1.jpg" for d in dirs]
-    box.finished(*names)
+    box.finished(*names, h=h)
     box.sync(*names)
 
 
@@ -1536,6 +1537,336 @@ def test_the_start_packs_nothing_in_the_completed_folder(box):
     before = sorted(p for p in box.done.rglob("*"))
     run(importer.start())
     assert sorted(p for p in box.done.rglob("*")) == before
+
+
+# ---------- A disk that fails (a NAS on the network) ----------
+
+def failing(monkeypatch, owner, name, hits, code=errno.EIO, times=1):
+    """The first calls of `owner.name` whose arguments `hits` accepts fail, like a share that drops a request."""
+    real, left = getattr(owner, name), [times]
+
+    def call(*a, **k):
+        if left[0] and hits(*map(str, a)):
+            left[0] -= 1
+            raise OSError(code, "the share dropped it")
+        return real(*a, **k)
+    monkeypatch.setattr(owner, name, call)
+    return left
+
+
+def private(monkeypatch, folder, code=errno.EIO):
+    """A folder no look can read, whoever asks."""
+    real = os.scandir
+
+    def scandir(path="."):
+        if str(path) == str(folder):
+            raise OSError(code, "never")
+        return real(path)
+    monkeypatch.setattr(os, "scandir", scandir)
+
+
+def test_a_folder_lire_may_not_read_holds_nothing_back(box):
+    """A private folder, or one another program closed: 3.6.0 did without it."""
+    closed = box.root / S / "private"
+    closed.mkdir(parents=True)
+    closed.chmod(0)
+    box.finished("R/Hana.Saga.T01.cbz", "R/Hana.Saga.T02.cbz")
+    box.sync("R/Hana.Saga.T01.cbz", "R/Hana.Saga.T02.cbz")
+    pages(box, "Tome 3", h="cd" * 20)
+    box.scan()
+    closed.chmod(0o755)
+    assert set(made(box)) == {f"{S} T0{n}.cbz" for n in (1, 2, 3)} and "lire-scanned" in box.tags()
+    assert not box.main.svc.qbit.problems
+
+
+def clock(monkeypatch):
+    """What the clock says, moved by hand: minutes since the start."""
+    now, real = [0], time.time()
+    monkeypatch.setattr(time, "time", lambda: real + 60 * now[0])
+    return now
+
+
+def test_a_folder_the_disk_never_reads_holds_a_download_for_a_day(box, monkeypatch):
+    """The volume may be in there; a restart does not begin the day again. The next download does not wait."""
+    import importer
+    now = clock(monkeypatch)
+    (box.root / S / "broken").mkdir(parents=True)
+    private(monkeypatch, box.root / S / "broken")
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    for now[0] in range(0, 1440, 60):
+        box.scan()
+        assert "lire-placed" not in box.tags() and list(box.main.svc.qbit.problems.values()) == [
+            {"code": "unread", "path": str(box.root / S / "broken")}]
+        if now[0] == 720:
+            box.scan()
+            importer.UNREAD.clear()
+            importer.remember_unread(True)
+    for now[0] in (1441, 1442):
+        box.scan()
+    assert f"{S} T01.cbz" in made(box) and "lire-scanned" in box.tags() and not box.main.svc.qbit.problems
+    now[0] += 10 * 1440
+    box.finished("R/Hana.Saga.T02.cbz", h="cd" * 20)
+    box.sync("R/Hana.Saga.T02.cbz")
+    box.scan()
+    assert f"{S} T02.cbz" in made(box)
+
+
+def test_only_failures_that_follow_each_other_are_one_that_lasts(tmp_path, monkeypatch):
+    """Not four old ones and a dropped call: the volume the library holds would be placed a second time."""
+    import pack
+    now, path, error = clock(monkeypatch), str(tmp_path), OSError(errno.EIO, "dropped")
+    for look in ("list ", "read "):
+        pack.UNREAD.clear()
+        for now[0] in (0, 200, 400, 600, 800):
+            assert pack.unread(path, error, look).lasts == (48000 if now[0] == 800 else 0)
+        now[0] += 7 * 1440
+        assert pack.unread(path, error, look).lasts == 0
+        pack.was_read(path, look)
+        assert not pack.UNREAD
+        for now[0] in range(0, 1600, 100):
+            pack.unread(path, error, look)
+        assert pack.unread(path, error, look).lasts > (now[0] - 1) * 60 and pack.LOST == 86400
+        now[0] += 7 * 1440  # a folder given up is looked at each day by the sweep, a book is not
+        assert (pack.unread(path, error, look).lasts > pack.LOST) == (look == "list ")
+        now[0] = 0  # the clock moved back
+        assert pack.unread(path, error, look).lasts == 0
+    pack.UNREAD.clear()
+
+
+READS = {"read": (filecmp, "cmp"), "stat": (os.path, "samefile")}
+
+
+@pytest.mark.parametrize("minutes", [1, 10, 40, 3000])
+@pytest.mark.parametrize("call", READS)
+def test_a_volume_whose_book_cannot_be_read_is_never_placed_twice(box, monkeypatch, call, minutes):
+    """Its name is still listed. The others go on once it is no dropped call; alone, the download waits and says it."""
+    now = clock(monkeypatch)
+    names = ["R/Hana.Saga.T01.cbz", "R/Hana.Saga.T02.FR.cbz"]  # of another size: that tells them apart without a read
+    (box.root / S).mkdir()
+    (box.root / S / f"{S} T01.cbz").write_text(f"is {names[0]}")
+    box.finished(*names)
+    box.sync(*names)
+    box.finished("O/Hana.Saga.T01.cbz", h="cd" * 20)
+    (box.done / S / "O").mkdir()
+    (box.done / S / "O/Hana.Saga.T01.cbz").write_text(f"is {names[0]}")
+    with monkeypatch.context() as m:
+        failing(m, *READS[call], lambda a, b: b.endswith("T01.cbz"), times=10 ** 9)
+        for now[0] in range(0, minutes, max(1, minutes // 40)):
+            box.scan()
+        assert ("lire-scanned" in box.tags()) == (minutes >= 40) and "lire-placed" not in box.tags("cd" * 20)
+        assert {"code": "unread", "path": str(box.root / S / f"{S} T01.cbz")} in box.main.svc.qbit.problems.values()
+    box.scan()
+    assert made(box) == [f"{S} T01.cbz", f"{S} T02.cbz"] and not box.main.svc.qbit.problems
+    assert "lire-scanned" in box.tags() and "lire-scanned" in box.tags("cd" * 20)
+
+
+def test_an_unreadable_volume_does_not_hide_the_others_of_a_book(box, monkeypatch):
+    """A book of three volumes is not the one the library holds."""
+    now, names = clock(monkeypatch), ["R/Hana.Saga.T01-T03.cbz", "R/Hana.Saga.T09.cbz"]
+    (box.root / S / "Old").mkdir(parents=True)
+    held_text = f"xx {names[0]}"  # the same size
+    (box.root / S / "Old" / f"{S} T02.cbz").write_text(held_text)
+    box.finished(*names)
+    box.sync(*names)
+    failing(monkeypatch, filecmp, "cmp", lambda a, b: b.endswith("T02.cbz"), times=10 ** 9)
+    for now[0] in range(20):
+        box.scan()
+    assert tree(box.root) == {f"{S}/{S} T02.cbz": held_text, f"{S}/{names[0]}": f"is {names[0]}",
+                              f"{S}/{S} T09.cbz": f"is {names[1]}"} and "lire-scanned" in box.tags()
+
+
+@pytest.mark.parametrize("held,arrives,same", [
+    ("Hana Saga T01.cbz", "Hana.Saga.T01.FR.cbz", True), ("Hana Saga T01.cbz", "Hana.Saga.T02.FR.cbz", False),
+    ("Hana Saga T01.cbz", "Fleur T01.cbz", True), ("Hana Saga SP01 - Artbook.cbz", "Hana.Saga.T01.cbz", False),
+    ("Hana Saga SP01 - Artbook.cbz", "Hana Saga Artbook 1.cbz", None), ("Mon edition.cbz", "Hana.Saga.T01.cbz", None),
+    ("Mon edition.cbz", "R/Mon edition.cbz", True), ("Hana Saga T01-T03.cbz", "Hana.Saga.T02.cbz", True),
+    ("Hana Saga T02.cbz", "Hana.Saga.T01-T03.cbz", False), ("Hana Saga T01-T03.cbz", "Hana.Saga.T03-T04.cbz", False)])
+def test_what_two_names_say(box, held, arrives, same):
+    import completed
+    assert completed.same_volume(held, arrives, (S, "Fleur")) is same
+
+
+def test_a_book_whose_name_says_nothing_is_waited_for_a_day(box, monkeypatch):
+    now = clock(monkeypatch)
+    (box.root / S).mkdir()
+    (box.root / S / "Mon edition.cbz").write_text("is R/Hana.Saga.T01.cbz")
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    failing(monkeypatch, filecmp, "cmp", lambda a, b: b.endswith("Mon edition.cbz"), times=10 ** 9)
+    for now[0] in range(0, 1440, 60):
+        box.scan()
+        assert "lire-placed" not in box.tags()
+    now[0] = 1441
+    box.scan()
+    assert f"{S} T01.cbz" in made(box)
+
+
+@pytest.mark.parametrize("special", [False, True])
+def test_pages_whose_archive_cannot_be_read_are_not_packed_twice(tmp_path, monkeypatch, special):
+    import pack
+    from tidy import folder_reader, volumes_held
+    for d in ("Artbook 3" if special else "Tome 3", "Tome 4"):
+        (tmp_path / "R" / d).mkdir(parents=True)
+        (tmp_path / "R" / d / "1.jpg").write_text(d)
+    (tmp_path / S).mkdir()
+
+    def go(made):
+        pack.pack_images(tmp_path / "R", tmp_path / S, S, lambda n: volumes_held(n, S), folder_reader(S), made=made)
+    go([])
+    first = sorted(p.name for p in (tmp_path / S).iterdir())
+    (tmp_path / S / f"{S} T04.cbz").unlink()
+    failing(monkeypatch, zipfile, "ZipFile", lambda p, *a: p.endswith(first[0]), times=10 ** 9)
+    made = []
+    if special:
+        with pytest.raises(pack.Unread):
+            go(made)
+    else:
+        go(made)
+    assert made == [f"{S} T04.cbz"] and sorted(p.name for p in (tmp_path / S).iterdir()) == first
+
+
+def test_a_book_the_share_lists_without_its_kind_is_still_listed(tmp_path, monkeypatch):
+    import contextlib
+
+    import pack
+    entry = SimpleNamespace(name="Hana Saga T01.cbz", path=str(tmp_path / "Hana Saga T01.cbz"))
+    entry.is_dir = entry.is_file = lambda **k: (_ for _ in ()).throw(OSError(errno.EIO, "stat"))
+    monkeypatch.setattr(os, "scandir", lambda p: contextlib.nullcontext([entry]))
+    assert pack.files_under(tmp_path, sure=True) == ["Hana Saga T01.cbz"]
+    entry.name = entry.name[:-4]
+    with pytest.raises(pack.Unread):
+        pack.files_under(tmp_path, sure=True)
+
+
+def test_a_book_of_the_library_nobody_can_read_holds_nothing_back(box):
+    """Of the very size of the one that arrives."""
+    (box.root / S).mkdir()
+    book = box.root / S / "Kumo.cbz"
+    book.write_text("is R/Hana.Saga.T0x.cbz")
+    book.chmod(0)
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    box.scan()
+    assert f"{S} T01.cbz" in made(box) and "lire-scanned" in box.tags()
+
+
+def test_a_linked_folder_of_pages_is_packed(tmp_path):
+    """Its own pages, as before; nothing below it, so a link that leads up makes no loop."""
+    from pack import volume_dirs
+    for rel in ("real/Tome 1/1.jpg", "real/deep/Tome 2/1.jpg", "R/Tome 3/1.jpg"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(rel)
+    (tmp_path / "R/Tome 1").symlink_to(tmp_path / "real/Tome 1")
+    (tmp_path / "R/deep").symlink_to(tmp_path / "real/deep")
+    (tmp_path / "R/Tome 3/up").symlink_to(tmp_path / "R")
+    assert [v.volumes for v in volume_dirs(tmp_path / "R")] == [(1,), (3,)]
+
+
+@pytest.mark.parametrize("call", ["list", "stat", "compare"])
+def test_one_failed_read_never_places_a_volume_twice(box, monkeypatch, call):
+    renaming(monkeypatch, False)
+    name = "Hana.Saga.T01.cbz"
+    (box.root / S).mkdir()
+    (box.root / S / "copied by a script.cbz").write_text(f"is R/{name}")
+    box.finished(f"R/{name}", "R/Hana.Saga.T02.cbz")
+    box.sync(f"R/{name}", "R/Hana.Saga.T02.cbz")
+    with monkeypatch.context() as m:
+        left = {"list": lambda: failing(m, os, "scandir", lambda p: p == str(box.root / S), times=3),
+                "stat": lambda: failing(m, os.path, "samefile", lambda a, b: True),
+                "compare": lambda: failing(m, filecmp, "cmp", lambda a, b: True)}[call]()
+        box.scan()
+    assert left == [0] and "lire-placed" not in box.tags()
+    box.scan()
+    assert sorted(tree(box.root).values()) == ["is R/Hana.Saga.T01.cbz", "is R/Hana.Saga.T02.cbz"]
+    assert "lire-placed" in box.tags()
+
+
+@pytest.mark.parametrize("times", [1, 2])
+def test_a_folder_that_could_not_be_listed_gets_its_clean_names_later(box, monkeypatch, times):
+    """An unreadable folder is not an empty one: the release's name would stay until the next volume."""
+    import tidy
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    real, left = tidy.folder_plan, [times]
+
+    def plan(*a, **k):
+        with monkeypatch.context() as m:
+            once = failing(m, os, "scandir", lambda p: p.endswith(f"/{S}/R"), times=left[0] and 1)
+            try:
+                return real(*a, **k)
+            finally:
+                left[0] -= left[0] and 1 - once[0]
+    monkeypatch.setattr(tidy, "folder_plan", plan)
+    box.scan()
+    assert left == [0]
+    box.scan()
+    assert set(tree(box.root)) == {f"{S}/{S} T01.cbz"}
+
+
+@pytest.mark.parametrize("how", ["fails", "is empty"])
+def test_clean_names_come_soon_after_a_folder_can_be_listed_again(box, monkeypatch, how):
+    """At the first pass, not at the end of a delay that has grown. An empty answer is no error: the book is known there."""
+    now, folder, empty = clock(monkeypatch), box.root / S / "R", box.root.parent / "empty"
+    empty.mkdir()
+    box.finished("R/Hana.Saga.T01.cbz")
+    box.sync("R/Hana.Saga.T01.cbz")
+    with monkeypatch.context() as m:
+        if how == "fails":
+            private(m, folder)
+        else:
+            real = os.scandir
+            m.setattr(os, "scandir", lambda p=".": real(empty if str(p) == str(folder) else p))
+        for now[0] in range(28):
+            box.scan()
+        assert (folder / "Hana.Saga.T01.cbz").exists() and "lire-scanned" in box.tags()
+    now[0] += 1 if how == "fails" else 32  # its next try
+    box.scan()
+    assert set(tree(box.root)) == {f"{S}/{S} T01.cbz"}
+
+
+def test_a_folder_that_is_never_readable_holds_back_no_other_name(box, monkeypatch):
+    import tidy
+    real, closed = tidy.folder_plan, box.root / S / "closed"
+    closed.mkdir(parents=True)
+    box.finished("Hana.Saga.T01.cbz")
+    box.sync("Hana.Saga.T01.cbz")
+
+    def plan(*a, **k):
+        closed.chmod(0)
+        try:
+            return real(*a, **k)
+        finally:
+            closed.chmod(0o755)
+    monkeypatch.setattr(tidy, "folder_plan", plan)
+    box.scan()
+    assert f"{S}/{S} T01.cbz" in tree(box.root)
+
+
+def test_a_name_the_disk_fails_to_look_up_is_never_written_over(box, monkeypatch):
+    renaming(monkeypatch, False)
+    taken = box.root / S / "Hana Saga 01.cbz"
+    taken.parent.mkdir()
+    taken.write_text("the first edition")
+    box.finished("Hana Saga 01.cbz")
+    box.sync("Hana Saga 01.cbz")
+    real_stat, real_link = os.lstat, os.link
+
+    def lstat(path, *a, **k):
+        if str(path) == str(taken):
+            raise OSError(errno.EIO, "the share dropped it")
+        return real_stat(path, *a, **k)
+
+    def link(src, dst, *a, **k):
+        if str(dst) == str(taken):
+            raise OSError(errno.EIO, "the share dropped it")
+        return real_link(src, dst, *a, **k)
+    with monkeypatch.context() as m:
+        m.setattr(os, "lstat", lstat)
+        m.setattr(os, "link", link)
+        box.scan()
+    box.scan()
+    assert sorted(tree(box.root).values()) == ["is Hana Saga 01.cbz", "the first edition"]
 
 
 # ---------- A client, or a proxy in front of it, that lists a change late ----------

@@ -596,6 +596,7 @@ export default {
   "ops.q.problem.shared_folder": "Fertig in {path}, einem Ordner mit weiteren Downloads: Lire verschiebt ihn nicht. Ordne diese Dateien über den manuellen Import ein.",
   "ops.q.problem.not_moved": "Fertig, aber Lire konnte es nicht aus {path} verschieben (Rechte oder Speicherplatz?). Neuer Versuch jede Minute.",
   "ops.q.problem.not_copied": "Fertig, aber Lire konnte die Dateien nicht aus {path} kopieren (Rechte oder Speicherplatz?). Neuer Versuch jede Minute.",
+  "ops.q.problem.unread": "Fertig, aber Lire kann {path} in der Bibliothek nicht lesen: Dieser Download ist vielleicht schon dort. Neuer Versuch jede Minute. Ein unlesbares Buch muss repariert oder gelöscht werden; ein Ordner wird nach einem Tag erfolgloser Versuche ignoriert.",
   "ops.q.problem.leads_out": "Fertig, aber eine der Dateien führt aus {path} hinaus (Name oder Link). Sie wird nicht importiert.",
   "ops.q.problem.unseen_shelf": "Fertig, aber der Bibliotheksordner {path} ist in Lire nicht eingebunden. Binde ihn ein, dann folgt der Import von selbst.",
   "ops.q.state.done": "Importiert",

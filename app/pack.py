@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import shutil
+import time
 import zipfile
 import zlib
 from contextlib import contextmanager
@@ -44,16 +45,54 @@ def hidden(rel) -> bool:
     return any(p.startswith(".") or p.lower() in SYSTEM_DIRS for p in PurePosixPath(rel).parts)
 
 
-def files_under(folder) -> list[str]:
+UNREAD: dict[str, list] = {}  # {look and path: [first failure, last one, how many]}, until it is read; importer keeps it
+DROPPED = 900  # seconds: a share that drops calls answers again before
+LOST = 86400  # a disk that fails for a whole day will not come back by itself: Lire goes on without what it hides
+APART = 7 * 3600  # two failures further apart are not one that lasts: what waits is tried again every six hours at least
+
+
+class Unread(OSError):
+    """What Lire cannot read in the library. `lasts`: for how long it has failed, for ever when its rights say so."""
+    lasts: float = 0
+
+
+def unread(path, exc: OSError, look="list ", refusable=True) -> Unread:
+    """One more failure of a path, and since when. `look`: what failed."""
+    err = Unread(exc.errno, exc.strerror, str(path))
+    if refusable and exc.errno in (errno.EACCES, errno.EPERM) and not os.access(path, os.R_OK):
+        err.lasts = float("inf")
+        return err
+    now, seen = time.time(), UNREAD.get(look + str(path))
+    # The sweep of every day lists the folders: one given up is still failing, however long nobody asked for it.
+    kept = seen and look == "list " and seen[1] - seen[0] > LOST
+    if not seen or now < seen[1] or (now - seen[1] > APART and not kept):
+        seen = UNREAD[look + str(path)] = [now, now, 0]
+    seen[1:] = now, seen[2] + 1
+    if seen[2] >= 5:
+        err.lasts = seen[1] - seen[0]
+    return err
+
+
+def was_read(path, look="list "):
+    UNREAD.pop(look + str(path), None)
+
+
+def files_under(folder, sure=False) -> list[str]:
     """Every file under a folder, as sorted paths relative to it. Folders that are links, or that cannot be read, are
-    not entered. One look per folder: a library of thousands of series is read in seconds."""
+    not entered; `sure`: one that cannot be read, but a hidden one, is an error, for who acts on what is not there; not
+    when Lire has no right to it, or after a day (LOST). A book listed is there, even when nothing more can be known of
+    it. One look per folder: a library of thousands of series is read in seconds."""
     out, todo = [], [("", str(folder))]
     while todo:
         rel, path = todo.pop()
         try:
             with os.scandir(path) as found:
                 entries = list(found)
-        except OSError:
+            was_read(path)
+        except OSError as exc:
+            if sure and not hidden(rel) and not isinstance(exc, FileNotFoundError):
+                if (lost := unread(path, exc, refusable=bool(rel))).lasts < LOST:
+                    raise lost from exc
             continue
         for e in entries:
             try:
@@ -61,9 +100,40 @@ def files_under(folder) -> list[str]:
                     todo.append((f"{rel}{e.name}/", e.path))
                 elif e.is_file():
                     out.append(rel + e.name)
-            except OSError:  # a link that leads to itself: the others still count
+                if UNREAD:
+                    was_read(e.path, "stat ")
+            except OSError as exc:  # a link that leads to itself: the others still count
+                if sure and not hidden(rel + e.name) and exc.errno != errno.ELOOP:
+                    if Path(e.name).suffix.lower() in BOOKS:
+                        out.append(rel + e.name)
+                    elif (lost := unread(e.path, exc, "stat ")).lasts < LOST:
+                        raise lost from exc
                 continue
     return sorted(out)
+
+
+def is_taken(path) -> bool:
+    """The name is in use. Unlike os.path.lexists, a disk that fails is an error, not a free name."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
+def put_in_place(part: Path, dst: Path):
+    """A finished temporary file takes its name, if it is free. A hard link never replaces a file, whoever wrote it a
+    moment ago; where the disk makes none, one look comes before the rename."""
+    try:
+        os.link(part, dst)
+    except FileExistsError:
+        raise
+    except OSError:
+        if is_taken(dst):
+            raise FileExistsError(dst) from None
+        part.rename(dst)
+    else:
+        part.unlink()
 
 
 def digest(text: str) -> str:
@@ -98,11 +168,32 @@ def natural_key(path: Path):
 
 
 def image_dirs(root: Path):
-    """Folders holding images and no archive, with their images in reading order."""
+    """Folders holding images and no archive, with their images in reading order. A link to a folder counts for its own
+    files, nothing below it is looked at."""
     if not root.is_dir():
         return
-    for folder in [root, *sorted((d for d in root.rglob("*") if d.is_dir()), key=natural_key)]:
-        files = [f for f in folder.iterdir() if f.is_file()]
+    found: dict[Path, list] = {}
+    todo = [(root, False)]
+    while todo:
+        folder, linked = todo.pop()
+        try:
+            with os.scandir(folder) as listed:
+                entries = list(listed)
+        except OSError as exc:
+            if folder == root or not (isinstance(exc, FileNotFoundError) or hidden(folder.relative_to(root))):
+                raise
+            continue
+        for e in entries:
+            try:
+                if e.is_dir():
+                    if not linked:
+                        todo.append((folder / e.name, e.is_symlink()))
+                elif e.is_file():
+                    found.setdefault(folder, []).append(folder / e.name)
+            except OSError as exc:
+                if exc.errno != errno.ELOOP and not hidden((folder / e.name).relative_to(root)):
+                    raise
+    for folder, files in sorted(found.items(), key=lambda item: (item[0] != root, natural_key(item[0]))):
         images = [f for f in files if f.suffix.lower() in IMAGES]
         if images and not any(f.suffix.lower() in ARCHIVES for f in files):
             yield folder, sorted(images, key=natural_key)
@@ -216,27 +307,41 @@ def checksum(path: Path) -> int:
     return crc
 
 
-def packed_as(images, archives) -> Path | None:
+def packed_as(images, archives, special=None) -> Path | None:
     """The CBZ Lire made of these pages, whatever its name (the user may have renamed it): the size of each, then the
-    first and the last themselves."""
+    first and the last themselves. `archives`: {path: its volumes}. One that cannot be read is what its name
+    says: the caller knows its volumes. It is an error for a special of that name, and for a day (LOST) when it has none."""
     sizes = [image.stat().st_size for image in images]
-    for path in archives:
+    for path, held in archives.items():
+        if path.suffix.lower() != ".cbz":
+            continue
         try:
             if not 0 < path.stat().st_size - sum(sizes) <= 1000 * (len(sizes) + 1):  # pages are stored as they are
                 continue
             with zipfile.ZipFile(path) as archive:
                 pages = archive.infolist()
-        except (OSError, zipfile.BadZipFile):
+            was_read(path, "read ")
+        except (FileNotFoundError, zipfile.BadZipFile):
+            continue
+        except OSError as exc:
+            lost = unread(path, exc, "read ")
+            named = held or re.search(r" SP\d", path.stem)
+            if special and path.stem.split("+")[0] == special or not named and lost.lasts < LOST:
+                raise lost from exc
             continue
         if [p.file_size for p in pages] == sizes and all(pages[n].CRC == checksum(images[n]) for n in (0, -1)):
             return path
     return None
 
 
+def full(exc) -> bool:
+    return isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT)
+
+
 def free_name(folder: Path, name: str) -> Path:
     """'<name>.cbz', then '<name>+2.cbz', as tidy names a second file."""
     names = (f"{name}{'' if n == 1 else f'+{n}'}.cbz" for n in itertools.count(1))
-    return next(folder / n for n in names if not os.path.lexists(folder / n))
+    return next(folder / n for n in names if not is_taken(folder / n))
 
 
 def pack_images(content: Path, series_dir: Path, series: str, holds=None, reads=None, done=frozenset(),
@@ -249,42 +354,45 @@ def pack_images(content: Path, series_dir: Path, series: str, holds=None, reads=
     not hold back the others; `made` is filled as they are written."""
     holds = holds or (lambda stem: {volume_of(stem)} - {None})
     made = [] if made is None else made
-    have, archives, failed = set(), {}, None
-    for archive in series_dir.rglob("*"):
-        if archive.suffix.lower() in ARCHIVES and not hidden(archive.relative_to(series_dir)) and archive.is_file():
-            archives[archive] = holds(archive.stem)
-            have |= archives[archive]
-    for folder, volumes, special, images in volume_dirs(content, reads):
-        if folder in done:
-            continue
-        try:
-            if twin := packed_as(images, [path for path in archives if path.suffix.lower() == ".cbz"]):
-                if not (special and archives[twin]):  # an artbook that took a number (3.6.0): both come back once it is deleted
-                    packed(folder)
+    have, archives, failed = set(), None, None
+    try:
+        for folder, volumes, special, images in volume_dirs(content, reads):
+            if folder in done:
                 continue
-            if special:
-                target = free_name(series_dir, special)
-            else:
-                target = series_dir / (glued_name(series, volumes) if len(volumes) > 1 else
-                                       volume_name(series, volumes[0], width=3 if volumes[0] >= 100 else 2))
-                if have.issuperset(volumes) or target.exists():
+            if archives is None:  # what the series has, looked at only when there are pages to pack
+                archives = {series_dir / rel: holds(Path(rel).stem) for rel in files_under(series_dir, sure=True)
+                            if Path(rel).suffix.lower() in ARCHIVES and not hidden(rel)}
+                have = set().union(*archives.values())
+            try:
+                if twin := packed_as(images, archives, special):
+                    if not (special and archives[twin]):  # an artbook that took a number (3.6.0): both come back once it is deleted
+                        packed(folder)
                     continue
-            if shutil.disk_usage(series_dir).free < sum(image.stat().st_size for image in images):
-                raise OSError(errno.ENOSPC, "not enough room for", str(target))  # known before writing for nothing
-            with writing(unfinished(target)) as partial:
-                with zipfile.ZipFile(partial, "w", zipfile.ZIP_STORED, strict_timestamps=False) as archive:
-                    for index, image in enumerate(images, 1):
-                        archive.write(image, f"{index:04d}{image.suffix.lower()}")
-                partial.replace(target)
-        except Exception as exc:  # noqa: BLE001
-            if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
-                raise
-            failed = failed or exc
-            continue
-        archives[target] = set() if special else set(volumes)
-        have |= archives[target]
-        packed(folder)
-        made.append(target.name)
+                if special:
+                    target = free_name(series_dir, special)
+                else:
+                    target = series_dir / (glued_name(series, volumes) if len(volumes) > 1 else
+                                           volume_name(series, volumes[0], width=3 if volumes[0] >= 100 else 2))
+                    if have.issuperset(volumes) or is_taken(target):
+                        continue
+                if shutil.disk_usage(series_dir).free < sum(image.stat().st_size for image in images):
+                    raise OSError(errno.ENOSPC, "not enough room for", str(target))  # known before writing for nothing
+                with writing(unfinished(target)) as partial:
+                    with zipfile.ZipFile(partial, "w", zipfile.ZIP_STORED, strict_timestamps=False) as archive:
+                        for index, image in enumerate(images, 1):
+                            archive.write(image, f"{index:04d}{image.suffix.lower()}")
+                    put_in_place(partial, target)
+            except Exception as exc:  # noqa: BLE001
+                if full(exc):
+                    raise
+                failed = failed or exc
+                continue
+            archives[target] = set() if special else set(volumes)
+            have |= archives[target]
+            packed(folder)
+            made.append(target.name)
+    except OSError as exc:
+        failed = exc if full(exc) else failed or exc
     if failed:
         raise failed
     return made

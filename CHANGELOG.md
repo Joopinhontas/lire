@@ -15,6 +15,7 @@ All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.c
 - **A volume made of loose images that you delete or rename stays so.** Every restart packed it again. One deleted before this update comes back once more, at the first start.
 - **A copy cut short by a crash no longer stops the renaming of its series for ever.** Lire removes its own unfinished copies after a day. Among the "x.part" files of earlier versions, it deletes an empty one, whoever made it (.cbz, .cbr, .cb7, .zip, .rar, .7z, .pdf, .epub); one named like a volume that begins with a page "0001"; and one that is the start of the finished file beside it. Any other ".part" is left alone, and still holds back its series.
 - **An audiobook cut short by a crash no longer keeps its place on the disk**: its unfinished copy is removed after a week.
+- **A disk that fails for a moment no longer doubles a volume**, nor writes over a file. Lire tries that download again at the next pass. A copy that Lire cannot tell from a book it cannot read (same size, or a size it cannot get) is not filed, if that book's name gives its volume; if it gives none, that copy waits a day. A folder of the series that a disk error hides is waited for a day too, and named: then Lire goes on without it, and what it holds can be placed a second time. That day is one of failed tries, never more than seven hours apart. A folder Lire has no right to read is ignored at once.
 
 ## [3.6.0] - 2026-12-30
 

@@ -28,7 +28,8 @@ import importer
 import kinds
 import tidy
 from dlclients import PLACED_TAG
-from pack import ARCHIVES, SYSTEM_DIRS, WRITING, digest, files_under, hidden, own_copy, unfinished, volume_name
+from pack import ARCHIVES, DROPPED, LOST, SYSTEM_DIRS, WRITING, Unread, digest, files_under, hidden, is_taken, own_copy, \
+    unfinished, unread, volume_name, was_read
 
 log = logging.getLogger("lire")
 QUIET = 86400  # seconds: a copy nothing has written to for that long is cut short, another Lire's too
@@ -93,10 +94,22 @@ def there(root: Path, source: Path, files) -> dict[str, Path] | None:
 
 
 def same(a: Path, b: Path) -> bool:
+    """The same content. A file that cannot be read is an error, not another file: it would be placed twice. `b` is the
+    library's: its own is an Unread."""
+    look = "size "
     try:
-        return os.path.samefile(a, b) or (a.stat().st_size == b.stat().st_size and filecmp.cmp(a, b, shallow=False))
-    except OSError:
+        if not (linked := os.path.samefile(a, b)) and a.stat().st_size == b.stat().st_size:
+            was_read(b, look)
+            look = "read "
+            linked = filecmp.cmp(a, b, shallow=False)
+        was_read(b, look)
+        return linked
+    except FileNotFoundError:
         return False
+    except OSError as exc:
+        if str(exc.filename or b) == str(b):
+            raise unread(b, exc, look) from exc
+        raise
 
 
 def numbered(name: str, n: int) -> PurePosixPath:
@@ -120,7 +133,7 @@ def lifted(found: dict[str, Path], work: Path) -> dict[str, Path]:
 
     def ours(rel):
         return any(same(src, work / rel) for src in found.values())
-    here = [rel for rel in files_under(work) if not hidden(rel)]
+    here = [rel for rel in files_under(work, sure=True) if not hidden(rel)]
     audio = [rel for rel in here if book_tidy.is_audio(rel)]
     top = [work / rel for rel in audio if not book_tidy.release_of(rel)]
     tracks = [name for name in out if book_tidy.is_audio(name)]
@@ -134,13 +147,13 @@ def lifted(found: dict[str, Path], work: Path) -> dict[str, Path]:
 def bring_near(found: dict[str, Path], near: Path, alive) -> dict[str, Path]:
     """The files linked or copied into `near`, a hidden folder of the work: only once they are all there do the tracks
     of an audiobook get their names in the library."""
-    out, left = {}, sum(src.stat().st_size for name, src in found.items() if not os.path.lexists(near / digest(name)))
+    out, left = {}, sum(src.stat().st_size for name, src in found.items() if not is_taken(near / digest(name)))
     for name, src in found.items():
         alive()
         out[name] = path = near / digest(name)
-        if os.path.lexists(path) and not same(src, path):
+        if is_taken(path) and not same(src, path):
             path.unlink()
-        if not os.path.lexists(path):
+        if not is_taken(path):
             book_packs.place(src, path, unfinished(path))
             left -= src.stat().st_size
         if left > shutil.disk_usage(near).free and not os.path.samefile(src, path):  # copies: not all of it at each pass
@@ -213,30 +226,71 @@ def sweep_all(shelves):
                 sweep(folder)
 
 
-def place_all(found: dict[str, Path], series_dir: Path, alive=lambda: None, together=False) -> int:
+def same_volume(a: str, b: str, series) -> bool | None:
+    """Whether book `a` holds every volume of book `b`, by their names alone; None when these do not say. `series`: its
+    names."""
+    a, b = PurePosixPath(a).name, PurePosixPath(b).name
+    if a == b:
+        return True
+
+    def says(name):
+        stem = PurePosixPath(name).stem
+        return (set().union(*(tidy.volumes_held(stem, s) for s in series)),
+                any(tidy.classify(stem, s) or tidy.is_numbered_special(stem, s) for s in series))
+    (va, special_a), (vb, special_b) = says(a), says(b)
+    if va and vb:
+        return vb <= va
+    return False if va and special_b or vb and special_a else None
+
+
+def place_all(found: dict[str, Path], series_dir: Path, alive=lambda: None, together=False, names=()) -> int:
     """Each file under its own name in the series folder, ' (2)' when another file has it. One the folder already
     holds, whatever its name (a pass cut short, a copy made by a script), is not placed twice; a track only counts in
     its own folder, two releases of an audiobook may share one. `together`: see `bring_near`.
+    A book of the library that cannot be read is there for the volume its name says (`names`: the other titles of the
+    series): that one is not placed again, the others are. A download of nothing else waits (Unread).
     `alive` is called at each file: a pack copied for long is not a scanner that hangs."""
     sweep(series_dir)
 
     def books():
-        return [series_dir / rel for rel in files_under(series_dir)
+        return [series_dir / rel for rel in files_under(series_dir, sure=True)
                 if Path(rel).suffix.lower() in importer.BOOKS and not hidden(rel)]
-    held = books()
+    held, lost, wait = books(), {}, []
 
     def missing(name, src, held=held):
         alike = [h for h in held if h.parent == (series_dir / name).parent] if book_tidy.is_audio(name) else held
-        return src.suffix.lower() not in importer.BOOKS or not any(same(src, h) for h in alike)
+        if src.suffix.lower() not in importer.BOOKS:
+            return True
+        for h in alike:
+            try:
+                if same(src, h):
+                    return False
+            except Unread as exc:
+                there = same_volume(h.name, name, (series_dir.name, *names))
+                if there or there is None and exc.lasts < LOST:
+                    lost[name] = exc
+                    if not there or exc.lasts < DROPPED:
+                        wait.append(exc)
+        return name not in lost
+
+    def taken(src, dst):
+        if not is_taken(dst):
+            return False
+        try:
+            return not same(src, dst)
+        except Unread as exc:  # its own name, and the same size: not another file
+            if exc.lasts < DROPPED:
+                raise
+            return False
     todo = {name: src for name, src in found.items() if missing(name, src)}
     near, placed = series_dir / f".lire-{digest(chr(0).join(sorted(map(str, found.values()))))}", 0
     try:
         for name, src in (bring_near(todo, near, alive) if together else todo).items():
             alive()
             dst, n = series_dir / name, 2
-            while os.path.lexists(dst) and not same(src, dst):
+            while taken(src, dst):
                 dst, n = series_dir / numbered(name, n), n + 1
-            if os.path.lexists(dst):
+            if is_taken(dst):
                 continue
             if together:
                 dst.parent.mkdir(parents=True, exist_ok=True)
@@ -248,6 +302,8 @@ def place_all(found: dict[str, Path], series_dir: Path, alive=lambda: None, toge
     finally:
         if together:
             shutil.rmtree(near, ignore_errors=True)
+    if wait or lost and len(lost) == sum(src.suffix.lower() in importer.BOOKS for src in found.values()):
+        raise (wait or list(lost.values()))[0]
     return placed
 
 
@@ -304,6 +360,9 @@ async def bring(t) -> bool:
         return False
     except LeadsOut:
         return problem("leads_out", str(source))
+    except Unread as exc:
+        log.warning("%s: %r", t.get("name"), exc)
+        return problem("unread", exc.filename)
     except (OSError, RuntimeError) as exc:  # no right to look there, links that loop
         log.warning("%s: %r", t.get("name"), exc)
         return problem("unseen_folder", str(root))
@@ -314,10 +373,12 @@ async def bring(t) -> bool:
         qbit.awaiting.add(key)
         return False
 
+    titles, _ = tidy.known_names(sh["kind"], series_dir.name)
+
     async def place():
         if not await qbit.files(t["hash"]):  # deleted with its series since: its folder must not come back
             return None
-        n = await asyncio.to_thread(place_all, found, series_dir, alive, audiobook)
+        n = await asyncio.to_thread(place_all, found, series_dir, alive, audiobook, titles)
         return n if await qbit.files(t["hash"]) else None  # removed during the copy: nothing to announce
 
     try:
@@ -332,7 +393,7 @@ async def bring(t) -> bool:
         return False
     except (OSError, shutil.Error) as exc:
         log.warning("%s: %r", t.get("name"), exc)
-        return problem("not_copied", str(source))
+        return problem("unread", exc.filename) if isinstance(exc, Unread) else problem("not_copied", str(source))
     qbit.awaiting.discard(key)
     qbit.problems.pop(key, None)
     log.info("%s: %d files placed from %s", t.get("name"), placed, source)

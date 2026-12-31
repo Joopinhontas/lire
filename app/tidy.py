@@ -34,8 +34,8 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 from dlclients import PLACED_TAG
 from i18n import tr
-from pack import ARCHIVES, IMAGES, files_under, glued_name, hidden, in_a_title, own_copy, unfinished, volume_name, \
-    volume_of, writing
+from pack import ARCHIVES, IMAGES, files_under, glued_name, hidden, in_a_title, is_taken, own_copy, put_in_place, unfinished, \
+    volume_name, volume_of, writing
 from parse import ARTICLES, EXTRAS, FORMATS, GLUED_RE, IN_ONE_RE, MARKER, NOISE, OFFICIAL, REMAINDER_FILLER, \
     STOP_TOKENS, UNOFFICIAL, VARIANTS, _strip_meta, alias_tokens, fold, glued_volumes, lone_s, parse_volumes, tokens
 from parse_book import AUDIO_FORMATS, EBOOK_FORMATS, SAMPLE_WORDS
@@ -492,6 +492,14 @@ async def torrent_files(only: Path | None = None):
     return held, busy
 
 
+async def placed_books(series_dir: Path) -> list[Path]:
+    """The books Lire placed in a series folder from a completed one, under the names they came with."""
+    m = core()
+    return [path for t in await m.svc.qbit.torrents()
+            if t.get("source") and PLACED_TAG in m.torrent_tags(t) and to_local(t.get("save_path")) == series_dir
+            for f in await m.svc.qbit.files(t["hash"]) if (path := series_dir / f["name"]).suffix.lower() in ARCHIVES]
+
+
 PLANNERS: dict = {}  # kind -> planner(sh, folder, files, held) for kinds named otherwise (magazines.tidy_plan)
 
 
@@ -500,9 +508,13 @@ def other_titles() -> dict:
     return {(s["kind"], s["lang"], s["folder"]): s["names"] or [] for s in monitor.series_rows("WHERE folder IS NOT NULL")}
 
 
-def folder_plan(sh, folder: str, held, busy, titles=None) -> dict:
+def folder_plan(sh, folder: str, held, busy, titles=None, sure=False, brought=()) -> dict:
+    """`brought`: books that may still be there; one that is, and that is not listed, is a share that answered with an
+    empty folder."""
     series_dir = sh["local"] / folder
-    files = files_under(series_dir)
+    files = files_under(series_dir, sure)
+    if missed := next((p for p in brought if p.relative_to(series_dir).as_posix() not in files and is_taken(p)), None):
+        raise OSError(errno.EIO, "not listed, yet there", str(missed))
     hashes = {rel: held[series_dir / rel][0] for rel in files if series_dir / rel in held}
     planner = PLANNERS.get(sh["kind"])
     if planner:  # a kind with its own file names (magazines, 2.6.0)
@@ -559,10 +571,9 @@ def copy_whole(src: Path, dst: Path, part: Path | None = None, still=None):
         shutil.copy2(src, part)
         if part.stat().st_size != src.stat().st_size:
             raise OSError(errno.EIO, "copy incomplete", str(dst))
-        if os.path.lexists(dst) or (still and not still()):
+        if still and not still():
             raise FileExistsError(dst)
-            raise FileExistsError(dst)
-        part.rename(dst)
+        put_in_place(part, dst)
 
 
 def rename_on_disk(src: Path, dst: Path):
@@ -587,10 +598,14 @@ async def move(series_dir: Path, mv, held) -> str | None:
     import completed
     m = core()
     src, dst = series_dir / mv["from"], series_dir / mv["to"]
-    if not src.is_file():
-        return "gone"
-    if os.path.lexists(dst):
-        return "exists"
+    try:
+        if not src.is_file():
+            return "gone"
+        if is_taken(dst):
+            return "exists"
+    except OSError as exc:
+        m.log.warning("tidy: %s not moved: %r", src, exc)
+        return "error"
     if await asyncio.to_thread(lambda: completed.holds(src.parent) or completed.holds(dst.parent)):  # a link made by hand
         m.log.info("tidy: %s keeps its name, it is in a completed folder", src)
         return "refused"
@@ -808,14 +823,22 @@ async def tidy_folder(kind, lang, folder, scan=True):
         return None
     async def job():
         held, busy = await torrent_files(sh["local"] / folder)
-        return await run([await asyncio.to_thread(folder_plan, sh, folder, held, busy)], held, scan)
+        brought = await placed_books(sh["local"] / folder)
+        try:
+            plan, unread = await asyncio.to_thread(folder_plan, sh, folder, held, busy, None, True, brought), False
+        except OSError as exc:  # what can be read gets its name now, the rest at another try
+            m.log.warning("tidy %s: %r", folder, exc)
+            plan, unread = await asyncio.to_thread(folder_plan, sh, folder, held, busy), True
+        report = await run([plan], held, scan)
+        report["later"] |= unread
+        return report
     return await guarded(job())
 
 
 def aside_name(path: Path) -> str:
     """The first free '.replaced' name of a file: 'x.cbz.replaced', then 'x.cbz.2.replaced'."""
     names = (f"{path.name}{'' if n == 1 else f'.{n}'}{REPLACED}" for n in range(1, 1000))
-    return next(n for n in names if not os.path.lexists(path.with_name(n)))
+    return next(n for n in names if not is_taken(path.with_name(n)))
 
 
 async def set_aside(path: Path, held=None) -> Path | None:

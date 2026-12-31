@@ -596,6 +596,7 @@ export default {
   "ops.q.problem.shared_folder": "Terminato in {path}, una cartella che contiene altri download: Lire non la sposta. Sistema questi file con l'importazione manuale.",
   "ops.q.problem.not_moved": "Terminato, ma Lire non è riuscito a spostarlo da {path} (permessi o spazio su disco?). Nuovo tentativo ogni minuto.",
   "ops.q.problem.not_copied": "Terminato, ma Lire non è riuscito a copiare i file da {path} (permessi o spazio su disco?). Nuovo tentativo ogni minuto.",
+  "ops.q.problem.unread": "Terminato, ma Lire non riesce a leggere {path} nella libreria: questo download potrebbe esserci già. Nuovo tentativo ogni minuto. Un libro illeggibile va riparato o eliminato; una cartella viene ignorata dopo un giorno di tentativi falliti.",
   "ops.q.problem.leads_out": "Terminato, ma uno dei file porta fuori da {path} (nome o collegamento). Non viene importato.",
   "ops.q.problem.unseen_shelf": "Terminato, ma la cartella della biblioteca {path} non è montata in Lire. Montala e l'importazione seguirà da sola.",
   "ops.q.state.done": "Importato",

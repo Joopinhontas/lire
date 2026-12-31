@@ -11,6 +11,7 @@ Nothing downloaded is deleted here: a replaced file only gets a '.replaced' suff
 import asyncio
 import errno
 import logging
+import os
 import time
 from pathlib import Path
 from urllib.parse import quote, urlencode
@@ -27,13 +28,14 @@ import readers
 import settings as conf
 import tidy
 from dlclients import OFFLINE, PLACED_TAG, USENET
-from pack import ARCHIVES, files_under, hidden, pack_images
+from pack import ARCHIVES, UNREAD, files_under, hidden, pack_images
 from parse import fmt_volumes, parse_volumes
 
 log = logging.getLogger("lire")
 SCANNED_TAG = "lire-scanned"
+UNREAD_KEPT = "library.unread"  # pack.UNREAD
 UNTIDY = "library.untidy"  # {"kind/lang/folder": [tries, not before]}: folders to rename again; outlives a restart
-TIDY_TRIES = 12  # at the next pass, then 1, 3, 7, 15... minutes later: about three days in all
+TIDY_TRIES = 20  # at the next pass, then 1, 3, 7, 15... minutes later, at last every six hours: about three days in all
 BOOKS = {*ARCHIVES, *(f".{fmt}" for fmt in tidy.BOOK_FORMATS)}
 SOON = 8  # seconds between two passes while a download is on the way (else main.LOOP_PLAN decides)
 COVERS_EVERY = 450
@@ -311,17 +313,19 @@ async def astray(t) -> bool:
             log.warning("%s: finished in %s, outside the save folders", t.get("name"), t.get("content_path"))
         qbit.problems[key] = {"code": "unseen_folder", "path": t.get("content_path")}
         return True
-    if t.get("protocol") == USENET or content is None or save is None or content.exists():  # settle() looks after usenet
-        qbit.problems.pop(key, None)
-        return False
     try:
+        if t.get("protocol") == USENET or content is None or save is None or content.exists():  # settle() looks after usenet
+            qbit.problems.pop(key, None)
+            return False
         files = [f for f in await qbit.files(t["hash"]) if f.get("priority", 1)]
+        series_dir = core().torrent_shelf(t)["local"] / core().series_folder(t)
+        if not files or any((save / f["name"]).exists() for f in files) or filed(series_dir, files):
+            qbit.problems.pop(key, None)
+            return False
     except httpx.HTTPError:  # nothing says they are gone
         return False
-    series_dir = core().torrent_shelf(t)["local"] / core().series_folder(t)
-    if not files or any((save / f["name"]).exists() for f in files) or filed(series_dir, files):
-        qbit.problems.pop(key, None)
-        return False
+    except OSError as exc:  # no right to look there, or a disk that fails: this download waits, not the others
+        log.warning("%s: %r", t.get("name"), exc)
     if key not in qbit.problems:
         log.warning("%s: finished in %s, but no file is there", t.get("name"), t.get("content_path"))
         qbit.problems[key] = {"code": "unseen_folder", "path": t.get("content_path")}
@@ -344,15 +348,28 @@ async def tidy_up(kind, lang, folder, scan=True):
             known = conf.get_raw(UNTIDY, {})
             known.pop(key, None)
             if later and tries < TIDY_TRIES:
-                known[key] = [tries + 1, time.time() + 60 * (2 ** tries - 1)]
+                known[key] = [tries + 1, time.time() + min(60 * (2 ** min(tries, 9) - 1), 6 * 3600)]
             conf.put_raw(UNTIDY, known or None)
+
+
+def readable_again(key) -> bool:
+    """A folder of this series that failed can be listed again: what waited for it need not wait longer."""
+    kind, lang, folder = key.split("/", 2)
+    series = str(core().shelf(kind, lang)["local"] / folder)
+    for path in [p for k in UNREAD if (p := k.removeprefix("list ")) != k and (p == series or p.startswith(series + "/"))]:
+        try:
+            os.scandir(path).close()
+            return True
+        except OSError:
+            continue
+    return False
 
 
 async def tidy_again():
     for key, (_, at) in conf.get_raw(UNTIDY, {}).items():
         if tidy.state["running"] or not conf.get("media.rename"):
             return
-        if time.time() < at < time.time() + 60 * 2 ** TIDY_TRIES:
+        if time.time() < at <= time.time() + 6 * 3600 and not await asyncio.to_thread(readable_again, key):
             continue
         try:
             await tidy_up(*key.split("/", 2))
@@ -412,6 +429,16 @@ async def import_folder(kind, lang, folder, torrents):
     return True
 
 
+def remember_unread(starting):
+    """What the library does not let read, and since when: a restart does not begin the wait again."""
+    kept = conf.get_raw(UNREAD_KEPT, {})
+    if starting:
+        UNREAD.clear()
+        UNREAD.update({k: list(v) for k, v in kept.items()})
+    elif kept != UNREAD:
+        conf.put_raw(UNREAD_KEPT, {k: list(v) for k, v in UNREAD.items()} or None)
+
+
 async def scanner_pass():
     """One look at the download clients. Returns SOON while something is on the way: a volume that takes thirty
     seconds to download no longer waits as long again to be seen."""
@@ -423,6 +450,7 @@ async def scanner_pass():
             await asyncio.to_thread(completed.sweep_all, m.shelves())
         except Exception as exc:  # noqa: BLE001  the disk only keeps a file for nothing
             log.warning("unfinished copies: %r", exc)
+    remember_unread(scan["tick"] == 0)
     if scan["tick"] == 0:
         await start()
     if scan["tick"] == 0 or (scan["covers"] and time.time() - scan["covers"] > COVERS_EVERY):

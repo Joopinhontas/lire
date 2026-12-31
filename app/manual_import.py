@@ -24,7 +24,7 @@ from pathlib import Path, PurePosixPath
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from i18n import tr
-from pack import ARCHIVES, files_under, hidden, volume_name, volume_of
+from pack import ARCHIVES, files_under, hidden, is_taken, volume_name, volume_of
 from parse import LANG_TAGS, LANG_WORDS, LANGS, NOISE, STOP_TOKENS, VARIANTS, _strip_meta, alias_tokens, fmt_volumes, \
     match_series, parse_volumes, tokens
 from pydantic import BaseModel, Field
@@ -684,7 +684,7 @@ async def undo(steps, held):
 
 def waiting_name(dst: Path) -> Path:
     """A free name beside a taken one ('x+2.cbz'): a file that has to wait for its name stays a book of its folder."""
-    return next(p for n in range(2, 1000) if not os.path.lexists(p := dst.with_name(f"{dst.stem}+{n}{dst.suffix}")))
+    return next(p for n in range(2, 1000) if not is_taken(p := dst.with_name(f"{dst.stem}+{n}{dst.suffix}")))
 
 
 async def place(src: Path, dst: Path, owned, held, filed) -> tuple[str | None, list]:
@@ -692,8 +692,8 @@ async def place(src: Path, dst: Path, owned, held, filed) -> tuple[str | None, l
     beside them, and are back under their names if anything fails. `filed`: what this batch filed, never set aside."""
     steps = []
     try:
-        old = [p for p in owned if p not in filed and os.path.lexists(p)]
-        if os.path.lexists(dst) and dst not in old:
+        old = [p for p in owned if p not in filed and is_taken(p)]
+        if is_taken(dst) and dst not in old:
             return "exists", steps
         first = waiting_name(dst) if dst in old else dst
         if why := await shift(src, first, held):
