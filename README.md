@@ -119,8 +119,8 @@ The [guide](docs/guide.md) covers everything else, one topic per section:
 | [Configuration](docs/guide.md#configuration) | [Komga](docs/guide.md#komga-instead-of-kavita-or-next-to-it) | [On a NAS](docs/guide.md#on-a-nas-unraid-truenas-scale-synology) |
 | [Books and audiobooks](docs/guide.md#books-and-audiobooks) | [Reader inside Lire](docs/guide.md#kavita-or-komga-inside-lire-optional-nice-on-ipad) | [Import my library](docs/guide.md#import-my-library) |
 | [Magazines](docs/guide.md#magazines) | [Single sign-on](docs/guide.md#single-sign-on) | [API key](docs/guide.md#api-key) |
-| [More than one language](docs/guide.md#more-than-one-language) | [Notifications](docs/guide.md#notifications-discord-telegram-ntfy-email) | [Security](docs/guide.md#security) |
-| [How it works](docs/guide.md#how-it-works) | [AniList](docs/guide.md#anilist) | [Development](docs/guide.md#development) |
+| [More than one language](docs/guide.md#more-than-one-language) | [Notifications](docs/guide.md#notifications-discord-telegram-ntfy-email) | [Updating](docs/guide.md#updating) |
+| [How it works](docs/guide.md#how-it-works) | [AniList](docs/guide.md#anilist) | [Security](docs/guide.md#security) · [Development](docs/guide.md#development) |
 
 What changed lately is in the [changelog](CHANGELOG.md). Found a vulnerability? Open a private [security advisory](https://github.com/Joopinhontas/lire/security/advisories/new) rather than an issue. Ideas and questions are welcome in [Discussions](https://github.com/Joopinhontas/lire/discussions).
 

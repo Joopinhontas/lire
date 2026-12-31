@@ -1,6 +1,7 @@
 // The frame of Settings: six groups on the left, one page on the right. On a phone the list comes first, then the
 // page. Sections, profiles, accounts and system pages keep their addresses; this file only says where each one lives.
-import { h, ICON } from "./ops-core.js?v=39";
+import { h, ICON } from "./ops-core.js?v=40";
+import { waiting } from "./update.js?v=40";
 
 const BELL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5h4"/></svg>';
 const GROUPS = [
@@ -24,7 +25,7 @@ export function settingsPage(section, { cls = "", list = false } = {}) {
   h.setView(`<div class="page ops-page ops-settings ${cls}">
     <div class="page-head"><h1 class="page-title">${h.esc(h.t("ops.set.title"))}</h1></div>
     <div class="set"${list ? "" : " data-open"}>
-      <nav class="set-list" aria-label="${h.esc(h.t("ops.set.sections"))}">${GROUPS.map(([id, icon, all]) => `<a href="${all[0][1]}"${id === group ? ' aria-current="page"' : ""}>${icon}<span><b>${h.esc(h.t(`ops.set.g.${id}`))}</b><small>${h.esc(h.t(`ops.set.g.${id}.hint`))}</small></span>${ICON.next}</a>`).join("")}</nav>
+      <nav class="set-list" aria-label="${h.esc(h.t("ops.set.sections"))}">${GROUPS.map(([id, icon, all]) => `<a href="${all[0][1]}"${id === group ? ' aria-current="page"' : ""}>${icon}<span><b>${h.esc(h.t(`ops.set.g.${id}`))}</b><small>${h.esc(h.t(`ops.set.g.${id}.hint`))}</small></span>${id === "system" ? `<span class="badge" data-upd-dot title="${h.esc(h.t("upd.badge"))}"${waiting() ? "" : " hidden"}>1</span>` : ""}${ICON.next}</a>`).join("")}</nav>
       <section class="set-pane" aria-labelledby="set-title">
         <a class="back set-back" href="#/reglages">${ICON.prev}${h.esc(h.t("ops.set.title"))}</a>
         <h2 class="set-title" id="set-title">${h.esc(h.t(`ops.set.g.${group}`))}</h2>${chips}

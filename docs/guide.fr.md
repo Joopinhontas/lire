@@ -24,6 +24,7 @@ Tout pour installer et faire tourner Lire, un sujet par section. Tu découvres ?
 - [Clé d'API](#clé-dapi)
 - [Sur iPad](#sur-ipad)
 - [Sur un NAS (Unraid, TrueNAS SCALE, Synology)](#sur-un-nas-unraid-truenas-scale-synology)
+- [Mettre à jour](#mettre-à-jour)
 - [Sécurité](#sécurité)
 - [Développement](#développement)
 
@@ -100,6 +101,7 @@ Connexions et secrets vivent dans `lire.env` ; [`lire.env.example`](../lire.env.
 | `ANILIST_CLIENT_ID` | celle de Lire | Application AniList par laquelle les lecteurs [envoient leur progression](#anilist) ; l'identifiant est public. Pour ne pas proposer l'envoi, vide le champ dans **Réglages > Bibliothèques > Listes** |
 | `GRAB_MAX` | `60` | Nombre de fichiers qu'un téléchargement peut demander, au plus (1 à 400). Lire leurs liens prend le temps que la limite de débit de l'indexeur impose (100 fichiers, un toutes les 4 s : environ 7 minutes). **Télécharger** plusieurs fichiers depuis une fiche, approuver la demande d'un membre et **Chercher les manquants** se poursuivent en arrière-plan et la page peut être quittée : le résultat, avec la raison de chaque fichier qui n'est pas parti, arrive sur la page ou dans les notifications. Un redémarrage de Lire abandonne ce qui n'était pas encore envoyé ; une demande en cours d'approbation repasse alors en attente |
 | `STALL_HOURS` / `BLACKLIST_DAYS` | `6` / `14` | Quand un téléchargement est jugé bloqué, et combien de temps sa sortie reste en liste noire |
+| `UPDATE_CHECK` | `true` | Prévenir les administrateurs quand [une nouvelle version](#mettre-à-jour) sort |
 | `LOG_LEVEL` | `INFO` | Niveau du journal affiché dans Système |
 
 ## Clients de téléchargement
@@ -261,7 +263,7 @@ Un clic sur le bouton de connexion ouvre alors une session Lire et une session K
 
 ## Notifications (Discord, Telegram, ntfy, e-mail...)
 
-**Réglages > Notifications** regroupe les connexions, comme le Connect de Sonarr : Discord, Telegram, ntfy, Gotify, Pushover, Slack, e-mail (SMTP) et un webhook générique. Chacune choisit ses événements (téléchargement lancé, importé, amélioré, renommé, téléchargement bloqué, source mise de côté, série supprimée, téléchargement retiré, demande créée, acceptée ou refusée, problème de santé et sa fin) et a un bouton **Tester**. Les messages sont courts, dans la langue d'interface réglée (français par défaut), avec la série, les tomes et un lien vers Lire quand `PUBLIC_URL` est renseignée. Ils partent en arrière-plan : délai de 10 s, trois essais (à 15 s puis 90 s d'écart) si le service ne répond pas, puis un avertissement dans **Système > Événements** ; un import ne les attend jamais. Les secrets (jetons, adresses de webhook, mot de passe SMTP) sont en écriture seule.
+**Réglages > Notifications** regroupe les connexions, comme le Connect de Sonarr : Discord, Telegram, ntfy, Gotify, Pushover, Slack, e-mail (SMTP) et un webhook générique. Chacune choisit ses événements (téléchargement lancé, importé, amélioré, renommé, téléchargement bloqué, source mise de côté, série supprimée, téléchargement retiré, demande créée, acceptée ou refusée, problème de santé et sa fin, nouvelle version de Lire) et a un bouton **Tester**. Les messages sont courts, dans la langue d'interface réglée (français par défaut), avec la série, les tomes et un lien vers Lire quand `PUBLIC_URL` est renseignée. Ils partent en arrière-plan : délai de 10 s, trois essais (à 15 s puis 90 s d'écart) si le service ne répond pas, puis un avertissement dans **Système > Événements** ; un import ne les attend jamais. Les secrets (jetons, adresses de webhook, mot de passe SMTP) sont en écriture seule.
 
 **Un téléchargement terminé mais pas rangé** est un problème de santé, affiché dans **Système > État** et envoyé comme les autres : Lire ne peut pas copier ses fichiers (droits, disque plein, erreur du disque) ou réunir ses pages, le dossier de la bibliothèque n'est pas monté, ou le client enregistre hors des dossiers où Lire regarde. Des fichiers que Lire cherche sans les voir peuvent encore arriver, par un script ou une synchronisation : ils ne sont signalés qu'après les heures de **Bloqué après** (Réglages > Téléchargement, 6 par défaut). Ces heures comptent depuis la première fois où Lire cherche les fichiers, pas depuis la fin du téléchargement ; un dossier des téléchargements terminés qui n'est pas monté les attend aussi. Avec un dossier des téléchargements terminés, elles repartent à chaque changement dans ses dossiers. Un transfert lent n'est pas un problème, puisque quelque chose arrive toujours ; une synchronisation qui ne tourne qu'une fois par nuit demande un délai plus long. Une copie que Lire ne sait pas distinguer d'un livre illisible de la bibliothèque (même taille, ou taille impossible à obtenir) n'est pas rangée si le nom de ce livre donne son tome : ce livre est à réparer ou à supprimer. Si son nom n'en donne pas, la copie attend un jour (pas du tout si Lire n'a pas le droit de lire ce livre). Un dossier de la série caché par une erreur du disque est attendu un jour aussi. Ce jour est fait d'essais en échec, jamais séparés de plus de sept heures. Un problème est annoncé quand il est là à deux contrôles de suite, à cinq minutes d'écart, puis quand il est fini. Les téléchargements retenus par le même problème partagent un message, et les suivants attendent jusqu'à une heure pour partager le prochain. Un torrent que Lire n'a pas lancé n'est jamais mentionné.
 
@@ -270,13 +272,13 @@ Un lecteur peut aussi recevoir ses propres nouvelles (demande acceptée ou refus
 Le webhook générique reçoit un JSON en `POST` (avec `Authorization: Bearer <jeton>` si un jeton est renseigné) :
 
 ```json
-{"app": "lire", "version": "3.7.0", "event": "grabbed", "title": "Téléchargement lancé",
+{"app": "lire", "version": "3.8.0", "event": "grabbed", "title": "Téléchargement lancé",
  "message": "Berserk, tomes 7-9\nBerserk T07-09 [CBZ]", "url": "https://lire.example.org/#/activite",
  "at": "2026-12-12T09:49:04Z", "series": "Berserk", "volumes": "7-9", "release": "Berserk T07-09 [CBZ]",
  "details": {"kind": "manga", "lang": "fr"}}
 ```
 
-`event` vaut `grabbed`, `imported`, `upgraded`, `renamed`, `failed`, `blocklisted`, `deleted`, `removed`, `request_created`, `request_approved`, `request_refused`, `health_issue`, `health_restored` ou `test` ; `url` vaut `null` sans `PUBLIC_URL`.
+`event` vaut `grabbed`, `imported`, `upgraded`, `renamed`, `failed`, `blocklisted`, `deleted`, `removed`, `request_created`, `request_approved`, `request_refused`, `health_issue`, `health_restored`, `update_available` ou `test` ; `url` vaut `null` sans `PUBLIC_URL`.
 
 ## Importer ma bibliothèque
 
@@ -342,6 +344,28 @@ Les livres et les magazines suivent la même règle : `BOOKS_SAVE_ROOT` et `MAGA
 - **Unraid** : copie [`templates/lire.xml`](../templates/lire.xml) dans `/boot/config/plugins/dockerMan/templates-user/`, puis choisis-le dans Docker > Add Container. Il règle les montages, les options de durcissement du conteneur et toutes les variables, secrets masqués.
 - **TrueNAS SCALE** : installe `ghcr.io/joopinhontas/lire:latest` en application personnalisée, avec des chemins hôte pour `/state` et les dossiers de la bibliothèque, et les variables de `lire.env.example`.
 - **Synology Container Manager** : crée un projet à partir du `docker-compose.yml` de ce dépôt, avec `MANGA_DIR` et `COMICS_DIR` pointés sur tes dossiers et ton `lire.env` à côté.
+
+## Mettre à jour
+
+**Lire prévient ses administrateurs quand une nouvelle version sort.** Une pastille apparaît sur **Réglages**, et **Système > État** montre ce qui a changé depuis ta version, avec la commande à copier. Une connexion peut aussi choisir l'événement *Nouvelle version de Lire* (Réglages > Notifications). Une fois par jour, Lire lit la liste des versions sur GitHub ; la requête ne dit rien de ton serveur, pas même sa version. Pour l'arrêter : **Réglages > Système > Général**, ou `UPDATE_CHECK=false`. Une version est annoncée une heure après sa sortie, quand son image est prête.
+
+Lire ne se met jamais à jour tout seul : pour remplacer son propre conteneur, il lui faudrait le socket Docker, donc les clés de toute la machine.
+
+1. **Sauvegarde** : le bouton de l'annonce, ou **Système > Sauvegardes**. Une sauvegarde est aussi faite chaque jour par défaut, dans `data/backups`.
+2. **Mets à jour**, dans le dossier de Lire :
+
+   ```bash
+   docker compose pull lire && docker compose up -d lire
+   ```
+
+   La base se met à jour toute seule au démarrage. Si tu as fixé `LIRE_VERSION` dans `.env`, change-la d'abord. Si tu construis l'image toi-même, lance plutôt `git pull && docker compose up -d --build`.
+3. **Recharge la page** si elle était ouverte.
+
+- **Unraid** : Docker > Check for Updates, puis *apply update* sur Lire. **TrueNAS SCALE** et **Synology Container Manager** : télécharge à nouveau l'image depuis leur interface, puis recrée le conteneur avec les mêmes réglages.
+- **Automatiquement** : Watchtower et les outils du même genre marchent avec Lire. Lis quand même les notes de version de temps en temps.
+- **Depuis la 3.7.0 ou plus ancien** : ces versions n'ont pas l'annonce, cette mise à jour est donc à faire une fois à la main.
+
+**Revenir en arrière.** Remets l'ancienne version dans `.env` (`LIRE_VERSION=3.7.0`), relance la même commande, puis restaure la sauvegarde faite avant la mise à jour dans **Système > Sauvegardes**. Ce qui a été fait dans Lire depuis cette sauvegarde est perdu ; tes fichiers ne sont pas touchés.
 
 ## Sécurité
 

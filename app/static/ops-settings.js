@@ -1,10 +1,10 @@
 // Settings: one page per section, fields built from /api/admin/settings. What people change stands first; the rest
 // (addresses, keys, folders, categories) is folded. A field says where its value comes from when it is not the
 // default (saved here, environment); secrets are write-only ("set" / "not set").
-import { h, ICON, badge, busy, fmtDate, ui } from "./ops-core.js?v=39";
-import { settingsPage } from "./settings-frame.js?v=39";
-import * as connections from "./ops-connect.js?v=39";
-import * as kinds from "./kinds.js?v=39";
+import { h, ICON, badge, busy, fmtDate, ui } from "./ops-core.js?v=40";
+import { settingsPage } from "./settings-frame.js?v=40";
+import * as connections from "./ops-connect.js?v=40";
+import * as kinds from "./kinds.js?v=40";
 
 // [section, slug, groups]; group: [name, keys, service to test, advanced keys].
 const SECTIONS = [
@@ -31,7 +31,7 @@ const SECTIONS = [
   ["connect", "notifications", [["connections", []], ["events", ["connect.grabbed", "connect.failed", "connect.upgraded", "connect.request_created"], "", ["connect.blocklisted"]],
     ["readers", ["connect.readers", "connect.reader_ntfy_server"]]]],
   ["tags", "etiquettes", [["extra", ["download.extra_tags"]]]],
-  ["general", "general", [["backup", ["general.backup_every_hours"], "", ["general.backup_keep"]], ["logs", ["general.log_level"]], ["apikey", []]]],
+  ["general", "general", [["update", ["general.update_check"]], ["backup", ["general.backup_every_hours"], "", ["general.backup_keep"]], ["logs", ["general.log_level"]], ["apikey", []]]],
   ["ui", "interface", [["display", ["ui.language", "ui.date_format", "ui.first_day"]]]],
 ];
 /** Groups set once, when Lire is installed: folded, open by themselves when they still have to be filled in. */

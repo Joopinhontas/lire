@@ -1,6 +1,7 @@
 // System: status and health, background tasks, database backups, recent events, the app log.
-import { h, ICON, badge, busy, fmtDate, fmtDuration, fromNow, params, setParams } from "./ops-core.js?v=39";
-import { settingsPage } from "./settings-frame.js?v=39";
+import { h, ICON, badge, busy, fmtDate, fmtDuration, fromNow, params, setParams } from "./ops-core.js?v=40";
+import { settingsPage } from "./settings-frame.js?v=40";
+import * as update from "./update.js?v=40";
 
 const TABS = { "": "status", taches: "tasks", sauvegardes: "backups", evenements: "events", journaux: "logs" };
 const LEVEL = { ERROR: [ICON.x, "bad"], CRITICAL: [ICON.x, "bad"], WARNING: [ICON.alert, "bad"], INFO: [ICON.info, "idle"], DEBUG: [ICON.info, "idle"] };
@@ -32,12 +33,12 @@ function healthItem(i) {
 }
 
 async function status(token, box, fresh = false) {
-  const [s, health] = await Promise.all([h.api(`/api/admin/system/status${fresh ? "?fresh=true" : ""}`), h.api(`/api/admin/system/health${fresh ? "?fresh=true" : ""}`)]);
+  const [upd, s, health] = await Promise.all([update.look(), h.api(`/api/admin/system/status${fresh ? "?fresh=true" : ""}`), h.api(`/api/admin/system/health${fresh ? "?fresh=true" : ""}`)]);
   if (token !== h.token()) return;
   const svcState = { ok: [ICON.check, "done"], key_refused: [ICON.key, "bad"], down: [ICON.x, "bad"], off: [ICON.x, "idle"] };
-  const about = [["ops.st.version", s.version], ["ops.st.uptime", fmtDuration(s.uptime)], ["ops.st.started", fmtDate(s.started)],
+  const about = [["ops.st.version", upd?.enabled && upd.checked && !upd.update ? h.t("upd.current", { version: s.version }) : s.version], ["ops.st.uptime", fmtDuration(s.uptime)], ["ops.st.started", fmtDate(s.started)],
     ["ops.st.db", h.fmtSize(s.db_size)], ["ops.st.backups", String(s.backups)], ["ops.st.python", s.python], ["ops.st.state", s.state_dir]];
-  box.innerHTML = `
+  box.innerHTML = `${update.card(upd)}
     <section class="ops-section" aria-labelledby="h-health"><div class="section-head"><h2 id="h-health">${h.esc(h.t("ops.st.health"))}</h2>
       <button class="btn btn-quiet btn-small" type="button" data-fresh>${ICON.recheck}<span>${h.esc(h.t("ops.st.check"))}</span></button></div>
       ${health.items.length ? `<div class="list">${health.items.map(healthItem).join("")}</div>` : `<div class="banner" role="status">${ICON.check}<p>${h.esc(h.t("ops.st.healthy"))}</p></div>`}</section>
@@ -59,6 +60,7 @@ async function status(token, box, fresh = false) {
           <div class="row-main"><div class="row-title"><code>${h.esc(d.path)}</code></div><div class="row-meta tnum">${h.esc(h.t("ops.st.free", { free: h.fmtSize(d.free), total: h.fmtSize(d.total) }))}${low ? badge(ICON.alert, h.t("ops.st.low"), "bad") : ""}</div></div>
           <div class="bar" data-tone="${low ? "bad" : "idle"}" role="progressbar" aria-label="${h.esc(h.t("ops.st.used", { path: d.path }))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(used * 100)}"><span data-p="${used.toFixed(3)}"></span></div></div>`;
       }).join("")}</div></section>`;
+  update.wire(box, upd);
   box.querySelectorAll("[data-p]").forEach((el) => el.style.setProperty("--p", el.dataset.p));
   box.querySelector("[data-fresh]").addEventListener("click", async (event) => {
     await busy(event.currentTarget, () => status(token, box, true));

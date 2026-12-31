@@ -1,18 +1,19 @@
-import { LANGUAGES, date, lang, num, percent, refusal, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=39";
-import * as features from "./features.js?v=39"; // reader features (features.js)
-import * as paper from "./paper.js?v=39";
-import * as servarr from "./servarr.js?v=39"; // monitored series, wanted, calendar, profiles (servarr.js)
-import * as ops from "./ops.js?v=39"; // admin operations: activity, settings, system (ops.js)
-import * as nav from "./nav.js?v=39"; // the navigation, one list for every role and screen (nav.js)
-import { activityTabs, activityTitle } from "./activity-tabs.js?v=39";
-import { settingsPage } from "./settings-frame.js?v=39";
-import * as kinds from "./kinds.js?v=39"; // what differs between manga, comics, ... (kinds.js)
-import * as books from "./books.js?v=39"; // book and author pages, the Books search tab (books.js)
-import * as magazines from "./magazines.js?v=39"; // magazines: their search tab and page (magazines.js)
-import * as shelf from "./shelf.js?v=39"; // books in volume: Continue, a series of the library, a series page (shelf.js)
-import { sync as syncCards } from "./dl-card.js?v=39"; // downloads as covers that fill (dl-card.js)
-import { menu as popMenu } from "./pop.js?v=39";
-import { light } from "./rayon.js?v=39"; // the cover on show lights the page
+import { LANGUAGES, date, lang, num, percent, refusal, setLang, setReader, t, tn, translateDom } from "./i18n.js?v=40";
+import * as features from "./features.js?v=40"; // reader features (features.js)
+import * as paper from "./paper.js?v=40";
+import * as servarr from "./servarr.js?v=40"; // monitored series, wanted, calendar, profiles (servarr.js)
+import * as ops from "./ops.js?v=40"; // admin operations: activity, settings, system (ops.js)
+import * as nav from "./nav.js?v=40"; // the navigation, one list for every role and screen (nav.js)
+import * as update from "./update.js?v=40"; // the notice of a new version, for admins (update.js)
+import { activityTabs, activityTitle } from "./activity-tabs.js?v=40";
+import { settingsPage } from "./settings-frame.js?v=40";
+import * as kinds from "./kinds.js?v=40"; // what differs between manga, comics, ... (kinds.js)
+import * as books from "./books.js?v=40"; // book and author pages, the Books search tab (books.js)
+import * as magazines from "./magazines.js?v=40"; // magazines: their search tab and page (magazines.js)
+import * as shelf from "./shelf.js?v=40"; // books in volume: Continue, a series of the library, a series page (shelf.js)
+import { sync as syncCards } from "./dl-card.js?v=40"; // downloads as covers that fill (dl-card.js)
+import { menu as popMenu } from "./pop.js?v=40";
+import { light } from "./rayon.js?v=40"; // the cover on show lights the page
 
 const main = document.getElementById("main");
 const topbar = document.getElementById("topbar");
@@ -632,6 +633,7 @@ function renderLogin() {
       await loadSession();
       route();
       refreshBadge();
+      update.look();
     } catch (err) {
       error.textContent = err.message || errorInfo(err).title;
       button.disabled = false;
@@ -2207,7 +2209,9 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) wake
   if (await ops.loadUi(setLang)) { translateDom(); syncLangButton(); } // hook: Settings > UI default language
   route();
   refreshBadge();
+  update.look();
   setInterval(() => { if (!document.hidden) refreshBadge(); }, 30000);
+  setInterval(() => { if (!document.hidden) update.look(); }, 3600000);
 })();
 
 if ("serviceWorker" in navigator) {

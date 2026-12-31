@@ -2,6 +2,12 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [3.8.0] - 2026-12-31
+
+### Added
+- **Lire tells its admins when a new version is out.** A count on Settings, then a card in System > Status: what changed since your version, the command to copy and a button to back up first. Connections can pick the event "New version of Lire", off by default. GitHub is read once a day, the request says nothing about your server, and Settings > System > General (or `UPDATE_CHECK=false`) stops it. Lire never updates itself.
+- The guide has a section on [updating](docs/guide.md#updating), and on going back.
+
 ## [3.7.0] - 2026-12-31
 
 Written by @nicodarge (#40).

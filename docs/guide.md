@@ -24,6 +24,7 @@ Everything to set up and run Lire, one topic per section. New here? Start with t
 - [API key](#api-key)
 - [On an iPad](#on-an-ipad)
 - [On a NAS (Unraid, TrueNAS SCALE, Synology)](#on-a-nas-unraid-truenas-scale-synology)
+- [Updating](#updating)
 - [Security](#security)
 - [Development](#development)
 
@@ -100,6 +101,7 @@ Connections and secrets live in `lire.env`; [`lire.env.example`](../lire.env.exa
 | `ANILIST_CLIENT_ID` | Lire's own | AniList application through which readers [send their progress](#anilist); the id is public. To offer no sending at all, empty the field in **Settings > Libraries > Lists** |
 | `GRAB_MAX` | `60` | Most files one download may ask for (1 to 400). Reading their links takes as long as the indexer's rate limit needs (100 files, one every 4 s: about 7 minutes). **Download** of several files on a series page, approving a member's request and **Search missing** go on in the background and the page can be left: the result, with the reason of each file that could not be sent, comes on the page or in the notifications. A restart of Lire drops what it had not sent yet; a request being approved then goes back to pending |
 | `STALL_HOURS` / `BLACKLIST_DAYS` | `6` / `14` | When a download counts as stalled, and how long its release stays blocklisted |
+| `UPDATE_CHECK` | `true` | Tell admins when [a new version](#updating) is out |
 | `LOG_LEVEL` | `INFO` | Level of the log shown in System |
 
 ## Download clients
@@ -261,7 +263,7 @@ One click on the sign-in button then opens a Lire session and a Komga session (a
 
 ## Notifications (Discord, Telegram, ntfy, email...)
 
-**Settings > Notifications** holds the connections, like Sonarr's Connect: Discord, Telegram, ntfy, Gotify, Pushover, Slack, email (SMTP) and a generic webhook. Each one picks its events (grabbed, imported, upgraded, renamed, download stuck, source set aside, series deleted, download removed, request created, approved or refused, health problem and its end) and has a **Test** button. Messages are short, in the interface language set in Settings (French by default), with the series, the volumes and a link to Lire when `PUBLIC_URL` is set. They leave in the background: a 10 s timeout, three tries (15 s then 90 s apart) when the service does not answer, then a warning in **System > Events**; an import never waits for them. Secrets (tokens, webhook addresses, SMTP password) are write-only.
+**Settings > Notifications** holds the connections, like Sonarr's Connect: Discord, Telegram, ntfy, Gotify, Pushover, Slack, email (SMTP) and a generic webhook. Each one picks its events (grabbed, imported, upgraded, renamed, download stuck, source set aside, series deleted, download removed, request created, approved or refused, health problem and its end, new version of Lire) and has a **Test** button. Messages are short, in the interface language set in Settings (French by default), with the series, the volumes and a link to Lire when `PUBLIC_URL` is set. They leave in the background: a 10 s timeout, three tries (15 s then 90 s apart) when the service does not answer, then a warning in **System > Events**; an import never waits for them. Secrets (tokens, webhook addresses, SMTP password) are write-only.
 
 **A finished download that is not filed** is a health problem, shown in **System > Status** and sent like the others: Lire cannot copy its files (permissions, full disk, disk error) or pack its pages, the library folder is not mounted, or the client saves outside the folders Lire looks in. Files that Lire looks for and does not see may still come, by a script or a synchronisation: they are told only after the hours of **Stuck after** (Settings > Downloads, 6 by default). Those hours count from the first time Lire looks for the files, not from the end of the download; a completed folder that is not mounted waits for them too. With a completed folder, they start again each time something changes in its folders. A slow transfer is not a problem, since something keeps arriving; a synchronisation that runs once a night needs a longer delay. A copy that Lire cannot tell from a book of the library it cannot read (same size, or a size it cannot get) is not filed if that book's name gives its volume: repair or delete that book. If the name gives none, the copy waits a day (not at all when Lire has no right to read the book). A folder of the series that a disk error hides is waited for a day too. That day is one of failed tries, never more than seven hours apart. A problem is told once it has been there for two checks in a row, five minutes apart, and again when it is over. Downloads held back by the same problem share one message, and later ones wait up to an hour to share the next. A torrent Lire did not start is never mentioned.
 
@@ -270,13 +272,13 @@ A reader may also get their own news (request approved or refused, requested vol
 The generic webhook receives a JSON `POST` (with `Authorization: Bearer <token>` when a token is set):
 
 ```json
-{"app": "lire", "version": "3.7.0", "event": "grabbed", "title": "Download started",
+{"app": "lire", "version": "3.8.0", "event": "grabbed", "title": "Download started",
  "message": "Berserk, volumes 7-9\nBerserk T07-09 [CBZ]", "url": "https://lire.example.org/#/activite",
  "at": "2026-12-12T09:49:04Z", "series": "Berserk", "volumes": "7-9", "release": "Berserk T07-09 [CBZ]",
  "details": {"kind": "manga", "lang": "fr"}}
 ```
 
-`event` is one of `grabbed`, `imported`, `upgraded`, `renamed`, `failed`, `blocklisted`, `deleted`, `removed`, `request_created`, `request_approved`, `request_refused`, `health_issue`, `health_restored` or `test`; `url` is `null` without `PUBLIC_URL`.
+`event` is one of `grabbed`, `imported`, `upgraded`, `renamed`, `failed`, `blocklisted`, `deleted`, `removed`, `request_created`, `request_approved`, `request_refused`, `health_issue`, `health_restored`, `update_available` or `test`; `url` is `null` without `PUBLIC_URL`.
 
 ## Import my library
 
@@ -342,6 +344,28 @@ Books and magazines follow the same rule: `BOOKS_SAVE_ROOT` and `MAGAZINES_SAVE_
 - **Unraid**: copy [`templates/lire.xml`](../templates/lire.xml) to `/boot/config/plugins/dockerMan/templates-user/`, then pick it in Docker > Add Container. It sets the mounts, the hardened container options and every variable, secrets masked.
 - **TrueNAS SCALE**: install `ghcr.io/joopinhontas/lire:latest` as a custom app, with host paths for `/state` and the library folders, and the variables of `lire.env.example`.
 - **Synology Container Manager**: create a project from the `docker-compose.yml` of this repository, with `MANGA_DIR` and `COMICS_DIR` set to your folders and your `lire.env` next to it.
+
+## Updating
+
+**Lire tells its admins when a new version is out.** A count appears on **Settings**, and **System > Status** shows what changed since your version, with the command to copy. A connection can also pick the event *New version of Lire* (Settings > Notifications). Once a day Lire reads the list of releases on GitHub; the request says nothing about your server, not even its version. To stop it, use **Settings > System > General**, or `UPDATE_CHECK=false`. A version is told an hour after its release, once its image is ready.
+
+Lire never updates itself: to replace its own container it would need the Docker socket, which means the keys of the whole machine.
+
+1. **Back up**: the button on the notice, or **System > Backups**. A backup is also made every day by default, in `data/backups`.
+2. **Update**, in Lire's folder:
+
+   ```bash
+   docker compose pull lire && docker compose up -d lire
+   ```
+
+   The database is updated by itself at the start. If you set `LIRE_VERSION` in `.env`, change it first. If you build the image yourself, use `git pull && docker compose up -d --build` instead.
+3. **Reload the page** if it was open.
+
+- **Unraid**: Docker > Check for Updates, then *apply update* on Lire. **TrueNAS SCALE** and **Synology Container Manager**: pull the image again from their interface, then recreate the container with the same settings.
+- **Automatically**: Watchtower and similar tools work with Lire. Read the release notes from time to time all the same.
+- **From 3.7.0 or earlier**: those versions do not have the notice, so this update has to be done by hand once.
+
+**Going back.** Set the former version in `.env` (`LIRE_VERSION=3.7.0`), run the same command, then restore the backup made before the update in **System > Backups**. What was done since that backup is lost in Lire; your files are not touched.
 
 ## Security
 
