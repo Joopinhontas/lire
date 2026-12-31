@@ -18,6 +18,7 @@ import html
 import itertools
 import json
 import logging
+import os
 import re
 import smtplib
 import ssl
@@ -168,10 +169,21 @@ TEXT = {
            "prowlarr_issue": "Prowlarr : {message}", "loop_dead": "La tâche « {task} » s'est arrêtée.",
            "loop_stalled": "La tâche « {task} » ne termine plus ses passages.",
            "disk_low": "Peu d'espace libre sur {path} ({free} Go).",
+           "not_filed": "Téléchargement terminé mais pas rangé : {name}.",
+           "not_filed_unseen_folder": "Lire ne voit pas les fichiers dans {path}.",
+           "not_filed_shared_folder": "Le dossier {path} contient d'autres téléchargements : range les fichiers avec l'import manuel.",
+           "not_filed_not_moved": "Lire n'a pas pu déplacer les fichiers depuis {path} (droits ou place sur le disque ?).",
+           "not_filed_not_copied": "Lire n'a pas pu copier les fichiers depuis {path} (droits, place ou erreur du disque ?).",
+           "not_filed_unread": "Lire n'arrive pas à lire {path} dans la bibliothèque : ce téléchargement y est peut-être déjà. Un livre illisible est à réparer ou à supprimer, un dossier est ignoré après un jour d'essais en échec.",
+           "not_filed_leads_out": "Un des fichiers mène hors de {path}.",
+           "not_filed_unseen_shelf": "Le dossier de la bibliothèque {path} n'est pas monté dans Lire.",
+           "not_filed_not_packed": "Les pages n'ont pas pu être réunies en volumes dans {path} (droits, place ou erreur du disque ?).",
+           "not_filed_not_arrived": "Il manque des fichiers dans {path} et rien n'y est arrivé depuis {hours} h.",
            "library_missing": "Dossier de bibliothèque introuvable : {path}",
            "shelf_lost": "Le dossier {path} est absent, illisible ou vide : ce que Lire y connaît compte toujours comme possédé, rien n'est cherché pour ce rayon.",
            "reader_empty": "{reader} ne liste plus le contenu de {path} : ce que Lire y connaît compte toujours comme possédé, rien n'est cherché pour ce rayon.",
            "backup_old": "Aucune sauvegarde de la base depuis plus de {hours} h.",
+           "tags_left": "{client} n'a pas laissé Lire déplacer ses étiquettes : {err}",
            "proxy_untrusted": "Reverse proxy non déclaré : {address}. Tous les lecteurs partagent son adresse.",
            "downloads": "Le client de téléchargement"},
     "en": {"grabbed": "Download started", "imported": "Added to the library", "upgraded": "Volume upgraded",
@@ -191,10 +203,21 @@ TEXT = {
            "prowlarr_issue": "Prowlarr: {message}", "loop_dead": "The \"{task}\" task stopped.",
            "loop_stalled": "The \"{task}\" task has not finished a pass for too long.",
            "disk_low": "Little free space on {path} ({free} GB).",
+           "not_filed": "Finished but not filed: {name}.",
+           "not_filed_unseen_folder": "Lire does not see the files in {path}.",
+           "not_filed_shared_folder": "The folder {path} holds other downloads too: sort the files with the manual import.",
+           "not_filed_not_moved": "Lire could not move the files out of {path} (permissions or disk space?).",
+           "not_filed_not_copied": "Lire could not copy the files from {path} (permissions, disk space or a disk error?).",
+           "not_filed_unread": "Lire cannot read {path} in the library: this download may already be there. A book that cannot be read has to be repaired or deleted, a folder is ignored after a day of failed tries.",
+           "not_filed_leads_out": "One of the files leads out of {path}.",
+           "not_filed_unseen_shelf": "The library folder {path} is not mounted in Lire.",
+           "not_filed_not_packed": "The pages could not be packed into volumes in {path} (permissions, disk space or a disk error?).",
+           "not_filed_not_arrived": "Files are missing in {path} and nothing has come in for {hours} h.",
            "library_missing": "Library folder not found: {path}",
            "shelf_lost": "The folder {path} is missing, unreadable or empty: what Lire knows there still counts as owned, nothing is searched for this shelf.",
            "reader_empty": "{reader} no longer lists the content of {path}: what Lire knows there still counts as owned, nothing is searched for this shelf.",
            "backup_old": "No database backup for more than {hours} h.",
+           "tags_left": "{client} did not let Lire move its tags: {err}",
            "proxy_untrusted": "Reverse proxy not declared: {address}. All readers share its address.",
            "downloads": "The download client"},
 }
@@ -223,14 +246,17 @@ def say(lang, key, **params):
     return text.format(**params)
 
 
-def health_text(lang, item: dict) -> str:
+def health_text(lang, item: dict, solved=False) -> str:
     params = dict(item.get("params") or {})
     name = SERVICES.get(params.get("service"), params.get("service", ""))
     params["service"] = name.get(lang, name["en"]) if isinstance(name, dict) else name
     if "free" in params:
         params["free"] = f"{(params['free'] or 0) / 1e9:.1f}".replace(".", "." if lang == "en" else ",")
+    if lang != "en" and "reason" in params:  # "0,5 h"
+        params["hours"] = params["hours"].replace(".", ",")
     try:
-        return say(lang, item["code"], **params)
+        text = say(lang, item["code"], **params)
+        return text if solved or "reason" not in params else f"{text} {say(lang, f'{item['code']}_{params['reason']}', **params)}"
     except (KeyError, IndexError):
         return item.get("code", "")
 
@@ -243,7 +269,7 @@ def message(event, lang, *, series=None, volumes=None, release=None, link="", re
     if event == "test":
         lines.append(say(lang, "test_body", name=details.get("name", "")))
     elif event.startswith("health_"):
-        text = health_text(lang, details.get("health") or {})
+        text = health_text(lang, details.get("health") or {}, solved=event == "health_restored")
         lines.append(say(lang, "solved", text=text) if event == "health_restored" else text)
     else:
         head = series or release or ""
@@ -552,7 +578,40 @@ _gone: dict = {}  # notified problems seen fixed, by passes in a row
 
 def health_key(item) -> str:
     p = item.get("params") or {}
-    return f"{item['code']}:{p.get('service') or p.get('task') or p.get('path') or p.get('address') or p.get('message') or ''}"
+    return f"{item['code']}:{p.get('hash') or p.get('service') or p.get('task') or p.get('path') or p.get('address') or p.get('message') or p.get('client') or ''}"
+
+
+TOGETHER = 3600  # seconds between two messages about downloads that are not filed: those in between are told as one
+_told_at: dict[tuple, float] = {}
+
+
+def as_one(items: list) -> dict:
+    """One item for the downloads a same problem holds back: fifty of them are one message."""
+    if len(items) == 1:
+        return items[0]
+    names, paths = [i["params"]["name"] for i in items], [i["params"]["path"] for i in items]
+    more = f" (+{len(names) - 5})" if len(names) > 5 else ""
+    path = os.path.commonpath(paths) if all(p.startswith("/") for p in paths) else paths[0]
+    return {**items[0], "params": {**items[0]["params"], "name": ", ".join(n[:100] for n in names[:5]) + more, "path": path,
+                                   "names": names}}
+
+
+def tell(event, items: dict) -> list:
+    """Publish these {key: item}; returns the keys told. A download that is not filed goes with the others of its reason,
+    the first at once, the next ones when the last message is TOGETHER old."""
+    groups: dict[tuple, dict] = {}
+    for key, item in items.items():
+        reason = item["params"].get("reason") if event == "health_issue" else ""
+        groups.setdefault((event, reason) if item["code"] == "not_filed" else (key,), {})[key] = item
+    done = []
+    for group, found in groups.items():
+        if len(group) == 2:
+            if 0 <= time.time() - _told_at.get(group, 0) < TOGETHER:
+                continue
+            _told_at[group] = time.time()
+        publish(event, link="#/activite" if len(group) == 2 else "#/systeme", health=as_one(list(found.values())))
+        done += found
+    return done
 
 
 async def health_pass():
@@ -565,25 +624,24 @@ async def health_pass():
             conf.put_raw("connect.health_told", None)
         return
     import system
-    current = {health_key(i): i for i in (await system.health(fresh=True))["items"]}
+    health = await system.health(fresh=True)
+    current = {health_key(i): i for i in health["items"]}
     for key in list(_streak):
         if key not in current:
             del _streak[key]
     for key in current:
         _streak[key] = _streak.get(key, 0) + 1
     told = dict(conf.get_raw("connect.health_told", {}))
-    for key, item in current.items():
-        if _streak[key] >= 2 and key not in told:
-            publish("health_issue", link="#/systeme", health=item)
-            told[key] = item
+    for key in tell("health_issue", {k: i for k, i in current.items() if _streak[k] >= 2 and k not in told}):
+        told[key] = current[key]
     for key in list(_gone):
         if key in current:
             del _gone[key]
-    for key in [k for k in told if k not in current]:
+    for key in [k for k in told if k not in current and told[k]["code"] not in health.get("unsure", ())]:
         _gone[key] = _gone.get(key, 0) + 1
-        if _gone[key] >= 2:  # back for two passes in a row, like an issue needs two bad ones: no flapping
-            del _gone[key]
-            publish("health_restored", link="#/systeme", health=told.pop(key))
+    # back for two passes in a row, like an issue needs two bad ones: no flapping
+    for key in tell("health_restored", {k: told[k] for k, n in _gone.items() if n >= 2 and k in told}):
+        del _gone[key], told[key]
     conf.put_raw("connect.health_told", told or None)
 
 

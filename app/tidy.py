@@ -34,9 +34,10 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 from dlclients import PLACED_TAG
 from i18n import tr
-from pack import ARCHIVES, IMAGES, files_under, hidden, volume_name, volume_of
-from parse import ARTICLES, EXTRAS, FORMATS, IN_ONE_RE, MARKER, NOISE, OFFICIAL, REMAINDER_FILLER, STOP_TOKENS, \
-    UNOFFICIAL, VARIANTS, _strip_meta, alias_tokens, fold, parse_volumes, tokens
+from pack import ARCHIVES, IMAGES, files_under, glued_name, hidden, in_a_title, is_taken, own_copy, put_in_place, unfinished, \
+    volume_name, volume_of, writing
+from parse import ARTICLES, EXTRAS, FORMATS, GLUED_RE, IN_ONE_RE, MARKER, NOISE, OFFICIAL, REMAINDER_FILLER, \
+    STOP_TOKENS, UNOFFICIAL, VARIANTS, _strip_meta, alias_tokens, fold, glued_volumes, lone_s, parse_volumes, tokens
 from parse_book import AUDIO_FORMATS, EBOOK_FORMATS, SAMPLE_WORDS
 from pydantic import BaseModel, Field
 
@@ -50,6 +51,22 @@ SPECIAL_WORDS = EXTRAS | {"hs", "special", "speciale", "speciaux"}
 NOT_A_VOLUME = {"artbook", "artbooks", "databook", "databooks", "fanbook", "fanbooks", "guidebook", "guidebooks",
                 "sketchbook"}  # wherever they stand in a name; a guide or a bonus only counts before the number
 SPECIAL_FIRST = SPECIAL_WORDS | NOT_A_VOLUME | {"sp", "hors", "guides", "specials"}
+HORS_SERIE_RE = re.compile(r"(?<![a-z])hors[^a-z0-9]*series?(?![a-z])")  # 'hors' alone may be a word of a title
+# What a folder of pages is proven to be, in the languages Lire handles, whatever number it carries.
+SIDE_RE = re.compile(
+    r"\b(?:(?:art|data|fan|guide|sketch|character|illustration)s? ?books?|hors series?"
+    r"|livres? d ?(?:art|illustrations?)|recueils? d ?illustrations?|libros? de (?:arte|ilustraciones)|fuera de serie"
+    r"|libr[oi] (?:d ?arte|(?:di |d ?)?illustrazioni)|fuori serie|artbuch(?:er)?|kunstbuch|fanbuch|bildband|sonder(?:band|bande|heft|hefte)"
+    r"|gashuu?|irasuto ?shuu?|setteishuu?)\b")
+# Short or common words: only right before the number, or as the whole name of a folder.
+SIDE_WORDS = {"hs", "sp", "guide", "guides", "guia", "guida"}
+SIDE_BETWEEN = {"t", "tome", "tomo", "band", "v", "vol", "volume", "n", "no", "nr", "num", "numero", "officiel", "official", "oficial",
+                "ufficiale"}
+# Volumes and something else beside them, or an edition of the volumes: 'Integrale + artbook', 'Guide Edition'.
+BUNDLE_RE = re.compile(
+    r"[+&]|\b(?:integrale?s?|complete?|completa|pack|collection|coleccion|collezione|edition|edicion|edizione|ausgabe|version|inclu[a-z]*|inkl"
+    r"|avec|with|bonus|con|mit|et|and|y|e|und|offert)\b")
+SP_RE = re.compile(r"[^a-z0-9]*sp\d{1,3}(?:\+\d+)?(?![a-z0-9])")  # right after the series: a special Lire named
 CHAPTER_WORDS = {"chapitre", "chapitres", "chapter", "chapters", "chap", "chaps", "ch", "chp"}
 # Words between the series name and the number that do not make it another series ('One Piece Edition Originale T01').
 FILLER = NOISE | ARTICLES | STOP_TOKENS | REMAINDER_FILLER | OFFICIAL | UNOFFICIAL | set(VARIANTS) | set(FORMATS) | {
@@ -93,10 +110,11 @@ def series_re(series: str):
 
 def after_series(stem: str, series: str):
     """The file name after the series name, None when it does not name that series: another word glued before it
-    ('Shin Hana Saga T01') is another title, a collection set apart by a dash ('100% Marvel - Punisher') is not."""
+    ('Shin Hana Saga T01') is another title, a collection set apart by a dash ('100% Marvel - Punisher') is not. A lone
+    'S' after it is one too ('Hana Saga S T01')."""
     text, name = fold(_strip_meta(stem)).replace("#", " "), series_re(series)
     match = name.search(text) if name else None
-    if not match:
+    if not match or lone_s(stem, text[match.end():]):
         return None
     before = text[:match.start()]
     apart = re.search(r"(?:[\s._]-[\s._]*|[:|/]\s*)$", before)
@@ -115,6 +133,12 @@ def before_number(rest: str, volume: int) -> str:
     return IN_ONE_RE.sub(" ", text[:at.start()] if at else text)
 
 
+def says_special(rest: str) -> bool:
+    """A folded name that says a special and no volume: 'HS', 'Hors-série', 'Artbook'."""
+    return not any(parse_volumes(rest)[:2]) and bool(
+        set(tokens(HORS_SERIE_RE.sub(" hs ", rest))) & (SPECIAL_WORDS | NOT_A_VOLUME))
+
+
 def read_name(stem: str, series: str, names=()):
     """(kind, volume, title): 'T' and the volume for one volume, 'SP' for a special, None for anything else (chapters,
     ranges, a numbered artbook, a spin-off). `title` is '' when the file names the series (`series`, or one of `names`,
@@ -122,15 +146,17 @@ def read_name(stem: str, series: str, names=()):
     rests = [r for r in (after_series(stem, n) for n in dict.fromkeys((series, *names))) if r is not None]
     said = set(tokens(stem)) - {w for n in (series, *names) for w in alias_tokens(n)}
     for rest in rests:
-        if re.fullmatch(r"[^a-z0-9]*sp\d{1,3}(?:\+\d+)?", rest):  # a special already named by Lire
+        if SP_RE.fullmatch(rest):  # a special already named by Lire
             return "SP", None, ""
+        if SP_RE.match(rest):  # one named after its folder (special_name) keeps its name
+            return None, None, ""
         volume = volume_of(rest)
         if volume and volume >= 1:
             lead = words_of(before_number(rest, volume))
             odd = {w for w in lead if w not in FILLER and not (w.isdigit() and (len(w) == 4 or int(w) == volume))}
             if not odd and not said & NOT_A_VOLUME:
                 return "T", volume, ""
-        elif not any(parse_volumes(rest)[:2]) and set(tokens(rest)) & (SPECIAL_WORDS | NOT_A_VOLUME):
+        elif says_special(rest):
             return "SP", None, ""
     if rests or any(alias_tokens(n) and strip_series(stem, n) != strip_series(stem, "") for n in (series, *names)):
         return None, None, ""  # it names the series and something more: a spin-off, or a title that contains it
@@ -141,7 +167,7 @@ def read_name(stem: str, series: str, names=()):
     if volume and volume >= 1:
         special = set(lead) & SPECIAL_FIRST or said & NOT_A_VOLUME
         return (None, None, title) if special else ("T", volume, title)
-    if not any(parse_volumes(rest)[:2]) and set(tokens(rest)) & (SPECIAL_WORDS | NOT_A_VOLUME):
+    if says_special(rest):
         return "SP", None, title
     return None, None, title
 
@@ -206,6 +232,10 @@ def strangers(folder: Path, names, author: str | None = None, listed=frozenset()
     return sorted(out)
 
 
+def says_s(text: str, names) -> bool:
+    return any((rest := strip_series(text, n)) != strip_series(text, "") and lone_s(text, rest) for n in names)
+
+
 def misplaced(rel: str, title, volume, series: str, names, bare_beside: dict) -> bool:
     """A file that only says a number ('012.cbz', 'T01.cbz') is what its folder says: a chapter in 'Chapitre 012/' or
     beside other numbers in 'Tome 01/', a volume of something else in 'Artbooks/' or 'Hana Saga Z/'."""
@@ -220,10 +250,121 @@ def misplaced(rel: str, title, volume, series: str, names, bare_beside: dict) ->
             return True
         if words & SPECIAL_FIRST and not held:
             return True
+        if not held and says_s(folder, (series, *names)):  # 'Hana Saga S/'
+            return True
         rests = [r for r in (after_series(folder, n) for n in (series, *names)) if r is not None]
         if rests and not held and all((w := set(tokens(r))) and not w & FILLER for r in rests):
             return True
     return False
+
+
+def side_book(text: str, whole=False) -> bool:
+    """A folder name, without its series and its number, that says an artbook, a guide or a 'Hors-série' and nothing that
+    makes it an edition or a bundle. `whole`: it says nothing else at all."""
+    text = re.sub(r"[^a-z0-9+&]+", " ", text)
+    if BUNDLE_RE.search(text):
+        return False
+    if whole:
+        text = re.split(r"\d", text)[0]  # 'Artbooks 1-3', but 'T01-T10 artbook' holds the volumes too
+        left = SIDE_RE.sub(" ", text).split()
+        return all(w in FILLER | SIDE_WORDS | SIDE_BETWEEN for w in left) and bool(SIDE_RE.search(text) or set(left) & SIDE_WORDS)
+    words = [w for w in words_of(text) if w not in SIDE_BETWEEN]
+    return bool(SIDE_RE.search(text) or words[-1:] and words[-1] in SIDE_WORDS)
+
+
+def folder_reader(series: str, names=(), others=()):
+    """How pack.volume_dirs reads the folders of pages of a series: (path from the folder the download is in, number) ->
+    (proven to be no volume, the title it says besides the series, its name as a special).
+
+    A number is the volume, as it always was, unless something proves it is not: an artbook or a 'Hors-série' by its own
+    name or its folder's, another followed series (`others`, their names), 'Le 7e Hokage', 'Hana Saga S', or the number
+    of the series itself ('Station 21 - Artbook')."""
+    ours = tuple(dict.fromkeys((series, *names)))
+
+    def key(text):
+        return tuple(w for w in tokens(text) if w not in FILLER)
+    known = {key(n) for n in others} - {key(n) for n in ours} - {()}
+
+    def read(rel, number):
+        path = PurePosixPath(rel)
+        home, above = path.name, path.parts[:-1]
+        rest = next((r for r in (after_series(home, n) for n in ours) if r is not None), None)
+        named = rest is not None
+        rest = rest if named else fold(_strip_meta(home)).replace("#", " ")
+        lead, full = before_number(rest, number), before_number(fold(_strip_meta(home)), number)
+        title = " ".join(w for w in words_of(lead) if w not in FILLER and not w.isdigit())
+        if not title and not named:  # 'Hana Saga Z/Tome 5': the folder says it, but what is above says it of all of them
+            title = " ".join(w for w in words_of(next((r for f in reversed(above[1:]) for r in (
+                strip_series(f, next((n for n in ours if after_series(f, n) is not None), "")),) if r.strip()), ""))
+                if w not in FILLER and not w.isdigit())
+        special = (
+            side_book(lead) or key(full) in known or says_s(home, ours)
+            or (named and not re.search(rf"(?<!\d)0*{number}(?!\d)", rest))
+            or (not parse_volumes(home)[0] and in_a_title(rest))
+            or any(side_book(strip_series(f, next((n for n in ours if after_series(f, n) is not None), "")), True)
+                   # The download's own folder may name an artbook among its volumes: 'Naruto - Guide (T01-T10)/'.
+                   for i, f in enumerate(above) if i or not parse_volumes(f)[0])
+            or any(says_s(f, ours) or (said := key(re.split(rf"\b{MARKER}?\s*\d", fold(f))[0])) in known
+                   and any(said[:len(key(n))] == key(n) for n in ours) for f in above))
+        return special, title, special_name(series, number, path, ours)
+    return read
+
+
+def paired(text: str) -> str:
+    """The text up to its first bracket that is never closed, without those never opened."""
+    opened, out = [], []
+    for c in text:
+        if c in "([{":
+            opened.append((c, len(out)))
+        elif c in ")]}":
+            if not opened or opened[-1][0] != "([{"[")]}".index(c)]:
+                continue
+            opened.pop()
+        out.append(c)
+    return "".join(out[:opened[0][1]] if opened else out)
+
+
+def special_name(series: str, number: int, path: PurePosixPath, names) -> str:
+    """'Hana Saga SP05 - Z' for the folder 'Hana Saga Z T05', 'Hana Saga SP06 - Artbooks' for 'Artbooks/Tome 6'. The 'SP'
+    comes right after the series: further on, Kavita cuts 'Station 21 - Artbook SP21' into a series named 'Station'. The
+    whole name fits a disk (255 bytes) with what may follow: '+12.cbz', '.2.replaced'."""
+    room = 255 - len(f"{series} SP{number:02d} - +999.cbz.99.replaced".encode(errors="surrogateescape"))
+    marked = re.compile(rf"[\s.-]*(?<![a-z0-9]){MARKER}[\s.-]*#?0*{number}(?!\d)(?:v\d)?|(?:^|[\s.-]+)#?0*{number}$", re.I)
+    for part in reversed(path.parts):
+        text = unicodedata.normalize("NFC", part.replace("_", " "))
+        flat = fold(text)
+        series_at = next((m for n in names if series_re(n) and (m := series_re(n).search(flat))), None) if len(flat) == len(text) else None
+        if series_at:
+            before = text[:series_at.start()]
+            text = (before if set(tokens(before)) - ARTICLES else "") + text[series_at.end():]
+        if part is path.parts[-1]:
+            text, own = marked.subn("", text, 1)
+        else:  # 'Artbooks 1-3/'
+            text, own = re.split(rf"[\s.-]*(?<![a-z0-9]){MARKER}?[\s.-]*#?\d", text, 1, re.I)[0], True
+        text = re.sub(r"\s+", " ", text if " " in text.strip() else text.replace(".", " ")).strip(" .-_,")
+        text = text.encode(errors="surrogateescape")[:min(150, max(room, 0))].decode(errors="ignore")
+        text = paired(text).strip(" .-_,")
+        if tokens(text) and not any(parse_volumes(text)[:2]):  # a number that would read as a volume or a chapter
+            return f"{series} SP{number:02d} - {text}"
+        if series_at and not own:  # the number was the series' own
+            break
+    return f"{series} SP{number:02d}"
+
+
+def known_names(kind, folder) -> tuple[list, list]:
+    """(other titles of the followed series kept in a folder, names of the other followed series)."""
+    rows = monitor.series_rows("WHERE kind = ?", (kind,))
+    ours = [n for s in rows if s["folder"] == folder for n in s["names"]]
+    same = {tuple(alias_tokens(n)) for n in (folder, *ours)}
+    return ours, [n for s in rows if not same & {tuple(alias_tokens(n)) for n in s["names"]} for n in s["names"]]
+
+
+def in_parts(files) -> set:
+    """The archives of a set in several files ('x.rar' and 'x.r00', 'x.part1.rar', 'x.zip' and 'x.z01'): renamed or moved
+    without the others, none of them opens."""
+    begun = {m[1].lower() for f in files if (m := re.fullmatch(r"(.*)\.[r-z]\d\d", f, re.I | re.S))}
+    return {f for f in files if re.search(r"\.part\d+\.rar$", f, re.I)
+            or (f.lower().endswith((".rar", ".zip")) and f.lower()[:-4] in begun)}
 
 
 def plan_folder(series: str, files, held=None, names=()) -> dict:
@@ -233,12 +374,13 @@ def plan_folder(series: str, files, held=None, names=()) -> dict:
     `names` are the other titles of the series. Unchanged files are not listed; running the plan, then planning again,
     gives no move (idempotent)."""
     held = held or {}
-    found, unmapped, read, bare = [], [], [], {}
+    found, unmapped, read, bare, parts = [], [], [], {}, in_parts(files)
     for rel in sorted(files):
         path = PurePosixPath(rel)
         if path.suffix.lower() not in ARCHIVES or hidden(rel):
             continue
-        kind, volume, title = read_name(path.stem, series, names)
+        # 'T01T02' is placed as volume 1 is, under the name of both.
+        kind, volume, title = read_name(GLUED_RE.sub(r"\1", path.stem) if glued_volumes(path.stem) else path.stem, series, names)
         read.append((rel, kind, volume, title))
         if kind == "T" and title is None:
             bare.setdefault(str(path.parent), []).append(rel)
@@ -248,10 +390,11 @@ def plan_folder(series: str, files, held=None, names=()) -> dict:
         # A title Lire does not know may be the series under another name, or another series kept in its folder: it is
         # the series only when it is alone and brings what the folder has not.
         other = kind == "T" and title and (len(titles) > 1 or volume in own)
-        if kind is None or other or (kind == "T" and misplaced(rel, title, volume, series, names, bare)):
+        if kind is None or other or rel in parts or (kind == "T" and misplaced(rel, title, volume, series, names, bare)):
             unmapped.append(rel)
         else:
             found.append((rel, kind, volume, PurePosixPath(rel).suffix.lower()))
+    glued = {rel: numbers for rel, kind, _, _ in found if kind == "T" and (numbers := glued_volumes(PurePosixPath(rel).stem))}
     width = 3 if any(v and v >= 100 for _, _, v, _ in found) else 2
     sp_re = re.compile(re.escape(series) + r" SP(\d{2,3})(?:\+\d+)?$")
     numbers = {}
@@ -266,6 +409,8 @@ def plan_folder(series: str, files, held=None, names=()) -> dict:
 
     def base(item):
         rel, kind, volume, ext = item
+        if rel in glued:
+            return glued_name(series, glued[rel], ext)
         return volume_name(series, volume, ext, width) if kind == "T" else f"{series} SP{numbers[rel]:02d}{ext}"
 
     taken, given = set(files), set()
@@ -285,7 +430,7 @@ def plan_folder(series: str, files, held=None, names=()) -> dict:
         given.add(target)
     by_volume: dict[int, list] = {}
     for rel, kind, volume, _ in found:
-        if kind == "T":
+        if kind == "T" and rel not in glued:
             by_volume.setdefault(volume, []).append(rel)
     moved = {m["from"] for m in moves}
     left = {str(PurePosixPath(f).parent) for f in files if f not in moved}
@@ -320,14 +465,16 @@ class Held(dict):
 
 async def torrent_files(only: Path | None = None):
     """The files the download clients hold (Held) and the paths still downloading."""
+    import completed
     m = core()
-    held, busy, apart = Held(), set(), []
+    held, busy, apart, ours, theirs = Held(), set(), [], set(), set()
     for t in await m.svc.qbit.torrents():
         save = to_local(t.get("save_path"))
         if save is None or (only is not None and only != save and only not in save.parents and save not in only.parents):
             continue
         if t.get("apart"):  # its files are in a completed folder: it holds none of the library's
             apart.append((t["hash"], save, PLACED_TAG in m.torrent_tags(t)))
+            ours |= {save / name for name in completed.shown(t)}
             continue
         done = t.get("progress", 0) >= 1 and not str(t.get("state", "")).startswith(("moving", "checking"))
         for f in await m.svc.qbit.files(t["hash"]):
@@ -338,13 +485,20 @@ async def torrent_files(only: Path | None = None):
             if not done:
                 busy.add(path)
     if held or not all(placed for *_, placed in apart):
-        ours, theirs = set(), set()
         for info_hash, save, placed in apart:
             (ours if placed else theirs).update({save / f["name"] for f in await m.svc.qbit.files(info_hash)})
         # Placed: Lire's own copies, unless a torrent that has its files there holds them too. Not placed: a file there
         # is the client's, which saves into the library after all (a completed folder set by mistake).
         held.shared |= (held.keys() & ours) | (theirs - ours)
     return held, busy
+
+
+async def placed_books(series_dir: Path) -> list[Path]:
+    """The books Lire placed in a series folder from a completed one, under the names they came with."""
+    m = core()
+    return [path for t in await m.svc.qbit.torrents()
+            if t.get("source") and PLACED_TAG in m.torrent_tags(t) and to_local(t.get("save_path")) == series_dir
+            for f in await m.svc.qbit.files(t["hash"]) if (path := series_dir / f["name"]).suffix.lower() in ARCHIVES]
 
 
 PLANNERS: dict = {}  # kind -> planner(sh, folder, files, held) for kinds named otherwise (magazines.tidy_plan)
@@ -355,9 +509,13 @@ def other_titles() -> dict:
     return {(s["kind"], s["lang"], s["folder"]): s["names"] or [] for s in monitor.series_rows("WHERE folder IS NOT NULL")}
 
 
-def folder_plan(sh, folder: str, held, busy, titles=None) -> dict:
+def folder_plan(sh, folder: str, held, busy, titles=None, sure=False, brought=()) -> dict:
+    """`brought`: books that may still be there; one that is, and that is not listed, is a share that answered with an
+    empty folder."""
     series_dir = sh["local"] / folder
-    files = files_under(series_dir)
+    files = files_under(series_dir, sure)
+    if missed := next((p for p in brought if p.relative_to(series_dir).as_posix() not in files and is_taken(p)), None):
+        raise OSError(errno.EIO, "not listed, yet there", str(missed))
     hashes = {rel: held[series_dir / rel][0] for rel in files if series_dir / rel in held}
     planner = PLANNERS.get(sh["kind"])
     if planner:  # a kind with its own file names (magazines, 2.6.0)
@@ -369,7 +527,7 @@ def folder_plan(sh, folder: str, held, busy, titles=None) -> dict:
         titles = other_titles() if titles is None else titles
         plan = plan_folder(folder, files, hashes, titles.get((sh["kind"], sh["lang"], folder), ()))
     plan.update(kind=sh["kind"], lang=sh["lang"], library=sh["library"],
-                busy=any(series_dir / rel in busy or rel.lower().endswith(PARTIAL) for rel in files))
+                busy=any(series_dir / rel in busy or (rel.lower().endswith(PARTIAL) and not own_copy(rel)) for rel in files))
     return plan
 
 
@@ -407,20 +565,16 @@ def link_to_same(src: Path, dst: Path):
         raise OSError(errno.ELOOP, "link not followed from its new folder", str(src))
 
 
-def copy_whole(src: Path, dst: Path, part: Path | None = None):
-    """`src` copied to another disk under a '.part' name (or as `part`), checked, then put in place if the name is still
-    free. What stops midway leaves nothing behind."""
-    part = part or dst.with_name(dst.name + ".part")
-    try:
+def copy_whole(src: Path, dst: Path, part: Path | None = None, still=None):
+    """`src` copied to another disk under a temporary name (or as `part`), checked, then put in place if the name is still
+    free, and `still()` says it is wanted. What stops midway leaves nothing behind."""
+    with writing(part or unfinished(dst)) as part:
         shutil.copy2(src, part)
         if part.stat().st_size != src.stat().st_size:
             raise OSError(errno.EIO, "copy incomplete", str(dst))
-        if os.path.lexists(dst):
+        if still and not still():
             raise FileExistsError(dst)
-        part.rename(dst)
-    except BaseException:
-        part.unlink(missing_ok=True)
-        raise
+        put_in_place(part, dst)
 
 
 def rename_on_disk(src: Path, dst: Path):
@@ -445,10 +599,14 @@ async def move(series_dir: Path, mv, held) -> str | None:
     import completed
     m = core()
     src, dst = series_dir / mv["from"], series_dir / mv["to"]
-    if not src.is_file():
-        return "gone"
-    if os.path.lexists(dst):
-        return "exists"
+    try:
+        if not src.is_file():
+            return "gone"
+        if is_taken(dst):
+            return "exists"
+    except OSError as exc:
+        m.log.warning("tidy: %s not moved: %r", src, exc)
+        return "error"
     if await asyncio.to_thread(lambda: completed.holds(src.parent) or completed.holds(dst.parent)):  # a link made by hand
         m.log.info("tidy: %s keeps its name, it is in a completed folder", src)
         return "refused"
@@ -623,22 +781,26 @@ async def restore_pass():
 
 async def run(plans, held, scan=True) -> dict:
     """Apply plans one series folder at a time: progress saved, files moved, the event recorded, and Kavita
-    rescans the folder (unless the caller scans it itself: the import pipeline)."""
+    rescans the folder (unless the caller scans it itself: the import pipeline). `later` in the report: something
+    kept its name for a reason that may pass (a disk, a client or a reader that fails, a download under way)."""
     m = core()
-    report = {"at": time.time(), "folders": [], "moved": 0, "skipped": 0}
+    report = {"at": time.time(), "folders": [], "moved": 0, "skipped": 0, "later": False}
     for plan in plans:
         if plan["busy"] or not plan["moves"]:
+            report["later"] |= bool(plan["moves"])
             continue
         sh = m.shelf(plan["kind"], plan["lang"])
         try:
             await snapshot(sh, plan["folder"], plan["moves"])
         except httpx.HTTPError as exc:  # without a snapshot a merge could lose progress: leave this one alone
             m.log.warning("tidy %s: no progress snapshot (%s), skipped", plan["folder"], exc)
+            report["later"] = True
             continue
         res = await apply_plan(sh, plan, held)
         report["folders"].append(res)
         report["moved"] += res["moved"]
         report["skipped"] += len(res["skipped"])
+        report["later"] |= any(s["reason"] in ("refused", "error") for s in res["skipped"])
         if res["moved"]:
             m.log.info("tidy %s: %d files renamed, %d skipped", plan["folder"], res["moved"], len(res["skipped"]))
             events.emit("renamed", series=plan["folder"], kind=plan["kind"], lang=plan["lang"], moved=res["moved"],
@@ -662,14 +824,22 @@ async def tidy_folder(kind, lang, folder, scan=True):
         return None
     async def job():
         held, busy = await torrent_files(sh["local"] / folder)
-        return await run([await asyncio.to_thread(folder_plan, sh, folder, held, busy)], held, scan)
+        brought = await placed_books(sh["local"] / folder)
+        try:
+            plan, unread = await asyncio.to_thread(folder_plan, sh, folder, held, busy, None, True, brought), False
+        except OSError as exc:  # what can be read gets its name now, the rest at another try
+            m.log.warning("tidy %s: %r", folder, exc)
+            plan, unread = await asyncio.to_thread(folder_plan, sh, folder, held, busy), True
+        report = await run([plan], held, scan)
+        report["later"] |= unread
+        return report
     return await guarded(job())
 
 
 def aside_name(path: Path) -> str:
     """The first free '.replaced' name of a file: 'x.cbz.replaced', then 'x.cbz.2.replaced'."""
     names = (f"{path.name}{'' if n == 1 else f'.{n}'}{REPLACED}" for n in range(1, 1000))
-    return next(n for n in names if not os.path.lexists(path.with_name(n)))
+    return next(n for n in names if not is_taken(path.with_name(n)))
 
 
 async def set_aside(path: Path, held=None) -> Path | None:

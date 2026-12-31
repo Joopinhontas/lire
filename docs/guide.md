@@ -108,7 +108,7 @@ qBittorrent stays the default, and Lire can drive any number of clients side by 
 
 | Client | Protocol | What it cannot do |
 | --- | --- | --- |
-| qBittorrent | torrent | Everything works, as before |
+| qBittorrent | torrent | Everything works, as before; its tags [can be kept by Lire](#lires-tags-in-qbittorrent) |
 | Transmission | torrent | Renames only within the same folder: a file that would leave it keeps its name; no tags of its own (Lire keeps them) |
 | Deluge (Web UI) | torrent | No tags of its own: Lire keeps them |
 | rTorrent / ruTorrent (XML-RPC, `/RPC2`) | torrent | No rename, no move, no queue order, never deletes files |
@@ -116,6 +116,16 @@ qBittorrent stays the default, and Lire can drive any number of clients side by 
 | NZBGet | usenet | No recheck, never deletes files |
 
 The page lists the same limits per client, and Activity only offers the actions a download's client can do. Usenet results show up in searches once a usenet client is enabled; seeders and minimum-seeder rules do not apply to them. In the usenet client, point each category to a subfolder of its shelf (for example `/data/manga/.usenet`): when a job is done Lire moves it into the series folder, never overwriting anything; a job it cannot move (a folder Lire does not see, no permission) shows the reason in Activity. A database from 2.4 keeps working: its `QBIT_*` settings become the first client, and a qBittorrent client whose address, login or password is left empty keeps following them. SABnzbd checks host names: add the name Lire uses to reach it to its `host_whitelist`.
+
+### Lire's tags in qBittorrent
+
+Lire writes what it knows of a torrent as tags: `lire`, the series (`lire-105398`), the language, `lire-picked`, `lire-scanned`... **Keep Lire's tags out of qBittorrent**, in the settings of a qBittorrent client, leaves only `lire` there and keeps the rest in Lire's database, as for the clients without tags. Off by default.
+
+- Turning it on copies the tags into the database, checks them there, takes them off the torrents, then, about two minutes later, deletes those names if no torrent carries them any more. Tags that are not shaped like Lire's are never touched, those of **Tags added to every download** included. One of yours with that shape (`lire-2025`) is taken for Lire's on a torrent that carries `lire`, and only there. Turning it off writes them back.
+- Cut short, or refused by the client, nothing is lost: Lire goes on with what it knows, tries again every hour, and System > Status says so. A proxy that filters the client has to allow `torrents/addTags`, `torrents/removeTags`, `torrents/tags` and `torrents/deleteTags`.
+- `lire` stays because it says that a torrent is Lire's: put it on a torrent to hand it over, take it off to take the torrent back.
+- The other tags can no longer be read or corrected in qBittorrent. If the database is lost, only `lire` is left. If it is restored from a backup, everything Lire recorded after that backup is gone: torrents added since show only `lire`, and volumes imported since are imported again. A backup made before the setting was turned on holds none of the tags: after restoring it, every torrent, old ones included, is left with `lire` alone. For these torrents Lire no longer knows the series, the language, or that they were already imported. It then takes the finished ones for new: they are announced again, a file you renamed gets Lire's name back, and with a folder of finished downloads a volume you deleted comes back. Back the database up often, or leave this off.
+- Removing the client from Lire forgets its tags too, and an older version of Lire does not know the setting: turn it off first, and wait until the tags are back. A script that saves the client through the API without `tags_in_lire` turns it off too, and the tags are written back.
 
 ### A client on another machine, or downloads kept apart
 
@@ -252,6 +262,8 @@ One click on the sign-in button then opens a Lire session and a Komga session (a
 ## Notifications (Discord, Telegram, ntfy, email...)
 
 **Settings > Notifications** holds the connections, like Sonarr's Connect: Discord, Telegram, ntfy, Gotify, Pushover, Slack, email (SMTP) and a generic webhook. Each one picks its events (grabbed, imported, upgraded, renamed, download stuck, source set aside, series deleted, download removed, request created, approved or refused, health problem and its end) and has a **Test** button. Messages are short, in the interface language set in Settings (French by default), with the series, the volumes and a link to Lire when `PUBLIC_URL` is set. They leave in the background: a 10 s timeout, three tries (15 s then 90 s apart) when the service does not answer, then a warning in **System > Events**; an import never waits for them. Secrets (tokens, webhook addresses, SMTP password) are write-only.
+
+**A finished download that is not filed** is a health problem, shown in **System > Status** and sent like the others: Lire cannot copy its files (permissions, full disk, disk error) or pack its pages, the library folder is not mounted, or the client saves outside the folders Lire looks in. Files that Lire looks for and does not see may still come, by a script or a synchronisation: they are told only after the hours of **Stuck after** (Settings > Downloads, 6 by default). Those hours count from the first time Lire looks for the files, not from the end of the download; a completed folder that is not mounted waits for them too. With a completed folder, they start again each time something changes in its folders. A slow transfer is not a problem, since something keeps arriving; a synchronisation that runs once a night needs a longer delay. A copy that Lire cannot tell from a book of the library it cannot read (same size, or a size it cannot get) is not filed if that book's name gives its volume: repair or delete that book. If the name gives none, the copy waits a day (not at all when Lire has no right to read the book). A folder of the series that a disk error hides is waited for a day too. That day is one of failed tries, never more than seven hours apart. A problem is told once it has been there for two checks in a row, five minutes apart, and again when it is over. Downloads held back by the same problem share one message, and later ones wait up to an hour to share the next. A torrent Lire did not start is never mentioned.
 
 A reader may also get their own news (request approved or refused, requested volumes arrived) on their own ntfy topic or Discord webhook, from **My notifications** in the account menu. The ntfy server is the one set in Settings (`READER_NTFY_SERVER`, https://ntfy.sh by default) and this option can be switched off.
 

@@ -5,7 +5,7 @@ import { settingsPage } from "./settings-frame.js?v=38";
 const TABS = { "": "status", taches: "tasks", sauvegardes: "backups", evenements: "events", journaux: "logs" };
 const LEVEL = { ERROR: [ICON.x, "bad"], CRITICAL: [ICON.x, "bad"], WARNING: [ICON.alert, "bad"], INFO: [ICON.info, "idle"], DEBUG: [ICON.info, "idle"] };
 const SERVICE_PAGE = { prowlarr: "indexeurs", downloads: "client" }; // the others are readers, set in Libraries
-const FIX_LINK = { library_missing: "#/reglages/gestion-medias", backup_old: "#/systeme/sauvegardes",
+const FIX_LINK = { library_missing: "#/reglages/gestion-medias", backup_old: "#/systeme/sauvegardes", tags_left: "#/reglages/client", not_filed: "#/activite",
   loop_dead: "#/systeme/taches", loop_stalled: "#/systeme/taches" };
 
 export async function render(token, parts) {
@@ -26,7 +26,7 @@ function healthItem(i) {
   return `<div class="row ops-health" data-tone="bad">
     <span class="row-lead" aria-hidden="true">${icon}</span>
     <div class="row-main"><div class="row-title">${badge(icon, h.t(`ops.level.${i.level}`), "bad")}<span>${h.esc(h.t(`ops.health.${i.code}`, p))}</span></div>
-      <div class="row-meta">${h.esc(h.t(`ops.health.${i.code}.fix`, p))}</div></div>
+      <div class="row-meta">${h.esc(h.t(i.params.reason ? `ops.q.problem.${i.params.reason}` : `ops.health.${i.code}.fix`, p))}</div></div>
     ${i.params.accept ? `<div class="row-actions"><button class="btn btn-secondary btn-small" type="button" data-empty="${h.esc(`${i.params.kind}/${i.params.lang}`)}" data-path="${h.esc(i.params.path)}" data-files="${h.esc(i.params.files)}">${h.esc(h.t("ops.health.empty"))}</button></div>` : ""}
     ${fix ? `<div class="row-actions"><a class="btn btn-secondary btn-small" href="${fix}">${h.esc(h.t("ops.health.go"))}</a></div>` : ""}</div>`;
 }

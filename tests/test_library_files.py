@@ -257,9 +257,9 @@ def test_a_slow_disk_does_not_freeze_the_app(lib, monkeypatch, page):
     put(f"{S}/Pages.cbz")
     seen, real = [], tidy.files_under
 
-    def look(folder):
+    def look(folder, *sure):
         seen.append(threading.current_thread() is threading.main_thread())
-        return real(folder)
+        return real(folder, *sure)
     monkeypatch.setattr(tidy, "files_under", look)
     monkeypatch.setattr(manual_import, "files_under", look)
     assert ask(main, lambda c: c.get(page)).status_code == 200

@@ -339,6 +339,8 @@ function clientForm(c, kind, defaults) {
     <div class="field ops-field"><label for="cl-secret">${h.esc(h.t(secretLabel))}</label><div class="ops-secret">
       <input class="input" type="password" id="cl-secret" name="secret" autocomplete="new-password" placeholder="${h.esc(h.t(secretSet ? "ops.secret.keep" : "ops.secret.empty"))}">
       ${badge(secretSet ? ICON.check : ICON.x, h.t(secretSet ? "ops.secret.set" : "ops.secret.notSet"), secretSet ? "done" : "bad")}</div></div>
+    ${kind.kind === "qbittorrent" ? `<div class="field ops-field"><label class="ops-switch" for="cl-tags_in_lire"><input type="checkbox" role="switch" id="cl-tags_in_lire" name="tags_in_lire" aria-describedby="cl-tags_in_lire-help"${c && c.tags_in_lire ? " checked" : ""}><span>${h.esc(h.t("ops.cl.tagsInLire"))}</span></label>
+      <p class="hint" id="cl-tags_in_lire-help">${h.esc(h.t("ops.cl.tagsInLire.help"))}</p></div>` : ""}
     <fieldset class="ops-cl-shelves"><legend>${h.esc(h.t("ops.cl.shelves"))}</legend>
       <p class="hint">${h.esc(h.t("ops.cl.shelves.help", { client: kind.label }))}</p>
       ${SHELF_KEYS.map((k) => `<div class="ops-cl-shelf">
@@ -387,10 +389,10 @@ async function clients(holder, byKey) {
   }
 
   function formBody(form) {
-    const body = { kind: form.dataset.kind, enabled: form.elements.enabled.checked };
+    const body = { kind: form.dataset.kind };
     for (const el of form.elements) {
-      if (!el.name || el.name === "enabled") continue;
-      body[el.name] = el.name === "priority" ? Number(el.value) || 1 : el.value.trim();
+      if (!el.name) continue;
+      body[el.name] = el.type === "checkbox" ? el.checked : el.name === "priority" ? Number(el.value) || 1 : el.value.trim();
     }
     if (form.dataset.id) body.id = Number(form.dataset.id);
     return body;

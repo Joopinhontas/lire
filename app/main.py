@@ -1425,6 +1425,7 @@ def recall_hashes():
 def remember_grab(entry, r, user_id, folder, lang, override=False):
     """What tells the volumes of a download on its way, and who to tell once it is imported; its event too."""
     with db() as con:
+        con.execute("DELETE FROM packed_pages WHERE info_hash = ?", ((r.info_hash or "").lower(),))  # asked for again
         con.execute("INSERT INTO grabs (anilist_id, series, folder, release, info_hash, volumes, created_at, user_id, cover)"
                     " VALUES (?,?,?,?,?,?,?,?,?)", (entry["anilist_id"], entry["card"]["title"], folder, r.title,
                                                   r.info_hash, fmt_volumes(r.volumes), time.time(), user_id,

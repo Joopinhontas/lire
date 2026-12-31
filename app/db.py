@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS author_follows (
 CREATE TABLE IF NOT EXISTS feed_items (
     url TEXT PRIMARY KEY, series_id INTEGER, number INTEGER, status TEXT, size INTEGER, fetched_at REAL);
 CREATE TABLE IF NOT EXISTS release_hashes (release_id TEXT PRIMARY KEY, info_hash TEXT NOT NULL, created_at REAL);
+CREATE TABLE IF NOT EXISTS packed_pages (info_hash TEXT, folder TEXT, created_at REAL, PRIMARY KEY (info_hash, folder));
 """
 # Download clients (dlclients.py). Empty url / username / secret of a qBittorrent client mean the QBIT_* settings,
 # empty categories and folders mean Lire's own (Settings > Media management, Download clients).
@@ -139,6 +140,7 @@ COLUMNS = (("grabs", "user_id", "INTEGER"), ("grabs", "cover", "TEXT"), ("users"
 CLIENT_COLUMNS = tuple((f"{k}_{c}", "TEXT") for k in kinds.NAMES for c in ("category", "root"))
 # Where Lire finds the finished files of a client that does not save into the library (completed.py)
 CLIENT_COLUMNS += tuple((f"{k}_completed", "TEXT") for k in kinds.NAMES)
+CLIENT_COLUMNS += (("tags_in_lire", "INTEGER"),)  # qBittorrent only shows the tag 'lire' (dlclients)
 
 
 def columns(con, table) -> set:

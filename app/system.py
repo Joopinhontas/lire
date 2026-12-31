@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
 import db as database
 import disk
+import importer
 import kinds
 import monitor
 import settings as conf
@@ -235,7 +236,12 @@ async def health(fresh: bool = False):
     for address, at in list(m.untrusted_proxies.items()):
         if time.time() - at < PROXY_SEEN:
             out.append({"level": "warning", "code": "proxy_untrusted", "params": {"address": address}})
-    return {"items": out}
+    for c in m.svc.qbit.enabled():
+        if c.cfg.id in m.svc.qbit.untidy:
+            out.append({"level": "warning", "code": "tags_left", "params": {
+                "client": c.cfg.name, "err": m.svc.qbit.untidy[c.cfg.id][1]}})
+    unfiled = await importer.unfiled()
+    return {"items": out + (unfiled or []), "unsure": ["not_filed"] if unfiled is None else []}
 
 
 @router.post("/api/admin/system/shelves/{kind}/{lang}/empty")

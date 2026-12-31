@@ -198,9 +198,9 @@ def brought(tags) -> list[str]:
     return [t[len(WITH_TAG):] for t in tags if t.startswith(WITH_TAG)]
 
 
-def place(src: Path, dst: Path, part: Path | None = None):
+def place(src: Path, dst: Path, part: Path | None = None, still=None):
     """The same file under a second name; a copy where the disk cannot link. Never over another file. `part`: the
-    temporary name of a copy tried again at each pass, so not begun when it cannot fit."""
+    temporary name of a copy tried again at each pass, so not begun when it cannot fit. `still`: see tidy.copy_whole."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     try:
         if src.is_symlink():  # a hard link would keep the way a relative link leads, wrong from another folder
@@ -212,7 +212,7 @@ def place(src: Path, dst: Path, part: Path | None = None):
     except OSError:
         if part and src.stat().st_size > shutil.disk_usage(dst.parent).free:
             raise OSError(errno.ENOSPC, "not enough space", str(dst)) from None
-        tidy.copy_whole(src, dst, part)
+        tidy.copy_whole(src, dst, part, still)
 
 
 async def share(sh, folder) -> list[str]:

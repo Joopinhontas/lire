@@ -2,6 +2,27 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## Unreleased
+
+### Added
+- **Lire tells when a finished download is not filed.** A copy or a packing that fails, a library that is not mounted, files Lire cannot see: only Activity said so. It is now a health problem, shown in System > Status and sent to your connections, then once more when it is over. Files that may still come are given the hours of "Stuck after" first. Downloads held back by the same problem share one message.
+- **Lire's tags can stay out of qBittorrent.** With the new setting of a qBittorrent client, a torrent only shows the tag `lire` and yours; the series, the language and what is already imported stay in Lire's database, as for the other clients. Turning it on moves the tags already there, turning it off puts them back. Off by default.
+
+### Fixed
+- With completed folders, a volume no longer keeps the name of its release when the download client, or a proxy in front of it, lists a tag a moment after it was set. A rename that failed for a reason that may pass is tried again for about three days.
+- **The number of a title no longer becomes a volume.** "Naruto - Le 7e Hokage" was renamed to volume 7, in place of the real one, and "Fairy Tail S T01" was taken for volume 1 of Fairy Tail. Files already renamed keep the name they got.
+- **A "Hors-série" without a number is a special**, renamed "SP01" like "HS" and "Artbook".
+- **An archive split in several files stays whole**: it keeps its names and its folder. Only its ".rar" was renamed and moved.
+- **"T01T02" is volumes 1 and 2**, not volume 1. It is now named "Tome 01-02".
+- **The cover beside a book no longer becomes the volume.** Ten pictures or fewer beside the book of the same volume are its covers.
+- **Pages of an artbook, a "Hors-série" or a spin-off no longer take the number of a volume.** "Gunnm Artbook 3" in loose images made "Gunnm T03.cbz", and the real volume 3 was then never packed. When the name proves it, such pages now make "Gunnm SP03 - Artbook.cbz". A folder of pages without any number ("Pluto Artbook") is still not packed. An artbook already named "T03" stays: delete it, and the next start of Lire packs both, if the download is still there. The first start after this update looks at the downloads already filed: it can add such specials, and volumes whose packing had failed or was switched off.
+- **A volume made of loose images that you delete or rename stays so.** Every restart packed it again. One deleted before this update comes back once more, at the first start.
+- **A copy cut short by a crash no longer stops the renaming of its series for ever.** Lire removes its own unfinished copies after a day. Among the "x.part" files of earlier versions, it deletes an empty one, whoever made it (.cbz, .cbr, .cb7, .zip, .rar, .7z, .pdf, .epub); one named like a volume that begins with a page "0001"; and one that is the start of the finished file beside it. Any other ".part" is left alone, and still holds back its series.
+- **An audiobook cut short by a crash no longer keeps its place on the disk**: its unfinished copy is removed after a week.
+- **A disk that fails for a moment no longer doubles a volume**, nor writes over a file. Lire tries that download again at the next pass. A copy that Lire cannot tell from a book it cannot read (same size, or a size it cannot get) is not filed, if that book's name gives its volume; if it gives none, that copy waits a day (not at all when Lire has no right to read the book). A folder of the series that a disk error hides is waited for a day too, and named: then Lire goes on without it, and what it holds can be placed a second time. That day is one of failed tries, never more than seven hours apart. A folder Lire has no right to read is ignored at once.
+- **Pages are packed after a disk error.** They stayed loose until Lire restarted. What can be packed is filed, and the rest is tried again by itself; on a full disk the whole download waits, as before.
+- **One file that cannot be read no longer holds back the volumes beside it.** With a completed folder, the other books are filed, renamed and shown at once. The download itself, its loose pages included, waits and says why until everything can be read: a damaged book of the library has to be repaired or deleted. Nothing is filed while a file is still to come. An audiobook, ebooks, an archive in several files and a download that replaces a volume stay whole; for ebooks or a replacement, what could already be copied keeps the release's names, without a scan, until then. If you delete a book filed beside a download still held, it comes back after a restart of Lire.
+
 ## [3.6.0] - 2026-12-30
 
 ### Added

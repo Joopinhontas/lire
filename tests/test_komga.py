@@ -68,6 +68,12 @@ def test_books_become_volumes_numbered_by_file_name(komga_only):
     assert services.owned_numbers(list(vols.values())) == {1, 2, 3, 4}
 
 
+def test_a_hors_serie_is_a_special_in_komga_too(komga_only):
+    import komga
+    books = [{"id": n, "url": f"/manga/Hana Saga/Hana Saga {n}.cbz"} for n in ("T01", "HS", "Hors-s\u00e9rie", "Hors-S\u00e9rie 2")]
+    assert {v["minNumber"]: len(v["chapters"]) for v in komga.volumes_of(books, "Hana Saga")} == {1: 1, komga.SPECIAL: 3}
+
+
 def test_loose_books_keep_their_album_number(komga_only):
     import komga
     import services
@@ -713,3 +719,17 @@ def test_people_without_an_account_there_keep_their_reader(both, monkeypatch):
     main.conf.put({"media.book_reader": "komga"})
     boss = admin(main).get("/api/session").json()  # reads in Kavita, books in Komga
     assert boss["reader"]["name"] == "kavita" and boss["book_reader"]["name"] == "komga"
+
+
+@pytest.mark.parametrize("albums", [False, True])
+@pytest.mark.parametrize("name", ["Hana Saga SP05 - Z", "Hana Saga SP05 - Z+2", "Hana Saga SP06 - Artbooks", "Hana Saga SP05",
+                                  "Hana Saga SP08 - Le 8e Hokage"])
+def test_a_special_made_of_pages_is_owned_as_no_volume(komga_only, name, albums):
+    """See tidy.special_name; Kavita files a name with 'SP05' among the specials."""
+    import komga
+    import services
+    book = {"id": "1", "name": name, "url": f"/x/{name}.cbz", "media": {"pagesCount": 3}, "metadata": {"numberSort": 1}}
+    kavita = [{"minNumber": 100000, "maxNumber": 100000, "chapters": [
+        {"minNumber": 100000, "isSpecial": True, "files": [{"filePath": f"/x/{name}.cbz"}]}]}]
+    assert services.owned_numbers(komga.volumes_of([book], "Hana Saga"), albums) == set()
+    assert services.owned_numbers(kavita, albums) == set()

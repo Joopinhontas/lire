@@ -62,6 +62,21 @@ def test_a_volume_shipped_as_folders_of_chapters(tmp_path):
     assert pack_images(raw, series, "Kingdom") == []
 
 
+def test_pages_are_packed_under_a_temporary_name_of_lire(tmp_path, monkeypatch):
+    """A Lire killed meanwhile leaves a file it knows for its own at the next start."""
+    import pack
+    (tmp_path / "Tome 1").mkdir()
+    jpg(tmp_path / "Tome 1" / "1.jpg", 9)
+    seen, real = [], zipfile.ZipFile.write
+
+    def write(self, *a, **k):
+        seen.extend(p.name for p in tmp_path.iterdir() if p.is_file())
+        return real(self, *a, **k)
+    monkeypatch.setattr(zipfile.ZipFile, "write", write)
+    assert pack_images(tmp_path / "Tome 1", tmp_path, "Kingdom") == ["Kingdom T01.cbz"]
+    assert seen == [pack.unfinished(tmp_path / "Kingdom T01.cbz").name] and seen[0].startswith(".lire-")
+
+
 def test_one_download_named_after_its_volume_holding_chapters(tmp_path):
     raw = tmp_path / "Kingdom T74"
     for chapter in ("Ch 12", "Ch 13"):
