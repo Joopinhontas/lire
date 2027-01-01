@@ -3,6 +3,7 @@ import asyncio
 import os
 import sqlite3
 import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -465,7 +466,7 @@ def test_health_checks(ops, monkeypatch, tmp_path):
 
     monkeypatch.setattr(system, "services", fake_services)
     monkeypatch.setattr(system, "disks", lambda: [{"label": "manga:fr", "path": "/library/manga", "total": 1e12,
-                                                   "free": 2e8}])
+                                                   "free": 2e8, "level": "error"}])
     main.LOOPS.clear()
     main.LOOPS["scanner"] = {"task": Dead(), "beat": time.time(), "stale": 900}
     items = admin(main).get("/api/admin/system/health").json()["items"]
@@ -473,6 +474,31 @@ def test_health_checks(ops, monkeypatch, tmp_path):
     assert {("prowlarr_issue", "warning"), ("service_down", "error"), ("key_refused", "error"),
             ("loop_dead", "error"), ("disk_low", "error"), ("library_missing", "error")} <= codes
     main.LOOPS.clear()
+
+
+@pytest.mark.parametrize("free, total, level", [
+    (0.98e9, 1e9, None), (0.2e9, 1e9, None), (0.19e9, 1e9, "warning"), (0.04e9, 1e9, "error"), (0, 1e9, "error"),
+    (4e9, 20e9, None), (3.9e9, 20e9, "warning"), (0.9e9, 20e9, "error"),
+    (5e9, 100e9, None), (4.9e9, 100e9, "warning"), (0.9e9, 100e9, "error"),
+    (600e9, 10e12, None), (400e9, 10e12, "warning"), (0.9e9, 10e12, "error")])
+def test_free_space_is_judged_by_the_size_of_the_disk(ops, free, total, level):
+    assert ops[3].disk_level(free, total) == level
+
+
+def test_an_empty_state_volume_of_1_gb_is_not_low(ops, monkeypatch):
+    main, _, _, system = ops
+
+    async def no_services(fresh=False):
+        return {}
+
+    monkeypatch.setattr(system, "services", no_services)
+    client = admin(main)
+    for free, level in ((981_000_000, None), (40_000_000, "error")):
+        monkeypatch.setattr(system.shutil, "disk_usage", lambda path: SimpleNamespace(total=1_021_000_000, free=free))
+        disks = client.get("/api/admin/system/status").json()["disks"]
+        assert disks and {d["level"] for d in disks} == {level}
+        low = [i["level"] for i in client.get("/api/admin/system/health").json()["items"] if i["code"] == "disk_low"]
+        assert set(low) == ({level} if level else set())
 
 
 def test_tasks_run_now_and_logs(ops):
