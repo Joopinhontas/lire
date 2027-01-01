@@ -4,13 +4,13 @@
 // server's messages and the code in app/i18n.py (LANGS).
 // Values are plain strings with {placeholders}, or {one, other} objects for counted nouns.
 
-import OPS from "./ops-i18n.js?v=40";
-import SERVARR from "./servarr-i18n.js?v=40";
-import MANUAL_IMPORT from "./manual-import-i18n.js?v=40";
-import BRING from "./import-i18n.js?v=40";
-import BOOKS from "./books-i18n.js?v=40";
-import MAGAZINES from "./magazines-i18n.js?v=40";
-import SHELF from "./shelf-i18n.js?v=40";
+import OPS from "./ops-i18n.js?v=41";
+import SERVARR from "./servarr-i18n.js?v=41";
+import MANUAL_IMPORT from "./manual-import-i18n.js?v=41";
+import BRING from "./import-i18n.js?v=41";
+import BOOKS from "./books-i18n.js?v=41";
+import MAGAZINES from "./magazines-i18n.js?v=41";
+import SHELF from "./shelf-i18n.js?v=41";
 
 const DICT = {
   fr: {
@@ -1167,7 +1167,7 @@ async function load(code) {
   if (DICT[code]) return true;
   if (!LANGUAGES[code]) return false;
   try {
-    DICT[code] = (await import(`./lang-${code}.js?v=40`)).default;
+    DICT[code] = (await import(`./lang-${code}.js?v=41`)).default;
     return true;
   } catch { return false; }
 }

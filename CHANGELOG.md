@@ -2,6 +2,14 @@
 
 All notable changes to Lire. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [3.8.1] - 2027-01-01
+
+Written by @nicodarge (#43, #44).
+
+### Fixed
+- **A small disk that is almost empty is no longer reported as full.** The free space Lire asks for is now capped by the size of the disk: a warning under 5 GB or 20 % of the disk, whichever is smaller (or under 5 %, as before), an error under 1 GB or 5 %, whichever is smaller. Nothing changes for a disk of 25 GB or more.
+- System > Tasks gives its name to the task that looks for new books by the authors you follow, instead of `ops.task.authors`.
+
 ## [3.8.0] - 2026-12-31
 
 ### Added

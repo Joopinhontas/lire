@@ -1,7 +1,7 @@
 // The notice of a new version of Lire, for admins: a count on Settings until it was seen once, and a card at the top of
 // System > Status with what changed and the command to copy. Lire never updates itself (app/updates.py).
-import { h, ICON, busy, fmtDate } from "./ops-core.js?v=40";
-import { setCount } from "./nav.js?v=40";
+import { h, ICON, busy, fmtDate } from "./ops-core.js?v=41";
+import { setCount } from "./nav.js?v=41";
 
 const COMMAND = "docker compose pull lire && docker compose up -d lire";
 const GUIDE = "https://github.com/Joopinhontas/lire/blob/main/docs/";

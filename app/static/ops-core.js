@@ -1,7 +1,7 @@
 // Shared pieces of the operations pages (Activity, Settings, System): the helpers app.js hands over, icons,
 // dates in the chosen format. ops.js wires them; the ops-*.js pages use them.
 
-import { locale } from "./i18n.js?v=40";
+import { locale } from "./i18n.js?v=41";
 
 export const h = {}; // helpers from app.js (api, esc, t, tn, toast, setView, poll, ...), filled by ops.init()
 export const ui = { date_format: "short", first_day: "monday", language: "" }; // Settings > UI
