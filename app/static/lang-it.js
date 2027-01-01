@@ -1779,6 +1779,7 @@ export default {
   "bk.kept": "{title} verrà scaricato quando esce",
   "bk.stopped": "{title} non è più ricercato",
   "bk.noFolder": "La cartella dei libri non è montata: vedi Impostazioni, Cartelle.",
+  "ops.task.authors": "Libri degli autori seguiti",
   "notif.book_announced": "Nuovo libro di un autore che segui",
   "notif.grabbed0": "Trovato, download avviato",
   "ops.ev.book_announced": "Nuovo libro annunciato",

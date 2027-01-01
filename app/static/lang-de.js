@@ -1779,6 +1779,7 @@ export default {
   "bk.kept": "{title} wird bei Erscheinen geholt",
   "bk.stopped": "{title} wird nicht mehr gesucht",
   "bk.noFolder": "Der Buchordner ist nicht eingebunden: siehe Einstellungen, Ordner.",
+  "ops.task.authors": "Bücher abonnierter Autoren",
   "notif.book_announced": "Neues Buch eines abonnierten Autors",
   "notif.grabbed0": "Gefunden, Download gestartet",
   "ops.ev.book_announced": "Neues Buch angekündigt",

@@ -1779,6 +1779,7 @@ export default {
   "bk.kept": "{title} será baixado quando sair",
   "bk.stopped": "{title} não é mais procurado",
   "bk.noFolder": "A pasta de livros não está montada: veja Configurações, Pastas.",
+  "ops.task.authors": "Livros dos autores acompanhados",
   "notif.book_announced": "Livro novo de um autor que você acompanha",
   "notif.grabbed0": "Encontrado, download iniciado",
   "ops.ev.book_announced": "Novo livro anunciado",
